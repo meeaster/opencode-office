@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 import { Effect, FileSystem, Predicate, Schema } from "effect";
 import { PackageError } from "@office/core/sdk";
-import type { ExecutorAccess } from "@office/core/sdk";
+import type { ExecutorAccess } from "./client.ts";
 import { adoptionMarker, openDecodeOptions } from "./inventory.ts";
 import type { AppFolder } from "./inventory.ts";
 import { rootFolder } from "./session.ts";

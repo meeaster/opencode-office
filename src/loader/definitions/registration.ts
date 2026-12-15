@@ -65,7 +65,7 @@ const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings,
 
   function isSelected(provider: string, method: "selected" | "require"): boolean {
     if (typeof provider !== "string" || provider.startsWith("@")) {
-      throw new Error(`providers.${method}: name a package as ${source} does, such as executor, not ${JSON.stringify(provider)}`);
+      throw new Error(`providers.${method}: name a package as ${source} does, such as notes, not ${JSON.stringify(provider)}`);
     }
 
     return selected.has(provider);

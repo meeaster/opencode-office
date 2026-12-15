@@ -15,7 +15,7 @@ import { defaultOffSetting, settingProperties } from "../../../../src/loader/sou
 import { OfficeError } from "../../../../src/office.ts";
 import { capturingLog, run, failureOf, expectOfficeError } from "../../../support/effect.ts";
 import { hangingCommand } from "../../../support/hanging.ts";
-import { ExecutorRequestError, PackageError } from "../../../../sdk/index.ts";
+import { PackageError } from "../../../../sdk/index.ts";
 import { Effect, Fiber, Schema } from "effect";
 import type { Called } from "../../../../src/loader/sources/manifest-schema.ts";
 
@@ -211,11 +211,10 @@ const lifecycle = `{
 
     return [...set, ...excluded, "postinstall failed: " + toolPostinstallFailed?.("tools")];
   }),
-  check: Effect.fn("notes.check")(function* ({ host, executor }) {
+  check: Effect.fn("notes.check")(function* ({ host }) {
     const timers = yield* host.timers.status();
-    const status = yield* executor.request("GET", "/api/missing").pipe(Effect.as("found"), Effect.catchTag("ExecutorRequestError", error => Effect.succeed(String(error.status))));
 
-    return [{ level: "warning", message: timers.length + " timers; Executor answered " + status }];
+    return [{ level: "warning", message: timers.length + " timers" }];
   }),
   down: ({ host }) => host.timers.clear(),
   fullSync: ({ verbose }) => Effect.succeed([
@@ -231,7 +230,6 @@ const Items = Schema.Array(Schema.Struct({ item: Schema.String, run: Schema.decl
 const entries = () => [];
 const machineData = "/no-such-state/data/notes";
 const excludedLines = (change: { add?: ReadonlyArray<string> }) => Effect.succeed((change.add ?? []).map(path => `excluded ${path}`));
-const missingRequest = () => Effect.fail(new ExecutorRequestError({ message: "GET /api/missing: HTTP 404", status: 404 }));
 
 test("lifecycle functions run as Effects with the platform services, and get each capability office builds as an Effect", async () => {
   using p = declarations();
@@ -241,21 +239,19 @@ test("lifecycle functions run as Effects with the platform services, and get eac
   const inputs = { office: { ...office, dir: p.dir }, machineData, entries, settings: decoded };
   const excluded: Array<string> = [];
   const timers = { set: () => Effect.succeed(["set tick"]), clear: () => Effect.succeed(["cleared"]), status: () => Effect.succeed([]) };
-  const executor = { request: missingRequest, opencode: { url: "", directory: "" }, linkOpenCode: () => Effect.die("unused") };
 
   expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: paths => Effect.sync(() => { excluded.push(...paths); }), updateExcluded: excludedLines })))).toEqual({ ok: true, lines: ["package notes: wrote notes/label.txt", "package notes: spawned"] });
   expect(readFileSync(join(p.dir, "notes/label.txt"), "utf8")).toBe("edited");
   expect(excluded).toEqual(["notes/label.txt"]);
 
-  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, executor, toolPostinstallFailed: () => false, updateExcluded: excludedLines })))).toEqual({ ok: true, lines: ["package notes: set tick", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, toolPostinstallFailed: () => false, updateExcluded: excludedLines })))).toEqual({ ok: true, lines: ["package notes: set tick", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
   // A capability that fails fails the function, with its message.
   const refused = { ...timers, set: () => Effect.fail(new PackageError({ message: "host timers refused" })) };
 
   expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, updateExcluded: excludedLines })))).toEqual({ ok: false, problem: "package notes: its up failed: host timers refused" });
   expect(await run(packageLines("notes", "down", () => definition.down?.({ office: inputs.office, machineData, settings: decoded, host: { timers } })))).toEqual({ ok: true, lines: ["package notes: cleared"] });
 
-  // Executor's error status reaches the package on its typed error.
-  expect(await run(definition.check?.({ ...inputs, host: { timers }, executor }) ?? Effect.void)).toEqual([{ level: "warning", message: "0 timers; Executor answered 404" }]);
+  expect(await run(definition.check?.({ ...inputs, host: { timers } }) ?? Effect.void)).toEqual([{ level: "warning", message: "0 timers" }]);
 
   const output: Array<string> = [];
   const items = Schema.decodeUnknownSync(Items)(await run(definition.fullSync?.({ office: inputs.office, machineData, settings: decoded, verbose: true }) ?? Effect.succeed([])));

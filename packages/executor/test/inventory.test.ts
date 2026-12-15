@@ -6,11 +6,13 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, utime
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import type { Entry } from "@office/core/sdk";
-import { run } from "../../../test/support/effect.ts";
+import { failureOf, run } from "../../../test/support/effect.ts";
 import type { App } from "../handles.ts";
 import { appFolders as folders } from "../inventory.ts";
+import definition from "../office.ts";
+import { settingsSchema } from "../settings.ts";
 import { recordContributed } from "../record.ts";
 import { contributedFile, sessionText } from "../session.ts";
 
@@ -93,7 +95,7 @@ test("an adoption marker needs its folder's catalog ID, listed in catalog_apps",
 test("sync only rewrites contributed apps when their session text changes", async () => {
   const path = join(dir, contributedFile);
   const manifest = join(dir, "packages/demo/executor-app/package.json");
-  const sync = () => run(recordContributed(dir, [contribution()]));
+  const sync = async () => run(recordContributed(dir, await appFolders(dir, [], [contribution()])));
   write(manifest, '{"description":"First"}');
   await sync();
   chmodSync(path, 0o600);
@@ -114,12 +116,21 @@ test("a session lists the office's apps as they are now, the contributed apps th
 
   write(join(dir, "executor-apps/assistant/package.json"), '{"description":"Briefs and reports."}');
   write(join(dir, "packages/demo/executor-app/package.json"), '{"executor":{"title":"Widget"}}');
-  write(join(dir, "packages/elsewhere/package.json"), '{"description":"Not the package\'s."}');
-  await run(recordContributed(dir, [contribution(), { ...contribution("../elsewhere"), namespace: "outside" }, { ...contribution("missing"), namespace: "unfinished" }]));
+  await run(recordContributed(dir, await appFolders(dir, [], [contribution()])));
 
   expect((await Effect.runPromise(sessionText(dir, ["github", "assistant"]))).split("\n").filter(line => line.startsWith("- "))).toEqual([
     "- `github` (catalog)",
     "- `executor-apps/assistant/`: Briefs and reports.",
     "- `widget` (package demo): Widget",
   ]);
+});
+
+test("sync refuses malformed app manifests", async () => {
+  write(join(dir, "executor-apps/example/package.json"), "{");
+  const sync = definition.sync!({
+    office: { dir, name: "studio", launcher: "office" }, machineData: join(dir, "state"),
+    entries: () => [], settings: Schema.decodeUnknownSync(settingsSchema)({}),
+    exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]),
+  });
+  expect((await failureOf(sync)).message).toContain("package.json");
 });

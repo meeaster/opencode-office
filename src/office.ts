@@ -13,7 +13,7 @@ export type PackageEntry = OfficeConfig["packages"][number];
 
 /**
  * The office's OpenCode server, on this machine and managed by office. `url` is the
- * server as the host reaches it, `containerUrl` as Executor and the office's other containers do,
+ * server as the host reaches it, `containerUrl` as the office's containers do,
  * and `directory` the office's path as the server sees it, where sessions start.
  */
 type OpencodeServer = { url: string; containerUrl: string; directory: string; envCommands: Record<string, string>; listenHost?: "0.0.0.0" };
@@ -75,14 +75,6 @@ function officeFrom(dir: string, config: OfficeConfig, home: string): Office {
     plugins: config.plugins.map((plugin) => ({ name: plugin.name, url: plugin.repo, ref: plugin.ref })),
     packages: config.packages,
   };
-}
-
-/**
- * The office's one Executor key, `EXECUTOR_TOKEN` and `EXECUTOR_ORGANIZATION`, which OpenCode, `office
- * apps deploy` and the office's own services use.
- */
-export function executorEnvFile(office: Office): string {
-  return join(office.state, "office-executor.env");
 }
 
 /** Package `name`'s own folder on this machine, which only its own functions and commands get. */

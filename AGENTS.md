@@ -11,7 +11,7 @@
 - Build office-specific integrations in the consuming office. Offices can share packages through workspace or Git collections. The required `office` package owns workspace guidance and OpenCode tooling; other capabilities are opt-in. An office need not have working repositories or Executor apps.
 - `template/` is copied once. Put guidance every office should receive on update in the `office` package’s plugin; put owner-selected settings in `office.ts`. If an existing office needs a template change, call out the adoption step.
 - OpenCode runs on the host as the office's systemd user service when `office.ts` configures `opencode.server`; an office without it has no OpenCode server. Executor and the services packages add run in Docker containers, which reach the host's server through `host.docker.internal`. Agents are deliberately unrestricted: the OpenCode server's own configuration supplies the boundary. Add agent permission rules only on request.
-- Bind published ports to loopback. The office's services share its Executor key; keep other service credentials in Executor. This is a public repository: use portable examples without personal paths, identities or credentials.
+- Bind published ports to loopback. Services that need the office's Executor key use `${OFFICE_STATE}/data/executor/office-executor.env`; keep other service credentials in Executor. This is a public repository: use portable examples without personal paths, identities or credentials.
 
 ## Documentation
 

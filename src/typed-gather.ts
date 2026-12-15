@@ -19,7 +19,7 @@ const host = new Map([
   ["mise-integration", "machine projection"],
   ["opencode", "plugin and server configuration"],
   ["office", "CLI tool floors and guidance"],
-  ["secrets", "Executor bootstrap"],
+  ["secrets", "secret stores"],
 ]);
 export const hostRequirements = [...host.keys()];
 

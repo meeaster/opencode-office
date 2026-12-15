@@ -2,16 +2,15 @@
 import { afterEach, expect, test } from "bun:test";
 
 import { Effect, Predicate, Redacted } from "effect";
-import { client } from "../../../src/features/executor/executor.ts";
+import { client } from "../client.ts";
 import { run } from "../../../test/support/effect.ts";
 import { ready } from "../ready.ts";
-import { effectRequest, opencode } from "./fake-executor.ts";
 
 let server: ReturnType<typeof Bun.serve> | undefined;
 
 afterEach(() => server?.stop(true));
 
-/** An Executor answering /api/context with each status of `statuses` in turn, then 200; returns how many requests it got. */
+/** An Executor answering /health with each status of `statuses` in turn, then 200; returns how many requests it got. */
 function executor(statuses: Array<number>) {
   const seen = { count: 0 };
 
@@ -24,7 +23,7 @@ function executor(statuses: Array<number>) {
     },
   });
 
-  const access = { request: effectRequest(client({ url: server.url.origin, token: Redacted.make("fixture") })), opencode, linkOpenCode: () => Effect.die("unused") };
+  const access = { request: client({ url: server.url.origin, token: Redacted.make("fixture") }) };
 
   return { access, seen };
 }
@@ -43,7 +42,7 @@ test("a refused token fails at once, without retrying", async () => {
 
   expect(Predicate.isTagged(failure, "ExecutorRequestError")).toBe(true);
   expect(failure.status).toBe(401);
-  expect(failure.message).toStartWith("GET /api/context: HTTP 401");
+  expect(failure.message).toStartWith("GET /health: HTTP 401");
   expect(seen.count).toBe(1);
 });
 

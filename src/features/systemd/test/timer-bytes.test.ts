@@ -124,7 +124,6 @@ Environment="OFFICE_MACHINE_DIR=${data}"
 Environment="OFFICE_MACHINE_RECORD=${data}/machine.json"
 Environment="OFFICE_MISE_CONFIG_DIR=${home}/.config/mise"
 Environment="OFFICE_SYSTEMD_USER_DIR=${root}/units"
-Environment="EXECUTOR_PORT=42440"
 Environment="GIT_CONFIG_GLOBAL=${root}/state/cron-gitconfig"
 ExecStart="${officeCommand()}" "--office" "${unitDir.replaceAll("$", "$$$$")}" "applied" "cron" "run" "office.digest"
 `);

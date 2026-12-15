@@ -36,7 +36,7 @@ const Resolved = Schema.Struct({
     url: Text, containerUrl: Text, directory: Absolute,
     envCommands: Schema.Record(Text, Text), listenHost: Schema.optionalKey(Schema.Literal("0.0.0.0")),
   })),
-  secrets: Schema.optionalKey(Schema.Struct({ executor_owner: Schema.optionalKey(Text), server: Schema.optionalKey(Text) })),
+  secrets: Schema.optionalKey(Schema.Struct({ server: Schema.optionalKey(Text) })),
   tools: Schema.Struct({
     minimumReleaseAge: Age, pinsVersions: Schema.Boolean, socketFirewall: Schema.Boolean,
     runtimes: Schema.Struct({ executor: Runtime, mise: Runtime, sfw: Runtime }),

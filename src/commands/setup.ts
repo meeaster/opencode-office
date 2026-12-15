@@ -1,13 +1,12 @@
-import { Console, Effect, FileSystem, Option, Redacted, Ref, Schema, Stream } from "effect";
+import { Console, Effect, FileSystem, Ref } from "effect";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess } from "effect/process";
 import { join } from "node:path";
 
 import type { DesiredProject } from "../desired.ts";
-import { bootstrapOffice, commitIdentity } from "../features/setup/bootstrap.ts";
 import { publishProject } from "./publication.ts";
 import { replayProject } from "../typed-publication/replay.ts";
-import { requireSharedPolicy } from "../runtime-policy.ts";
+import { requireSharedPolicy, runtimeOffice } from "../runtime-policy.ts";
 import { precheckTools } from "../features/tools/host.ts";
 import { requireResolutions } from "../resolutions.ts";
 import { githubStep, planGithub, unreachableSources } from "../github.ts";
@@ -17,32 +16,27 @@ import { sourceLine } from "../features/machine/host-env.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
 import { planServer, queueStaleRestart, restartStaleServer, serverUnit, staleServer } from "../features/opencode/host-server.ts";
 import type { ServerPlan } from "../features/opencode/host-server.ts";
-import { hostIdentity, hostTool, onboardHostTools, requireOfficeTool, secretsTools } from "../features/tools/host-tools.ts";
+import { hostIdentity, hostTool, onboardHostTools, requireOfficeTool } from "../features/tools/host-tools.ts";
 import type { Completed } from "../typed-publication/record.ts";
 import { onboardPackages } from "../lifecycle-inputs.ts";
 import type { Gathered } from "../gather.ts";
 import { claim, consentCommand, grantConsent, ownedElsewhere } from "../features/machine/record.ts";
 import { requireServerConsent, writeServerUnit } from "../features/opencode/server-units.ts";
-import { executorEnvFile, OfficeError, readEnvFile } from "../office.ts";
+import { OfficeError } from "../office.ts";
 import type { Office } from "../office.ts";
 import { say, terminalAsk } from "../report/index.ts";
 import type { Ask, NextStep, Reporter, Stage } from "../report/index.ts";
-import { encrypt, initializeIdentity } from "../../packages/secrets/store.ts";
-import { prepareSecrets } from "../../packages/secrets/owner.ts";
-import { emailPattern } from "../schema.ts";
+import { initializeIdentity } from "../../packages/secrets/store.ts";
 import { fromPackage } from "../office-error.ts";
 import { configureStartup, interactiveShell, startupLine } from "../features/machine/shell-startup.ts";
 import { offerRestart, systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
 import { check } from "./check/run.ts";
 import { setupServiceFiles } from "../features/compose/package-services.ts";
-import { composeFiles, prepareAppliedUp, startExecutor, up } from "./compose.ts";
-import { executorPort } from "../lib/env.ts";
-import { bootstrapExecutor } from "./executor.ts";
+import { composeFiles, prepareAppliedUp, up } from "./compose.ts";
 import { finishSync, syncClones } from "./sync.ts";
 import { commandProject, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 type SetupOptions = {
-  ownerEmail?: string;
   generateAgeKey: boolean;
   installDeps?: boolean;
   manageMachine?: boolean;
@@ -50,9 +44,11 @@ type SetupOptions = {
   verbose?: boolean;
 };
 
-const exists = (path: string) => Effect.gen(function* () {
-  return yield* (yield* FileSystem.FileSystem).exists(path);
-}).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
+function commitIdentity(office: Office) {
+  return office.git?.name === undefined
+    ? 'No commit identity in office.ts. Jobs use Git defaults or the cron identity. To choose one, set git: { name: "Your Name", email: "you@example.com" } in Office.define.'
+    : `${office.git.name} <${office.git.email}> (office.ts)`;
+}
 
 /** Fails unless `tool` runs on the host with `args` and exits 0. */
 const requireTool = Effect.fnUntraced(function* (tool: string, args: ReadonlyArray<string> = ["--version"]) {
@@ -97,23 +93,6 @@ const question = Effect.fnUntraced(function* (ask: Ask | undefined, text: string
 });
 
 /**
- * Whether this host's age identity decrypts what SOPS encrypted to the office's recipients: SOPS
- * reads the encrypted `probe` on its stdin, with no file named, and its output is dropped, so no
- * plaintext is written anywhere.
- */
-const sopsDecrypts = Effect.fnUntraced(function* (office: Office, probe: string) {
-  const sops = yield* requireOfficeTool(office, "sops");
-
-  return yield* Effect.scoped(Effect.gen(function* () {
-    const child = yield* ChildProcess.make(sops, ["decrypt", "--input-type", "json", "--output-type", "json"], {
-      cwd: office.dir, stdin: Stream.make(new TextEncoder().encode(probe)), stdout: "ignore", stderr: "ignore", detached: false,
-    });
-
-    return Number(yield* child.exitCode) === 0;
-  })).pipe(Effect.orElseSucceed(() => false));
-});
-
-/**
  * No wizard completion marker: each run inspects files, API state and the real services. Each of
  * its stages reports through `reporter`; a stage that fails stops setup there.
  */
@@ -134,29 +113,7 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
   yield* stage.detail("checking which sources read without a login");
   const github = yield* planGithub(office, access);
   yield* stage.detail("checking the office's tools");
-  const secured = yield* bootstrapOffice(office, ask, options.ownerEmail !== undefined);
-  const ownerFile = secured.secrets?.executor_owner;
-  const hasToken = (yield* readEnvFile(executorEnvFile(office))).EXECUTOR_TOKEN;
-  const missingOwner = ownerFile !== undefined && !(yield* exists(join(office.dir, ownerFile)));
-  let email = options.ownerEmail;
-
-  if (!hasToken && missingOwner && email === undefined) {
-    if (!reporter.interactive) {
-      return yield* new OfficeError({ message: "Executor owner email: rerun interactively or supply --owner-email <email>" });
-    }
-
-    email = yield* reporter.ask({ kind: "text", message: "Executor owner email (it signs you in to the dashboard)", validate: (value) => (emailPattern.test(value) ? undefined : "An email address, like you@example.com") });
-  }
-
-  let generate = options.generateAgeKey;
-  if (!generate && missingOwner && !(yield* exists(join(office.dir, ".sops.yaml")))) {
-    const answer = yield* question(ask, "Executor bootstrap needs SOPS/age. Generate a host age identity and public .sops.yaml (--generate-age-key)? [yes/no]");
-    if (answer !== "yes") {
-      return yield* new OfficeError({ message: "setup paused; configure .sops.yaml with authorized age recipients, then rerun (or use --generate-age-key to consent)" });
-    }
-    generate = true;
-  }
-
+  const secured = yield* runtimeOffice(office);
   yield* onboardHostTools(secured, options.installDeps === true, ask);
   yield* stage.done(files.length ? "docker, git and the office's tools" : "git and the office's tools");
 
@@ -173,26 +130,19 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
 
   yield* stage.done(secured.git?.credentials === "gh" ? "GitHub through gh" : "native Git credentials");
 
-  stage = yield* reporter.stage("Secrets", { key: "secrets" });
-  if (generate) {
-    yield* ageIdentity(secured);
-  }
-
-  if (missingOwner) {
-    yield* stage.detail("checking this machine can encrypt and decrypt");
-
-    // Prove both recipient encryption and this host's identity before starting any service.
-    const probe = yield* fromPackage(encrypt(secured.dir, ownerFile, Redacted.make('{"readiness":"office setup"}'), yield* requireOfficeTool(secured, "sops")));
-
-    if (!(yield* sopsDecrypts(secured, probe))) {
-      return yield* new OfficeError({ message: `SOPS recovery is not ready for ${ownerFile}; enroll this host's public age recipient on an authorized host first` });
+  let generate = options.generateAgeKey;
+  if (!generate && ask) {
+    const fs = yield* FileSystem.FileSystem;
+    const exists = (path: string) => fs.exists(path).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
+    if (!(yield* exists(join(secured.dir, ".sops.yaml"))) || !(yield* exists(yield* hostIdentity(secured)))) {
+      generate = (yield* ask("Create the missing host age identity or public .sops.yaml for secrets (--generate-age-key)? [yes/no]")) === "yes";
     }
-  } else if (ownerFile !== undefined) {
-    yield* stage.detail(`decrypting ${ownerFile}`);
   }
-
-  yield* fromPackage(prepareSecrets(secured.dir, ownerFile, secretsTools(secured), emailPattern, { allowMissingOwner: true }));
-  yield* stage.done(ownerFile === undefined ? "the office's Executor key" : `SOPS and age ready for ${ownerFile}`);
+  if (generate) {
+    stage = yield* reporter.stage("Secrets", { key: "secrets" });
+    yield* ageIdentity(secured);
+    yield* stage.done("age identity and SOPS configuration ready");
+  }
 
   // This machine: consent to write outside the office folder.
   stage = yield* reporter.stage("This machine", { key: "machine" });
@@ -217,10 +167,10 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
   if (tools.failures.length) {
     return yield* new OfficeError({ message: tools.failures.join("\n") });
   }
-  yield* finishSetup({ ...applied, secrets: secured.secrets }, packages, record, shell, email, reporter, queued);
+  yield* finishSetup(applied, packages, record, shell, reporter, queued);
 });
 
-const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, gathered: Gathered, record: Completed, shell: string, ownerEmail: string | undefined, reporter: Reporter, queued: Ref.Ref<ServerPlan | undefined>) {
+const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, gathered: Gathered, record: Completed, shell: string, reporter: Reporter, queued: Ref.Ref<ServerPlan | undefined>) {
   const ask = yield* terminalAsk;
 
   // System packages: before office up installs tools, some of which build against them.
@@ -239,11 +189,7 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, ga
 
   yield* stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
 
-  const start = Effect.gen(function* () {
-    yield* startExecutor(office);
-    yield* bootstrapExecutor(office, ownerEmail);
-    return yield* up(record.office, { gathered, appliedRecord: record });
-  });
+  const start = up(record.office, { gathered, appliedRecord: record });
   const verify = (stage: Stage) => Effect.gen(function* () {
     yield* stage.detail("running the packages' system checks");
 
@@ -312,9 +258,8 @@ const setupNextSteps = Effect.fnUntraced(function* (office: Office, shell: strin
     {
       title: "Next steps",
       items: [
-        ...(office.opencode === undefined ? [] : [{ label: "Pair your browser or the OpenCode app with Executor", value: "office pair" }]),
+        ...(office.opencode === undefined ? [] : [{ label: "Pair your browser or the OpenCode app", value: "office pair" }]),
         ...packageSteps.map(label => ({ label })),
-        { label: "Executor dashboard", value: `http://localhost:${yield* executorPort}` },
         ...(office.opencode === undefined ? [] : [{ label: "Connect a model provider in OpenCode (provider logins are yours)", value: "/connect, then /models" }]),
       ],
     },
@@ -393,7 +338,6 @@ const machineConsent = Effect.fnUntraced(function* (office: Office, granted: boo
 export const setupCommand = Command.make(
   "setup",
   {
-    ownerEmail: Flag.String("owner-email").pipe(Flag.withMetavar("email"), Flag.withSchema(Schema.String.check(Schema.isPattern(emailPattern, { message: "expected an email address, like you@example.com" }))), Flag.withDescription("the Executor owner's dashboard email; consent to saving the login in the encrypted default store when no path is declared"), Flag.optional),
     generateAgeKey: Flag.Boolean("generate-age-key").pipe(Flag.withoutNegation, Flag.withDescription("consent to creating a host age identity and a public .sops.yaml"), Flag.withDefault(false)),
     installDeps: Flag.Boolean("install-deps").pipe(
       Flag.withoutNegation,
@@ -406,10 +350,10 @@ export const setupCommand = Command.make(
       Flag.withDefault(false),
     ),
   },
-  ({ ownerEmail, generateAgeKey, installDeps, manageMachine }) => Effect.gen(function* () {
+  ({ generateAgeKey, installDeps, manageMachine }) => Effect.gen(function* () {
     const project = yield* commandProject;
     const verbose = yield* VerboseFlag;
-    const options = { ownerEmail: Option.getOrUndefined(ownerEmail), generateAgeKey, installDeps, manageMachine, verbose };
+    const options = { generateAgeKey, installDeps, manageMachine, verbose };
 
     const queued = yield* Ref.make<ServerPlan | undefined>(undefined);
     const finished = yield* Effect.exit(withReporter("setup", project.office, reporter => setup(project, options, reporter, queued), { verbose }));

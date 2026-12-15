@@ -1,10 +1,10 @@
 import { expect } from "bun:test";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fakeExecutor, typecheckCache } from "../../../../packages/executor/test/fake-executor.ts";
-import { standardProgram, typedProject } from "../../../../test/support/typed-project.ts";
-import { promptEntries } from "../../../../test/support/plugin.prompt.ts";
-import { toolPath } from "../../../tool.ts";
+import { fakeExecutor, typecheckCache } from "./fake-executor.ts";
+import { standardProgram, typedProject } from "../../../test/support/typed-project.ts";
+import { promptEntries } from "../../../test/support/plugin.prompt.ts";
+import { toolPath } from "../../../src/tool.ts";
 
 export type Project = Awaited<ReturnType<typeof typedProject>>;
 
@@ -13,11 +13,9 @@ export async function fixture() {
   symlinkSync(toolPath("node_modules"), join(f.root, "node_modules"));
   symlinkSync(f.exe, join(f.bin, "office"));
   const executor = fakeExecutor();
-  Object.assign(f.env, { EXECUTOR_PORT: new URL(executor.url).port });
-  const state = join(f.home, ".local/share/office/studio");
+  const state = join(f.home, ".local/share/office/studio/data/executor");
   mkdirSync(state, { recursive: true });
-  writeFileSync(join(state, "office-executor.env"), "EXECUTOR_TOKEN=fixture\n");
-  rmSync(join(f.dir, "executor-apps/opencode"), { recursive: true, force: true });
+  writeFileSync(join(state, "office-executor.env"), "EXECUTOR_TOKEN=fixture\n", { mode: 0o600 });
   return { ...f, executor, async [Symbol.asyncDispose]() { await executor.stop(); f[Symbol.dispose](); } };
 }
 
@@ -59,11 +57,11 @@ export async function appsEntry(f: Project) {
   return (await promptEntries(f.bin, f.dir, f.dir, ["executor"])).executor ?? "";
 }
 
-export function select(f: Project, calls: string, options = "") {
+export function select(f: Awaited<ReturnType<typeof fixture>>, calls: string, options = "") {
   f.write("office.ts", standardProgram(`
     import { Executor } from "@office/core/executor";
     import { Design } from "@office/core/design";
     ${calls.includes("Widgets") ? 'import { Widgets } from "@fixture/local";' : ""}
-  `, calls, options));
+  `, calls.replace(/Executor\(\{?/, match => `Executor({ port: ${new URL(f.executor.url).port}, ${match.endsWith("{") ? "" : "}"}`), options));
 }
 export const app = "yield* Executor(); yield* Widgets({ app: true });";

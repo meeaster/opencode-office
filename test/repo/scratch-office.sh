@@ -38,7 +38,7 @@ set -eu
 [[ ! -e src/ignored.ts && -z ${NODE_OPTIONS-}${GIT_DIR-}${OFFICE_DIR-}${OPENCODE_CONFIG-}${SOPS_AGE_KEY-} ]]
 [[ $XDG_STATE_HOME == "$HOME/.local/state" && $BUN_INSTALL_CACHE_DIR == "$HOME/"* && $pnpm_config_store_dir == "$HOME/"* ]]
 [[ $GIT_CONFIG_GLOBAL == "$HOME/.gitconfig" && $DOCKER_CONFIG == "$HOME/.docker" && $MISE_DATA_DIR == "$HOME/"* ]]
-[[ $(command -v pnpm) == "${HOME%/*}/tools/pnpm" && $(command -v sfw) == "${HOME%/*}/tools/sfw" ]]
+[[ $(command -v sops) == "${HOME%/*}/tools/sops" ]]
 case "${!#}" in
   src/build.ts)
     mkdir target
@@ -71,14 +71,16 @@ case "$*" in
     for file in package.json office.ts; do
       sed "s/__OFFICE__/$name/g" "$run/core/template/office/$file" > "$root/$file"
     done ;;
-  "install --resolve --office $root")
+  "install --resolve --install-deps --office $root")
     [[ ! -e $run/core/node_modules ]]
     git -C "$run/core" rev-parse HEAD > pnpm-lock.yaml
     grep -Fq "git+file://$run/core#$(cat pnpm-lock.yaml)" package.json
     grep -Fq "name: \"$name\", state: \"../state\"" office.ts
+    grep -Fq "Office.Executor({ port: $EXECUTOR_PORT })" office.ts
     grep -Fq "http://127.0.0.1:$OPENCODE_PORT\"" office.ts ;;
   "pin --office $root") test -s pnpm-lock.yaml; touch office.lock ;;
-  "setup --office $root --manage-machine --generate-age-key --owner-email scratch@example.com")
+  "setup --office $root --manage-machine --generate-age-key")
+    [[ $EXECUTOR_OWNER_EMAIL == scratch@example.com ]]
     test -e office.lock
     grep -Fxq 'OPENCODE_PASSWORD=scratch-password' "$run/state/secrets.env"
     echo "office-${name}_executor-data" > "$XDG_RUNTIME_DIR/volume"

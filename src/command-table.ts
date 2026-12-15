@@ -5,7 +5,7 @@ import type { PackageManifest } from "./loader/sources/manifest-schema.ts";
 /** First words owned by the launcher, applied dispatcher or installed command parser. */
 export const reservedWords: ReadonlyArray<string> = [
   "help", "version", "init", "install", "update", "packages", "settings", "status", "up", "down", "applied",
-  "typecheck", "plan", "setup", "executor", "sync", "check", "refresh", "instructions", "context",
+  "typecheck", "plan", "setup", "sync", "check", "refresh", "instructions", "context",
   "pin", "pair", "gui", "bump", "upgrade-tools", "env",
 ];
 

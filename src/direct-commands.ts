@@ -5,7 +5,6 @@ import { writeResult } from "./command-stdout.ts";
 import { problemLines } from "./gather.ts";
 import type { Office } from "./office.ts";
 import type { DeclaredCommand, Gathered } from "./gather.ts";
-import { executorAccess } from "./features/executor/executor.ts";
 import { exclusionUpdate, officeInfo } from "./lifecycle-inputs.ts";
 import { machineData, OfficeError } from "./office.ts";
 import { Console, Effect, Result, Schema } from "effect";
@@ -133,7 +132,7 @@ export const dispatchGathered = Effect.fn("directCommands.dispatchGathered")(fun
     return yield* new OfficeError({ message: `${match.name}: ${problems.join("; ")}` });
   }
   const [{ owner, command, settings = {} }] = match.matches;
-  const inputs: CommandInputs = { office: officeInfo(office), machineData: machineData(office, owner), entries: load.entries, settings: structuredClone(settings), args: match.args, executor: yield* executorAccess(office), updateExcluded: yield* exclusionUpdate(office) };
+  const inputs: CommandInputs = { office: officeInfo(office), machineData: machineData(office, owner), entries: load.entries, settings: structuredClone(settings), args: match.args, updateExcluded: yield* exclusionUpdate(office) };
 
   if (command.run) {
     yield* restore;

@@ -65,7 +65,7 @@ cd <folder>
 Edit `office.ts` using the [configuration example](README.md#configure-an-office):
 - Set `git.name` and `git.email` on the identity passed to `Office.define`. Include `credentials: "gh"` in `git` for private GitHub repositories.
 - For working repositories, import `Repos` from `@office/core/repos` and add `yield* Repos({ entries: [...] })` to the existing generator. Give each entry a name, description and, when available, URL.
-- Set `opencode.server.url` in the existing `Standard` call. For no server, remove its `server` setting and `executor-apps/opencode/`. For a managed server follow [OpenCode on the host](README.md#opencode-on-the-host); the user handles the server password.
+- Set `opencode.server.url` in the existing `Standard` call. For no server, remove its `server` setting. For a managed server follow [OpenCode on the host](README.md#opencode-on-the-host); the user handles the server password.
 
 Resolve the new project and inspect the generated lock before running the project. `office install` fetches verified mise and Socket Firewall into `~/.local/share/office/host-tools` when they are missing (leave out `--install-deps` if the user refused tool installs, question 7; it then stops and names what's missing), then has mise install pnpm behind Socket Firewall, at the version `machine.mise.toml` names:
 
@@ -80,12 +80,12 @@ office pin
 **Run setup once, unattended**, from the office folder:
 
 ```sh
-office setup --install-deps --generate-age-key --owner-email <owner email>
+EXECUTOR_OWNER_EMAIL='<owner email>' office setup --install-deps --generate-age-key
 ```
 
 - Add `--manage-machine` if the user agreed to it.
 - If the user refused tool installs (question 7), leave out `--install-deps`. If they refused an age key, leave out `--generate-age-key`. Setup then stops and names what's missing. Pass that on to the user.
-- Setup takes several minutes the first time, because it installs tools and starts services. It needs no other input. It never displays the owner password when it isn't run in a terminal.
+- Setup takes several minutes the first time, because it installs tools and starts services. It needs no other input. It stores the owner password encrypted and never displays it.
 - With `credentials: gh`, setup stops and prints a `gh auth login ...` command. Give that exact command to the user, wait until they say they've logged in, then run the same `office setup` command again. Setup picks up where it stopped.
 - If setup stops for any other reason, follow step 2: show the output, and rerun only after the user has fixed what it names.
 
@@ -94,7 +94,7 @@ office setup --install-deps --generate-age-key --owner-email <owner email>
 These are being fixed. Until they are, handle them exactly like this:
 
 - **No commit hook, or `pre-commit hook: pre-commit install failed`**: check whether `.git/hooks/pre-commit` exists in the office after setup. If it doesn't, report that as the fact: commits aren't checked by gitleaks. If `command -v python3` also found nothing, add that a missing Python 3 is the likely cause. Don't install Python yourself. Running `office up` once the user has installed `python3` installs the hook.
-- **`a fresh Executor needs --owner-email <email>` even though you passed one**: the address was rejected as invalid. Ask the user for an address of the form `user@domain.tld`.
+- **`a fresh Executor needs a valid owner email` even though you set `EXECUTOR_OWNER_EMAIL`**: the address was rejected as invalid. Ask the user for an address of the form `user@domain.tld`.
 - **`office check` says `FAIL running versions: ... run office up`, and it's still there after one `office up`**: stop and report it. Never remove Executor's container.
 - **`Existing .sops.yaml preserved. An authorized host must enroll this public recipient...`** on a rerun of setup in a new office: if `.sops.yaml` lists only the recipient that setup printed on this machine, you can ignore it.
 

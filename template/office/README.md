@@ -22,8 +22,10 @@ After source edits run `office typecheck`, `office plan` and `office sync`.
 If you add tracked standalone skills, run `office skills update` before sync and review `skills.lock`.
 Use `office up` to start services and apply schedule changes.
 
-OpenCode's native config is in `.opencode/opencode.jsonc`. If you remove the
-managed server from `Standard`, also remove or adapt `executor-apps/opencode/`.
+OpenCode's native config is in `.opencode/opencode.jsonc`. To let Executor start
+sessions on the managed server, set `executor_app: true` alongside `server` in
+`Standard`'s `opencode` settings and keep `Office.Executor()` selected.
+Create `executor-apps/<slug>/` for an app you maintain yourself.
 Keep age private keys and runtime credentials outside the repository.
 For secrets commit only encrypted records and public recipients. Track seed history in
 `.office/seeds/`. Leave managed copies in `.office/packages/` to `office sync`.

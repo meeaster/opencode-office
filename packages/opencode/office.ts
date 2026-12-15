@@ -23,6 +23,9 @@ export default Package.define({
     "opencode context": { summary, usage, result: contextCommand },
   },
   setup: ctx => Effect.gen(function* () {
+    if (ctx.settings.executor_app) {
+      yield* ctx.providers.require("executor", "executor_app");
+    }
     yield* ctx.registry(opencode.plugins);
     yield* ctx.registry(opencode.panels);
     yield* ctx.registry(opencode.config);

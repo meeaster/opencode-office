@@ -352,7 +352,7 @@ export const OfficeConfig = mappingOf(
     state: Schema.optionalKey(Text),
     opencode: Schema.optionalKey(Opencode),
     git: Schema.optionalKey(Git),
-    secrets: Schema.optionalKey(Schema.Struct({ executor_owner: Schema.optionalKey(Text), server: Schema.optionalKey(Text) })),
+    secrets: Schema.optionalKey(Schema.Struct({ server: Schema.optionalKey(Text) })),
     // How old a release must be before anything takes it: package managers, mise and its tools, and
     // each runtime under tools without an age of its own.
     minimum_release_age: Schema.optionalKey(Age),

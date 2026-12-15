@@ -9,7 +9,7 @@ The `executor` package connects sessions to the office's Executor as the `office
 
 ## Credentials
 
-The Executor owner's login and the office's key are human-only. Let the owner run `office executor credentials` in their own terminal and never capture its output in an agent transcript. Programs that need the key pipe `office executor token`; never print, copy or commit it. `office setup` saves the key; `office check` reports a missing one.
+The Executor owner's login and the office's key are human-only. Let the owner run `office executor credentials` in their own terminal and never capture its output in an agent transcript. Programs, including cron jobs, read `.office/executor/connection.json` for `url` and `envFile`; the key stays in the mode-0600 file it names. Never print, copy or commit the key. `office up` recovers a missing key from the encrypted owner login. For first setup, `office setup` asks for the dashboard email or reads `EXECUTOR_OWNER_EMAIL`; `office executor setup --owner-email <email>` runs this step separately. Keep `owner_store` in `Executor()` office-relative and outside `secrets/provided/`, `.office/` and `.git/`.
 
 ## Apps
 
@@ -19,6 +19,8 @@ The Executor owner's login and the office's key are human-only. Let the owner ru
 | Install a catalog app | List it by catalog ID in `yield* Executor({ catalog_apps: [...] })` in `office.ts`, sync, then run `office apps deploy`. Connect its accounts in Executor |
 | Customize a catalog app | `office apps adopt <catalog-id>` copies it to `executor-apps/<catalog-id>/`; keep it in `catalog_apps`, commit the folder with its `.office-catalog`, edit it and deploy |
 | Offer an app from a package | Keep the app in a folder of the package, such as `executor-app/` with its `package.json`, `index.ts` and a `package.ts` holding the settings' defaults. Declare `integrations: { executor: "./executor.ts" }` and in that adapter `yield* executor.apps.add(ctx, { directory: "executor-app" })`, with `executor` from `@office/core/executor/handles`. The app deploys under the package's namespace with a `package.ts` generated from the office's settings; the installed `design` package's `executor.ts` is the example. Verify with `office apps deploy` against a scratch office's Executor |
-| Let a service in `compose.yaml` call Executor | Add `env_file: [{ path: "${OFFICE_STATE}/office-executor.env", required: false }]` and `EXECUTOR_URL: http://executor:4400` to the service, then sync and run `office up`. It gets the office's key as `EXECUTOR_TOKEN` and `EXECUTOR_ORGANIZATION`; never print or copy them |
+| Let a service in `compose.yaml` call Executor | Add `env_file: [{ path: "${OFFICE_STATE}/data/executor/office-executor.env", required: false }]` and `EXECUTOR_URL: http://executor:4400` to the service, then sync and run `office up`. It gets the office's key as `EXECUTOR_TOKEN` and `EXECUTOR_ORGANIZATION`; never print or copy them |
+
+Give the user the native connect link printed by deploy for an unlinked account. Other apps on the same OpenCode host can reuse its linked account.
 
 Removing a source doesn't uninstall an app or delete its accounts. `office check` reports a missing catalog app, an app not deployed or one on another `apps` version.

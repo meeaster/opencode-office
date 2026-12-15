@@ -4,7 +4,6 @@ import { join, relative } from "node:path";
 import { appliedDifference, staleApplied } from "../../applied-settings.ts";
 import { serviceStatus, sharedNamespaces } from "../../features/compose/package-services.ts";
 import { packageComposeFile } from "../../features/compose/services.ts";
-import { executorAccess } from "../../features/executor/executor.ts";
 import { fragmentNotes, orphanFragments, strayFragments } from "../../features/mise-integration/delivery.ts";
 import { destinationProblems } from "../../features/mise-integration/projection.ts";
 import { cloneTarget, pluginClones } from "../../features/opencode/delivery.ts";
@@ -176,7 +175,6 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
         entries: gathered.entries,
         settings: structuredClone(item.settings),
         host: yield* packageHost(office, item.entry.name, { readOnly: true }),
-        executor: yield* executorAccess(office, { readOnly: true }),
       };
 
       return yield* check(inputs);

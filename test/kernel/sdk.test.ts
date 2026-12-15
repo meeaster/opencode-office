@@ -83,11 +83,10 @@ const definition = Package.define({
     return ["typed: ready"];
   }),
   fullSync: ({ verbose }) => Effect.succeed([{ item: "typed", run: output => Effect.sync(() => { output(String(verbose)); return { ok: true as const }; }) }]),
-  check: ({ host, executor }) => Effect.gen(function* () {
+  check: ({ host, office }) => Effect.gen(function* () {
     const timers = yield* host.timers.status();
-    const context = executor === undefined ? undefined : yield* executor.request("GET", "/api/context").pipe(Effect.map(answer => ({ name: JSON.stringify(answer) })), Effect.catchTag("ExecutorRequestError", error => Effect.succeed({ name: String(error.status) })));
 
-    return [{ level: "warning" as const, message: \`\${timers.length} \${context?.name}\` }];
+    return [{ level: "warning" as const, message: \`\${timers.length} \${office.opencode?.containerUrl}\` }];
   }),
   up: ({ host, office, updateExcluded }) => Effect.flatMap(updateExcluded({ add: [".typed/"] }), () => host.timers.set([{ id: "tick", calendar: "daily", run: [office.name] }])),
   down: ({ host }) => host.timers.clear(),

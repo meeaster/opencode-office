@@ -3,11 +3,9 @@
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import { Effect, Redacted, Schema } from "effect";
-import type { ExecutorAccess, OpenCodeLink } from "@office/core/sdk";
-import { client } from "../../../src/features/executor/executor.ts";
-import type { Call } from "../../../src/features/executor/executor.ts";
-import { httpClient } from "../../../src/lib/http.ts";
+import { Redacted, Schema } from "effect";
+import type { ExecutorAccess } from "../client.ts";
+import { client } from "../client.ts";
 import { toolPath } from "../../../src/tool.ts";
 
 type File = { path: string; content: string; encoding?: "base64" };
@@ -36,19 +34,13 @@ export function typecheckCache(dir: string, version = "1.0.0"): void {
   symlinkSync(toolPath("node_modules"), join(cache, "node_modules"));
 }
 
-/** The office's request client as a package gets it: an Effect failing with `ExecutorRequestError`, its `status` kept, on the CLI's HTTP client. */
-export function effectRequest(call: Call): ExecutorAccess["request"] {
-  return (...[method, path, body, options]: Parameters<Call>) => call(method, path, body, options).pipe(Effect.provide(httpClient));
-}
-
-export function fakeExecutor() {
+export function fakeExecutor(override?: (path: string, request: Request) => Response | undefined) {
   const base = "/api/organizations/proof";
   const apps: Array<FakeApp> = [];
   const sources = new Map<string, Array<File>>();
   const catalog = [{ id: "github", package: "@executor.sh/github" }];
   const accountLinks = new Map<string, Array<{ requirement: string; account: { id: string; label: string; provider?: string } }>>();
   const requests: Array<string> = [];
-  const linked: Array<string> = [];
   let versions = 0;
 
   const deployed = (app: FakeApp, files: Array<File>) => {
@@ -61,16 +53,21 @@ export function fakeExecutor() {
     async fetch(request) {
       const url = new URL(request.url);
       const path = url.pathname;
-      const body = request.method === "GET" ? {} : decodeBody(await request.json());
+      const body = request.method !== "POST" ? {} : decodeBody(await request.json());
 
       requests.push(`${request.method} ${path}`);
+
+      const response = override?.(path, request);
+      if (response) {
+        return response;
+      }
 
       if (path === "/health") {
         return Response.json({ status: "ok" });
       }
 
       if (path === "/api/context") {
-        return Response.json({ organization: "proof" });
+        return request.headers.get("authorization") === "Bearer fixture" ? Response.json({ organization: "proof" }) : new Response("unauthorized", { status: 401 });
       }
 
       if (path === `${base}/framework/release`) {
@@ -127,6 +124,10 @@ export function fakeExecutor() {
         return Response.json(accountLinks.get(app.id) ?? []);
       }
 
+      if (request.method === "PUT" && rest.startsWith("accounts/app/opencode/")) {
+        return new Response("");
+      }
+
       if (rest.startsWith("accounts/app/") && rest.endsWith("/connections")) {
         return Response.json({ id: "conn_1", url: "https://executor.example/connect/conn_1" });
       }
@@ -136,17 +137,12 @@ export function fakeExecutor() {
   });
 
   const access: ExecutorAccess = {
-    request: effectRequest(client({ url: server.url.origin, token: Redacted.make("fixture") })),
+    request: client({ url: server.url.origin, token: Redacted.make("fixture") }),
     opencode,
-    linkOpenCode: slug => Effect.sync((): OpenCodeLink => {
-      linked.push(slug);
-
-      return { outcome: "unchanged", account: "acct_1" };
-    }),
   };
 
   /** The requests that change Executor, which a no-write run makes none of. */
   const writes = () => requests.filter(line => !line.startsWith("GET "));
 
-  return { url: server.url.origin, access, apps, sources, accountLinks, requests, writes, linked, stop: () => server.stop(true) };
+  return { url: server.url.origin, access, apps, sources, accountLinks, requests, writes, stop: () => server.stop(true) };
 }

@@ -1,5 +1,7 @@
 # Register a package's OpenCode assets
 
+To start OpenCode sessions from Executor, enable the [OpenCode Executor app](../packages/opencode/README.md#executor-app). Its [adapter](../packages/opencode/executor.ts) shows how to offer an app only when its provider is selected.
+
 Start with [a local package](../README.md#author-a-local-package). Declare `requires: ["opencode"]` and use the provider's handles in `setup`. Each package can register one server plugin directory, one desktop panel bundle and multiple managed config entries. Folder names alone register nothing.
 
 ```ts

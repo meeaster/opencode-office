@@ -23,6 +23,9 @@ const Plugin = Schema.Struct({
 });
 
 export const Settings = Schema.Struct({
+  executor_app: Schema.Boolean.annotate({
+    description: "Offer the OpenCode app to Executor to start sessions on the office's server and read their replies",
+  }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   ignore_claude_synced_skills: Schema.Boolean.annotate({
     description: "Whether the office's sessions leave out the skills in ~/.claude/skills/synced, the folder the Claude desktop app syncs account skills into. On unless an office sets it to false; other skills under ~/.claude/skills still load either way",
   }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),

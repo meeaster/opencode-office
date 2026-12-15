@@ -97,7 +97,7 @@ test("project help shows live commands without publishing", () => {
   expect(root.stdout).toContain("plan");
   expect(root.stdout).toContain("setup");
   expect(root.stdout).toContain("refresh");
-  expect(root.stdout).toContain("executor credentials");
+  expect(root.stdout).not.toContain("executor credentials");
   expect(root.stdout).not.toContain("executor token");
   expect(existsSync(join(f.dir, ".office"))).toBe(false);
 });

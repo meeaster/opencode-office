@@ -135,7 +135,7 @@ test("a full sync reports changes, names failed clones and fails the stage", asy
     await run(capturingLog(sync, lines));
     expect(process.exitCode).toBe(1);
   } finally {
-    process.exitCode = previous;
+    process.exitCode = previous ?? 0;
   }
   expect(lines).toContain("repos: installed .office/packages/office");
   expect(lines).toContainEqual(expect.stringContaining("repos: FAILED plugin .office/plugins/missing: "));
@@ -466,6 +466,7 @@ test("an immediate exclusion update changes only its paths' lines, literally, so
   mkdirSync(join(office, ".agents/skills/alpha"), { recursive: true });
   writeFileSync(join(office, ".agents/skills/alpha/SKILL.md"), "the owner's\n");
 
+  expect(ignored(".office/executor/connection.json")).toBe(true);
   expect(ignored(".agents/skills/alpha")).toBe(true);
   expect(await run(updateExcluded(host, { add: [".agents/skills/gamma"], remove: [".agents/skills/alpha", ".agents/skills/b*"] }))).toEqual([
     "excluded /.agents/skills/gamma from commits (info/exclude)",

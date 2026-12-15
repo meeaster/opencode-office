@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { ConfigProvider, Effect, Predicate } from "effect";
-import { ExecutorRequestError } from "@office/core/sdk";
 import type { Failure, PackageServices, Problem } from "@office/core/sdk";
 import { run as runEffect } from "../../../test/support/effect.ts";
 import { adoptCatalog, catalogPlan, installMissing } from "../catalog.ts";
@@ -88,7 +87,7 @@ test("a repeat deploy keeps the active version, checks no type and still checks 
   write(join(dir, "executor-apps/demo/ui/public/pixel.bin"), Buffer.from([255, 0]));
   write(join(dir, "executor-apps/demo/ui/public/message.txt"), "café");
   expect(await run().done).toBe("1 deployed, 0 unchanged");
-  executor.apps[0].requirements = { accounts: { opencode: { scope: "app" } } };
+  executor.apps[0].requirements = { accounts: { opencode: { scope: "app" }, other: { scope: "app" } } };
 
   // office.ts differs on disk, but the upload generates it, so the app is unchanged.
   write(join(dir, "executor-apps/demo/office.ts"), "// different on disk, identical on upload\n");
@@ -96,7 +95,16 @@ test("a repeat deploy keeps the active version, checks no type and still checks 
 
   expect(await second.done).toBe("0 deployed, 1 unchanged");
   expect(second.lines).toContain("unchanged executor-apps/demo → demo (app_1) version v1");
-  expect(executor.linked).toEqual(["demo"]);
+  expect(second.lines.join(" ")).toContain("connect its opencode account. Open https://executor.example/connect/conn_1");
+  expect(executor.writes().some(line => line.endsWith("/other/connections"))).toBe(false);
+  executor.apps.push({ id: "other", slug: "other", activeVersion: null, requirements: executor.apps[0].requirements });
+  const account = { id: "acct_1", label: "OpenCode (proof office at host.docker.internal:4096)" };
+  executor.accountLinks.set("other", [{ requirement: "opencode", account }]);
+  const reused = run();
+  await reused.done;
+  expect(reused.lines).toContain("linked the OpenCode account acct_1 to demo");
+  expect(executor.writes().at(-1)).toEndWith("/app_1/accounts/app/opencode/acct_1");
+  executor.apps.pop();
 
   write(join(dir, "executor-apps/demo/ui/public/pixel.bin"), Buffer.from([255, 1]));
   expect(await run().done).toBe("1 deployed, 0 unchanged");
@@ -131,17 +139,18 @@ test("when changed apps fail their type-check, the command names every one and w
   expect(error).toContain("worse");
   expect(executor.writes()).toEqual([]);
   expect(readFileSync(join(dir, "executor-apps/good/package.json"), "utf8")).toBe(manifest);
-  expect(executor.linked).toEqual([]);
 });
 
 test("a contributed app deploys under its namespace with its generated package.ts and the served framework, leaving the package's files alone, and asks for its own account", async () => {
   const folder = contributed();
+  write(join(folder.dir, "office.ts"), "// example only");
   const disk = readFileSync(join(folder.dir, "package.json"), "utf8");
 
   expect(await run([folder]).done).toBe("1 deployed, 0 unchanged");
   const files = executor.sources.get("app_1@v1")!;
 
   expect(executor.apps[0].slug).toBe("widget");
+  expect(files.find(file => file.path === "office.ts")?.content).toBe(officeModule(opencode));
   expect(files.find(file => file.path === "package.ts")?.content).toBe(packageModule(folder.contributor!));
   expect(files.find(file => file.path === "package.json")?.content).toBe('{ "dependencies": { "apps": "1.0.0" }, "executor": { "title": "Widget Dashboard" } }\n');
   expect(readFileSync(join(folder.dir, "package.json"), "utf8")).toBe(disk);
@@ -268,28 +277,43 @@ test("the catalog plan refuses an app of another origin and an inexact ID; adopt
 test("check reports readiness, the key, and missing or undeployed apps", async () => {
   const { default: definition } = await import("../office.ts");
   const host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
-  const check = (catalog: Array<string>, withExecutor = true) => runEffect(definition.check!({ office: { dir, name: "proof", launcher: "office" }, machineData: join(dir, "state/data/executor"), entries: () => [], settings: { catalog_apps: catalog }, host, executor: withExecutor ? executor.access : undefined }));
+  const machineData = join(dir, "state/data/executor");
+  const key = join(machineData, "office-executor.env");
+  const check = (catalog: Array<string>) => runEffect(definition.check!({
+    office: { dir, name: "proof", launcher: "office" }, machineData, entries: () => [], host,
+    settings: { port: Number(new URL(executor.url).port), owner_store: "secrets/owner.enc.json", catalog_apps: catalog },
+  }));
 
   rootApp("demo");
   const ready: Array<Problem> = [{ level: "passed", message: "Executor ready" }, { level: "passed", message: "Executor key works" }];
-  expect(await check([], false)).toEqual([{ level: "failed", message: "Executor key missing; run office setup" }]);
+  expect(await check([])).toEqual([ready[0], { level: "failed", message: "Executor key missing; run office executor setup" }]);
+  write(key, "EXECUTOR_TOKEN=fixture");
   expect(await check(["github"])).toEqual([...ready, { level: "failed", message: "Executor serves apps@1.0.0: catalog app github is missing; demo isn't deployed; run office apps deploy" }]);
   await run(appFolders(dir, ["github"], []), ["github"]).done;
   expect(await check(["github"])).toEqual(ready);
 
-  const request = executor.access.request;
-  executor.access.request = (method, path) => path === "/api/context"
-    ? Effect.fail(new ExecutorRequestError({ message: "unauthorized", status: 401 }))
-    : request(method, path);
-  expect(await check([])).toEqual([ready[0], { level: "failed", message: "Executor key: unauthorized; run office setup" }]);
+  write(key, "EXECUTOR_TOKEN=rejected");
+  expect(await check([])).toEqual([ready[0], { level: "failed", message: "Executor key: GET /api/context: HTTP 401 unauthorized; run office executor setup" }]);
   expect(executor.writes().filter(line => line.startsWith("POST")).length).toBe(3);
 });
 
-test("a root app needing generated office.ts fails before deployment without opencode", async () => {
+test("office and contributed apps needing generated office.ts fail before deployment without a server", async () => {
   rootApp("demo");
-  const { opencode: _opencode, ...access } = executor.access;
+  const folder = contributed();
+  write(join(folder.dir, "office.ts"), "// example only");
+  const access = { request: executor.access.request };
   const reporting: Reporting = { line: () => Effect.void, progress: () => Effect.void, verbose: false };
-  const effect = withCache(Effect.flatMap(appFolders(dir, [], []), folders => deploy(access, folders, [], reporting)));
-  expect(await refused(effect)).toContain("opencode.server in office.ts");
+  for (const app of [...await runEffect(appFolders(dir, [], [])), folder]) {
+    expect(await refused(deploy(access, [app], [], reporting))).toContain(`${app.where}/office.ts requires opencode.server in office.ts`);
+  }
   expect(executor.writes()).toEqual([]);
+});
+
+test("an app with an OpenCode account needs a server even without office.ts", async () => {
+  const folder = contributed();
+  await run([folder]).done;
+  executor.apps[0].requirements = { accounts: { opencode: { scope: "app" } } };
+  const reporting: Reporting = { line: () => Effect.void, progress: () => Effect.void, verbose: false };
+  expect(await refused(deploy({ request: executor.access.request }, [folder], [], reporting))).toContain("OpenCode account requires an OpenCode server");
+  expect(executor.writes().some(line => line.endsWith("/connections"))).toBe(false);
 });

@@ -10,7 +10,6 @@ import { pulledFolder } from "../bound-paths.ts";
 import { desiredObservation } from "../desired.ts";
 import type { DesiredProject } from "../desired.ts";
 import { excludeAppliedSettings, excludePlumbing, gitMarkerAbove, updateExcluded } from "../exclude-plumbing.ts";
-import { checkAppManifests } from "../features/executor/manifests.ts";
 import { readCompose } from "../features/recovery/native.ts";
 import { appliedServices } from "../features/compose/services.ts";
 import { fragmentOwner } from "../features/mise-integration/delivery.ts";
@@ -155,7 +154,6 @@ const preflight = Effect.fnUntraced(function* (office: Office, gather: Gathered)
   if (issues.length) {
     return yield* problem(issues.join("; "));
   }
-  yield* checkAppManifests(office, gather);
   return yield* projectedJobs({ office, gather });
 });
 

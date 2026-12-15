@@ -6,15 +6,12 @@
 // `office up` runs the versions it last applied (the state folder's applied.json) and says what
 // office.lock has moved to since; `office up --upgrade` applies those, after backing up what the
 // upgrade migrates. Neither ever runs an older Executor than the office has run.
-import { Clock, Effect, FileSystem, Option, Schedule, Schema, Stream } from "effect";
+import { Clock, Effect, FileSystem, Option, Schema, Stream } from "effect";
 import type { PlatformError } from "effect";
-import { HttpClient } from "effect/http";
 import { ChildProcess } from "effect/process";
 import { join } from "node:path";
 
-import { hostTool, secretsTools } from "../features/tools/host-tools.ts";
-import { emailPattern } from "../schema.ts";
-import { fromPackage } from "../office-error.ts";
+import { hostTool } from "../features/tools/host-tools.ts";
 import { releaseMachine as releaseOwnedMachine } from "../features/machine/owned-files.ts";
 import { machineReconciliation } from "../features/machine/plan.ts";
 import { progress, say, streamChecked, warn } from "../report/index.ts";
@@ -46,16 +43,14 @@ import { preparePackageServices } from "../features/compose/package-services.ts"
 import { sweepSpawned } from "../features/compose/package-spawns.ts";
 import { precheckUnits, reconcileUnits } from "../features/systemd/units.ts";
 import type { Lock } from "../lock-schema.ts";
-import { prepareSecrets } from "../../packages/secrets/owner.ts";
 import { unpackedCompose } from "../tool.ts";
 import { changes, describeMove, executorImage, readApplied, wantedPins, writeApplied } from "../features/tools/runtime-pins.ts";
 import { compareVersions, defaultPins } from "../versions.ts";
-import { connection, writeExecutorAddress } from "../features/executor/executor.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
 import { Mise, MiseFailed } from "../features/tools/mise/mise.ts";
 import type { ToolOutcome } from "../features/tools/selection.ts";
 import { runToolPostinstalls } from "../features/tools/postinstall.ts";
-import { buildxNoDefaultAttestations, executorPort } from "../lib/env.ts";
+import { buildxNoDefaultAttestations } from "../lib/env.ts";
 
 // Where office goes on past a step's failure, that failure, a defect included, is data.
 const anyFailure = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R> => effect.pipe(Effect.catchDefect(defect => Effect.fail(defect)));
@@ -78,6 +73,8 @@ export const runningPins = Effect.fn("compose.runningPins")(function* (office: O
   return yield* anyFailure(wantedPins(office)).pipe(Effect.orElseSucceed(() => defaultPins));
 });
 
+const publishedPort = (office: Office) => String(office.packages.find(pkg => pkg.name === "executor")?.settings.port ?? 41_440);
+
 /** The environment of `docker compose`, including this process's own. */
 const environment = Effect.fnUntraced(function* (office: Office, pins: Lock) {
   const env = {
@@ -90,6 +87,7 @@ const environment = Effect.fnUntraced(function* (office: Office, pins: Lock) {
     OFFICE_NAME: office.name,
     OFFICE_DIR: office.dir,
     OFFICE_STATE: office.state,
+    EXECUTOR_PORT: publishedPort(office),
     OFFICE_EXECUTOR_IMAGE: executorImage(pins.executor),
     OFFICE_OPENCODE_URL: office.opencode?.containerUrl,
   };
@@ -161,7 +159,7 @@ const executorCompose = Effect.fnUntraced(function* (office: Office, pins?: Lock
   }
   const text = (yield* (yield* FileSystem.FileSystem).readFileString(base))
     .replace("${OFFICE_EXECUTOR_IMAGE:?run this through office up}", executorImage(pins.executor))
-    .replaceAll("${EXECUTOR_PORT:-41440}", yield* executorPort);
+    .replaceAll("${EXECUTOR_PORT:-41440}", publishedPort(office));
   const path = join(office.state, "compose", sha256(text), "compose.yaml");
   yield* atomicWrite(path, text);
   return path;
@@ -210,17 +208,6 @@ const prepareState = Effect.fnUntraced(function* (office: Office) {
     return yield* new OfficeError({ message: `office needs the password of the OpenCode server at ${office.opencode.url} as OPENCODE_PASSWORD in ${secrets}. For the OpenCode background service:
   mkdir -p ${office.state} && (umask 077; echo "OPENCODE_PASSWORD=$(opencode service get password)" >> ${secrets})` });
   }
-});
-
-/** Executor's address for the executor package's plugin, once office setup has saved a key. */
-const offerExecutorAddress = Effect.fnUntraced(function* (office: Office) {
-  const key = yield* anyFailure(connection(office)).pipe(Effect.orElseSucceed(() => undefined));
-
-  if (key === undefined) {
-    return yield* say("no Executor token yet, so nothing can use the office's key; office setup saves one, see README.md", "office: ");
-  }
-
-  yield* writeExecutorAddress(office);
 });
 
 /**
@@ -367,18 +354,6 @@ const guardDowngrade = Effect.fnUntraced(function* (office: Office, pins: Lock) 
   }
 });
 
-/** Whether Executor's health check answers 200: asked every 2 seconds, each time for up to 5, 60 times at most. */
-const waitForExecutor = Effect.gen(function* () {
-  const executor = yield* executorPort;
-
-  const healthy = HttpClient.get(`http://127.0.0.1:${executor}/health`).pipe(
-    Effect.timeout("5 seconds"),
-    Effect.filterOrFail(response => response.status === 200, () => new OfficeError({ message: "Executor isn't ready" })),
-  );
-
-  return yield* healthy.pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 59 }), Effect.as(true), Effect.orElseSucceed(() => false));
-});
-
 /**
  * Chooses the versions to run. Without `upgrade`: the last applied, saying what is pending. With
  * it, or on an office's first run: what office.lock selects.
@@ -470,7 +445,6 @@ export const up = Effect.fn("compose.up")(function* (source: Office, { upgrade =
   }
 
   yield* progress("checking secrets, state and versions");
-  yield* fromPackage(prepareSecrets(office.dir, office.secrets?.executor_owner, secretsTools(office), emailPattern));
   yield* prepareState(office);
   // What the shared tools would refuse from this machine's files alone stops up before any service starts.
   yield* sharedToolsOutcome(yield* precheckTools(office, packages, { upgrade }));
@@ -521,9 +495,6 @@ export const up = Effect.fn("compose.up")(function* (source: Office, { upgrade =
 
   const files = yield* composeFiles(office, services.files, pins);
   yield* startCompose(office, files, pins, services.apply);
-  if (files.length) {
-    yield* offerExecutorAddress(office);
-  }
 
   // Before the tools, so their installs go through it.
   yield* progress("installing Socket Firewall");
@@ -581,28 +552,6 @@ export const up = Effect.fn("compose.up")(function* (source: Office, { upgrade =
 
   const summary = `${files.length ? executor + " running" : "no containers"}; ${managed ? "OpenCode served by this machine's managed service" : "no OpenCode server"}`;
   return { summary, office, packages };
-});
-
-/** Setup starts only Executor until its local token exists; OpenCode then starts once. */
-export const startExecutor = Effect.fn("compose.startExecutor")(function* (source: Office) {
-  const office = yield* runtimeOffice(source);
-  yield* fromPackage(prepareSecrets(office.dir, office.secrets?.executor_owner, secretsTools(office), emailPattern, { allowMissingOwner: true }));
-  yield* prepareState(office);
-
-  const { pins } = yield* choosePins(office, false);
-
-  yield* guardDowngrade(office, pins);
-  const files = yield* composeFiles(office, yield* serviceFiles(office), pins);
-  if (!files.length) {
-    return yield* stopRecordedCompose(office);
-  }
-  yield* progress("starting Executor");
-  yield* composeStreamed(office, ["up", "-d", "executor"], { pins, files, record: true });
-  yield* progress("waiting for Executor to answer");
-
-  if (!(yield* waitForExecutor)) {
-    return yield* new OfficeError({ message: "Executor didn't become ready; fix its startup and rerun office setup" });
-  }
 });
 
 /** Removes every file the office wrote on this machine, and its consent; succeeds with what changed. */

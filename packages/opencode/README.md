@@ -27,6 +27,19 @@ export default Package.define({
 
 A package that adds to them sets `requires: ["opencode"]` in `Package.declare`.
 
+## Executor app
+
+The optional [OpenCode app](executor-app/) lets Executor start a session, check its status or wait for a reply. It is off by default. In `office.ts`, set `executor_app: true` alongside your existing server and select Executor:
+
+```ts
+yield* Office.Standard({ opencode: { server: { url: "http://127.0.0.1:49374" }, executor_app: true } });
+yield* Office.Executor();
+```
+
+If an older starter gave you `executor-apps/opencode/`, that copy is yours. Keep the setting off to maintain it yourself. To switch to the packaged app, review any local changes and remove the local folder before syncing. Both sources claim the slug `opencode`, so sync refuses the duplicate and names both paths.
+
+Run `office sync`, then `office up`. Deploy supplies the server address, credential host and office directory in the app's `office.ts`. Follow the link Executor prints to connect the OpenCode account if one isn't already linked for that host.
+
 ## Install and daily upgrade
 
 - **Installs** OpenCode's native launcher, `~/.opencode/bin/opencode`, with `mise.installs.add`. Sync writes `.office/mise/opencode.toml` with a `postinstall` hook that runs `scripts/install.ts` while the launcher is missing, and an `opencode:install` task that runs it on demand (`mise run opencode:install`). The package requires Bun to run the script. It downloads <https://opencode.ai/v2/install> to a temporary file and runs it with `bash` and `--no-modify-path`, so no shell startup file changes. Office doesn't pin a version.

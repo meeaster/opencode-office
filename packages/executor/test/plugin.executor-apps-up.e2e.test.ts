@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applyOfficeTools, builtinTools } from "../../../../test/support/test-package.ts";
+import { applyOfficeTools, builtinTools } from "../../../test/support/test-package.ts";
 import { fixture, cli, select, widgets, app } from "./plugin.executor-apps.fixture.ts";
 
 setDefaultTimeout(60_000);
@@ -32,12 +32,12 @@ test("up reconciles without a write or a type-check when nothing changed; withou
   expect(up.both).toContain("package executor: 0 deployed, 1 unchanged");
   expect(f.executor.writes().length).toBe(writes);
 
-  // Without the token, up fails naming what is missing.
-  rmSync(join(state, "office-executor.env"));
-  const child = Bun.spawnSync([f.exe, "--office", f.dir, "up"], { cwd: f.dir, env: f.env });
-
-  expect(child.exitCode).toBe(1);
-  expect(child.stdout.toString() + child.stderr.toString()).toContain("package executor: its up failed: the office has no Executor token");
+  const envFile = join(state, "data/executor/office-executor.env");
+  expect(JSON.parse(f.read(".office/executor/connection.json"))).toEqual({ url: f.executor.url.replace("127.0.0.1", "localhost"), envFile });
+  expect((await cli(f, 0, "executor", "setup")).stdout).toContain("Executor dashboard:");
+  expect((await cli(f, 2, "executor", "token")).both).toContain("Unknown subcommand");
+  rmSync(envFile);
+  expect((await cli(f, 0, "up")).both).toContain("run office executor setup");
 
   // Not selected: an executor-apps/ folder is just files.
   f.write("executor-apps/assistant/package.json", "{}\n");

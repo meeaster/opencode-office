@@ -7,8 +7,6 @@
 /scratch/
 /worktrees/
 node_modules/
-# The office-executor MCP server's address and token, written by `office up`.
-/.opencode/office-executor.*
 # Environment files hold secrets; an example file stays committable.
 .env*
 !.env.example

@@ -25,3 +25,5 @@ onboard: ({ machineData, interactive, ask, progress }) => Effect.gen(function* (
 `interactive` tells you whether setup can prompt. `ask` uses the active reporter: text returns a string, and `yield* ask({ kind: "confirm", message: "Continue?", initial: false })` returns a boolean. Cancellation interrupts setup. Asking without a terminal fails immediately. Use `progress` to update the running stage.
 
 A failed hook stops setup with the package name. Fix the problem and rerun: previous hooks run again. On success setup prints all returned `nextSteps` in hook order after checks pass.
+
+The [Executor package](../packages/executor/office.ts) uses `up` to recover a local key silently from an encrypted owner login. Its `onboard` hook can also create a first owner, using `EXECUTOR_OWNER_EMAIL` or a text prompt, and returns the dashboard address and outstanding account links. `office executor setup --owner-email <email>` runs the same setup independently.

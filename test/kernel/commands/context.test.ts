@@ -258,7 +258,7 @@ test("context requires --model, rejects a folder argument and measures the calle
       expect(errors.join("\n")).toContain(message);
     }
   } finally {
-    process.exitCode = previous;
+    process.exitCode = previous ?? 0;
   }
   expect(requests).toHaveLength(0);
 

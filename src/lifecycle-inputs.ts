@@ -2,12 +2,10 @@
 // registries: the office as the SDK describes it, and the host helpers scoped to the package; and
 // how it reads what the hooks return.
 import { Effect, Result, Schema, Stream } from "effect";
-import type { HttpClient } from "effect/http";
 
 import { PackageError } from "../sdk/index.ts";
 import type { ExclusionUpdate, Host, OfficeInfo, PackageServices, SyncInputs, UpInputs } from "../sdk/index.ts";
 import type { Called } from "./loader/sources/manifest-schema.ts";
-import { executorAccess } from "./features/executor/executor.ts";
 import { updateExcluded } from "./exclude-plumbing.ts";
 import type { Gathered } from "./gather.ts";
 import { decode } from "./parse.ts";
@@ -21,7 +19,10 @@ import { officeCommand } from "./tool.ts";
 
 /** The office a package's function gets: a fresh object each call, so one package can't change another's. */
 export function officeInfo(office: Pick<Office, "dir" | "name" | "opencode" | "secrets">): OfficeInfo {
-  const info: OfficeInfo = { dir: office.dir, name: office.name, launcher: officeCommand() };
+  const info: OfficeInfo = {
+    dir: office.dir, name: office.name, launcher: officeCommand(),
+    ...(office.opencode && { opencode: { url: office.opencode.url, containerUrl: office.opencode.containerUrl, directory: office.opencode.directory } }),
+  };
 
   return office.secrets?.server === undefined ? info : { ...info, serverSecrets: office.secrets.server };
 }
@@ -105,25 +106,18 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
   }
 
   yield* run.starting(name);
-  // Reading the access was part of calling the package's up, so a failure is its problem too.
-  const executor = yield* Effect.result(executorAccess(office).pipe(Effect.catchDefect(defect => Effect.fail(defect))));
-
-  if (Result.isFailure(executor)) {
-    return failed(name, run.phase, executor.failure);
-  }
-
   const host = yield* packageHost(office, name);
 
-  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host, executor: executor.success, upgrade: run.upgrade, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded }));
+  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host, upgrade: run.upgrade, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded }));
 });
 
 /**
  * Each package's `sync` or `up`, in load order, one at a time as the stream is pulled: a consumer
- * that fails on a problem stops the rest. An `up` reaches Executor with the caller's HTTP client.
+ * that fails on a problem stops the rest.
  */
 export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: SyncRun): Stream.Stream<PackageLines, never, PackageServices>;
-export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: UpRun): Stream.Stream<PackageLines, never, PackageServices | HttpClient.HttpClient | UserSystemd>;
-export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices | HttpClient.HttpClient | UserSystemd> {
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: UpRun): Stream.Stream<PackageLines, never, PackageServices | UserSystemd>;
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices | UserSystemd> {
   return Stream.fromIterable(gathered.packages.filter(({ manifest }) => manifest[run.phase] !== undefined)).pipe(Stream.mapEffect(item => runHook(office, gathered, run, item)));
 }
 

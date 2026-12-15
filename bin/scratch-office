@@ -118,9 +118,9 @@ build_snapshot() (
 )
 
 configure_project() {
-  /usr/bin/python3 -I - "$name" "$opencode_port" "$1" <<'PY'
+  /usr/bin/python3 -I - "$name" "$opencode_port" "$executor_port" "$1" <<'PY'
 import json, pathlib, sys
-name, port, source = sys.argv[1:]
+name, port, executor_port, source = sys.argv[1:]
 owner = pathlib.Path("office.ts")
 text = owner.read_text()
 identity = '{ name: "' + name + '" }'
@@ -128,6 +128,7 @@ url = "http://127.0.0.1:49374"
 if text.count(identity) != 1 or text.count(url) != 1:
     sys.exit("Unexpected starter identity or OpenCode URL")
 owner.write_text(text.replace(identity, '{ name: "' + name + '", state: "../state" }')
+                     .replace("Office.Executor()", "Office.Executor({ port: " + executor_port + " })")
                      .replace(url, "http://127.0.0.1:" + port))
 manifest = pathlib.Path("package.json")
 data = json.loads(manifest.read_text())
@@ -260,7 +261,7 @@ PY
   "$HOME/.opencode/bin/opencode" service set port "$opencode_port" >&2
   password=$("$HOME/.opencode/bin/opencode" service get password)
   (umask 077; printf 'OPENCODE_PASSWORD=%s\n' "$password" > "$dir/state/secrets.env")
-  "$office" setup --office "$dir/office" --manage-machine --generate-age-key --owner-email scratch@example.com </dev/null >&2
+  EXECUTOR_OWNER_EMAIL=scratch@example.com "$office" setup --office "$dir/office" --manage-machine --generate-age-key </dev/null >&2
 
   printf 'scratch office: %s/office (name: %s)\n' "$dir" "$name"
   printf 'opencode: http://127.0.0.1:%s (unit %s-opencode.service)\nexecutor: %s\n' "$opencode_port" "$project" "$executor_port"

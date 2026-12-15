@@ -31,15 +31,6 @@ export type Failure = { readonly message: string };
 export type Run<A> = Effect.Effect<A, Failure, PackageServices>;
 
 /**
- * An Executor request that failed. `status` holds the error status when Executor answered with one;
- * without it, Executor wasn't reached or didn't answer in time.
- */
-export class ExecutorRequestError extends Schema.TaggedError<ExecutorRequestError>()("ExecutorRequestError", {
-  message: Schema.String,
-  status: Schema.optionalKey(Schema.Number),
-}) {}
-
-/**
  * A package's settings: one `Schema.Struct`, whose decoded `Type` is `ctx.settings`. Office decodes
  * office.ts's settings with it, rejecting a key it doesn't declare and applying its defaults
  * (`Schema.withDecodingDefaultKey`). Decoded settings are JSON values, as the applied settings hold them.
@@ -106,6 +97,8 @@ export type Entry<Value> = {
 
 /** The office a command or lifecycle function runs in. */
 export type OfficeInfo = {
+  /** The managed server as seen by the host and by containers, and its session folder. */
+  readonly opencode?: { readonly url: string; readonly containerUrl: string; readonly directory: string };
   /** The office's folder, absolute. */
   readonly dir: string;
   /** Its name in office.ts. */
@@ -139,45 +132,6 @@ export type Host = {
     /** What is installed for it, wanted or not, including a service left without its timer. Fails when systemd loaded one of its units from another file. */
     status(): Effect.Effect<ReadonlyArray<TimerState>, PackageError>;
   };
-};
-
-/** How `linkOpenCode` left an app: it declares no OpenCode account, was already linked, was linked to an existing account, or got a new one. */
-export type OpenCodeLink = { outcome: "not-required" } | { outcome: "unchanged" | "linked" | "connected"; account: string };
-
-/**
- * The office's Executor, reached through the runtime, which keeps its token and the OpenCode
- * password: a package never reads either. Of the office's state folder, a package gets only its own
- * machine folder (`machineData`).
- */
-export type ExecutorAccess = {
-  /**
-   * An authenticated request to the office's Executor: `path` starts with `/`, such as
-   * `/api/context`, and never names another address; a redirect is refused, not followed. Succeeds
-   * with the parsed JSON response, or null for an empty one, for the package to decode. Fails with an `ExecutorRequestError`
-   * naming the method and path, whose `status` holds Executor's error status when it answered with
-   * one; without one, Executor wasn't reached or didn't answer within `options.timeout`
-   * milliseconds (default five minutes).
-   */
-  request(method: string, path: string, body?: JsonValue, options?: { timeout?: number }): Effect.Effect<JsonValue, ExecutorRequestError>;
-  /** Where the office's OpenCode server is as Executor reaches it, for an app's generated modules. */
-  readonly opencode?: {
-    /** Its origin from Executor's side, such as `http://host.docker.internal:4096`. */
-    readonly url: string;
-    /** The folder its sessions are under. */
-    readonly directory: string;
-  };
-  /**
-   * Links the deployed app `slug` to the OpenCode account for the server's current host, when the app
-   * declares one: reuses the account another app already links for that host, or connects one with
-   * the office's server password. A check's access fails.
-   */
-  linkOpenCode(slug: string): Effect.Effect<OpenCodeLink, PackageError>;
-};
-
-/** What a package's command, `up` and `check` get besides their lifecycle inputs: its Executor, absent when the runtime has none. */
-export type ExecutorInputs = {
-  /** Absent when the runtime has no Executor token: fail naming Executor if the package needs it. */
-  readonly executor?: ExecutorAccess;
 };
 
 /** Returns a registry's entries, each with its owner and folder. The frozen values are shared. */
@@ -267,14 +221,14 @@ export type AccessSource = {
 export type Access = (settings: Readonly<Record<string, SettingValue>>) => ReadonlyArray<AccessSource>;
 
 /** What a package's `check` gets: also the host helpers, to read its timers. */
-export type CheckInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & ExecutorInputs & { readonly host: Host };
+export type CheckInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & { readonly host: Host };
 
 /**
  * What a package's `up` gets: the office, the registries to read, its settings, the host helpers,
- * its Executor, and a way to change its own exclusions at once, which fails when the exclude block
+ * and a way to change its own exclusions at once, which fails when the exclude block
  * can't be changed, so an up stops before placing what it would exclude.
  */
-export type UpInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & ExecutorInputs & {
+export type UpInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & {
   readonly host: Host;
   /** True when this run applies upgrades with office up --upgrade. */
   readonly upgrade?: boolean;
@@ -309,7 +263,7 @@ export type Problem = { level: "passed" | "warning" | "failed"; message: string 
 /**
  * What a command's handler gets: the office, registries, current decoded settings and arguments.
  */
-export type CommandInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & ExecutorInputs & {
+export type CommandInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & {
   readonly args: ReadonlyArray<string>;
 } & ExclusionUpdate;
 
@@ -346,8 +300,8 @@ export type SetupContext<Settings = Readonly<Record<string, SettingValue>>> = {
   /** Which packages the office selects, without loading any of them. */
   readonly providers: {
     /**
-     * Whether office.ts selects the package `name`, as office.ts names it (`executor`, not
-     * `@office/executor`); a required built-in always is. A selected package that didn't load
+     * Whether office.ts selects the package `name`, as office.ts names it (`notes`, not
+     * `@office/notes`); a required built-in always is. A selected package that didn't load
      * still is: that is its own failure, never absence.
      */
     selected(name: string): boolean;

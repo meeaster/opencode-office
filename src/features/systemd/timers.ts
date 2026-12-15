@@ -25,7 +25,7 @@ import { UserSystemd } from "./user-systemd.ts";
 import { ownershipProblem, running } from "./user-units.ts";
 import { officeCommand } from "../../tool.ts";
 import { runGit } from "../../git.ts";
-import { appConfigDirVariable, appPanelsDirVariable, executorPort, gitConfigGlobal, miseConfigOverride, miseConfigVariable, tmpdir, unitDirVariable, variablesNamed } from "../../lib/env.ts";
+import { appConfigDirVariable, appPanelsDirVariable, gitConfigGlobal, miseConfigOverride, miseConfigVariable, tmpdir, unitDirVariable, passedOn } from "../../lib/env.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { projectionPath } from "../tools/applied.ts";
@@ -119,7 +119,6 @@ const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
   if (office.socketFirewall) {
     dirs.unshift(hostWrappers(folders));
   }
-  const port = yield* executorPort;
 
   const environment = [
     `PATH=${[...new Set(dirs)].join(":")}`,
@@ -129,12 +128,9 @@ const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
     `OFFICE_MACHINE_RECORD=${resolve(folders.machineRecord)}`,
     `${miseConfigVariable}=${resolve((yield* miseConfigOverride) || folders.mise.CONFIG)}`,
     `${unitDirVariable}=${resolve(folders.systemdUser)}`,
-    `EXECUTOR_PORT=${port}`,
   ];
 
-  const appOverrides = new Set<string>([appConfigDirVariable, appPanelsDirVariable]);
-
-  for (const [key, value] of yield* variablesNamed(key => appOverrides.has(key) || (key.endsWith("_PORT") && key !== "EXECUTOR_PORT"))) {
+  for (const [key, value] of Object.entries(yield* passedOn([appConfigDirVariable, appPanelsDirVariable]))) {
     environment.push(`${key}=${value}`);
   }
 

@@ -21,13 +21,10 @@ const Store = Schema.NonEmptyString.check(Schema.makeFilter(path => {
 
 export const Settings = Schema.Struct({
   server: Schema.optionalKey(Store),
-  executor_owner: Schema.optionalKey(Store),
   entries: Schema.Array(Provided).check(uniqueNames).annotate({
     description: "Secrets the office itself keeps, each { name, label, guide?, pattern?, env? }: office secrets set office <name> stores one encrypted, in secrets/provided/office.enc.json, or with env: true in the file secrets.server names, which the managed OpenCode server gets as its environment",
   }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-}).check(Schema.makeFilter(({ server, executor_owner }) => server === undefined || posix.normalize(server) !== posix.normalize(executor_owner ?? "secrets/executor-owner.enc.json") || {
-  path: ["server"], issue: "must be distinct from the Executor owner store",
-}));
+});
 
 export type Settings = typeof Settings.Type;
 

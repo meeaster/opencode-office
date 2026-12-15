@@ -23,10 +23,6 @@ test("fresh setup admits each access module before probing, then reads shipped a
   writeFileSync(join(f.bin, "docker"), `#!/bin/sh
 case "$*" in info|"compose version"|"buildx version") exit 0;; *) exit 1;; esac
 `, { mode: 0o755 });
-  const state = join(f.home, ".local/share/office/studio");
-  mkdirSync(state, { recursive: true });
-  writeFileSync(join(state, "office-executor.env"), "EXECUTOR_TOKEN=fixture\n");
-  Object.assign(f.env, { EXECUTOR_PORT: "1" });
   f.write("packages/local/index.ts", `
     import { Schema } from "effect";
     import { Package } from "@office/core/sdk";

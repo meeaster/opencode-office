@@ -60,7 +60,7 @@ const main = Effect.fn("launcher.main")(function* (args: Array<string>) {
   const options = words.includes("--") ? words.slice(0, words.indexOf("--")) : words;
   const help = rootHelp || options.includes("--help") || options.includes("-h");
   const action = first === "--verbose" ? second : first;
-  const read = action === "settings" || action === "env" || (action === "executor" && words.includes("token"));
+  const read = action === "settings" || action === "env";
   const releasing = action === "sync" && options.includes("--release-machine");
   if (read || releasing || action === "down" || action === "status") {
     if (help) {

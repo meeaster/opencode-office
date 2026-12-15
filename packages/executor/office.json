@@ -7,8 +7,9 @@
   },
   "office": {
     "definition": "./office.ts",
-    "dependencies": [
-      "@office/opencode"
-    ]
+    "dependencies": ["@office/secrets"],
+    "integrations": {
+      "@office/opencode": "./opencode.ts"
+    }
   }
 }

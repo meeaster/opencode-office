@@ -32,7 +32,7 @@ const office = (): OfficeInfo => ({ dir: join(root, "office"), name: "test", lau
 
 const host: Host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
 
-const syncInputs = (entries: Entries) => ({ office: office(), entries, settings: { ignore_claude_synced_skills: true, ignore_skill_folders: [], plugins: [] }, machineData: machineData(), exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) });
+const syncInputs = (entries: Entries) => ({ office: office(), entries, settings: { executor_app: false, ignore_claude_synced_skills: true, ignore_skill_folders: [], plugins: [] }, machineData: machineData(), exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) });
 
 const sync = (entries: Entries) => run(definition.sync!(syncInputs(entries)));
 const check = (entries: Entries) => run(definition.check!({ ...syncInputs(entries), host }).pipe(Effect.map(results => results.filter(result => result.level !== "passed"))));

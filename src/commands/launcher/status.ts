@@ -1,4 +1,4 @@
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { Console, Effect, Option, Result, Stdio, Stream } from "effect";
 import { canonicalJson, readAppliedSettings } from "../../../sdk/applied-settings.ts";
 import { readDesired, readSynced } from "../../../sdk/inspection.ts";
@@ -7,7 +7,6 @@ import { UserSystemd } from "../../features/systemd/user-systemd.ts";
 import { readApplied } from "../../features/tools/applied.ts";
 import { runCommand } from "../../features/tools/process.ts";
 import { verifyInstallation } from "../../project/install.ts";
-import { regularText } from "../../project/policy.ts";
 import { readCompose, readTimers } from "../../features/recovery/native.ts";
 import { application, filesystemError, problem } from "../../launcher/records.ts";
 import { unitReceipts } from "./units.ts";
@@ -24,19 +23,7 @@ export const passiveRead = Effect.fn("launcher.passiveRead")(function* (dir: str
   if (first === "env" && second === "host-service" && words.length === 3) {
     return yield* write(yield* serviceEnvironment({ dir, name }));
   }
-  if (first !== "executor" || second !== "token" || words.length !== 2) {
-    return yield* problem("Expected settings get <package>, env host-service <name>, or executor token");
-  }
-  if (process.stdout.isTTY) {
-    return yield* problem("office executor token must be piped to a program, not a terminal");
-  }
-  const { state } = yield* application(dir);
-  const text = yield* regularText(join(state, "office-executor.env"));
-  const token = text?.split("\n").find(line => line.startsWith("EXECUTOR_TOKEN="))?.slice("EXECUTOR_TOKEN=".length);
-  if (!token?.trim()) {
-    return yield* problem("No recorded Executor token; run office setup");
-  }
-  yield* write(token);
+  return yield* problem("Expected settings get <package> or env host-service <name>");
 }, Effect.catchTag("PlatformError", filesystemError));
 
 export const status = Effect.fn("launcher.status")(function* (dir: string, json: boolean) {

@@ -44,14 +44,7 @@ test("plugin checkouts have unique names and leave office's plugin alone", () =>
   expect(Result.isFailure(decode({ plugins: [{ ...plugin, name: "office" }] }))).toBe(true);
 });
 
-test("server secrets cannot expose on-demand stores or the Executor owner's login", () => {
+test("server secrets cannot expose on-demand stores", () => {
   const decode = Schema.decodeUnknownResult(Secrets, strict);
-
-  for (const settings of [
-    { server: "./secrets/../secrets/provided/github.enc.json" },
-    { server: "secrets/executor-owner.enc.json" },
-    { server: "private/owner.enc.json", executor_owner: "./private/owner.enc.json" },
-  ]) {
-    expect(Result.isFailure(decode(settings))).toBe(true);
-  }
+  expect(Result.isFailure(decode({ server: "./secrets/../secrets/provided/github.enc.json" }))).toBe(true);
 });

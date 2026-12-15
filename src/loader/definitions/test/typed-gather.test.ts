@@ -89,7 +89,7 @@ test("a wrapper cannot stand in for the selected declaration during replay", asy
 
 test("reports the host baseline and prerequisites before any setup", async () => {
   const { message } = await failureOf(project("yield* Workspace();"));
-  expect(message).toContain("Executor bootstrap requires secrets");
+  expect(message).toContain("secret stores requires secrets");
   expect(message).toContain("office requires cron");
 });
 

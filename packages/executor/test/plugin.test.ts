@@ -124,48 +124,36 @@ test("the plugin attaches the office's Executor apps as the executor entry, from
   expect(plugin.changes[4]).toEqual(["executor", undefined]);
 });
 
-const served = (bearer: string): Mcp.ServerConfig => ({ type: "remote", url: "http://127.0.0.1:49375/mcp?elicitation_mode=browser", oauth: false, headers: { Authorization: `Bearer ${bearer}` } });
+test("the live MCP server follows pointer creation, key replacement, address changes and removal", async () => {
+  const envFile = join(dir, "office-executor.env");
+  const address = join(office, ".office/executor/connection.json");
+  const publish = (port: number) => write(address, JSON.stringify({ url: `http://localhost:${port}`, envFile }));
+  const plugin = await started([]);
+  expect(plugin.servers().size).toBe(0);
+  expect(plugin.skills().map(skill => String(skill.id))).toEqual(["executor"]);
+  await plugin.prompt("ses_1");
+  expect(plugin.changes).toEqual([]);
 
-test("with no apps, the office's Executor is still served once up has written its address, with the key office executor token gives; a new key reloads the servers, and a key office can't give removes it", async () => {
-  const bin = join(dir, "bin");
-  const key = join(dir, "key");
-  const address = join(office, ".opencode/office-executor.url");
-  const path = process.env.PATH;
+  writeFileSync(envFile, "EXECUTOR_TOKEN=first=key\n", { mode: 0o600 });
+  let reloaded = plugin.mcpReloaded();
+  publish(49_375);
+  await reloaded;
+  expect(plugin.servers().get("office-executor")).toEqual({
+    type: "remote", url: "http://localhost:49375/mcp?elicitation_mode=browser", oauth: false, headers: { Authorization: "Bearer first=key" },
+  });
 
-  // A stand-in for the `office` on the server's PATH, which prints the key's bytes as they are.
-  mkdirSync(bin);
-  writeFileSync(join(bin, "office"), `#!/bin/sh\n[ "$1 $2 $3 $4" = "--office ${office} executor token" ] || exit 0\n[ -f ${key} ] && exec cat ${key}\necho "office: no Executor token" >&2\nexit 1\n`, { mode: 0o755 });
-  writeFileSync(key, "first key");
-  process.env.PATH = `${bin}:${path}`;
+  reloaded = plugin.mcpReloaded();
+  writeFileSync(envFile, "EXECUTOR_TOKEN=second\n");
+  await reloaded;
+  expect(plugin.servers().get("office-executor")).toMatchObject({ headers: { Authorization: "Bearer second" } });
 
-  try {
-    const plugin = await started([]);
+  reloaded = plugin.mcpReloaded();
+  publish(49_376);
+  await reloaded;
+  expect(plugin.servers().get("office-executor")).toMatchObject({ url: "http://localhost:49376/mcp?elicitation_mode=browser" });
 
-    expect(plugin.servers().size).toBe(0);
-    expect(plugin.skills().map(skill => String(skill.id))).toEqual(["executor"]);
-
-    let reloaded = plugin.mcpReloaded();
-    write(address, "http://127.0.0.1:49375\n");
-    await reloaded;
-    expect(plugin.servers()).toEqual(new Map([["office-executor", served("first key")]]));
-
-    // An office without apps gets the server and no apps entry.
-    await plugin.prompt("ses_1");
-    expect(plugin.changes).toEqual([]);
-
-    // Saving a key writes the address again.
-    reloaded = plugin.mcpReloaded();
-    writeFileSync(key, "second key");
-    writeFileSync(address, "http://127.0.0.1:49375\n");
-    await reloaded;
-    expect(plugin.servers().get("office-executor")).toEqual(served("second key"));
-
-    reloaded = plugin.mcpReloaded();
-    rmSync(key);
-    writeFileSync(address, "http://127.0.0.1:49375\n");
-    await reloaded;
-    expect(plugin.servers().size).toBe(0);
-  } finally {
-    process.env.PATH = path;
-  }
+  reloaded = plugin.mcpReloaded();
+  rmSync(envFile);
+  await reloaded;
+  expect(plugin.servers().size).toBe(0);
 });

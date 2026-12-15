@@ -4,5 +4,5 @@ import definition from "./office.ts";
 export const Executor = Package.declare(import.meta.url, {
   id: "executor",
   description: "The office's Executor in OpenCode and its apps: its plugin connects every session to the office-executor MCP server, offers the executor skill and lists the apps; it deploys the office's executor-apps/, the apps packages offer and the catalog apps it lists, with office apps deploy and office up, and checks them.",
-  requires: ["opencode"],
+  integrations: { opencode: "./opencode.ts" },
 }, definition);

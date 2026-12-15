@@ -1,14 +1,9 @@
-// The `office-executor` MCP server: the office's Executor at the address `office up` writes to the
-// gitignored `.opencode/office-executor.url`, with the office's key as a bearer token. The key never
-// sits in the office folder: the plugin asks `office executor token` for it when it loads and each
-// time the address file changes (every `up` writes it, and so does saving a new key), holds it in
-// memory, and has OpenCode load its MCP servers again when the address or key differs.
 import { existsSync, readFileSync, watch } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Cause, Deferred, Effect, Option, Queue, Redacted, Ref, Schema, Stream } from "effect";
 import type { Mcp } from "@opencode/plugin/effect";
 import type { MCPDomain } from "@opencode/plugin/effect/mcp";
-import { runOffice } from "./office-command.ts";
+import { connectionFile, keyFrom, Pointer } from "../connection.ts";
 
 class ExecutorFileError extends Schema.TaggedError<ExecutorFileError>()("ExecutorFileError", {
   path: Schema.String,
@@ -20,43 +15,24 @@ type Connection = { readonly url: string; readonly key: Redacted.Redacted<string
 /** What the plugin last read: the connection, or why there is none; `waiting` when that is an office not up yet. */
 type Read = { readonly connection: Option.Option<Connection>; readonly problem?: string; readonly waiting?: boolean };
 
-const addressName = "office-executor.url";
-
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-const readAddress = Effect.fn("executor.address")(function* (office: string) {
-  const path = join(office, ".opencode", addressName);
-
-  return yield* Effect.try({ try: () => existsSync(path) ? readFileSync(path, "utf8").trim() || undefined : undefined, catch: error => new ExecutorFileError({ path, message: errorMessage(error) }) });
+const read = Effect.fn("executor.read")(function* (path: string) {
+  return yield* Effect.try({
+    try: () => existsSync(path) ? readFileSync(path, "utf8") : undefined,
+    catch: error => new ExecutorFileError({ path, message: errorMessage(error) }),
+  });
 });
 
-/** The office's key from `office executor token`, or why it couldn't be had; never the command's output on standard output. */
-const readKey = Effect.fn("executor.key")(function* (office: string) {
-  const finished = yield* runOffice(office, ["executor", "token"]);
-
-  if (finished === undefined) {
-    return { problem: "no office on PATH to ask for the Executor key" };
+const readPointer = Effect.fn("executor.pointer")(function* (path: string) {
+  const text = yield* read(path);
+  if (text === undefined) {
+    return undefined;
   }
-
-  if (finished.status !== 0 || finished.stdout === "") {
-    return { problem: `office executor token failed: ${finished.stderr.trim().split("\n")[0] || `exit status ${finished.status}`}` };
-  }
-
-  return { key: Redacted.make(finished.stdout) };
+  return yield* Schema.decodeUnknownEffect(Pointer)(text).pipe(
+    Effect.mapError(() => new ExecutorFileError({ path, message: `invalid ${path}` })),
+  );
 });
-
-const readConnection = Effect.fnUntraced(function* (office: string) {
-  const url = yield* readAddress(office);
-
-  if (url === undefined) {
-    return { connection: Option.none(), problem: "no Executor address yet; office up writes .opencode/office-executor.url", waiting: true } satisfies Read;
-  }
-  const read = yield* readKey(office);
-
-  return read.key === undefined
-    ? { connection: Option.none(), problem: read.problem } satisfies Read
-    : { connection: Option.some({ url, key: read.key }) } satisfies Read;
-}, Effect.catch(error => Effect.succeed({ connection: Option.none(), problem: `cannot read the Executor connection: ${error.message}` } satisfies Read)));
 
 const same = (a: Option.Option<Connection>, b: Option.Option<Connection>) =>
   Option.isNone(a) || Option.isNone(b) ? Option.isNone(a) && Option.isNone(b) : a.value.url === b.value.url && Redacted.value(a.value.key) === Redacted.value(b.value.key);
@@ -83,22 +59,33 @@ function folderEvents(folder: string, wanted: (name: string | null) => boolean):
   ));
 }
 
-/**
- * One element when the watch starts, then one each time the address file may have changed: written
- * in place, replaced by rename or removed. It watches `.opencode/`, and while that doesn't exist,
- * the office folder until it appears, whose own first element checks again.
- */
-function watchAddress(office: string): Stream.Stream<void, ExecutorFileError> {
-  const folder = join(office, ".opencode");
-
+// Watch the parent so an atomic rename also counts. Follow missing parents as they appear.
+function changes(path: string): Stream.Stream<void, ExecutorFileError> {
+  const folder = dirname(path);
   return Stream.unwrap(Effect.sync(() => existsSync(folder)
-    ? folderEvents(folder, name => name === null || name === addressName)
-    : Stream.concat(Stream.make(undefined), folderEvents(office, name => name === null || name === ".opencode").pipe(
+    ? folderEvents(folder, name => name === null || name === basename(path))
+    : Stream.concat(Stream.make(undefined), changes(folder).pipe(
       Stream.filter(() => existsSync(folder)),
       Stream.take(1),
-      Stream.flatMap(() => folderEvents(folder, name => name === null || name === addressName)),
+      Stream.flatMap(() => changes(path)),
     ))));
 }
+
+const unavailable = (problem: string, waiting = false): Read => ({ connection: Option.none(), problem, waiting });
+
+const followKey = Effect.fnUntraced(function* (path: string) {
+  const pointer = yield* readPointer(path);
+  if (!pointer) {
+    return Stream.make(unavailable(`office up writes ${connectionFile}`, true));
+  }
+  return changes(pointer.envFile).pipe(Stream.mapEffect(() => read(pointer.envFile).pipe(
+    Effect.map((text): Read => {
+      const key = text && keyFrom(text);
+      return key ? { connection: Option.some({ url: pointer.url, key }) } : unavailable("no key yet; run office executor setup", true);
+    }),
+    Effect.catch(error => Effect.succeed(unavailable(error.message))),
+  )));
+}, Effect.catch(error => Effect.succeed(Stream.make(unavailable(error.message)))));
 
 /**
  * Serves the office-executor server to OpenCode's MCP loads from what it last read; the first
@@ -109,11 +96,7 @@ export const serveExecutor = Effect.fn("executor.serve")(function* (mcp: Pick<MC
   const current = yield* Ref.make<Read>({ connection: Option.none() });
   const served = yield* Ref.make(false);
   const first = yield* Deferred.make<void>();
-  // Changes that arrive during a read are one read after it.
-  const changes = yield* Queue.sliding<void>(1);
-
-  const refresh = Effect.gen(function* () {
-    const next: Read = yield* readConnection(office);
+  const refresh = (next: Read) => Effect.gen(function* () {
     const last = yield* Ref.getAndSet(current, next);
 
     if (next.problem !== undefined && next.problem !== last.problem) {
@@ -127,14 +110,11 @@ export const serveExecutor = Effect.fn("executor.serve")(function* (mcp: Pick<MC
     }
   });
 
-  yield* Stream.fromQueue(changes).pipe(
-    Stream.runForEach(() => refresh.pipe(Effect.andThen(Deferred.succeed(first, undefined)))),
-    Effect.forkScoped({ startImmediately: true }),
-  );
-
-  yield* watchAddress(office).pipe(
-    Stream.runForEach(() => Queue.offer(changes, undefined)),
-    Effect.catch(error => Effect.logError(`executor plugin: stopped following the Executor address: ${error.message}`).pipe(Effect.andThen(Queue.offer(changes, undefined)))),
+  const path = join(office, connectionFile);
+  yield* changes(path).pipe(
+    Stream.switchMap(() => Stream.unwrap(followKey(path))),
+    Stream.runForEach(next => refresh(next).pipe(Effect.andThen(Deferred.succeed(first, undefined)))),
+    Effect.catch(error => Effect.logError(`executor plugin: ${error.message}`).pipe(Effect.andThen(Deferred.succeed(first, undefined)))),
     Effect.forkScoped({ startImmediately: true }),
   );
 

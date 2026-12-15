@@ -2,11 +2,11 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Redacted } from "effect";
-import { storeValue } from "../../../../packages/secrets/store.ts";
-import { identity, applyHostSops } from "../../../../packages/secrets/test/sops.fixture.ts";
-import { run } from "../../../../test/support/effect.ts";
-import { importPlugin, mcpEditor, startPlugin } from "../../../../test/support/plugin-office.fixture.ts";
-import type { Host as DesignHost } from "../../../../packages/design/plugin/index.ts";
+import { storeValue } from "../../secrets/store.ts";
+import { identity, applyHostSops } from "../../secrets/test/sops.fixture.ts";
+import { run } from "../../../test/support/effect.ts";
+import { importPlugin, mcpEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import type { Host as DesignHost } from "../../design/plugin/index.ts";
 import { fixture, cli, appsEntry, select } from "./plugin.executor-apps.fixture.ts";
 import type { Project } from "./plugin.executor-apps.fixture.ts";
 

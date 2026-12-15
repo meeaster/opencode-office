@@ -52,6 +52,7 @@
     "./secrets": "./packages/secrets/declaration.ts",
     "./secrets/handles": "./packages/secrets/handles.ts",
     "./secrets/applied": "./packages/secrets/applied.ts",
+    "./secrets/sops": "./packages/secrets/sops.ts",
     "./seeds": "./packages/seeds/declaration.ts",
     "./seeds/handles": "./packages/seeds/handles.ts",
     "./shell": "./packages/shell/declaration.ts",

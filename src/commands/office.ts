@@ -6,7 +6,6 @@ import { bumpCommand } from "./bump.ts";
 import { checkCommand } from "./check/run.ts";
 import { contextCommand } from "./context.ts";
 import { envCommand } from "./env.ts";
-import { executorCommand } from "./executor.ts";
 import { guiCommand } from "./gui.ts";
 import { instructionsCommand } from "./instructions.ts";
 import { exitStatus, Invocation } from "./invocation.ts";
@@ -22,7 +21,7 @@ import { typecheckCommand } from "./typecheck.ts";
 import { upgradeToolsCommand } from "./upgrade.ts";
 
 const projectCommands = [
-  typecheckCommand, planCommand, setupCommand, syncCommand, checkCommand, refreshCommand, executorCommand,
+  typecheckCommand, planCommand, setupCommand, syncCommand, checkCommand, refreshCommand,
   instructionsCommand, opencodeCommand, contextCommand,
   pinCommand, pairCommand, guiCommand, bumpCommand, toolsCommand, upgradeToolsCommand, envCommand,
 ] as const;

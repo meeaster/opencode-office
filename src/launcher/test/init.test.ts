@@ -21,7 +21,7 @@ test("init creates an uninstalled typed office with its native starter assets on
     expect(read("office.ts")).toContain('name: "my-studio"');
     expect(read("AGENTS.md")).toContain("my-studio");
     expect(read("pnpm-workspace.yaml")).toContain("minimumReleaseAge: 4320");
-    for (const file of [".gitignore", ".opencode/opencode.jsonc", "machine.mise.toml", "mise.toml", "executor-apps/opencode/index.ts", "executor-apps/opencode/office.ts"]) {
+    for (const file of [".gitignore", ".opencode/opencode.jsonc", "machine.mise.toml", "mise.toml"]) {
       expect(read(file)).toBe(readFileSync(toolPath(`template/office/${file}`), "utf8"));
     }
     for (const file of ["office.yaml", "office.lock", "pnpm-lock.yaml", "node_modules", ".office"]) {

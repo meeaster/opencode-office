@@ -7,7 +7,6 @@
 // environment is still given `process.env` whole; only reads of one variable come here.
 import { homedir } from "node:os";
 import { Config, ConfigProvider, Effect, Option } from "effect";
-import type { Redacted } from "effect";
 
 import { OfficeError } from "../office-error.ts";
 import type { TraceTarget } from "./trace.ts";
@@ -153,8 +152,6 @@ export const opencodeConfigDir = optional("OPENCODE_CONFIG_DIR");
 /** Windows' ProgramData folder, where OpenCode looks for managed config there. */
 export const programData = optional("ProgramData");
 
-/** The OpenCode server's password, which otherwise comes from the office state's secrets.env. */
-export const opencodePassword: Effect.Effect<Option.Option<Redacted.Redacted>> = Config.option(Config.Redacted("OPENCODE_PASSWORD")).pipe(Effect.orDie);
 
 /** Replaces the desktop app's config folder, for tests and scratch offices. */
 export const appConfigDirVariable = "OFFICE_APP_CONFIG_DIR";
@@ -189,24 +186,7 @@ export const passedOn = (names: ReadonlyArray<string>): Effect.Effect<Record<str
   return set;
 });
 
-/**
- * The variables whose names `keep` accepts, set-but-empty included, sorted by name: for a child that
- * gets a family of them, such as every `_PORT`. Config can't list names (its environment provider
- * splits them at `_`), so this reads `process.env`.
- */
-export const variablesNamed = (keep: (name: string) => boolean): Effect.Effect<Array<[string, string]>> =>
-  Effect.sync(() => Object.entries(process.env).flatMap(([name, value]): Array<[string, string]> => value !== undefined && keep(name) ? [[name, value]] : []).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
-
 // Checked settings.
-
-/** The port the office's Executor publishes on loopback: EXECUTOR_PORT, 41440 when unset. */
-export const executorPort: Effect.Effect<string, OfficeError> = Effect.flatMap(optional("EXECUTOR_PORT"), value => {
-  if (value === undefined) {
-    return Effect.succeed("41440");
-  }
-
-  return /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65_535 ? Effect.succeed(value) : Effect.fail(new OfficeError({ message: `EXECUTOR_PORT is ${JSON.stringify(value)}, not a port number from 1 to 65535` }));
-});
 
 /** GitHub's API, or a server that answers it in its place (a mirror, a test's): OFFICE_GITHUB_API_URL, an http(s) URL, without a trailing slash. */
 export const githubApi: Effect.Effect<string, OfficeError> = Effect.flatMap(optional("OFFICE_GITHUB_API_URL"), value => {

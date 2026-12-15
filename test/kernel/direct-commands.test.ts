@@ -263,7 +263,7 @@ test("setup sees the complete selection, including later packages, and rejects s
   });
   const failure = await failureOf(commandHelp({ dir }));
   expect(readFileSync(join(root, "selected"), "utf8")).toBe("[true,true,false]");
-  expectOfficeError(failure, 'providers.selected: name a package as office.ts does, such as executor, not "@office/later"');
+  expectOfficeError(failure, 'providers.selected: name a package as office.ts does, such as notes, not "@office/later"');
   expect(failure.message).toContain("package later: later failed");
 });
 

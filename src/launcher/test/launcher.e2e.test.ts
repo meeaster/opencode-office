@@ -137,9 +137,7 @@ test("refresh updates first; applied routes use synced identity and passive read
   rmSync(join(dir, "node_modules"), { recursive: true });
   mkdirSync(join(dir, ".office/runtime"), { recursive: true });
   writeFileSync(join(dir, ".office/runtime/settings.json"), JSON.stringify({ packages: { example: { count: 7 } } }));
-  writeFileSync(join(state, "office-executor.env"), "EXECUTOR_TOKEN=synthetic=key\n", { mode: 0o600 });
   const runPassive = (...words: Array<string>) => runIn(binary, ["--office", dir, ...words]);
-  expect(runPassive("executor", "token")).toEqual({ status: 0, stdout: "synthetic=key", stderr: "" });
   expect(JSON.parse(runPassive("settings", "get", "example").stdout)).toEqual({ count: 7 });
   const log = join(parent, "docker.log");
   writeFileSync(join(parent, "bin/docker"), `#!/bin/sh
@@ -147,7 +145,6 @@ echo "$*" >> "${log}"
 case "$1" in ps) echo child;; network) [ "$2" != ls ] || echo spawned;; volume) echo persistent;; esac
 exit 0\n`, { mode: 0o755 });
   const status = runPassive("status", "--json");
-  expect(status.stdout).not.toContain("synthetic");
   expect(JSON.parse(status.stdout).synced).toContain("complete");
   expect(existsSync(log)).toBe(false);
   const file = join(dir, "compose.yaml");

@@ -14,11 +14,8 @@ type Location = "kernel" | "kernel/commands" | Feature | Package | undefined;
 type Allowed = { from: string; to: Feature | Package | "kernel/commands"; needsApi?: true };
 
 const allowed: ReadonlyArray<Allowed> = [
-  { from: "src/commands/compose.ts", to: "packages/secrets", needsApi: true },
-  { from: "src/commands/executor.ts", to: "packages/secrets", needsApi: true },
   { from: "src/commands/instructions.ts", to: "packages/office", needsApi: true },
   { from: "src/commands/setup.ts", to: "packages/secrets", needsApi: true },
-  { from: "src/direct-commands.ts", to: "features/executor", needsApi: true },
   { from: "src/exclude-plumbing.ts", to: "features/opencode", needsApi: true },
   { from: "src/gather.ts", to: "features/mise-integration", needsApi: true },
   { from: "src/gather.ts", to: "features/opencode", needsApi: true },
@@ -31,7 +28,6 @@ const allowed: ReadonlyArray<Allowed> = [
   { from: "src/features/compose/package-services.ts", to: "packages/secrets", needsApi: true },
   { from: "src/features/opencode/host-server.ts", to: "packages/secrets", needsApi: true },
   { from: "src/layout.ts", to: "features/opencode", needsApi: true },
-  { from: "src/lifecycle-inputs.ts", to: "features/executor", needsApi: true },
   { from: "src/lifecycle-inputs.ts", to: "features/systemd", needsApi: true },
   { from: "src/lib/services.ts", to: "features/systemd", needsApi: true },
   { from: "src/lib/services.ts", to: "features/tools" },

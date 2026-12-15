@@ -25,7 +25,7 @@ const cli = (...args: Array<string>) => {
   const result = Bun.spawnSync([exe, ...args], { env, cwd: parent, stdin: "ignore" });
   return { status: result.exitCode, output: result.stdout.toString() + result.stderr.toString() };
 };
-const setup = () => cli("setup", "--office", root, "--install-deps", "--manage-machine", "--generate-age-key", "--owner-email", "demo@example.com");
+const setup = () => cli("setup", "--office", root, "--install-deps", "--manage-machine", "--generate-age-key");
 const calls = () => readFileSync(log, "utf8").trim().split("\n");
 const author = `
   import { Effect } from "effect";
@@ -92,9 +92,6 @@ esac
 afterAll(() => rmSync(parent, { recursive: true, force: true }));
 
 test("compiled setup checks runtime and package pins before host installs, identity creation or publication", () => {
-  const invalid = cli("setup", "--office", root, "--install-deps", "--owner-email", "invalid");
-  expect(invalid.status).toBe(1);
-  expect(existsSync(log)).toBe(false);
   const unpinned = setup();
   expect(unpinned.output).toContain("run office pin");
   expect(unpinned.status).toBe(1);
