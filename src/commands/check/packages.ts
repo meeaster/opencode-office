@@ -153,13 +153,12 @@ export const packageChecks = Effect.fn("check.packageChecks")(function* (office:
   yield* packageCheckFunctions(office, report, gathered);
 });
 
-/** What a `check` function may return: a list of problems. */
-const ProblemList = Schema.Array(Schema.Struct({ level: Schema.Literals(["warning", "failed"]), message: Schema.String }));
+/** What a `check` function may return: one result per line. */
+const ProblemList = Schema.Array(Schema.Struct({ level: Schema.Literals(["passed", "warning", "failed"]), message: Schema.String }));
 
 /**
- * Each package's own `check` function, in the order packages loaded, from a complete gathering: a
- * warning line for each warning, a failed line for each failure, and a failed line naming the
- * package for one that fails or returns something other than problems.
+ * Each package's own `check` function, in the order packages loaded, from a complete gathering: one
+ * line per result, or a failed line naming a package whose check fails or returns invalid results.
  */
 const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, report: Report, gathered: Pick<Gathered, "packages" | "entries">) {
   for (const item of gathered.packages) {
@@ -198,7 +197,7 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
     }
 
     for (const { level, message } of listed.success) {
-      yield* report(level === "warning" ? "warn" : false, name, message);
+      yield* report(level === "warning" ? "warn" : level === "passed", name, message);
     }
   }
 });

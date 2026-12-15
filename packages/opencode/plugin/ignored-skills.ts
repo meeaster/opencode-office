@@ -1,4 +1,4 @@
-// The office package's `ignore_claude_synced_skills` and `ignore_skill_folders` settings: folders outside the office whose skills
+// The opencode package's `ignore_claude_synced_skills` and `ignore_skill_folders` settings: folders outside the office whose skills
 // its sessions don't get, such as the one a desktop app syncs account skills into. The plugin
 // removes each loaded skill whose file is inside one of them; `ignoredSkills` reads the same
 // folders to say which those are, for `office check`. Nothing here lists skill IDs by hand, so a
@@ -60,7 +60,7 @@ function contains(parent: string, child: string): boolean {
  * compatibility folder by its resolved path and one from a configured folder as written, so both
  * forms of each side are compared; a path that can't be resolved is compared as written.
  */
-export const inFolders = Effect.fn("office.inFolders")(function* (folders: ReadonlyArray<string>, skillPath: string) {
+export const inFolders = Effect.fn("opencode.inFolders")(function* (folders: ReadonlyArray<string>, skillPath: string) {
   if (skillPath.includes("://")) {
     return false;
   }
@@ -145,7 +145,7 @@ export type IgnoredSkills = {
 };
 
 /** What the setting hides for an office, by reading the folders as they are now. */
-export const ignoredSkills = Effect.fn("office.ignoredSkills")(function* (office: string, settingFolders: Array<string>, home: string) {
+export const ignoredSkills = Effect.fn("opencode.ignoredSkills")(function* (office: string, settingFolders: Array<string>, home: string) {
   const folders = settingFolders.map((folder) => expandFolder(folder, home, office));
 
   return yield* Effect.sync((): IgnoredSkills => ({ folders, missing: folders.filter((folder) => !existsSync(folder)), hidden: folders.flatMap(skillsIn) }));

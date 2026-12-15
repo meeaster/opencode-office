@@ -17,5 +17,5 @@ test("an office outside Git publishes without Git", async () => {
   rmSync(outside.path(".git"), { recursive: true });
   outside.shim("git", "exit 127");
   outside.sync();
-  expect(JSON.parse(outside.read(snapshotPath)).packages.office).toEqual({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
+  expect(JSON.parse(outside.read(snapshotPath)).packages.opencode).toMatchObject({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
 }, 60_000);

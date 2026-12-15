@@ -289,8 +289,8 @@ export type DownInputs<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly host: Host;
 } & MachineData;
 
-/** A problem a package's `check` reports: a warning leaves `office check`'s exit status alone; a failure makes it 1. */
-export type Problem = { level: "warning" | "failed"; message: string };
+/** A result a package's `check` reports: a warning leaves `office check`'s exit status alone; a failure makes it 1. */
+export type Problem = { level: "passed" | "warning" | "failed"; message: string };
 
 /**
  * What a command's handler gets: the office, registries, current decoded settings and arguments.

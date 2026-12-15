@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Effect, Predicate } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 
 import { failureOf, run } from "../../../test/support/effect.ts";
+import { Settings } from "../settings.ts";
 import definition from "../office.ts";
 
 const scratch: Array<string> = [];
@@ -29,12 +30,12 @@ function office(body: string) {
   const inputs = (windows_desktop?: boolean) => ({
     office: { dir, name: "test", launcher: "office" },
     machineData: join(dir, "state/data/opencode"),
-    settings: { plugins: [], ...(windows_desktop === undefined ? {} : { windows_desktop }) },
+    settings: Schema.decodeSync(Settings)(windows_desktop === undefined ? {} : { windows_desktop }),
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
   });
   const up = (windows_desktop?: boolean) => definition.up!({ ...inputs(windows_desktop), updateExcluded: () => Effect.succeed([]) });
-  const check = (windows_desktop?: boolean) => definition.check!(inputs(windows_desktop));
+  const check = (windows_desktop?: boolean) => definition.check!(inputs(windows_desktop)).pipe(Effect.map(results => results.filter(result => result.level !== "passed")));
   const calls = () => existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8").trim().split("\n") : [];
 
   return { up, check, calls };

@@ -381,7 +381,7 @@ const inputs = (office: string, entries: Entries, args: ReadonlyArray<string>) =
   office: { dir: office, name: "test", launcher: "office" },
   entries,
   args,
-  settings: { plugins: [] },
+  settings: { ignore_claude_synced_skills: true, ignore_skill_folders: [], plugins: [] },
   machineData: join(office, "../state"),
   updateExcluded: () => Effect.succeed([]),
 });

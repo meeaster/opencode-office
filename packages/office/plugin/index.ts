@@ -4,34 +4,27 @@
 //   instructions [folder]` also runs. It is attached as a session instruction entry, refreshed on
 //   each prompt, so it follows the applied guidance and reaches every provider (claude-agent included);
 // - every skill in this package's skills/ directory;
-// - the `compact_session` tool, from compact-session.ts, which compacts the session calling it;
-// - none of the skills in the folders the office's `ignore_claude_synced_skills` and `ignore_skill_folders` settings name.
+// - the `compact_session` tool, from compact-session.ts, which compacts the session calling it.
 //
 // `office sync` bundles this plugin and its imports into index.js, leaving `effect` and `@opencode/plugin` to
 // OpenCode; `office sync` restores that copy. OpenCode gives a plugin no platform services, so its
 // file reads are Node's, inside named Effects.
 import { readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import { Config, Effect, Option, Queue, Ref, Schema, Scope, Semaphore, Stream } from "effect";
+import { Effect, Option, Ref, Schema } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
-import type { Registration } from "@opencode/plugin/effect/registration";
 import type { Location } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { ToolDomain } from "@opencode/plugin/effect/tool";
-import { officeRootAt, officeRootOf, packageFolderOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
+import { packageFolderOf } from "@office/core/sdk/applied-settings";
 import { compactSessionTool } from "./compact-session.ts";
-import { expandFolder, ignoredFolders, inFolders } from "./ignored-skills.ts";
 import { officeInstructions } from "./instructions.ts";
 
 class OfficeFileError extends Schema.TaggedError<OfficeFileError>()("OfficeFileError", {
   path: Schema.String,
   message: Schema.String,
 }) {}
-
-/** The skill-folder settings, as `office sync` applies them with their defaults. */
-const Settings = Schema.Struct({ ignore_claude_synced_skills: Schema.Boolean, ignore_skill_folders: Schema.Array(Schema.String) });
 
 const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
 
@@ -70,7 +63,7 @@ const listSkills = Effect.fn("office.listSkills")(function* (skillsDir: string) 
 /** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
 export interface Host {
   readonly location: Pick<Location.Info, "directory">;
-  readonly skill: Pick<SkillDomain, "transform" | "list">;
+  readonly skill: Pick<SkillDomain, "transform">;
   readonly session: Pick<SessionDomain, "hook" | "compact"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
   readonly tool: Pick<ToolDomain, "transform">;
 }
@@ -78,14 +71,8 @@ export interface Host {
 export default Plugin.define({
   id: "office",
   effect: (ctx: Host) => Effect.gen(function* () {
-    const settingsOffice = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const folder = yield* Effect.orDie(packageFolderOf(import.meta.dirname, "office"));
-    const settings = yield* Effect.orDie(readAppliedSettingsAs(settingsOffice, "office", Settings));
     const skillsDir = join(folder, "skills");
-    const office = Option.getOrUndefined(yield* officeRootAt(ctx.location.directory));
-    // Node's homedir() is HOME when it is set.
-    const home = yield* Config.String("HOME").pipe(Effect.orElseSucceed(() => homedir()));
-    const scope = yield* Effect.scope;
     // OpenCode calls a transform synchronously; its reads run there, logging through OpenCode's logger.
     const run = Effect.runSyncWith(yield* Effect.context<never>());
 
@@ -99,68 +86,6 @@ export default Plugin.define({
         : ctx.session.instructions.entry.put({ sessionID, key: "office", value: text }).pipe(Effect.andThen(Effect.sync(() => attached.set(sessionID, text))))),
       Effect.catch(error => Effect.logError(`office plugin: cannot attach the office's guidance: ${errorMessage(error)}`)),
     ));
-
-    // Which loaded skills the office's skill-folder settings hide: those whose file is in one of its
-    // folders, as the settings are when they're asked.
-    const hidden = (skills: ReadonlyArray<{ id: string; path: string }>) => Effect.gen(function* () {
-      if (office === undefined) {
-        return [];
-      }
-
-      const folders = ignoredFolders(settings).map((folder) => expandFolder(folder, home, office));
-
-      if (folders.length === 0) {
-        return [];
-      }
-
-      const inside = yield* Effect.forEach(skills, skill => inFolders(folders, skill.path));
-
-      return skills.flatMap((skill, index) => inside[index] ? [skill.id] : []);
-    });
-
-    // OpenCode applies skill transforms in the order they were registered, on every load of the
-    // skills, and reads the global and compatibility skill folders in plugins of its own that
-    // register after this one. So the removal is registered again, last, whenever a skill it should
-    // have removed is still listed: once after startup, and again should a later registration ever
-    // follow it. From then on it runs on each load, which OpenCode starts when a folder changes.
-    const removal = yield* Ref.make(Option.none<Registration>());
-    const lastHidden = yield* Ref.make<ReadonlyArray<string>>([]);
-    // The prompt hook and the check after a load can ask at once; one registers at a time.
-    const removing = yield* Semaphore.make(1);
-
-    const removeIgnored = Effect.gen(function* () {
-      if ((yield* hidden((yield* ctx.skill.list()).data)).length === 0) {
-        return;
-      }
-
-      const earlier = yield* Ref.get(removal);
-      const next = yield* ctx.skill.transform((editor) => {
-        const ids = run(hidden(editor.list()).pipe(Effect.tap(ids => Ref.set(lastHidden, ids))));
-
-        for (const id of ids) {
-          editor.remove(id);
-        }
-      }).pipe(Scope.provide(scope));
-
-      yield* Ref.set(removal, Option.some(next));
-      if (Option.isSome(earlier)) {
-        yield* earlier.value.dispose;
-      }
-    }).pipe(
-      removing.withPermits(1),
-      Effect.catch(error => Effect.logError(`office plugin: skills in ignored folders may still be listed: ${errorMessage(error)}`)),
-    );
-
-    // One check after each load of the skills, once the load has finished: a load asks for it
-    // synchronously, and checks asked for before the last one ran are one check.
-    const loads = yield* Queue.sliding<void>(1);
-
-    if (office !== undefined) {
-      yield* Stream.fromQueue(loads).pipe(
-        Stream.runForEach(() => removeIgnored),
-        Effect.forkScoped({ startImmediately: true }),
-      );
-    }
 
     // Read on each load of the skills, so a restored copy's text arrives without a restart; a
     // skill that can't be read keeps its last good copy.
@@ -191,17 +116,8 @@ export default Plugin.define({
       for (const skill of run(readSkills).values()) {
         editor.add(skill);
       }
-
-      if (office !== undefined) {
-        Queue.offerUnsafe(loads, undefined);
-      }
     });
 
     yield* ctx.tool.transform((editor) => editor.add(compactSessionTool(input => ctx.session.compact(input))));
-
-    if (office !== undefined) {
-      // A prompt never starts with one still listed.
-      yield* ctx.session.hook("prompt", () => removeIgnored);
-    }
   }),
 });

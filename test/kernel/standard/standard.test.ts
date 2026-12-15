@@ -23,8 +23,8 @@ test("Standard selects the explicit eight in order and returns their decoded def
     expect(base).toEqual({
       tools: { mise: { track: "release" }, sfw: { track: "release", enabled: true }, executor: { track: "release", minimum_release_age: "7d" }, ages: {} },
       mise: {},
-      opencode: { plugins: [] },
-      office: { ignore_claude_synced_skills: true, ignore_skill_folders: [] },
+      opencode: { plugins: [], ignore_claude_synced_skills: true, ignore_skill_folders: [] },
+      office: {},
       references: { entries: [] },
       seeds: {},
       cron: {},
@@ -50,8 +50,7 @@ test("slots take encoded inputs, snapshot them at construction and return frozen
   const server = { url: "http://127.0.0.1:49374", env_commands: { TOKEN: "read-token" } };
   const options = {
     tools: { mise: { pin: "1.2.3" }, sfw: { track: "release", enabled: false }, executor: { track: "release", minimum_release_age: "0d" }, ages: { github: "7d" } },
-    opencode: { server, plugins: [{ name: "sample", repo: "https://example.org/sample.git" }] },
-    office: { ignore_claude_synced_skills: false },
+    opencode: { server, ignore_claude_synced_skills: false, plugins: [{ name: "sample", repo: "https://example.org/sample.git" }] },
     references: { entries: [{ name: "sample", url: "https://example.org/sample.git" }] },
     cron: { overrides: { "package.opencode.upgrade": { enabled: false } } },
     secrets: { server: "secrets/server.enc.json", executor_owner: "secrets/login.enc.json" },
@@ -63,13 +62,13 @@ test("slots take encoded inputs, snapshot them at construction and return frozen
 
     expect(base.opencode.server?.url).toBe("http://127.0.0.1:49374");
     expect(Object.isFrozen(base.opencode.server?.env_commands)).toBe(true);
-    expect(base.office.ignore_skill_folders).toEqual([]);
+    expect(base.opencode.ignore_skill_folders).toEqual([]);
     expect(base.secrets.entries).toEqual([]);
     expect(base.tools).toEqual(options.tools);
   }));
 
   expect(Object.fromEntries(selection.packages.map(p => [p.id, p.input]))).toEqual({
-    ...options, opencode: { ...options.opencode, server: { ...server, url: "http://127.0.0.1:49374" } }, "mise-integration": {}, seeds: {},
+    ...options, office: {}, opencode: { ...options.opencode, server: { ...server, url: "http://127.0.0.1:49374" } }, "mise-integration": {}, seeds: {},
   });
 });
 
@@ -83,7 +82,7 @@ test("untyped callers cannot add slots, switch them off, or pass excess settings
   for (const [args, problem] of [
     [[false], /Standard/], [[null], /Standard/], [[[]], /Standard/], [[{}, {}], /Standard/],
     [[{ typo: {} }], /slot typo/], [[{ mise: {} }], /slot mise/], [[{ seeds: {} }], /slot seeds/],
-    [[{ cron: false }], /cron/], [[{ tools: null }], /tools/], [[{ office: { typo: true } }], /typo/],
+    [[{ cron: false }], /cron/], [[{ tools: null }], /tools/], [[{ office: { ignore_claude_synced_skills: false } }], /slot office/],
   ] as const) {
     await rejects(select(Effect.gen(function* () {
       yield* caller.standard(...args);
@@ -96,12 +95,12 @@ test("the preset's type exposes only configurable slots and decodes defaults", (
   type ToolsInput = NonNullable<Options["tools"]>;
   type Base = Effect.Success<ReturnType<typeof Standard>>;
 
-  expectTypeOf<keyof Options>().toEqualTypeOf<"tools" | "opencode" | "office" | "references" | "cron" | "secrets">();
+  expectTypeOf<keyof Options>().toEqualTypeOf<"tools" | "opencode" | "references" | "cron" | "secrets">();
   expectTypeOf<{ pin: "1.2.3"; track: "release" }>().not.toMatchTypeOf<ToolsInput["executor"]>();
   expectTypeOf<{ github: "7m" }>().not.toMatchTypeOf<ToolsInput["ages"]>();
   expectTypeOf<{ server: { listen_host: "0.0.0.0" } }>().not.toMatchTypeOf<Options["opencode"]>();
   expectTypeOf<Base["tools"]["sfw"]["enabled"]>().toEqualTypeOf<boolean>();
-  expectTypeOf<Base["office"]["ignore_skill_folders"]>().toEqualTypeOf<ReadonlyArray<string>>();
+  expectTypeOf<Base["opencode"]["ignore_skill_folders"]>().toEqualTypeOf<ReadonlyArray<string>>();
 });
 
 test("duplicate calls identify both selection sites in either order", async () => {

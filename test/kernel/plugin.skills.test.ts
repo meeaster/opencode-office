@@ -25,6 +25,7 @@ import type { Host as WorkflowsHost } from "../../packages/workflows/plugin/inde
 /** What every plugin below calls, so one context starts each. */
 type Host = ArtifactShareHost & AwsHost & BrowserHost & DesignHost & DesktopHost & FanoutHost & GitHubHost & KnowledgeHost & OfficeHost & OpenCodeHost & SkillsHost & WorkflowsHost;
 
+const opencode = { ignore_claude_synced_skills: true, ignore_skill_folders: [] };
 const cases: Array<{ name: string; id: string; settings: AppliedSettings }> = [
   { name: "artifact-share", id: "share-artifact", settings: { url: "https://example.github.io/artifacts", title: "Artifacts", theme: "paper" } },
   { name: "aws", id: "floci", settings: { emulator: true, port: 4566, ui_port: 4500, storage: "memory" } },
@@ -34,9 +35,9 @@ const cases: Array<{ name: string; id: string; settings: AppliedSettings }> = [
   { name: "fanout", id: "fanout", settings: {} },
   { name: "github", id: "github", settings: { opencode_mcp: true, executor_app: true, readonly: false, act: true } },
   { name: "knowledge", id: "knowledge-base", settings: {} },
-  { name: "opencode", id: "opencode-plugin", settings: {} },
-  { name: "opencode", id: "opencode-sessions", settings: {} },
-  { name: "office", id: "office", settings: { ignore_claude_synced_skills: true, ignore_skill_folders: [] } },
+  { name: "opencode", id: "opencode-plugin", settings: opencode },
+  { name: "opencode", id: "opencode-sessions", settings: opencode },
+  { name: "office", id: "office", settings: {} },
   { name: "skills", id: "skill-creator", settings: {} },
   { name: "workflows", id: "write-workflow", settings: {} },
 ];

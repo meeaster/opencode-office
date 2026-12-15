@@ -69,11 +69,6 @@ test("browser: tool profiles, Browse off and system Chrome on; its recipe's sett
   // Projection reads claims without changing the definition.
 });
 
-test("office: more ignored skill folders, and the Claude app's synced skills loaded", async () => {
-  expect((await read("office", { ignore_skill_folders: ["~/.agents/skills/unwanted"], ignore_claude_synced_skills: false })).settings).toEqual({ ignore_skill_folders: ["~/.agents/skills/unwanted"], ignore_claude_synced_skills: false });
-  expect((await read("office", {})).settings).toEqual({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
-});
-
 test("design: a port, an address and the Executor app with OAuth off", async () => {
   expect((await read("design", { port: 41_462, url: "https://doop.example.ts.net", executor_app: true, oauth: false })).settings).toEqual({ port: 41_462, url: "https://doop.example.ts.net", executor_app: true, oauth: false });
   expect((await read("design", {})).settings).toEqual({ port: 41_441, url: "", executor_app: false, oauth: true });

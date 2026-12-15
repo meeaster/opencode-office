@@ -23,6 +23,12 @@ const Plugin = Schema.Struct({
 });
 
 export const Settings = Schema.Struct({
+  ignore_claude_synced_skills: Schema.Boolean.annotate({
+    description: "Whether the office's sessions leave out the skills in ~/.claude/skills/synced, the folder the Claude desktop app syncs account skills into. On unless an office sets it to false; other skills under ~/.claude/skills still load either way",
+  }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  ignore_skill_folders: Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(Schema.isUnique()).annotate({
+    description: "More folders outside the office whose skills its sessions don't get, while other skills beside them still load. They add to the folder ignore_claude_synced_skills covers. Each is an absolute path, one starting with ~ (the home of the server the sessions run on), or one relative to the office root. Every skill found in them is removed from the office's sessions, including one added later",
+  }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   server: Schema.optionalKey(Server),
   windows_desktop: Schema.optionalKey(Schema.Boolean.annotate({ description: "On WSL, office up installs OpenCode's desktop app for the Windows user when it is missing, and office check warns until it is there; the app then updates itself" })),
   plugins: Schema.Array(Plugin).check(Schema.makeFilter(items => new Set(items.map(item => item.name)).size === items.length, { message: "lists a plugin name twice" }))

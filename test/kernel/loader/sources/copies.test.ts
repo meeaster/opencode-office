@@ -91,15 +91,15 @@ test("unchanged bundles stay in place and invalid skill assets cannot displace a
   expect(p.read(".office/packages/demo/" + skill)).toBe(good);
 });
 
-test("Standard publishes office defaults and explicit skill exclusions, rejecting malformed lists and unknown keys", async () => {
-  using p = project("", 'existsSync(import.meta.dir + "/custom") ? { office: { ignore_claude_synced_skills: false, ignore_skill_folders: ["~/extra"] } } : {}');
+test("Standard publishes OpenCode defaults and explicit skill exclusions, rejecting malformed lists and unknown keys", async () => {
+  using p = project("", 'existsSync(import.meta.dir + "/custom") ? { opencode: { ignore_claude_synced_skills: false, ignore_skill_folders: ["~/extra"] } } : {}');
   await run(p.sync);
-  expect(await run(readAppliedSettings(p.root, "office"))).toMatchObject({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
+  expect(await run(readAppliedSettings(p.root, "opencode"))).toMatchObject({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
   p.write("custom", "");
   await run(p.sync);
-  expect(await run(readAppliedSettings(p.root, "office"))).toMatchObject({ ignore_claude_synced_skills: false, ignore_skill_folders: ["~/extra"] });
+  expect(await run(readAppliedSettings(p.root, "opencode"))).toMatchObject({ ignore_claude_synced_skills: false, ignore_skill_folders: ["~/extra"] });
   for (const field of ['ignore_skill_folders: "not an array"', "ignored: []"]) {
-    using invalid = project("", `{ office: { ${field} } }`);
+    using invalid = project("", `{ opencode: { ${field} } }`);
     expectOfficeError(await failureOf(invalid.gather), field.split(":")[0]);
   }
 });

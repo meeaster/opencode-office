@@ -37,7 +37,7 @@ export function verifyGitUnavailable(o: Awaited<ReturnType<typeof packageProject
   expect(existsSync(snapshot)).toBe(false);
   o.sync();
   const prior = { text: read(snapshot), inode: statSync(snapshot).ino };
-  o.select([], { office: { ignore_claude_synced_skills: false } });
+  o.select([], { opencode: { ignore_claude_synced_skills: false } });
   refused();
   expect({ text: read(snapshot), inode: statSync(snapshot).ino }).toEqual(prior);
 }

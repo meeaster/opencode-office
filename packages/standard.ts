@@ -10,7 +10,7 @@ import { Secrets } from "@office/core/secrets";
 import { Seeds } from "@office/core/seeds";
 import { Tools } from "@office/core/tools";
 
-const configurable = { tools: Tools, opencode: OpenCode, office: Workspace, references: References, cron: Cron, secrets: Secrets };
+const configurable = { tools: Tools, opencode: OpenCode, references: References, cron: Cron, secrets: Secrets };
 type Options = { readonly [K in keyof typeof configurable]?: Parameters<typeof configurable[K]>[0] };
 
 export const Standard = Office.preset("Standard", (...args: [options?: Options]) => Effect.gen(function* () {
@@ -29,7 +29,7 @@ export const Standard = Office.preset("Standard", (...args: [options?: Options])
     tools: yield* withSlot("Standard.tools", options.tools === undefined ? Tools() : Tools(options.tools)),
     mise: yield* withSlot("Standard.mise", MiseIntegration()),
     opencode: yield* withSlot("Standard.opencode", options.opencode === undefined ? OpenCode() : OpenCode(options.opencode)),
-    office: yield* withSlot("Standard.office", options.office === undefined ? Workspace() : Workspace(options.office)),
+    office: yield* withSlot("Standard.office", Workspace()),
     references: yield* withSlot("Standard.references", options.references === undefined ? References() : References(options.references)),
     seeds: yield* withSlot("Standard.seeds", Seeds()),
     cron: yield* withSlot("Standard.cron", options.cron === undefined ? Cron() : Cron(options.cron)),

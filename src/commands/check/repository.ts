@@ -1,7 +1,6 @@
 import { Effect, FileSystem, Result } from "effect";
 import { join } from "node:path";
 
-import { describeIgnoredSkills, ignoredFolders, ignoredSkills } from "../../../packages/office/plugin/ignored-skills.ts";
 import { changes, describeMove, readApplied, wantedPins } from "../../features/tools/runtime-pins.ts";
 import { claudeNote, describeOutside, scanOutside, sessionPlaces, shadowing, withLoaded } from "../../features/opencode/outside.ts";
 import type { Loaded, Provided } from "../../features/opencode/outside.ts";
@@ -116,7 +115,7 @@ const officeSkills = Effect.fnUntraced(function* (office: Office) {
  * come from the server's answer when there is one, the rest from reading the session's home. The
  * one warning is an outside skill or plugin with the name of one the office provides.
  */
-export const outsideSection = Effect.fn("check.outsideSection")(function* (office: Office, report: Report, root: RootAnswer | undefined, info: (line: string) => Effect.Effect<void>, { loaded: { plugins }, gathered, applied }: Context) {
+export const outsideSection = Effect.fn("check.outsideSection")(function* (office: Office, report: Report, root: RootAnswer | undefined, info: (line: string) => Effect.Effect<void>, { loaded: { plugins } }: Context) {
   const places = yield* sessionPlaces(office);
   const onHost = (path: string) => places.fromSession(path);
 
@@ -167,20 +166,5 @@ export const outsideSection = Effect.fn("check.outsideSection")(function* (offic
 
   for (const warning of shadowing(items, provided, places.home, office.dir, loaded)) {
     yield* report("warn", "outside the office", warning);
-  }
-
-  // What the office package's skill-folder settings hide from sessions, and what it can't: as
-  // sync last applied them, which is what its plugin reads, with the plugin's default before then.
-  const officePackage = gathered.packages.find((item) => item.entry.name === "office");
-  const ignored = officePackage === undefined ? [] : ignoredFolders(applied.ok ? applied.packages.get("office") : undefined);
-
-  if (ignored.length === 0) {
-    return;
-  }
-
-  const hidden = yield* ignoredSkills(office.dir, ignored, places.home);
-
-  for (const line of describeIgnoredSkills(hidden, places.home)) {
-    yield* report(true, "ignored skill folders", line);
   }
 });

@@ -1,12 +1,15 @@
-import { Effect, Result } from "effect";
+import { homedir } from "node:os";
+import { Config, Effect, Result } from "effect";
 import { Package, PackageError } from "@office/core/sdk";
 import type { Lifecycle, Problem } from "@office/core/sdk";
+import { readAppliedSettings } from "@office/core/sdk/applied-settings";
 import { cron } from "@office/core/cron/handles";
 import { mise } from "@office/core/mise-integration/handles";
 import { tools } from "@office/core/tools/handles";
 import { mergedConfig, writeConfig, writtenConfig } from "./config.ts";
 import { contextCommand, summary, usage } from "./context/command.ts";
 import { opencode } from "./handles.ts";
+import { describeIgnoredSkills, ignoredFolders, ignoredSkills } from "./plugin/ignored-skills.ts";
 import { Settings } from "./settings.ts";
 import { installWindowsDesktop, windowsDesktopProblems } from "./windows-desktop.ts";
 
@@ -44,6 +47,17 @@ export default Package.define({
   check: inputs => Effect.gen(function* () {
     const configured = inputs.entries(opencode.config);
     const problems: Array<Problem> = inputs.settings.windows_desktop === true ? yield* windowsDesktopProblems(inputs.office.dir) : [];
+
+    const applied = yield* readAppliedSettings(inputs.office.dir, "opencode").pipe(
+      Effect.catchIf(error => error.problem === "missing-snapshot", () => Effect.succeed(undefined)),
+      Effect.mapError(error => new PackageError({ message: error.message })),
+    );
+    const home = yield* Config.String("HOME").pipe(Effect.orElseSucceed(() => homedir()));
+    const hidden = yield* ignoredSkills(inputs.office.dir, ignoredFolders(applied), home);
+
+    for (const line of describeIgnoredSkills(hidden, home)) {
+      problems.push({ level: "passed", message: `ignored skill folders: ${line}` });
+    }
 
     if (configured.length === 0 && (yield* writtenConfig(inputs.machineData)) === undefined) {
       return problems;

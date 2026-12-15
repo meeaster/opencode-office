@@ -2,6 +2,8 @@
 
 Its server plugin offers `opencode-plugin` for building and verifying plugins and desktop panels, and `opencode-sessions` for searching conversation history.
 
+In office folders, the plugin hides `~/.claude/skills/synced` by default and keeps other Claude skills available. Configure `ignore_claude_synced_skills` and `ignore_skill_folders` under `opencode` in `Office.Standard`. For example, `yield* Office.Standard({ opencode: { ignore_skill_folders: ["~/.agents/skills/unwanted"] } })` excludes an additional folder. Run `office sync`, then `office check --verbose` to see the applied exclusions.
+
 `OpenCode` (selected by `Standard`) is how other packages reach OpenCode. It owns three registries, which packages add to in their `setup` with handles from `@office/core/opencode/handles`:
 
 | Registry | Adds | What office does with it |

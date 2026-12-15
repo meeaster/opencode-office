@@ -14,7 +14,6 @@ type Location = "kernel" | "kernel/commands" | Feature | Package | undefined;
 type Allowed = { from: string; to: Feature | Package | "kernel/commands"; needsApi?: true };
 
 const allowed: ReadonlyArray<Allowed> = [
-  { from: "src/commands/check/repository.ts", to: "packages/office", needsApi: true },
   { from: "src/commands/compose.ts", to: "packages/secrets", needsApi: true },
   { from: "src/commands/executor.ts", to: "packages/secrets", needsApi: true },
   { from: "src/commands/instructions.ts", to: "packages/office", needsApi: true },

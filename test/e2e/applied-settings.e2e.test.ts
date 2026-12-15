@@ -21,7 +21,7 @@ test("sync publishes every selected package's settings, defaults included, befor
 
   // The template's rule takes precedence over the exclude block.
   expect(git(["check-ignore", "-v", snapshotPath], dir)).toStartWith(".gitignore:");
-  expect(applied().office).toEqual({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
+  expect(applied().opencode).toMatchObject({ ignore_claude_synced_skills: true, ignore_skill_folders: [] });
   expect(applied().seeds).toEqual({});
   expect(applied().notes).toEqual({ count: 5, label: "notes", fail: false });
   // The hook saw the settings it was applied with.

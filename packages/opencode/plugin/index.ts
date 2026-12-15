@@ -1,9 +1,16 @@
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { Effect, Option, Ref, Result, Schema } from "effect";
+import { Config, Effect, Option, Queue, Ref, Result, Schema, Scope, Semaphore, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
-import { packageFolderOf } from "@office/core/sdk/applied-settings";
+import type { Location } from "@opencode/plugin/effect";
+import type { Registration } from "@opencode/plugin/effect/registration";
+import type { SessionDomain } from "@opencode/plugin/effect/session";
+import { officeRootAt, officeRootOf, packageFolderOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
+import { expandFolder, ignoredFolders, inFolders } from "./ignored-skills.ts";
+
+const SkillSettings = Schema.Struct({ ignore_claude_synced_skills: Schema.Boolean, ignore_skill_folders: Schema.Array(Schema.String) });
 
 class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileError", {
   path: Schema.String,
@@ -32,7 +39,9 @@ const readSkill = Effect.fn("opencode.readSkill")(function* (id: string, path: s
 
 /** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
 export interface Host {
-  readonly skill: Pick<SkillDomain, "transform">;
+  readonly location: Pick<Location.Info, "directory">;
+  readonly session: Pick<SessionDomain, "hook">;
+  readonly skill: Pick<SkillDomain, "transform" | "list">;
 }
 
 export default Plugin.define({
@@ -57,5 +66,69 @@ export default Plugin.define({
         }
       });
     }
+
+    const office = yield* officeRootAt(ctx.location.directory);
+    if (Option.isNone(office)) {
+      return;
+    }
+
+    const root = yield* Effect.orDie(officeRootOf(import.meta.dirname));
+    const settings = yield* Effect.orDie(readAppliedSettingsAs(root, "opencode", SkillSettings));
+    const home = yield* Config.String("HOME").pipe(Effect.orElseSucceed(() => homedir()));
+    const folders = ignoredFolders(settings).map(folder => expandFolder(folder, home, office.value));
+
+    if (folders.length === 0) {
+      return;
+    }
+
+    const scope = yield* Effect.scope;
+    const hidden = (skills: ReadonlyArray<Skill.Info>) => Effect.gen(function* () {
+      const inside = yield* Effect.forEach(skills, skill => inFolders(folders, skill.path));
+
+      return skills.flatMap((skill, index) => inside[index] ? [skill.id] : []);
+    });
+
+    // OpenCode applies skill transforms in the order they were registered, on every load of the
+    // skills, and reads the global and compatibility skill folders in plugins of its own that
+    // register after this one. So the removal is registered again, last, whenever a skill it should
+    // have removed is still listed: once after startup, and again should a later registration ever
+    // follow it. From then on it runs on each load, which OpenCode starts when a folder changes.
+    const removal = yield* Ref.make(Option.none<Registration>());
+    // The prompt hook and the check after a load can ask at once; one registers at a time.
+    const removing = yield* Semaphore.make(1);
+
+    const removeIgnored = Effect.gen(function* () {
+      if ((yield* hidden((yield* ctx.skill.list()).data)).length === 0) {
+        return;
+      }
+
+      const earlier = yield* Ref.get(removal);
+      const next = yield* ctx.skill.transform((editor) => {
+        const ids = run(hidden(editor.list()));
+
+        for (const id of ids) {
+          editor.remove(id);
+        }
+      }).pipe(Scope.provide(scope));
+
+      yield* Ref.set(removal, Option.some(next));
+      if (Option.isSome(earlier)) {
+        yield* earlier.value.dispose;
+      }
+    }).pipe(
+      removing.withPermits(1),
+      Effect.catch(error => Effect.logError(`opencode plugin: skills in ignored folders may still be listed: ${error instanceof Error ? error.message : String(error)}`)),
+    );
+
+    // One check after each load of the skills, once the load has finished: a load asks for it
+    // synchronously, and checks asked for before the last one ran are one check.
+    const loads = yield* Queue.sliding<void>(1);
+
+    yield* Stream.fromQueue(loads).pipe(
+      Stream.runForEach(() => removeIgnored),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* ctx.skill.transform(() => { Queue.offerUnsafe(loads, undefined); });
+    yield* ctx.session.hook("prompt", () => removeIgnored);
   }),
 });
