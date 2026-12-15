@@ -70,7 +70,7 @@ export async function machineUnitReport(dir: string) {
 }
 
 export function makeMachineUnit(dir: string, { name = "t", demo = true } = {}) {
-  writeUnit(dir, {
+  writeUnit(dir, { minimal: true,
     identity: { name, state: join(dirname(dir), "state") },
     standard: { tools: { sfw: { track: "release", enabled: false } } },
     packages: demo ? ["demo"] : [],

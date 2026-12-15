@@ -134,6 +134,8 @@ test("two packages may declare a name and a longer one starting with it; two dec
   expect(gather.committed).toContain(".office/notes/");
   expect(await printed(["notes", "show"])).toEqual(["long"]);
   expect(await printed(["notes", "other"])).toEqual(["short other"]);
+  unitPackage(dir, "long", '{committed:[".office/short/"]}');
+  expectOfficeError(await failureOf(commandHelp({ dir })), ".office/short/ belongs to selected package short");
 });
 
 test("a committed folder that isn't one plain folder under .office/, or is one office keeps, fails its package's load naming it", async () => {

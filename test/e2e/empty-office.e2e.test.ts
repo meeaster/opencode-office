@@ -1,24 +1,12 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import manifest from "../../package.json";
-import { installer, typedProject } from "../support/typed-project.ts";
+
+import { freshProject, installer } from "../support/typed-project.ts";
 import { projectRegistry } from "../support/typed-registry.ts";
 
 test("an empty office runs its whole lifecycle without claiming the host", async () => {
-  using f = await typedProject({ withInstaller: true });
-  f.write("office.ts", `
-import { Effect } from "effect";
-import { Office } from "@office/core";
-export default Office.define({ name: "notes" }, Effect.void);
-`);
-  const { typescript, "@types/bun": bun } = manifest.devDependencies;
-  f.write("package.json", JSON.stringify({ ...JSON.parse(f.read("package.json")), devDependencies: { typescript, "@types/bun": bun } }));
-  rmSync(join(f.dir, ".opencode"), { recursive: true });
-  rmSync(join(f.dir, "tsconfig.plugins.json"));
-  rmSync(join(f.dir, "office.lock"));
-  f.write(".gitignore", "/node_modules/\n");
-
+  using f = freshProject();
   const registry = projectRegistry(f.root, true);
   try {
     installer(f.root, f.env, registry.url.origin, false);
@@ -29,7 +17,6 @@ export default Office.define({ name: "notes" }, Effect.void);
     await registry.stop(true);
   }
 
-  rmSync(join(f.dir, "mise.toml"));
   const attempted = join(f.root, "host-calls");
   for (const name of ["age", "age-keygen", "sops", "docker", "systemctl", "systemd-run"]) {
     writeFileSync(join(f.bin, name), `#!/bin/sh\necho ${name} >> '${attempted}'\nexit 1\n`, { mode: 0o755 });

@@ -4,7 +4,7 @@
 #
 # An exact pin of a tool the office's packages require holds that shared tool at office bump's
 # selection. mise doesn't load this file where it is: office sync links it into mise's global conf.d
-# (once office setup has your yes), after the packages' setup in .office/mise/. mise.toml beside it
+# (once office setup has your yes), after the packages' setup in .office/mise/. An optional mise.toml beside it
 # is folder-scoped instead: what the office repository itself needs, in the office's folders only,
 # where it wins over this file, as a working repository's mise.toml does in its own.
 [tools]

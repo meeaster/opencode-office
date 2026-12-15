@@ -5,7 +5,7 @@ import { git } from "../git.ts";
 import { machineFile } from "../machine-file.ts";
 import { OfficeError } from "../office-error.ts";
 import { Name } from "../schema.ts";
-import { toolFiles, toolPath, writeToolFile } from "../tool.ts";
+import { toolFiles, toolPath, toolRepository, writeToolFile } from "../tool.ts";
 
 export const starterFiles = Effect.fn("launcher.starterFiles")(function* () {
   const files = new Map<string, string>();
@@ -29,7 +29,7 @@ export const init = Effect.fn("launcher.init")(function* (target: string, name?:
   const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
   for (const [file, source] of yield* starterFiles()) {
     const text = utf8.decode(yield* fs.readFile(toolPath(source)));
-    yield* writeToolFile(join(dir, file), text.replaceAll("__OFFICE__", officeName));
+    yield* writeToolFile(join(dir, file), text.replaceAll("__OFFICE__", officeName).replaceAll("__OFFICE_REPOSITORY__", toolRepository));
   }
   yield* git(["init", "--quiet", "--initial-branch=main", dir]);
 

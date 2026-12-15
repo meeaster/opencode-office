@@ -224,6 +224,11 @@ function committedFolders(definitions: ReadonlyMap<string, Pick<PackageManifest,
 
   for (const [name, { committed }] of definitions) {
     for (const folder of committed) {
+      const namespace = folder.split("/")[1].toLowerCase();
+      if (namespace !== name && definitions.has(namespace)) {
+        problems.push({ packages: [name, namespace], named: true, message: `${folder} belongs to selected package ${namespace}; package ${name} cannot declare it committed` });
+        continue;
+      }
       const first = owners.get(folder);
 
       if (first === undefined) {

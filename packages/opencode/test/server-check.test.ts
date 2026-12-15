@@ -7,7 +7,7 @@ import { ConfigProvider, Effect, Schema } from "effect";
 import { officeInfo } from "../../../src/lifecycle-inputs.ts";
 import { runtimeChecks } from "../runtime-checks.ts";
 import { Settings } from "../settings.ts";
-import { clientManager } from "./client-manager.fixture.ts";
+import { clientManager, withClientManager } from "./client-manager.fixture.ts";
 import { rootSession } from "../server-check.ts";
 import { opencode } from "../handles.ts";
 import { collectReports } from "../../../test/support/check-report.ts";
@@ -121,17 +121,12 @@ test("runtime checks read native credentials and report the version served at th
   const state = join(rootDir, ".local/state/opencode");
   const service = join(state, "service-feature-x.json");
   const check = () => run(runtimeChecks({ office: officeInfo(office), entries: () => [], settings: Schema.decodeUnknownSync(Settings)({ server: { url: server?.url.origin } }), machineData: rootDir }).pipe(
+    withClientManager(rootDir),
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { HOME: rootDir, XDG_STATE_HOME: "relative", OPENCODE_CHANNEL: "feature/x" } })),
   ));
   clientManager(rootDir, 123);
-  const path = process.env.PATH;
-  process.env.PATH = rootDir + ":" + path;
-  try {
-    expect(await check()).toContainEqual({ level: "failed", message: `root: OpenCode: cannot read OpenCode credentials from ${service}; run office up` });
-    mkdirSync(state, { recursive: true });
-    writeFileSync(service, JSON.stringify({ pid: 123, url: server?.url.origin, password: "fixture" }));
-    expect(await check()).toContainEqual({ level: "passed", message: "OpenCode version: the host's server runs 1.2.3 (not pinned by office)" });
-  } finally {
-    process.env.PATH = path;
-  }
+  expect(await check()).toContainEqual({ level: "failed", message: `root: OpenCode: cannot read OpenCode credentials from ${service}; run office up` });
+  mkdirSync(state, { recursive: true });
+  writeFileSync(service, JSON.stringify({ pid: 123, url: server?.url.origin, password: "fixture" }));
+  expect(await check()).toContainEqual({ level: "passed", message: "OpenCode version: the host's server runs 1.2.3 (not pinned by office)" });
 });

@@ -8,7 +8,7 @@ import { ConfigProvider, Effect } from "effect";
 import { graphOf, parseLock } from "../../src/project/graph.ts";
 import { projectPolicy } from "../../src/project/policy.ts";
 import { recordInstallation } from "../../src/project/receipt.ts";
-import { toolPath } from "../../src/tool.ts";
+import { toolPath, toolRepository } from "../../src/tool.ts";
 import { fixtureExecutable } from "./compiled.fixture.ts";
 import { run } from "./effect.ts";
 import { git } from "./git.ts";
@@ -221,6 +221,22 @@ export async function typedProject({ withInstaller = false, socketFirewall = tru
     const graph = yield* Effect.fromResult(graphOf(policy, lock));
     return yield* recordInstallation(policy, graph, policy.lock);
   }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }))));
+  return { ...projectCase(root, dir, env), installation };
+}
+
+export function freshProject() {
+  const root = mkdtempSync(join(base, "typed-case-"));
+  const dir = join(root, "notes");
+  const env = machine(root);
+  execFileSync(exe, ["init", dir], { cwd: root, env });
+  const project = projectCase(root, dir, env);
+  const repo = join(seed, "core");
+  const source = `git+${pathToFileURL(repo)}#${git(["rev-parse", "HEAD"], repo)}`;
+  project.write("package.json", project.read("package.json").replace(`git+https://github.com/${toolRepository}.git#main`, source));
+  return project;
+}
+
+function projectCase(root: string, dir: string, env: Machine) {
   const invoke = (...args: Array<string>) => {
     const child = Bun.spawnSync([exe, "--office", dir, ...args], { cwd: dir, env });
     return { status: child.exitCode, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
@@ -233,7 +249,7 @@ export async function typedProject({ withInstaller = false, socketFirewall = tru
     return result.stdout + result.stderr;
   };
   return {
-    root, dir, env, home: env.HOME, bin: join(root, "bin"), exe, installation, invoke, cli,
+    root, dir, env, home: env.HOME, bin: join(root, "bin"), exe, invoke, cli,
     read: (file: string) => read(join(dir, file)),
     write: (file: string, text: string, mode?: number) => write(join(dir, file), text, mode),
     [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }),

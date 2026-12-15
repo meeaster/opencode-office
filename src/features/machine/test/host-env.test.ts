@@ -76,7 +76,7 @@ test("Zsh setup recognizes its own quoted handoff and leaves indirect activation
 });
 
 function makeOffice(office: string, { firewall = true, path = [], env = {} }: { firewall?: boolean; path?: Array<string>; env?: Record<string, string | number> } = {}) {
-  writeUnit(office, { packages: ["demo"], standard: { tools: { sfw: { track: "release", enabled: firewall } } } });
+  writeUnit(office, { minimal: true, packages: ["demo"], standard: { tools: { sfw: { track: "release", enabled: firewall } } } });
   unitPackage(office, "demo", JSON.stringify({ host: { path, env } }));
 }
 
@@ -119,7 +119,7 @@ test("a package's host PATH entries add package-relative, home-relative and abso
 
   const sourced = Bun.spawnSync(["sh", "-c", `. '${hostFolders().envFile}'; printf '%s' "$PATH"`], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
 
-  expect(sourced).toBe(`${hostWrappers(hostFolders())}:${projectionPath(await readOffice(office))}:${join(process.env.MISE_DATA_DIR || join(dir, "home/.local/share/mise"), "shims")}:${join(dir, "home/.opencode/bin")}:${join(office, ".office/packages/demo/bin")}:${join(dir, "home/.local/bin")}:/opt/demo/bin:/usr/bin:/bin`);
+  expect(sourced).toBe(`${hostWrappers(hostFolders())}:${projectionPath(await readOffice(office))}:${join(process.env.MISE_DATA_DIR || join(dir, "home/.local/share/mise"), "shims")}:${join(office, ".office/packages/demo/bin")}:${join(dir, "home/.local/bin")}:/opt/demo/bin:/usr/bin:/bin`);
 });
 
 test("a package's host variables reach the environment file", async () => {

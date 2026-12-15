@@ -1,8 +1,8 @@
-/references/
 /.office/resolved/
 /.office/runtime/
 /.office/tmp/
-# Working repositories, their worktrees and scratch work are checkouts and files of their own, never the office's.
+# Independent checkouts and scratch files stay outside office commits, even after deselection.
+/references/
 /repos/
 /scratch/
 /worktrees/

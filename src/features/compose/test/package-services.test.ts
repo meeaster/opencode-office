@@ -81,7 +81,7 @@ volumes:
   expect(composeProblems("doop", valid)).toEqual([]);
 
   const invalid = `services:
-  opencode:
+  worker:
     image: x
   doop:
     ports: ["8080:80", 3000, { target: 80 }]
@@ -94,7 +94,7 @@ networks:
 `;
 
   expect(composeProblems("doop", invalid)).toEqual([
-    "services.opencode: must be named doop or doop-*",
+    "services.worker: must be named doop or doop-*",
     "volumes.data: must be named doop or doop-*",
     "networks.doopnet: must be named doop or doop-*",
     'services.doop.ports[0]: must bind 127.0.0.1, such as "127.0.0.1:8080:80" or host_ip: 127.0.0.1',
@@ -103,7 +103,7 @@ networks:
     "services.doop-host: network_mode host would publish every port beyond 127.0.0.1",
   ]);
 
-  expect(composeProblems("opencode", "services:\n  opencode-x:\n    image: x\n")).toEqual([]);
+  expect(composeProblems("worker", "services:\n  worker-x:\n    image: x\n")).toEqual([]);
 });
 
 test("a package's secrets carry its namespace, its name by default, and don't take a setting's variable", () => {

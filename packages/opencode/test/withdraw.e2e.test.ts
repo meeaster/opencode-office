@@ -55,6 +55,8 @@ test("withdraw refuses drift before removing delivery, then removes all generati
 test("withdraw keeps a shared panel and its registration when another office synced last", async () => {
   using f = await fixture();
   f.select("both");
+  const parent = join(f.dir, ".opencode/plugins");
+  mkdirSync(parent, { recursive: true });
   await f.run(["sync", "--packages"]);
   const panel = join(f.env.OFFICE_APP_PANELS_DIR, "common");
   const record = join(panel, "office-panel.json");
@@ -65,5 +67,5 @@ test("withdraw keeps a shared panel and its registration when another office syn
   expect(await f.run(["opencode", "withdraw"])).toContain("Skipped panel common: last synced by office other");
   expect(readFileSync(config, "utf8")).toBe(registration);
   expect(existsSync(join(panel, "gui-experimental.cjs"))).toBe(true);
-  expect(existsSync(join(f.dir, ".opencode/plugins/common"))).toBe(false);
+  expect(readdirSync(parent)).toEqual([]);
 });

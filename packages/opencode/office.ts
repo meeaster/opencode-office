@@ -37,6 +37,8 @@ export default Package.define({
   setup: ctx => Effect.gen(function* () {
     if (ctx.settings.server) {
       yield* ctx.providers.require("systemd", "server");
+      yield* ctx.providers.require("cron", "server");
+      yield* cron.jobs.add(ctx, { name: "upgrade", schedule: "30 7 * * *", script: "scripts/upgrade.sh" });
       yield* systemd.userUnits.add(ctx, yield* serverUnit(ctx.settings.server));
     }
     if (ctx.settings.executor_app) {
@@ -55,7 +57,6 @@ export default Package.define({
       script: "scripts/install.ts",
       description: "OpenCode",
     });
-    yield* cron.jobs.add(ctx, { name: "upgrade", schedule: "30 7 * * *", script: "scripts/upgrade.sh" });
   }),
   prepareSync: inputs => Effect.gen(function* () {
     const plugins = yield* preparePlugins(inputs);

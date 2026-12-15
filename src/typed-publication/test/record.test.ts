@@ -63,7 +63,7 @@ async function fixture() {
     return { default: Office.define(identity, Effect.asVoid(withSlot("Media.preview", call))) };
   }, root);
   const office = await run(isolated(loadOffice(root, Schema.decodeUnknownSync(OfficeConfig)({
-    ...identity, packages: [{ name: "preview", settings: input }], opencode: { url: "http://localhost:49374" },
+    ...identity, packages: [{ name: "preview", settings: input }],
   }))));
   const installation: Installation = {
     root, graph: sha256("installed"), coreRevision: "a".repeat(40), minimumReleaseAgeHours: 72,
@@ -209,7 +209,7 @@ test("timers use live owner scripts and verified deliveries without gathering br
     name: "studio", private: true, office: { format: 1 },
     dependencies: { "@office/core": "git+https://example.org/office.git#main", effect: "4.2.1", "@effect/platform-bun": "4.2.1" },
   }));
-  writeFileSync(join(root, "pnpm-workspace.yaml"), `packages: ["test/plugin-host"]
+  writeFileSync(join(root, "pnpm-workspace.yaml"), `packages: []
 minimumReleaseAge: 4320
 autoInstallPeers: false
 strictPeerDependencies: true

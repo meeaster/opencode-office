@@ -35,7 +35,7 @@ export const officeTools = [
 /** `mise registry --json` entries for the office package's tools, for a fake mise's registry. */
 export const officeRegistry = officeTools.map(({ short, tool }) => ({ short, backends: [tool] }));
 
-/** `mise registry --json` entries for the tools the template's commit-hooks and secret-scanning require by short name. */
+/** `mise registry --json` entries for the tools commit-hooks and secret-scanning require by short name. */
 export const templateRegistry = [{ short: "pre-commit", backends: ["aqua:pre-commit/pre-commit"] }, { short: "gitleaks", backends: ["aqua:gitleaks/gitleaks"] }];
 
 /** A shell line for a fake mise script: it answers `mise registry --json` with the built-ins' short names, as an office reads them. */

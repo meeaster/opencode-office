@@ -34,10 +34,12 @@ afterEach(() => {
 });
 
 test("the authoring fingerprint covers tracked and new paths, bytes and mode, independent of index state", async () => {
-  const inputs = ["office.ts", "packages.ts", "config/deep/helper.ts", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "tsconfig.plugins.json",
-    "test/plugin-host/package.json", "packages/example/package.json", "packages/example/office.ts", "packages/example/assets/file.ignored"];
+  const inputs = ["office.ts", "packages.ts", "config/deep/helper.ts", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "tsconfig.worker.json",
+    "test/worker/package.json", "packages/example/package.json", "packages/example/office.ts", "packages/example/assets/file.ignored"];
+  const workspace = "packages: [test/worker]\nautoInstallPeers: false\nstrictPeerDependencies: true\nblockExoticSubdeps: true\nminimumReleaseAge: 4320\n";
+  const original = (path: string) => path === "pnpm-workspace.yaml" ? workspace : path;
   for (const path of inputs) {
-    write(path);
+    write(path, original(path));
   }
   git(["add", "-f", "--", "packages/example/assets/file.ignored"], dir);
   const hash = () => run(fingerprint(dir));
@@ -46,14 +48,14 @@ test("the authoring fingerprint covers tracked and new paths, bytes and mode, in
   expect(baseline).toMatch(/^[0-9a-f]{64}$/);
   git(["add", "."], dir);
   for (const path of ["node_modules/core/index.ts", "packages/example/node_modules/demo/index.ts", "packages/example/temp.ignored", "config/temp.ignored",
-    "packages/example/target/build", ".office/runtime/settings.json", "office.lock", "skills.lock", "other.ts"]) {
-    write(path);
+    "packages/example/target/build", ".office/runtime/settings.json", "office.lock", "skills.lock", "other.ts", "test/other/ignored.ts"]) {
+    write(path, original(path));
   }
   expect(await hash()).toBe(baseline);
   for (const path of inputs) {
-    write(path, "changed");
+    write(path, original(path) + "\n# changed");
     expect(await hash()).not.toBe(baseline);
-    write(path);
+    write(path, original(path));
   }
   const script = "packages/example/job.sh";
   write(script);

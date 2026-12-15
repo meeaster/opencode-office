@@ -16,7 +16,7 @@ echo '{"name":"@office/core","version":"1.0.0","officeLauncherProtocol":1,"peerD
 echo '{"name":"@other/tools","version":"1.0.0","peerDependencies":{"effect":"4.x","@office/core":"1.x"}}' > "$dir/repo/sub/pkg/package.json"
 git -C "$dir/repo" add .
 git -C "$dir/repo" commit -qm first
-cp -r template/office/{pnpm-workspace.yaml,test} "$dir/project/"
+cp template/office/pnpm-workspace.yaml "$dir/project/"
 echo '{"name":"local","version":"1.0.0","peerDependencies":{"effect":"4.x","@office/core":"1.x"}}' > "$dir/project/packages/local/package.json"
 echo 'throw Error("owner code evaluated")' > "$dir/project/office.ts"
 

@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LifecycleProject } from "../../../test/e2e/lifecycle-project.fixture.ts";
+import { launchUnit } from "../../../test/e2e/lifecycle-project.fixture.ts";
 
 export const unit = "office-studio-pkg-opencode.server.service";
 export async function serverOrigin() {
@@ -58,40 +59,5 @@ server = HTTPServer((sys.argv[4], int(sys.argv[6])), Handler)
 state.write_text(json.dumps({"url": "${origin}", "password": "fixture", "pid": os.getpid()}))
 server.serve_forever()
 `);
-  // Run this unit's emitted ExecStart with its Environment lines. Delegate every other
-  // manager operation to the fixture; it records invocation IDs and active state.
-  const manager = join(f.bin, "systemctl");
-  const shim = readFileSync(manager, "utf8");
-  writeFileSync(manager, shim.replace('case "$1" in', `if [ "$unit" = "${unit}" ]; then
-  case "$1" in
-    try-restart|restart) kill "$(cat "$state/$unit")" || exit 1;;
-  esac
-  case "$1" in
-    start|try-restart|restart) python3 "$HOME/start.py" "$OFFICE_SYSTEMD_USER_DIR/$unit" > "$state/$unit"; exit $?;;
-    disable) [ ! -f "$state/$unit" ] || kill "$(cat "$state/$unit")";;
-  esac
-fi
-case "$1" in`));
-  writeFileSync(join(f.home, "start.py"), `import json, os, re, subprocess, sys
-env = dict(os.environ)
-def words(line):
-    return [json.loads(word).replace("%%", "%") for word in re.findall(r'"(?:\\\\.|[^"\\\\])*"', line)]
-for line in open(sys.argv[1]):
-    if line.startswith("Environment="):
-        key, value = words(line)[0].split("=", 1)
-        env[key] = value
-    if line.startswith("ExecStart="):
-        argv = [word.replace("$$", "$") for word in words(line)]
-with open(os.path.join(env["HOME"], "server.log"), "w") as log:
-    print(subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True).pid)
-`);
-  const marker = join(f.home, "manager", unit);
-  return { program, marker, stop: () => {
-    if (existsSync(marker)) {
-      const pid = Number(readFileSync(marker, "utf8"));
-      if (pid > 1) {
-        process.kill(pid, "SIGTERM");
-      }
-    }
-  } };
+  return { program, ...launchUnit(f, unit) };
 }

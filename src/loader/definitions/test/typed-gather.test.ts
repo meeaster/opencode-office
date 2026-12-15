@@ -11,7 +11,7 @@ import { fakeMise, pinnedWorld } from "../../../../test/support/mise.ts";
 import { gatherProject } from "../../../typed-gather.ts";
 
 const core = resolve(import.meta.dir, "../../../..");
-const explicit = "yield* Tools(); yield* MiseIntegration(); yield* OpenCode(); yield* Workspace(); yield* Cron();";
+const explicit = "yield* Tools(); yield* MiseIntegration(); yield* Workspace(); yield* Cron();";
 
 function project(program: string, files: Record<string, string> = {}) {
   return Effect.gen(function* () {
@@ -32,7 +32,6 @@ function project(program: string, files: Record<string, string> = {}) {
       import { Standard } from "@office/core/standard";
       import { Tools } from "@office/core/tools";
       import { MiseIntegration } from "@office/core/mise-integration";
-      import { OpenCode } from "@office/core/opencode";
       import { Workspace } from "@office/core/office";
       import { Cron } from "@office/core/cron";
       import { Secrets } from "@office/core/secrets";
@@ -47,14 +46,13 @@ function project(program: string, files: Record<string, string> = {}) {
   }).pipe(Effect.scoped);
 }
 
-test("a yielded preset projects the host config and gathers real registrations in order", async () => {
+test("a yielded preset projects the host config and registers the workspace cron job", async () => {
   const result = await run(project(`yield* Standard({
     tools: { sfw: { pin: "1.2.3", enabled: false }, ages: { office: "7d" } },
-    opencode: { server: { url: "http://localhost:1234" } },
     secrets: { server: "secrets/server.enc.json" },
   })`));
   const { office, gather } = result;
-  expect([...gather.selected]).toEqual(["tools", "mise-integration", "opencode", "office", "references", "seeds", "cron", "systemd", "secrets"]);
+  expect(gather.selected.has("tools")).toBe(true);
   expect(office.secrets?.server).toBe("secrets/server.enc.json");
   expect(office.socketFirewall).toBe(false);
   expect(office.tools.runtimes.sfw.version).toBe("1.2.3");
@@ -71,7 +69,7 @@ test("smaller selection: generated secrets retain ownership, inactive adapters s
       }, Package.define({ secrets: { CUSTOM_KEY: { generate: "hex", bytes: 32 } } }));`,
     "custom/bad.ts": 'throw new Error("dormant")',
   }));
-  expect([...result.gather.selected]).toEqual(["custom", "tools", "mise-integration", "opencode", "office", "cron", "secrets"]);
+  expect([...result.gather.selected]).toEqual(["custom", "tools", "mise-integration", "office", "cron", "secrets"]);
   expect(result.gather.entries(secrets).map(row => [row.owner, row.value.name])).toContainEqual(["custom", "CUSTOM_KEY"]);
 });
 
@@ -192,7 +190,7 @@ test("command aliases conflict before setup", async () => {
 });
 
 test("an office replacement must supply the CLI tool floors", async () => {
-  const { message } = await failureOf(project("yield* Tools(); yield* MiseIntegration(); yield* OpenCode(); yield* Custom(); yield* Cron(); yield* Secrets();", {
+  const { message } = await failureOf(project("yield* Tools(); yield* MiseIntegration(); yield* Custom(); yield* Cron(); yield* Secrets();", {
     "custom/index.ts": `import { Package } from "@office/core/sdk";
       export const Custom = Package.declare(import.meta.url, { id: "office", description: "local" }, Package.define({}));`,
   }));

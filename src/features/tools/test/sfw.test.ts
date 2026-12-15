@@ -88,7 +88,7 @@ test("the mise wrapper runs installs through sfw, reshim without its folder, and
   expect(run("sh", `${shellQuote(join(dir, "node"))} install`, path).out).toBe(`mise install path=${path}\n`);
 });
 
-const environment = { path: ["/opt/office/sfw/bin", "/home/u/.local/share/mise/shims", "/home/u/.opencode/bin", "/opt/it's here"], variables: [["NPM_CONFIG_MIN_RELEASE_AGE", "3"], ["QUOTED", "a 'b' $c `d`"]] satisfies Array<[string, string]> };
+const environment = { path: ["/opt/office/sfw/bin", "/home/u/.local/share/mise/shims", "/home/u/.vendor/bin", "/opt/it's here"], variables: [["NPM_CONFIG_MIN_RELEASE_AGE", "3"], ["QUOTED", "a 'b' $c `d`"]] satisfies Array<[string, string]> };
 
 for (const shell of ["sh", "bash", "zsh"]) {
   test.skipIf(!available(shell))(`the environment file sourced twice in ${shell} puts its PATH entries first once, sets the variables and prints nothing`, () => {
@@ -96,7 +96,7 @@ for (const shell of ["sh", "bash", "zsh"]) {
 
     writeFileSync(file, envScript("test", file, environment));
 
-    const start = "/usr/bin:/home/u/.opencode/bin:/bin";
+    const start = "/usr/bin:/home/u/.vendor/bin:/bin";
     const script = `. ${shellQuote(file)}; . ${shellQuote(file)}; printf '%s|%s|%s|%s' "$PATH" "$NPM_CONFIG_MIN_RELEASE_AGE" "$QUOTED" "$OFFICE_ENV_FILE"`;
 
     expect(run(shell, script, start)).toEqual({ out: `${environment.path.join(":")}:/usr/bin:/bin|3|a 'b' $c \`d\`|${file}`, err: "", status: 0 });

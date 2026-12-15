@@ -23,4 +23,4 @@ An office is a source-controlled folder for any kind of work: software projects,
 
 ## Where the code stands
 
-The vision is ahead of the code. Today OpenCode is built into the core, and several capabilities are compiled into the CLI rather than delivered as packages. The code moves toward the vision in steps.
+The vision is ahead of the code. An empty office is supported, and OpenCode is an opt-in package. Several other capabilities still have code compiled into the CLI. The code moves toward the vision in steps.

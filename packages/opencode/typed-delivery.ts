@@ -14,7 +14,7 @@ import { bundlePackagePlugin, deliveredDifferences, readBundleRecords, recordCur
 import type { BundleRecord } from "./bundles.ts";
 import { requirePluginDestination } from "./delivery.ts";
 import { officeFailure, readText, typeAt } from "./files.ts";
-import { copyFolder, officeEntries, pluginFolder, readCopies, writeCopies } from "./ownership.ts";
+import { copyFolder, officeEntries, pluginFolder, readCopyReceipt, writeCopies } from "./ownership.ts";
 
 const pluginAssets = (id: string, digest: string) => join(".office/runtime/plugins", id, digest);
 const error = (message: string) => new PackageError({ message });
@@ -146,13 +146,13 @@ const unchanged = Effect.fnUntraced(function* (target: string, record?: BundleRe
 
 const receipts = Effect.fnUntraced(function* (office: OfficeInfo, strict = false) {
   yield* requirePluginDestination(office);
-  const copies = yield* readCopies(office);
+  const receipt = yield* readCopyReceipt(office);
   const path = join(office.dir, copyFolder, "bundles.json");
   const type = yield* typeAt(path);
   if (type && type !== "File") {
     return yield* error(`${path} is not a regular file`);
   }
-  return { copies, records: yield* readBundleRecords(office, strict), generations: yield* generations(office) };
+  return { ...receipt, records: yield* readBundleRecords(office, strict), generations: yield* generations(office) };
 });
 
 type Receipts = Effect.Success<ReturnType<typeof receipts>>;
@@ -189,6 +189,16 @@ const deliver = Effect.fn("opencode.deliverPreparedPlugins")(function* (office: 
   const records = new Map(items.map(item => [item.id, item.record]));
   const copies = new Set(records.keys());
   const changes: Array<string> = [];
+  const created = new Set(previous.created);
+  if (items.length) {
+    for (const parent of [".opencode", pluginFolder] as const) {
+      const path = join(office.dir, parent);
+      if (!(yield* typeAt(path))) {
+        yield* fs.makeDirectory(path);
+        created.add(parent);
+      }
+    }
+  }
   for (const item of items) {
     if (item.assets && !reusable.has(item.id)) {
       yield* fs.makeDirectory(dirname(item.retained), { recursive: true });
@@ -198,7 +208,6 @@ const deliver = Effect.fn("opencode.deliverPreparedPlugins")(function* (office: 
       continue;
     }
     if (!present.has(item.id)) {
-      yield* fs.makeDirectory(dirname(item.target), { recursive: true });
       yield* place(item.entries, item.target);
     } else {
       const old = previous.records.get(item.id)?.files ?? {};
@@ -241,8 +250,8 @@ const deliver = Effect.fn("opencode.deliverPreparedPlugins")(function* (office: 
   if (!isDeepStrictEqual(records, previous.records)) {
     yield* writeBundleRecords(office, records);
   }
-  if (!isDeepStrictEqual(copies, previous.copies)) {
-    yield* writeCopies(office, copies);
+  if (!isDeepStrictEqual(copies, previous.copies) || created.size !== previous.created.length) {
+    yield* writeCopies(office, copies, [...created]);
   }
   return changes;
 }, officeFailure);
@@ -334,7 +343,8 @@ export const planWithdrawal = Effect.fn("opencode.planWithdrawal")(function* (of
     for (const path of remove) {
       yield* fs.remove(path, { recursive: true, force: true });
     }
-    for (const path of [...generationFolders, base, join(office.dir, copyFolder)]) {
+    const parents = [pluginFolder, ".opencode"].filter(path => previous.created.some(parent => parent === path));
+    for (const path of [...generationFolders, base, join(office.dir, copyFolder), ...parents.map(path => join(office.dir, path))]) {
       if ((yield* typeAt(path)) === "Directory" && !(yield* fs.readDirectory(path)).length) {
         yield* fs.remove(path);
       }

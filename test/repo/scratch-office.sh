@@ -52,7 +52,7 @@ cat > home/.opencode/bin/opencode <<'MOCK'
 set -eu
 [[ $HOME == */office-scratch.????/home ]]
 case "$*" in
-  "service set port $OPENCODE_PORT") ;;
+  "service set port "*) grep -Fq "http://127.0.0.1:$4\"" "${HOME%/*}/office/office.ts" ;;
   *) exit 1 ;;
 esac
 MOCK
@@ -76,8 +76,8 @@ case "$*" in
     grep -Fq "git+file://$run/core#$(cat pnpm-lock.yaml)" package.json
     grep -Fq "name: \"$name\", state: \"../state\"" office.ts
     port=$(sed -nE 's/.*Office.Executor\(\{ port: ([0-9]+) \}\).*/\1/p' office.ts)
-    [[ -n $port && $port != "$OPENCODE_PORT" ]]
-    grep -Fq "http://127.0.0.1:$OPENCODE_PORT\"" office.ts ;;
+    server=$(sed -nE 's|.*http://127\.0\.0\.1:([0-9]+)".*|\1|p' office.ts)
+    [[ -n $port && -n $server && $port != "$server" ]] ;;
   "pin --office $root") test -s pnpm-lock.yaml; touch office.lock ;;
   "setup --office $root --manage-machine --generate-age-key")
     [[ $EXECUTOR_OWNER_EMAIL == scratch@example.com ]]

@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "description": "Initialize, sync and run an office: a source-controlled folder of work for OpenCode and Claude Code",
+  "officeRepository": "meeaster/opencode-office",
   "officeLauncherProtocol": 1,
   "exports": {
     ".": "./packages/index.ts",

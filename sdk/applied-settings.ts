@@ -5,7 +5,8 @@
 // it is and a bundler takes it whole, leaving `effect` to the runtime that supplies it:
 // `@office/core/sdk/applied-settings`. A plugin can run without platform services, so its
 // file work is Node's, inside named Effects that need no services. Node won't strip types under
-// node_modules, so a plain Node reader bundles it or runs `office settings get`.
+// node_modules, so a plain Node reader bundles it or runs `office settings get`. The re-exported
+// inspection helpers inputTrees and inspectionFingerprint use Bun.YAML to read workspace membership.
 import { lstatSync, readFileSync, realpathSync, watch } from "node:fs";
 import type { WatchEventType } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";

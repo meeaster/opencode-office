@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expectOfficeError, failureOf, run } from "../../../test/support/effect.ts";
-import { toolPath } from "../../tool.ts";
+import { toolPath, toolRepository } from "../../tool.ts";
 import { init } from "../init.ts";
 
 test("init creates an uninstalled typed office with its native starter assets on main", async () => {
@@ -16,15 +16,15 @@ test("init creates an uninstalled typed office with its native starter assets on
     expect(JSON.parse(read("package.json"))).toMatchObject({
       name: "my-studio",
       office: { format: 1 },
-      dependencies: { "@office/core": "git+https://github.com/meeaster/opencode-office.git#main" },
+      dependencies: { "@office/core": `git+https://github.com/${toolRepository}.git#main` },
     });
     expect(read("office.ts")).toContain('name: "my-studio"');
     expect(read("AGENTS.md")).toContain("my-studio");
     expect(read("pnpm-workspace.yaml")).toContain("minimumReleaseAge: 4320");
-    for (const file of [".gitignore", ".opencode/opencode.jsonc", "machine.mise.toml", "mise.toml"]) {
+    for (const file of [".gitignore", "machine.mise.toml"]) {
       expect(read(file)).toBe(readFileSync(toolPath(`template/office/${file}`), "utf8"));
     }
-    for (const file of ["office.yaml", "office.lock", "pnpm-lock.yaml", "node_modules", ".office"]) {
+    for (const file of ["mise.toml", "office.yaml", "office.lock", "pnpm-lock.yaml", "node_modules", ".office"]) {
       expect(existsSync(join(dir, file))).toBe(false);
     }
   } finally {

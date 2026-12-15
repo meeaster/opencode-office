@@ -9,6 +9,7 @@ test("a screened restart upgrade preserves the sibling and verifies the activate
   const sibling = join(f.home, "manager/office-studio-pkg-other.worker.service");
   const previous = readFileSync(sibling, "utf8");
   const pid = f.pid();
+  expect(f.cli(0, "check")).not.toMatch(/WARN|FAIL/);
   const jobs: Array<{ id: string; calendar: string }> = JSON.parse(f.cli(0, "cron", "list", "--json"));
   expect(jobs.find(job => job.id === "package.opencode.upgrade")?.calendar).toBe("*-*-* 07:30:00 UTC");
   const desired = f.read("office.ts");
@@ -22,8 +23,10 @@ test("a screened restart upgrade preserves the sibling and verifies the activate
   expect(readFileSync(sibling, "utf8")).toBe(previous);
   f.write("office.ts", desired);
   const checked = f.cli(0, "check");
-  expect(checked).not.toContain("definition changed");
+  expect(checked).not.toMatch(/WARN|FAIL/);
   expect(f.take().filter(line => line.includes("--user try-restart "))).toHaveLength(1);
   expect(checked).toContain("server runs 2.3.2");
   expect(checked).toMatch(/server.service.*active and ready as PID/);
+  f.cli(0, "down");
+  expect(f.files()).toEqual([]);
 }, 60_000);

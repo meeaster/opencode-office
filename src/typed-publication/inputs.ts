@@ -1,8 +1,10 @@
 import { dirname, join, relative, resolve } from "node:path";
 import { Effect, FileSystem } from "effect";
+import { auxiliaryMembers } from "../../sdk/workspace-members.ts";
 import { gitMarkerAbove } from "../exclude-plumbing.ts";
 import { runGit } from "../git.ts";
 import { sha256 } from "../lib/hash.ts";
+import { regularText, workspacePolicy } from "../project/policy.ts";
 import { OfficeError } from "../office-error.ts";
 
 const roots = new Set(["office.ts", "packages.ts", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"]);
@@ -23,7 +25,7 @@ export const authoringPaths = Effect.fn("publication.authoringPaths")(function* 
     return undefined;
   }
   const result = yield* runGit([
-    "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "config", "packages", "test/plugin-host",
+    "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "config", "packages", "test",
     ...[...generated].map(name => `:(exclude,glob)**/${name}/**`),
   ], dir);
 
@@ -46,20 +48,34 @@ export function treeDigest(files: ReadonlyArray<FileDigest>) {
   return sha256(JSON.stringify(files.map(({ path, mode, hash }) => [path, mode, hash])));
 }
 
-function projectInput(path: string, paths?: ReadonlySet<string>) {
-  if (roots.has(path) || /^tsconfig(?:\.[^/]+)?\.json$/.test(path) || path === "test/plugin-host/package.json") {
+function projectInput(path: string, auxiliary: ReadonlySet<string>, paths?: ReadonlySet<string>) {
+  if (roots.has(path) || /^tsconfig(?:\.[^/]+)?\.json$/.test(path)) {
     return true;
   }
-  if (["config", "packages", "test", "test/plugin-host"].includes(path) || /^packages\/[^/]+(?:\/package\.json)?$/.test(path)) {
+  const [top, member, file] = path.split("/");
+  if (top === "test") {
+    if (!member) {
+      return auxiliary.size > 0;
+    }
+    if (!auxiliary.has(`test/${member}`)) {
+      return false;
+    }
+    if (!file || path === `test/${member}/package.json`) {
+      return true;
+    }
+  }
+  if (["config", "packages"].includes(path) || /^packages\/[^/]+(?:\/package\.json)?$/.test(path)) {
     return true;
   }
-  return /^(?:config|packages|test\/plugin-host)\//.test(path) && (!paths || paths.has(path));
+  return /^(?:config|packages|test)\//.test(path) && (!paths || paths.has(path));
 }
 
 /** Input and staging walk the same files. Receipt checks instead inspect every entry, including unexpected ones. */
 export const treeFiles = Effect.fn("publication.treeFiles")(function* (dir: string, source?: { office?: string; paths?: ReadonlySet<string> }) {
   const fs = yield* FileSystem.FileSystem;
   yield* realDirectory(dir);
+  const yaml = source?.office === dir ? yield* regularText(join(dir, "pnpm-workspace.yaml")) : undefined;
+  const auxiliary = new Set(yaml === undefined ? [] : auxiliaryMembers((yield* workspacePolicy(yaml)).packages));
   const pending = [""];
   const files: Array<TreeFile> = [];
 
@@ -70,7 +86,7 @@ export const treeFiles = Effect.fn("publication.treeFiles")(function* (dir: stri
       if (source && (generated.has(name) || name.endsWith(".tsbuildinfo"))) {
         continue;
       }
-      if (source?.office && !projectInput(relative(source.office, full), source.paths)) {
+      if (source?.office && !projectInput(relative(source.office, full), auxiliary, source.paths)) {
         continue;
       }
       const info = yield* fs.lstat(full);

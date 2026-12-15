@@ -19,6 +19,7 @@ const core = resolve(import.meta.dir, "../..");
 export type UnitPackage = string | { name: string; settings: object };
 type Options = {
   identity?: OfficeIdentity;
+  minimal?: boolean;
   standard?: Parameters<typeof Standard>[0];
   packages?: ReadonlyArray<UnitPackage>;
   imports?: string;
@@ -42,7 +43,7 @@ export function unitPackage(root: string, id: string, definition: string, import
   `);
 }
 
-export function writeUnit(root: string, { identity = { name: "t", state: join(dirname(root), "state") }, standard = {}, packages = [], imports = "", program = "" }: Options = {}) {
+export function writeUnit(root: string, { identity = { name: "t", state: join(dirname(root), "state") }, standard = {}, minimal = false, packages = [], imports = "", program = "" }: Options = {}) {
   const modules = join(root, "node_modules");
   mkdirSync(join(modules, "@office"), { recursive: true });
   if (!existsSync(join(modules, "@office/core"))) {
@@ -59,11 +60,19 @@ export function writeUnit(root: string, { identity = { name: "t", state: join(di
     ${imports}
     ${locals.map(({ name }, i) => `import Local${i} from "./packages/${name}/index.ts";`).join("\n")}
     export default Office.define(${JSON.stringify(identity)}, Effect.gen(function* () {
-      yield* Standard(${JSON.stringify(standard)});
+      ${minimal ? `yield* Office.Tools(${JSON.stringify(standard.tools ?? {})});
+      yield* Office.MiseIntegration(); yield* Office.Workspace();
+      yield* Office.Seeds(); yield* Office.Cron(); yield* Office.Secrets();` : `yield* Standard(${JSON.stringify(standard)});`}
       ${locals.map(({ settings }, i) => `yield* Local${i}(${JSON.stringify(settings) ?? ""});`).join("\n")}
       ${program}
     }));
   `);
+}
+
+export function writeToolUnit(root: string, options: Options = {}) {
+  unitPackage(root, "runtime", '{ setup: ctx => tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun" }) }',
+    'import { tools } from "@office/core/tools/handles";', ["tools"]);
+  writeUnit(root, { ...options, minimal: true, packages: [...(options.packages ?? []), "runtime"] });
 }
 
 export const unitProject = Effect.fn("test.unitProject")(function* (root: string, minimumReleaseAgeHours: number = 72) {

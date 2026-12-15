@@ -51,7 +51,7 @@ test("compiled and source launchers start cleanly and write identical starter fi
   expect(runIn(checkout, ["init", source, "--name", "studio"])).toMatchObject({ stderr: "", status: 0 });
   const files = tree(source);
   expect(files).toContain(".gitignore");
-  expect(files).toContain("test/plugin-host/package.json");
+  expect(files).toContain("office.ts");
   expect(tree(compiled)).toEqual(files);
   for (const file of files) {
     expect(readFileSync(join(compiled, file))).toEqual(readFileSync(join(source, file)));

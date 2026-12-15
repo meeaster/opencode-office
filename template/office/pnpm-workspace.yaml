@@ -1,8 +1,6 @@
-packages: ["packages/*", "test/plugin-host"]
+packages: ["packages/*"]
 autoInstallPeers: false
 strictPeerDependencies: true
 blockExoticSubdeps: true
 minimumReleaseAge: 4320
 saveExact: true
-overrides:
-  "@effect/platform-bun@4.1.0>@effect/platform-node-shared": 4.1.0

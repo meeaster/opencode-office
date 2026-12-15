@@ -41,7 +41,6 @@ export async function packageProject(options?: { withInstaller?: boolean }) {
       JSON.stringify({ tools: noFirewallTools, cron: { overrides: {
         "package.references.update": { enabled: false },
         "package.office.upgrade-tools": { enabled: false },
-        "package.opencode.upgrade": { enabled: false },
       } }, ...standard }),
     ));
   }

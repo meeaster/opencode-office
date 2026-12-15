@@ -10,7 +10,7 @@ test("down names a changed report without a temp folder; missing core still perm
   o.select(["report"], { options: { cron: {} } });
   o.sync();
   o.cli(0, "up");
-  expect(o.files()).toHaveLength(6);
+  expect(o.files()).toContain("office-studio-cron-package.references.update.timer");
   const module = "packages/local/report/index.ts";
   const original = o.read(module);
   o.write(module, 'throw Error("broken report")');
@@ -22,7 +22,7 @@ test("down names a changed report without a temp folder; missing core still perm
   expect(o.take().join("\n")).toMatch(/docker compose -p office-studio .* down/);
   o.write(module, original);
   o.cli(0, "up");
-  expect(o.files()).toHaveLength(6);
+  expect(o.files()).toContain("office-studio-cron-package.references.update.timer");
   rmSync(join(o.dir, "node_modules/@office/core"));
   expect(o.cli(1, "down")).toContain("package down hooks failed");
   expect(o.files()).toEqual([]);

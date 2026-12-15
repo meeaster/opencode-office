@@ -35,7 +35,7 @@ export const stagePackages = Effect.fn("publication.stagePackages")(function* (o
 
   yield* realDirectory(stagingDir);
   const candidate = relative(office.dir, stagingDir);
-  if (!candidate || candidate === ".office" || /^(?:\.office\/packages|packages|config|node_modules|test\/plugin-host)(?:\/|$)/.test(candidate)) {
+  if (!candidate || candidate === ".office" || /^(?:\.office\/packages|packages|config|node_modules|test)(?:\/|$)/.test(candidate)) {
     return yield* new OfficeError({ message: `cannot stage in a live package tree: ${stagingDir}` });
   }
   for (const { entry: { name }, dir, kind } of packages) {

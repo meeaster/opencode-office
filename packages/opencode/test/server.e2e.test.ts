@@ -7,6 +7,7 @@ import { lifecycleProject } from "../../../test/e2e/lifecycle-project.fixture.ts
 
 test("up launches the native server, verifies its registration and holds a changed definition while the same binary serves; down removes the unit", async () => {
   using f = await lifecycleProject(false, true);
+  f.env.XDG_CONFIG_HOME = join(f.home, ".config");
   const origin = await serverOrigin();
   const path = join(f.units, unit);
   const select = (command: string) => f.select([], { options: { secrets: { server: "secrets/env.enc.json", entries: [{ name: "CHECK_SECRET", label: "Test", env: true }] }, opencode: { server: { url: origin, env_commands: { CHECK_TOKEN: command } } } } });

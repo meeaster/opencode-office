@@ -199,4 +199,7 @@ test("typecheck reaches the project compiler without evaluating a broken office 
   const result = f.cli("--office", f.dir, "typecheck");
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout.trim()).toBe(f.dir + " --noEmit -p tsconfig.json");
+  writeFileSync(join(f.dir, "tsconfig.worker.json"), "{}");
+  const withWorker = f.cli("--office", f.dir, "typecheck");
+  expect(withWorker.stdout.trim().split("\n")).toEqual(["tsconfig.json", "tsconfig.worker.json"].map(name => f.dir + " --noEmit -p " + name));
 });

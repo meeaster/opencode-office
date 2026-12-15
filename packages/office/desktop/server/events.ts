@@ -10,14 +10,17 @@ export const watchPackages = Effect.fn("office.desktop.events")(function* (dir: 
     if (isInputFile(event.path)) {
       invalidate("packages");
     }
-    if (["config", "packages", "test", ".office"].includes(event.path)) {
+    if (["config", "packages", "test", "pnpm-workspace.yaml", ".office"].includes(event.path)) {
       mount();
     }
   })));
   const inputs = Stream.fromQueue(mounts).pipe(
     Stream.switchMap(() => Stream.unwrap(Effect.gen(function* () {
+      // Keep watching the manifest while an edit leaves it temporarily invalid.
+      const trees = yield* inputTrees(dir).pipe(Effect.orElseSucceed(() => ["config", "packages"]));
       const folders: Array<string> = [];
-      for (const path of [...inputTrees, ".office", ".office/runtime", ".office/packages"]) {
+      const parents = trees.some(path => path.startsWith("test/")) ? ["test"] : [];
+      for (const path of [...trees, ...parents, ".office", ".office/runtime", ".office/packages"]) {
         const folder = join(dir, path);
         if ((yield* fs.exists(folder)) && (yield* fs.realPath(folder)) === folder) {
           folders.push(path);
@@ -33,13 +36,16 @@ export const watchPackages = Effect.fn("office.desktop.events")(function* (dir: 
         invalidate();
       }
       return Stream.fromIterable(folders).pipe(
-        Stream.flatMap(path => fs.watch(join(dir, path), { onReady, recursive: inputTrees.includes(path) }).pipe(
+        Stream.flatMap(path => fs.watch(join(dir, path), { onReady, recursive: trees.includes(path) }).pipe(
+          Stream.filter(event => path !== "test" || trees.includes(join("test", event.path))),
           Stream.map(event => ({ path, file: event.path })),
         ), { concurrency: "unbounded" }),
       );
     }))),
     Stream.runForEach(({ path, file }) => Effect.sync(() => {
-      if (path === ".office") {
+      if (path === "test") {
+        mount();
+      } else if (path === ".office") {
         if (file === "runtime" || file === "packages") {
           mount();
         }

@@ -22,7 +22,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 const fixture = machineFixture({ scratchHome: true });
 function makeOffice(office: string, { firewall = true } = {}) {
-  writeUnit(office, { packages: ["demo"], standard: { tools: { sfw: { track: "release", enabled: firewall } } } });
+  writeUnit(office, { minimal: true, packages: ["demo"], standard: { tools: { sfw: { track: "release", enabled: firewall } } } });
   unitPackage(office, "demo", "{}");
   if (!existsSync(join(office, "office.lock"))) {
     write(join(office, "office.lock"), sharedToolsLock("  core:bun: { version: 1.4.4 }"));
@@ -177,8 +177,7 @@ test("turning the firewall off in office.ts removes the wrappers and rewrites th
   expect(changes).toContain(`rewrote ${hostFolders().envFile}, the office's environment file`);
   expect(existsSync(join(data(), "sfw"))).toBe(false);
   expect(readFileSync(hostFolders().envFile, "utf8")).not.toContain(hostWrappers(hostFolders()));
-  // OpenCode still contributes its install fragment.
-  expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([join(fixture.confD, "office-t-1-opencode.toml"), hostFolders().envFile]);
+  expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([hostFolders().envFile]);
 
   makeOffice(office, { firewall: true });
   await syncMachineUnit(office);

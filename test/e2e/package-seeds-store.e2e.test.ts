@@ -35,7 +35,7 @@ test("the official packages lay down their declared seeds with full receipts, of
   o.write("office.lock", o.read("office.lock").replace("tools:\n", "tools:\n  aqua:pre-commit/pre-commit: { version: 4.7.0 }\n  aqua:gitleaks/gitleaks: { version: 8.30.1 }\n"));
   cli(0, "sync", "--packages");
 
-  for (const name of ["knowledge", "secret-scanning", "artifact-share"]) {
+  for (const name of ["knowledge", "secret-scanning", "artifact-share", "opencode"]) {
     for (const [path, bytes] of Object.entries(tree(join(shipped, name, "seed")))) {
       expected[path] = { package: name, sha256: sha256(Buffer.from(bytes, "latin1")) };
       files[path] = bytes;

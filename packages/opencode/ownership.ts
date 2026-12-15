@@ -13,7 +13,9 @@ export const copyFolder = ".office/opencode";
 const name = /^[a-z0-9][a-z0-9-]*$/;
 const receiptFile = `${copyFolder}/copies.json`;
 
+const Parent = Schema.Literals([".opencode", pluginFolder]);
 const Receipt = Schema.Struct({
+  created: Schema.optionalKey(Schema.Array(Parent)),
   copies: Schema.Array(Schema.String.check(Schema.makeFilter(path => path.startsWith(`${pluginFolder}/`) && name.test(path.slice(pluginFolder.length + 1))))),
 });
 
@@ -49,11 +51,11 @@ const copyReceipt = Effect.fnUntraced(function* (office: Pick<OfficeInfo, "dir">
   return { path, present: type !== undefined };
 });
 
-export const readCopies = Effect.fn("opencode.readCopies")(function* (office: Pick<OfficeInfo, "dir">) {
+export const readCopyReceipt = Effect.fn("opencode.readCopyReceipt")(function* (office: Pick<OfficeInfo, "dir">) {
   const { path, present } = yield* copyReceipt(office);
 
   if (!present) {
-    return new Set<string>();
+    return { copies: new Set<string>(), created: [] };
   }
   const text = yield* readText(path).pipe(Effect.mapError(error => new PackageError({ message: `cannot read ${receiptFile}: ${error.message}` })));
   const parsed = decode(Schema.fromJsonString(Schema.Unknown), text);
@@ -67,12 +69,14 @@ export const readCopies = Effect.fn("opencode.readCopies")(function* (office: Pi
     return yield* new PackageError({ message: `${receiptFile} is not a record of folders in ${pluginFolder}/` });
   }
 
-  return new Set(read.success.copies.map(path => path.slice(pluginFolder.length + 1)));
+  return { copies: new Set(read.success.copies.map(path => path.slice(pluginFolder.length + 1))), created: read.success.created ?? [] };
 }, officeFailure);
 
-export const writeCopies = Effect.fn("opencode.writeCopies")(function* (office: Pick<OfficeInfo, "dir">, copies: ReadonlySet<string>) {
+export const readCopies = (office: Pick<OfficeInfo, "dir">) => readCopyReceipt(office).pipe(Effect.map(receipt => receipt.copies));
+
+export const writeCopies = Effect.fn("opencode.writeCopies")(function* (office: Pick<OfficeInfo, "dir">, copies: ReadonlySet<string>, created: ReadonlyArray<typeof Parent.Type>) {
   const { path } = yield* copyReceipt(office);
-  const text = `${JSON.stringify({ copies: [...copies].sort().map(name => `${pluginFolder}/${name}`) }, null, 2)}\n`;
+  const text = `${JSON.stringify({ created, copies: [...copies].sort().map(name => `${pluginFolder}/${name}`) }, null, 2)}\n`;
 
   yield* atomicWrite(path, text, 0o644);
 }, officeFailure);

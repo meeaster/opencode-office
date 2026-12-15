@@ -5,7 +5,7 @@ import { parseAllDocuments } from "yaml";
 
 import { canonicalJson } from "../../sdk/applied-settings.ts";
 import { sha256 } from "../lib/hash.ts";
-import { core, fullCommit, gitSource, lockName, platform, pluginOverrides, problem } from "./policy.ts";
+import { core, fullCommit, gitSource, lockName, platform, dependencyOverrides, problem } from "./policy.ts";
 import type { GitSource, Manifest, Policy } from "./policy.ts";
 
 export const launcherProtocols: ReadonlyArray<number> = [1];
@@ -25,7 +25,7 @@ const Package = Schema.Struct({
 });
 const Lock = Schema.Struct({
   lockfileVersion: Schema.Literal("9.0"),
-  overrides: pluginOverrides,
+  overrides: dependencyOverrides,
   patchedDependencies: Schema.optionalKey(Schema.Never),
   importers: Schema.Record(Schema.String, Schema.Struct({
     dependencies: Schema.optionalKey(Schema.Record(Schema.String, Dependency)),

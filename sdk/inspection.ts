@@ -3,6 +3,8 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
 
+import { WorkspaceMembers, auxiliaryMembers } from "./workspace-members.ts";
+
 const name = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,127}$/));
 const fingerprint = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const schedule = Schema.NonEmptyString.check(Schema.isMaxLength(512));
@@ -96,9 +98,26 @@ function reader<A>(kind: "desired" | "synced", schema: Schema.Decoder<A>) {
 export const readDesired = reader("desired", Desired);
 export const readSynced = reader("synced", Synced);
 
-const inputFiles = new Set(["office.ts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]);
+const inputFiles = new Set(["office.ts", "packages.ts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]);
 export const isInputFile = (file: string) => inputFiles.has(file) || /^tsconfig(?:\.[^/]+)?\.json$/.test(file);
-export const inputTrees = ["config", "packages", "test/plugin-host"];
+const members = Schema.decodeUnknownSync(Schema.Struct({ packages: WorkspaceMembers }));
+export const inputTrees = Effect.fn("inspection.inputTrees")(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = join(dir, "pnpm-workspace.yaml");
+  const trees = ["config", "packages"];
+  if (yield* fs.exists(path)) {
+    if ((yield* fs.lstat(path)).type !== "File") {
+      return yield* new InspectionError({ message: "Cannot inspect linked workspace manifest" });
+    }
+    const yaml = yield* fs.readFileString(path);
+    const workspace = yield* Effect.try({
+      try: () => members(Bun.YAML.parse(yaml)),
+      catch: () => new InspectionError({ message: "Cannot read workspace members in pnpm-workspace.yaml" }),
+    });
+    trees.push(...auxiliaryMembers(workspace.packages));
+  }
+  return trees;
+});
 const excluded = new Set(["node_modules", ".git", ".office", "target", ".pnpm-store", ".turbo", "coverage"]);
 
 export const inspectionFingerprint = Effect.fn("inspection.fingerprint")(function* (dir: string) {
@@ -122,7 +141,12 @@ export const inspectionFingerprint = Effect.fn("inspection.fingerprint")(functio
     }
   }).pipe(Effect.mapError(() => new InspectionError({ message: `Cannot fingerprint ${file}` })));
   const files = (yield* fs.readDirectory(dir)).filter(isInputFile).sort();
-  for (const file of [...files, ...inputTrees]) {
+  const trees = yield* inputTrees(dir);
+  const testDir = join(dir, "test");
+  if (trees.some(path => path.startsWith("test/")) && (yield* fs.exists(testDir)) && (yield* fs.lstat(testDir)).type !== "Directory") {
+    return yield* new InspectionError({ message: "Expected a directory without links: test" });
+  }
+  for (const file of [...files, ...trees]) {
     if (yield* fs.exists(join(dir, file))) {
       yield* visit(file);
     }

@@ -10,7 +10,7 @@ test("a fresh office syncs and checks without Repos and can clone references", a
   const starter = join(o.root, "starter");
   o.cli(0, "init", starter);
   const folders = readdirSync(starter, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-  expect(folders).toEqual([".git", ".opencode", "test"]);
+  expect(folders).toEqual([".git"]);
   const upstream = join(o.root, "origin");
   git(["init", "-q", "-b", "main", upstream]);
   writeFileSync(join(upstream, "README.md"), "docs\n");

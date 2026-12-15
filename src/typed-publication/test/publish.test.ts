@@ -39,13 +39,12 @@ beforeEach(() => {
   write("office.ts", `
     import { Effect } from "effect";
     import { Office } from "@office/core";
-    import { Standard } from "@office/core/standard";
     import { Local } from "./packages/local/index.ts";
     import { count } from "./config/helper.ts";
     import { appendFileSync, existsSync } from "node:fs";
     export default Office.define({ name: "studio" }, Effect.gen(function* () {
       appendFileSync(import.meta.dir + "/evaluations", "1");
-      yield* Standard();
+      yield* Office.Cron();
       if (!existsSync(import.meta.dir + "/withdraw")) yield* Local({ count });
     }));
   `);
@@ -53,14 +52,12 @@ beforeEach(() => {
     import { Effect, FileSystem, Schema } from "effect";
     import { Package, PackageError } from "@office/core/sdk";
     import { cron } from "@office/core/cron/handles";
-    import { opencode } from "@office/core/opencode/handles";
     export const Local = Package.declare(import.meta.url, {
-      id: "sample", description: "Local sample", requires: ["cron", "opencode"],
+      id: "sample", description: "Local sample", requires: ["cron"],
     }, Package.define({
       settings: Schema.Struct({ count: Schema.Number }),
       setup: ctx => Effect.gen(function* () {
         yield* cron.jobs.add(ctx, { name: "demo", schedule: "@daily", script: "run.sh" });
-        yield* opencode.plugins.add(ctx, { directory: "plugin" });
       }),
       requireResolved: ({ office, phase }) => Effect.gen(function* () {
         if (phase === "sync" && (yield* (yield* FileSystem.FileSystem).exists(office.dir + "/unresolved"))) {
@@ -95,7 +92,6 @@ beforeEach(() => {
       }) }]),
     }));
   `);
-  write("packages/local/plugin/index.ts", "export default () => ({});");
   write("packages/local/run.sh", "exit 0");
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -127,7 +123,7 @@ async function candidate(): Promise<DesiredProject> {
 const publish = (project: DesiredProject, packagesOnly = true) => isolated(publishProject(project, project.fingerprintBefore, { packagesOnly }));
 const current = () => run(isolated(readCompleted(root)));
 
-test("one evaluation publishes real packages, settings, plugins and jobs before full-only work", async () => {
+test("one evaluation publishes real packages, settings and jobs before full-only work", async () => {
   const project = await candidate();
   expect(await run(publish(project))).toContain("package sample: published sample");
   expect(git(["check-ignore", "published"], root)).toBe("published");
@@ -135,7 +131,6 @@ test("one evaluation publishes real packages, settings, plugins and jobs before 
   const target = path(".office/packages/sample");
   expect(read("observed")).toBe(`${target}|${target}|1`);
   expect(read(".office/packages/sample/run.sh")).toBe("exit 0");
-  expect(read(".opencode/plugins/sample/index.js")).toContain("__officeBinding");
   expect((await current()).jobs.find(job => job.owner === "sample")?.script).toBe(join(target, "run.sh"));
   expect(existsSync(path("packages/node_modules/@office"))).toBe(false);
   expect(existsSync(path("full"))).toBe(false);
@@ -144,7 +139,6 @@ test("one evaluation publishes real packages, settings, plugins and jobs before 
   expect(statSync(target).ino).toBe(first);
   expect(read("full")).toBe("ran");
   expect(read("evaluations")).toBe("1");
-  expect(git(["check-ignore", ".opencode/plugins/sample/index.js"], root)).toBe(".opencode/plugins/sample/index.js");
 });
 
 test("unresolved pins, stale inputs and changed delivery folders leave the completed record intact", async () => {
@@ -163,12 +157,19 @@ test("unresolved pins, stale inputs and changed delivery folders leave the compl
   expect((await current()).token).toBe(token);
 });
 
-test("a failed preparation preserves the completed record and delivered files", async () => {
+test("a failed preparation neither starts a first publication nor replaces a completed one", async () => {
+  const failure = "package sample: its prepareSync failed: cannot prepare sample";
+  write("fail-prepare", "");
+  expectOfficeError(await failureOf(publish(await candidate())), failure);
+  expect(existsSync(path(".office/packages/sample"))).toBe(false);
+  expect(existsSync(path(".office/runtime/settings.json"))).toBe(false);
+  rmSync(path("fail-prepare"));
+
   await run(publish(await candidate()));
   const previous = await current();
   write("packages/local/run.sh", "exit 1");
   write("fail-prepare", "");
-  expectOfficeError(await failureOf(publish(await candidate())), "package sample: its prepareSync failed: cannot prepare sample");
+  expectOfficeError(await failureOf(publish(await candidate())), failure);
   expect(await current()).toEqual(previous);
   expect(read(".office/packages/sample/run.sh")).toBe("exit 0");
 });
@@ -178,19 +179,9 @@ test("a failed hook leaves an incomplete receipt and a retry can finish", async 
   write("fail-hook", "");
   expectOfficeError(await failureOf(publish(project)), "broken hook");
   expectOfficeError(await failureOf(isolated(readCompleted(root))), "incomplete");
-  expect(existsSync(path(".opencode/plugins/sample/index.js"))).toBe(false);
   rmSync(path("fail-hook"));
   await run(publish(project));
   expect((await current()).phase).toBe("complete");
-});
-
-test("plugin conflicts block even a first package publication", async () => {
-  const project = await candidate();
-  write(".opencode/plugins/sample/index.js", "owner");
-  expectOfficeError(await failureOf(publish(project)), "plugin");
-  expect(read(".opencode/plugins/sample/index.js")).toBe("owner");
-  expect(existsSync(path(".office/packages/sample"))).toBe(false);
-  expect(existsSync(path(".office/runtime/settings.json"))).toBe(false);
 });
 
 test("withdrawal removes only recorded deliveries and keeps authored and unrelated files", async () => {
@@ -199,7 +190,6 @@ test("withdrawal removes only recorded deliveries and keeps authored and unrelat
   write("withdraw", "");
   await run(publish(await candidate()));
   expect(existsSync(path(".office/packages/sample"))).toBe(false);
-  expect(existsSync(path(".opencode/plugins/sample"))).toBe(false);
   expect(read("packages/local/run.sh")).toBe("exit 0");
   expect(read(".office/packages/unrelated/owner")).toBe("keep");
   expect((await current()).deliveries.sample).toBeUndefined();

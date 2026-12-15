@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { Effect, FileSystem, Queue } from "effect";
+import { Effect, FileSystem, Option, Queue } from "effect";
 import { inspectionFingerprint, writeDesired, writeSynced } from "../../../src/inspection.ts";
 import { run } from "../../../test/support/effect.ts";
 import { handle } from "../desktop.ts";
@@ -57,6 +57,26 @@ test("package watches follow projection replacements and helper edits", () => ru
   yield* Queue.takeAll(events);
   yield* writeDesired(dir, { ok: false, phase: "validation" });
   expect(yield* Queue.take(events)).toBe("packages");
+}))));
+
+test("declared auxiliary workspaces are fingerprinted and watched; undeclared ones are ignored", () => run(Effect.scoped(Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const dir = yield* fs.makeTempDirectoryScoped();
+  yield* fs.writeFileString(join(dir, "pnpm-workspace.yaml"), 'packages: ["test/worker"]');
+  for (const member of ["worker", "plugin-host"]) {
+    yield* fs.makeDirectory(join(dir, "test", member), { recursive: true });
+  }
+  const events = yield* Queue.unbounded<string>();
+  yield* watchPackages(dir, key => { Queue.offerUnsafe(events, key ?? "ready"); }).pipe(Effect.forkScoped());
+  expect(yield* Queue.take(events)).toBe("ready");
+  const before = yield* inspectionFingerprint(dir);
+  yield* fs.writeFileString(join(dir, "test/plugin-host/types.ts"), "export {}");
+  expect(yield* inspectionFingerprint(dir)).toBe(before);
+  const source = join(dir, "test/plugin-host/types.ts");
+  yield* fs.rename(source, join(dir, "test/worker/types.ts"));
+  expect(yield* Queue.take(events)).toBe("packages");
+  expect(yield* inspectionFingerprint(dir)).not.toBe(before);
+  expect(yield* Queue.take(events).pipe(Effect.timeoutOption("100 millis"))).toEqual(Option.none());
 }))));
 
 test("only GET on the fixed inventory path can read, and broken metadata fails closed", () => run(Effect.scoped(Effect.gen(function* () {

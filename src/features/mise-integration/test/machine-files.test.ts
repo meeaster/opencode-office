@@ -20,7 +20,7 @@ test("with consent, sync links the package fragment before the owner's machine.m
 
   expect(changes).toContain(`linked ${confD}/office-t-1-demo.toml to .office/mise/demo.toml (package demo), so its setup applies in every folder on this machine`);
   expect(changes).toContain(`linked ${confD}/office-t-2-machine.toml to machine.mise.toml (the office's own), so its tools apply in every folder on this machine`);
-  expect(links()).toEqual(["office-t-1-demo.toml", "office-t-1-opencode.toml", "office-t-2-machine.toml"]);
+  expect(links()).toEqual(["office-t-1-demo.toml", "office-t-2-machine.toml"]);
   // mise reads a dot before .toml in conf.d as an environment selector (`<name>.<env>.toml`).
   expect(links().filter((name) => name.slice(0, -".toml".length).includes("."))).toEqual([]);
   expect(readlinkSync(join(confD, "office-t-2-machine.toml"))).toBe(join(office, "machine.mise.toml"));
@@ -31,13 +31,12 @@ test("with consent, sync links the package fragment before the owner's machine.m
     consented: expect.any(String),
     files: [
       { kind: "link", path: join(confD, "office-t-1-demo.toml"), package: "demo", target: join(office, ".office/mise/demo.toml") },
-      { kind: "link", path: join(confD, "office-t-1-opencode.toml"), package: "opencode", target: join(office, ".office/mise/opencode.toml") },
       { kind: "link", path: join(confD, "office-t-2-machine.toml"), package: null, target: join(office, "machine.mise.toml") },
-      { kind: "file", path: join(dir, "data/env.sh"), package: null, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), contributions: [{ name: "opencode", path: [join(process.env.HOME!, ".opencode/bin")], variables: [["OPENCODE_DISABLE_AUTOUPDATE", "1"]] }] },
+      { kind: "file", path: join(dir, "data/env.sh"), package: null, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), contributions: [] },
     ],
   });
   expect(await sync(office)).toEqual([]);
-  expect((await report(office)).map((line) => line.ok)).toEqual([true, true, true, true, true]);
+  expect((await report(office)).map((line) => line.ok)).toEqual([true, true, true, true]);
 });
 
 test("a recorded link to machine.mise.toml under another name gives way to the current one", async () => {
@@ -54,7 +53,7 @@ test("a recorded link to machine.mise.toml under another name gives way to the c
 
   expect(changes).toContain(`removed ${confD}/office-t-2-machine.mise.toml, as machine.mise.toml is now linked as office-t-2-machine.toml`);
   expect(changes).toContain(`linked ${confD}/office-t-2-machine.toml to machine.mise.toml (the office's own), so its tools apply in every folder on this machine`);
-  expect(links()).toEqual(["office-t-1-demo.toml", "office-t-1-opencode.toml", "office-t-2-machine.toml"]);
+  expect(links()).toEqual(["office-t-1-demo.toml", "office-t-2-machine.toml"]);
   expect(await sync(office)).toEqual([]);
 });
 
@@ -67,8 +66,8 @@ test("removing a package removes its link", async () => {
   makeOffice(office, { demo: false });
 
   expect(await sync(office)).toContain(`removed ${confD}/office-t-1-demo.toml, as package demo no longer has a fragment`);
-  expect(links()).toEqual(["office-t-1-opencode.toml", "office-t-2-machine.toml"]);
-  expect((await run(readMachine()))?.files.map((file) => file.package)).toEqual(["opencode", null, null]);
+  expect(links()).toEqual(["office-t-2-machine.toml"]);
+  expect((await run(readMachine()))?.files.map((file) => file.package)).toEqual([null, null]);
 });
 
 test("sync never replaces a path the record doesn't list, and check reports dangling and hand-edited links", async () => {

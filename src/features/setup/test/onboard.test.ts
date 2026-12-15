@@ -27,7 +27,7 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 async function fixture(onboard: string) {
   unitPackage(root, "consumer", `{
-    setup: ctx => opencode.config.add(ctx, { key: "probe", value: true }),
+    setup: ctx => seeds.add(ctx, { destination: "probe", text: "probe" }),
     settings: Schema.Struct({ label: Schema.String }),
     up: ({ office }) => Effect.gen(function* () {
       yield* (yield* FileSystem.FileSystem).writeFileString(office.dir + "/started", "up");
@@ -37,7 +37,7 @@ async function fixture(onboard: string) {
       const message = yield* (yield* FileSystem.FileSystem).readFileString(office.dir + "/answer");
       return [{ level: "passed", message }];
     }),
-  }`, 'import { FileSystem } from "effect"; import { opencode } from "@office/core/opencode/handles";', ["provider", "opencode"]);
+  }`, 'import { FileSystem } from "effect"; import { seeds } from "@office/core/seeds/handles";', ["provider", "seeds"]);
   unitPackage(root, "provider", `{ onboard: () => Effect.succeed({ nextSteps: ["Open the dashboard"] }) }`);
   writeUnit(root, { packages: [{ name: "consumer", settings: { label: "Name" } }, "provider"] });
   await syncUnit(root);
@@ -54,7 +54,7 @@ function answer<Q extends Question>(question: Q, value: string | boolean): value
 test("setup hooks see started services, answers and settings; checks see the result and finish shows providers' steps first", async () => {
   const { project, record } = await fixture(`({ office, machineData, entries, settings, interactive, ask, progress }) => Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const contribution = entries(opencode.config).find(item => item.owner === "consumer");
+    const contribution = entries(seeds).find(item => item.owner === "consumer");
     if (!interactive || !contribution || contribution.folder !== contribution.root) return yield* new PackageError({ message: "missing inputs" });
     const started = yield* fs.readFileString(office.dir + "/started");
     const name = yield* ask({ kind: "text", message: settings.label });

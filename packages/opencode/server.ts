@@ -14,6 +14,8 @@ import type { Settings } from "./settings.ts";
 import { Variable } from "./settings.ts";
 
 type Server = NonNullable<typeof Settings.Type.server>;
+const serverHome = Config.String("HOME").pipe(Config.withDefault(homedir()));
+const serverIdentity = (home: string) => join(home, ".config/sops/age/keys.txt");
 const probe = (server: Server, pid: number) => Effect.isSuccess(verifiedInfo(server, pid));
 
 const host = (hostname: string) => hostname === "localhost" ? "127.0.0.1" : hostname.replaceAll(/^\[|\]$/g, "");
@@ -77,6 +79,10 @@ export const validateServer = Effect.fnUntraced(function* ({ phase, settings: { 
   const fs = yield* FileSystem.FileSystem;
   if (file && (yield* fs.exists(yield* source(office.dir, file)))) {
     const tools = yield* toolsOf(office.dir, machineData);
+    const identity = serverIdentity(yield* serverHome);
+    if (tools.identity !== identity) {
+      return yield* new PackageError({ message: `the managed OpenCode server uses ${identity}; encrypt ${file} to that identity's public key and unset any SOPS_AGE_KEY_FILE or XDG_CONFIG_HOME override selecting another identity` });
+    }
     const values = yield* parsed(Schema.Record(Schema.String, Schema.String.check(Schema.isPattern(/^[^\0]*$/))), yield* decrypt(office.dir, file, tools), file);
     if (Object.keys(values).some(name => !allowed(name) || taken.includes(name))) {
       return yield* new PackageError({ message: `${file}: reserved variable or conflict with opencode.server.env_commands (contents withheld)` });
@@ -98,7 +104,7 @@ const env = (key: string, value: string) => "Environment=" + JSON.stringify(key 
 const quote = (text: string) => "'" + text.replaceAll("'", String.raw`'\''`) + "'";
 
 export const serverUnit = Effect.fn("opencode.serverUnit")(function* (server: Server) {
-  const home = yield* Config.String("HOME").pipe(Config.withDefault(homedir()), Effect.orDie);
+  const home = yield* serverHome.pipe(Effect.orDie);
   const binary = join(home, ".opencode/bin/opencode");
   const runProbe = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem>());
 
@@ -128,6 +134,7 @@ export const serverUnit = Effect.fn("opencode.serverUnit")(function* (server: Se
         "[Service]", "Type=exec", facts.launch("scripts/serve.sh"),
         env("OFFICE_SERVER_DIR", facts.office.dir), env("OFFICE_SERVER_HOST", server.listen_host ?? host(url.hostname)),
         env("OFFICE_SERVER_PORT", url.port || "80"), env("OFFICE_SERVER_CONFIG", config),
+        env("SOPS_AGE_KEY_FILE", serverIdentity(home)),
         env("OFFICE_SERVER_STORE", encrypted ?? ""), env("OFFICE_SERVER_COMMANDS", commands),
         "UMask=0077", "KillMode=mixed", "TimeoutStopSec=10s", "Restart=on-failure", "RestartSec=2s",
         "SuccessExitStatus=143", "[Install]", "WantedBy=default.target", "",

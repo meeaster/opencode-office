@@ -44,7 +44,7 @@ cp package.json ../manifest
 cmp package.json ../manifest
 grep -Fq "$revision" pnpm-lock.yaml
 cp pnpm-lock.yaml ../lock
-rm -rf node_modules test/plugin-host/node_modules
+rm -rf node_modules
 "$office" install --office .
 cmp package.json ../manifest
 cmp pnpm-lock.yaml ../lock
@@ -52,6 +52,15 @@ cmp node_modules/@office/core/package.json ../core/package.json
 "$office" typecheck
 echo 'Starter typecheck passed'
 
+# Exercise the AI preset separately from the empty starter.
+cat > office.ts <<'TS'
+import { Effect } from "effect";
+import { Office } from "@office/core";
+export default Office.define({ name: "project" }, Effect.gen(function* () {
+  yield* Office.Standard();
+  yield* Office.Browser();
+}));
+TS
 "$office" pin
 test -s office.lock
 # Plan validates requirements against the exact registry shipped by the starter's mise, which install fetched.
@@ -67,7 +76,7 @@ grep -Fxq "Core: $revision" ../plan
 test ! -e .office/runtime/synced.json
 
 printf 'echo ran >> probe.log\nexit 37\n' > probe.sh
-sed -i 's/Standard({ /Standard({ cron: { jobs: { probe: { schedule: "@daily", script: "probe.sh" } } }, /' office.ts
+sed -i 's/Office.Standard()/Office.Standard({ cron: { jobs: { probe: { schedule: "@daily", script: "probe.sh" } } } })/' office.ts
 "$office" sync --packages
 "$office" settings get cron | tee ../cron.json
 grep -Fq '@daily' ../cron.json
@@ -108,7 +117,7 @@ status=0
 "$office" --office . applied cron run office.probe || status=$?
 test "$status" = 37
 test "$(cat probe.log)" = ran
-rm -rf node_modules test/plugin-host/node_modules
+rm -rf node_modules
 unchanged
 echo 'Verified applied delivery, job exit 37 and standalone settings'
 CHECK

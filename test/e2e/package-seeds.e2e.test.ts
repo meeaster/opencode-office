@@ -36,8 +36,10 @@ test("deselecting a pulled-in and a local package leaves their files and drops t
   both();
   const remote = o.read("node_modules/@office/core/packages/knowledge/seed/knowledge/README.md");
   expect(cli(0, "sync", "--packages")).toContain("package seeds: created knowledge/README.md from package knowledge");
+  const retained = { ".opencode/opencode.jsonc": { package: "opencode", sha256: sha256(o.read(".opencode/opencode.jsonc")) } };
   const knowledge = Object.fromEntries(Object.entries(receipts(dir)!).filter(([, row]) => row.package === "knowledge"));
   expect(receipts(dir)).toEqual({
+    ...retained,
     ...knowledge,
     "notes/gone.md": { package: "local", sha256: sha256("gone v1\n") },
     "notes/l.md": { package: "local", sha256: sha256("local\n") },
@@ -55,7 +57,7 @@ test("deselecting a pulled-in and a local package leaves their files and drops t
   expect(dropped).toContain("package seeds: left in place: knowledge/README.md (package knowledge no longer seeds it)");
   expect(dropped).toContain("package seeds: left in place: notes/gone.md (package local no longer seeds it)");
   expect(outputs(dir, paths).files).toEqual({ "knowledge/README.md": remote, "notes/l.md": "local\n", "notes/gone.md": null });
-  expect(receipts(dir)).toEqual({});
+  expect(receipts(dir)).toEqual(retained);
   const seedsAfter = outputs(dir, []).store;
 
   expect(Object.entries(store).filter(([name]) => name !== "receipts.json").every(([name, bytes]) => seedsAfter[name] === bytes)).toBe(true);
@@ -65,6 +67,7 @@ test("deselecting a pulled-in and a local package leaves their files and drops t
   cli(0, "sync", "--packages");
   expect(outputs(dir, paths).files).toEqual({ "knowledge/README.md": remote, "notes/l.md": "local\n", "notes/gone.md": "gone v1\n" });
   expect(receipts(dir)).toEqual({
+    ...retained,
     ...Object.fromEntries(Object.keys(knowledge).map(key => [key, { package: "knowledge", existing: true }])),
     "notes/gone.md": { package: "local", sha256: sha256("gone v1\n") },
     "notes/l.md": { package: "local", existing: true },

@@ -15,7 +15,7 @@ test.each([false, true])("desktop gathers its api unit independently of OpenCode
       yield* Office.MiseIntegration();
       yield* Office.Systemd();
       yield* Office.Desktop();
-      ${selected ? "yield* Office.Cron(); yield* Office.OpenCode();" : ""}
+      ${selected ? "yield* Office.OpenCode();" : ""}
     }));
   `);
   const { gather } = await run(project.gather);

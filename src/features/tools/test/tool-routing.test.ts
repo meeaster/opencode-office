@@ -25,7 +25,7 @@ import { officeTool } from "../host-tools.ts";
 import { globalConfD, linkName } from "../../mise-integration/machine-files.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { failureOf, run as runEffect } from "../../../../test/support/effect.ts";
-import { publishUnit, unitPackage, unitProject, writeUnit } from "../../../../test/support/typed-unit.ts";
+import { publishUnit, unitPackage, unitProject, writeToolUnit } from "../../../../test/support/typed-unit.ts";
 import { applyOfficeTools, isOfficeTool, officePlan, officeRegistry, sharedToolsLock } from "../../../../test/support/test-package.ts";
 import { defaultPins, lockSections } from "../../../versions.ts";
 import { OfficeError } from "../../../office.ts";
@@ -116,7 +116,7 @@ const pins = {
 };
 
 function select(...packages: Array<string>) {
-  writeUnit(office, { packages, standard: { tools: pins } });
+  writeToolUnit(office, { packages, standard: { tools: pins } });
 }
 
 const run = async () => (await runEffect(publishUnit(office))).join("\n");
@@ -184,7 +184,7 @@ test("sync selects only the raised requirement and keeps other releases", async 
   answers({ "core:bun": "1.4.5" });
   writeFileSync(join(fake, "calls"), "");
 
-  expect(await run()).toContain("office.lock: selected tool core:bun 1.4.5 (was 1.4.4) for package alpha and package gamma and package opencode");
+  expect(await run()).toContain("office.lock: selected tool core:bun 1.4.5 (was 1.4.4) for package alpha and package gamma and package runtime");
   expect(locked()).toEqual({ "aqua:sharkdp/bat": "0.26.1", "core:bun": "1.4.5" });
   expect(readFileSync(join(fake, "calls"), "utf8")).toContain('upgrade --bump --dry-run');
   expect(readFileSync(record, "utf8")).toBe(applied);
@@ -199,7 +199,7 @@ test("sync preserves the previous publication and lock when no release meets the
   answers({ "core:bun": "1.4.6" });
   const refused = (await failureOf(publishUnit(office))).message;
 
-  expect(refused).toContain("mise selected tool core:bun 1.4.6, below the 1.4.9 package alpha and package delta and package opencode need; office.lock is left as it was");
+  expect(refused).toContain("mise selected tool core:bun 1.4.6, below the 1.4.9 package alpha and package delta and package runtime need; office.lock is left as it was");
   expect({ installed: installed(), lock: lockText() }).toEqual(before);
 });
 
@@ -224,7 +224,7 @@ test("with Socket Firewall turned off in Standard.tools, sync leaves a new tool 
 
   // The owner's setting stands, and nothing runs mise bare in its place.
   installSfw();
-  writeUnit(office, { packages: ["alpha"], standard: { tools: { ...pins, sfw: { ...pins.sfw, enabled: false } } } });
+  writeToolUnit(office, { packages: ["alpha"], standard: { tools: { ...pins, sfw: { ...pins.sfw, enabled: false } } } });
   const off = "Socket Firewall is off for this office (tools.sfw.enabled is false in office.ts), and office selects and installs shared tools only behind it; turn it on, then run office up";
 
   expect(await run()).toContain(`not selecting releases of tool core:bun yet: ${off}`);
@@ -337,7 +337,7 @@ test("the shared tools run only the mise the office pins, by its real path; anot
     expect(bumped.message).toContain(`the shared tools run only mise ${defaultPins.mise.version}`);
 
     // A private copy at the pin is the one used, by its real path, even with a different one first on PATH.
-    writeUnit(office, { packages: ["alpha"], standard: { tools: { ...pins, mise: { pin: "2026.11.99" } } } });
+    writeToolUnit(office, { packages: ["alpha"], standard: { tools: { ...pins, mise: { pin: "2026.11.99" } } } });
     const next = await project();
     await writeRuntimeLock(next.office, { version: "2026.11.99", digest: checksum("d") });
     const xdg = process.env.XDG_DATA_HOME;
@@ -442,7 +442,7 @@ test("upgrade-tools leaves the owner's holds of shared tools, shows mise's warni
   const below = await upgrade();
 
   expect(below.ok).toBe(false);
-  expect(below.output).toContain("mise selected tool core:bun 1.4.5, below the 1.4.6 package alpha and package opencode need");
+  expect(below.output).toContain("mise selected tool core:bun 1.4.5, below the 1.4.6 package alpha and package runtime need");
   expect(below.output).toContain(miseWarning.trim());
   requires("alpha", "core:bun", "1.4.4", "bun");
   rmSync(join(fake, "warn"));

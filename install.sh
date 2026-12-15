@@ -14,6 +14,7 @@
 # sudo and never edits shell startup files. Safe to rerun. Needs only sh, curl and coreutils.
 set -eu
 
+# Standalone bootstrap mirror of package.json officeRepository (checked by the repo tests).
 repo=meeaster/opencode-office
 bin_dir="$HOME/.local/bin"
 target="$bin_dir/office"

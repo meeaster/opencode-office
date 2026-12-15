@@ -1,12 +1,12 @@
 # opencode-office: the `office` tool
 
-An office is a Git repository that configures a working environment for OpenCode and Claude Code. You select packages in `office.ts`. They can contribute tools, plugins, scheduled jobs, checkouts and services. Your repositories and scratch work live inside the office but stay out of its commits.
+An office is a Git repository that configures a working environment, with optional agent runtimes such as OpenCode and Claude Code. You select packages in `office.ts`. They can contribute tools, plugins, scheduled jobs, checkouts and services. Your repositories and scratch work live inside the office but stay out of its commits.
 
 The **launcher** is the `office` executable on your PATH. It creates projects, installs dependencies and reads machine records. The **project** supplies its own CLI, SDK and packages through `@office/core`. Two offices can use the same launcher and different core commits.
 
 ## Quick start
 
-Start on Linux with Git and an [installed launcher](#install). Offices that run Compose services also need Docker with Compose and Buildx, including for the optional Executor package selected by the starter. Office fetches mise and [Socket Firewall](https://github.com/SocketDev/sfw-free) (`sfw`) itself, and mise fetches everything else behind Socket Firewall: the first `office install` installs verified mise and sfw in `~/.local/share/office/host-tools` when they are missing (with `--install-deps`, or a yes in a terminal), then has mise install pnpm behind sfw, at the version the office's [`machine.mise.toml`](#tools) names. The starter manages OpenCode with systemd user services. Have a working user manager and follow [OpenCode on the host](#opencode-on-the-host) before setup. Setup can offer to install SOPS, age and gh.
+Start on Linux with Git and an [installed launcher](#install). Offices that run Compose services also need Docker with Compose and Buildx, including for the optional Executor package. Office fetches mise and [Socket Firewall](https://github.com/SocketDev/sfw-free) (`sfw`) itself, and mise fetches everything else behind Socket Firewall: the first `office install` installs verified mise and sfw in `~/.local/share/office/host-tools` when they are missing (with `--install-deps`, or a yes in a terminal), then has mise install pnpm behind sfw, at the version the office's [`machine.mise.toml`](#tools) names.
 
 ```sh
 office --version
@@ -17,14 +17,14 @@ office install --resolve --install-deps --office .
 git status --short
 # Inspect pnpm-lock.yaml and commit the starter and reviewed lock.
 office typecheck
-office pin
-# Review and commit office.lock. Prepare the OpenCode password before setup.
-office setup --install-deps --generate-age-key
 office plan
+office sync
+office setup
+office up
 office check
 ```
 
-`init` needs an empty or absent directory. It initializes Git on `main` and copies the starter once. Its name defaults to the normalized folder name; use `--name studio` to choose one. The [starter](template/office/office.ts) selects `Standard` with a managed server at `http://127.0.0.1:49374`, then Executor, Knowledge, Browser, Commit Hooks and Secret Scanning. The starter's `@office/core` dependency follows `main`. **Check that the ref contains this typed distribution** or change it to a reviewed compatible commit before resolving. Building a launcher from a branch does not select that branch for a new project.
+`init` needs an empty or absent directory. It initializes Git on `main` and copies the starter once. Its name defaults to the normalized folder name; use `--name studio` to choose one. The [starter](template/office/office.ts) selects no packages and needs no services or machine consent. Existing offices keep their selections and files when they upgrade: the template is copied only at init. The starter's `@office/core` dependency follows `main`. **Check that the ref contains this typed distribution** or change it to a reviewed compatible commit before resolving. Building a launcher from a branch does not select that branch for a new project.
 
 For a **trusted clone** with committed locks, restore the reviewed graph rather than resolving it again:
 
@@ -42,7 +42,7 @@ office check
 
 ## Configure an office
 
-This is a complete smaller `office.ts`. To extend the starter instead, merge options into its existing `Standard` call and add selections in the same generator.
+To opt into the AI preset, replace the starter’s `Effect.void` with a generator that yields `Office.Standard()`. Here is a complete example that also configures a managed server:
 
 ```ts
 import { Effect } from "effect";
@@ -186,6 +186,8 @@ The nearest regular `package.json` with `"office": { "format": 1 }` marks the ro
 
 Keep the [starter manifest](template/office/package.json) and [workspace policy](template/office/pnpm-workspace.yaml) together. The root pins matching exact `effect` and `@effect/platform-bun` versions and declares collections in `dependencies`. Ordinary registry development tools go in `devDependencies`. Keep strict peers, disabled peer auto-installation and blocked exotic subdependencies. pnpm's version is `machine.mise.toml`'s `pnpm` line and nowhere else: the launcher has mise install exactly that version outside the project and runs it from `/`, with no floor or tested version of its own, and refuses a `packageManager` field in `package.json`. The line must give one exact version (not `latest`, a prefix such as `12`, or a list); a missing or inexact line stops it with an error naming the line to add. It runs pnpm, and has mise fetch it, only behind Socket Firewall, which it installs itself (see "Socket Firewall"), whatever `Standard` says about the office's own firewall. It refuses a mise inside the project or under a `node_modules`, found on PATH or anywhere else, before running it. Project `.npmrc` and pnpmfile hooks are rejected. Check host Git helpers and package-manager configuration too. An effective `minimumReleaseAge` different from the workspace policy stops installation.
 
+Optional compiler workspaces can be listed individually as `test/<slug>` in `pnpm-workspace.yaml`. Their manifests may add registry development dependencies. Installation verifies those manifests, and publication fingerprints the declared workspaces. See [OpenCode authoring](docs/opencode-authoring.md) for one example.
+
 These are alternative entries to merge into root `dependencies`, using your own repository and ref:
 
 ```json
@@ -224,7 +226,7 @@ Commit the manifests and applicable locks together. `office sync` uses the insta
 
 | Command | What it uses |
 |---|---|
-| `office typecheck` | The project's pinned TypeScript compiler and primary and, when present, plugin configs. Does not evaluate `office.ts`. |
+| `office typecheck` | The project's pinned TypeScript compiler and root `tsconfig.json` plus any `tsconfig.<name>.json` programs. A root `tsconfig.base.json` runs as a program too; put extends-only configs in a subdirectory. Does not evaluate `office.ts`. |
 | `office plan` | Evaluates the selection and gathers registrations. Reports launcher and core revisions, packages, preset slots, origins, and integrations. Records a desired observation without applying it. |
 | `office sync [--packages]` | Publishes packages, settings and tools. When selected, the OpenCode package publishes its registered plugins, panels and configuration. `--packages` skips the full-sync phase (including repository refreshes). |
 | `office setup` | Installs frozen, checks prerequisites and access, syncs, onboards the host, starts the office, runs package onboarding and checks the result. |
@@ -307,7 +309,7 @@ To see where a command's time goes, set `OFFICE_TRACE`. An absolute file path ap
 ## Layout
 
 - `src/launcher/` is the executable entry; `src/project/` verifies installation. `src/project-cli.ts` dispatches the installed CLI. `sdk/` and `packages/` supply the public exports in [package.json](package.json).
-- `template/office/` supplies the starter files, including both compiler configurations.
+- `template/office/` supplies the starter files, including the primary compiler configuration.
 - In an office, edit `office.ts`, optional `packages.ts`, `config/` and `packages/`. Treat `node_modules/`, `.office/packages/` and `.office/runtime/` as managed output.
 
 ## Runtime
@@ -399,7 +401,7 @@ The OpenCode package registers `office-<name>-pkg-opencode.server.service` with 
 
 For LAN access, add `listen_host: "0.0.0.0"` under `opencode.server`, keeping `url: "http://127.0.0.1:49374"`. Only the managed OpenCode listener binds all IPv4 interfaces; local clients still use loopback and containers still use `host.docker.internal`. From another device connect to `http://<host-LAN-IP>:49374` with the service credentials. On WSL the Windows network must also route or forward the port to WSL. Removing `listen_host` restores the loopback default. Apply a listener change from a separate terminal with `office sync` then `office up --upgrade`.
 
-The `opencode` package installs OpenCode's native launcher, `~/.opencode/bin/opencode`, when `office up` runs `mise install` and it is missing: `scripts/install.ts` downloads <https://opencode.ai/v2/install> and runs it with `--no-modify-path`, so no shell startup file changes (`mise run opencode:install` repairs an install). The server disables native auto-update. `office opencode upgrade` and the daily `package.opencode.upgrade` timer use the last synced policy. They verify the running server and run the native updater through the installed Socket Firewall. If the server is stopped or unconfigured, they leave the binary alone.
+The `opencode` package installs OpenCode's native launcher, `~/.opencode/bin/opencode`, when `office up` runs `mise install` and it is missing: `scripts/install.ts` downloads <https://opencode.ai/v2/install> and runs it with `--no-modify-path`, so no shell startup file changes (`mise run opencode:install` repairs an install). Configuring a server requires Cron and Systemd and registers the daily upgrade timer. The server disables native auto-update. `office opencode upgrade` and the daily `package.opencode.upgrade` timer use the last synced policy. They verify the running server and run the native updater through the installed Socket Firewall. If the server is stopped or unconfigured, they leave the binary alone.
 
 Claude Code and Codex are packages an office selects: [`claude`](packages/claude/README.md) and [`codex`](packages/codex/README.md). Selecting one is how an office gets the tool installed and kept updated: each installs the vendor's native launcher (`~/.local/bin/claude`, `~/.local/bin/codex`) by running the vendor's own installer when `office up` runs `mise install`, and runs the vendor's updater (`claude update`, `codex update`) in a daily job of its own, `package.claude.update` and `package.codex.update`, at 07:30 UTC, refusing a launcher that isn't the vendor's native one and passing quietly while none is installed. An office that selects neither is left with whatever the machine has: office neither installs nor updates them. Neither package edits a shell startup file: Claude Code's installer only prints the line to add, and the `codex` package runs Codex's installer so that it finds nothing to add (see its README).
 
@@ -501,7 +503,7 @@ A job a package wants only when one of its settings is on is simply not added; i
 
 **Manual versus scheduled runs.** `office cron run <id>` is a project command. The systemd user timer instead uses `office --office <dir> applied cron run <id>` with the synced job record. `office down` attempts recorded timer cleanup even if package shutdown fails.
 
-The standard selection schedules reference updates at 06:00 UTC, tool maintenance at 06:30 UTC and OpenCode upgrades at 07:30 UTC. The tool job uses the last applied policy. A pending edit to `office.ts` does not change that policy; a lock already rebound to incompatible inputs must be reconciled by sync. Maintenance can commit eligible clean target files. It does not update the project's dependency graph or skill sources.
+The standard selection schedules reference updates at 06:00 UTC, tool maintenance at 06:30 UTC and, with a server configured, OpenCode upgrades at 07:30 UTC. The tool job uses the last applied policy. A pending edit to `office.ts` does not change that policy; a lock already rebound to incompatible inputs must be reconciled by sync. Maintenance can commit eligible clean target files. It does not update the project's dependency graph or skill sources.
 
 Selecting OpenCode sets `OPENCODE_DISABLE_AUTOUPDATE=1` in `env.sh`. OpenCode never self-updates in terminals that source it or in the managed unit. With a running managed server, the daily job updates the binary through the screened `office opencode upgrade` command. Without a configured server, nothing upgrades the binary automatically: run `opencode upgrade` yourself. The variable leaves explicit upgrades enabled.
 
@@ -838,8 +840,8 @@ The following are available from `@office/core`; the selection decides which are
 |---|---|
 | `office` | A core package, in every office: folder guidance, which names the office's absolute root so office-provided relative paths resolve from any repository or worktree (`office instructions [folder]` prints it), the `compact_session` tool, and the `office` and `office-package-creator` skills |
 | [`opencode`](packages/opencode/README.md) | OpenCode installation, configuration, plugin and panel delivery, and the `opencode-plugin` and `opencode-sessions` skills |
-| `executor` | Owner setup, credentials, checks and app deployment. With OpenCode its plugin connects every session to the `office-executor` MCP server, registers the `executor` skill and lists the apps; it deploys the office's `executor-apps/`, the apps other packages offer and the catalog apps it lists, on `office up` and with `office apps deploy`, and reports their problems in `office check`; see "Executor apps". `office init` adds it |
-| [`knowledge`](packages/knowledge/README.md) | Lists the office's `knowledge/` articles, with their descriptions and how to look things up in them, in every session, refreshed on each prompt; its `knowledge-base` skill is for changes. `office init` adds it |
+| `executor` | Owner setup, credentials, checks and app deployment. With OpenCode its plugin connects every session to the `office-executor` MCP server, registers the `executor` skill and lists the apps; it deploys the office's `executor-apps/`, the apps other packages offer and the catalog apps it lists, on `office up` and with `office apps deploy`, and reports their problems in `office check`; see "Executor apps". Select it explicitly in `office.ts` |
+| [`knowledge`](packages/knowledge/README.md) | Lists the office's `knowledge/` articles, with their descriptions and how to look things up in them, in every session, refreshed on each prompt; its `knowledge-base` skill is for changes. Select it explicitly in `office.ts` |
 | [`artifact-share`](packages/artifact-share/README.md) | The user asks an agent to share something; it goes in the office's `artifacts/`, which a workflow publishes as a GitHub Pages site with an index page. The site may be public, even for a private repository |
 | [`design`](packages/design/README.md) | The office runs its own [Doop](https://github.com/kgoedecke/doop) design canvas as package services, and every session reaches it as the `doop` MCP server, with an agent key a person creates once; with `executor_app: true` and the `executor` package selected, sessions reach it through Executor instead, as the `doop` app the package offers |
 | [`github`](packages/github/README.md) | Every session reaches GitHub's remote MCP server as the `github` MCP server, with a token the owner stores encrypted in the office, optionally with only GitHub's read tools; with `executor_app: true` and the `executor` package selected, sessions also reach GitHub through the `github` Executor app the package offers |
@@ -848,9 +850,9 @@ The following are available from `@office/core`; the selection decides which are
 | [`agent-desktop`](packages/agent-desktop/README.md) | Operate native Windows apps in the signed-in desktop session through a local OpenCode MCP server on WSL |
 | [`hex`](packages/hex/README.md) | Connects a WSL office to [Hex](https://anoma.ly/hex), Anomaly's voice dictation app on Windows: `hex` on PATH in WSL, Hex's read-only meetings MCP server and a `hex` skill in sessions, Hex's `opencode-in-wsl` Labs switch turned on so Hex uses the office's OpenCode server, and optionally Hex's speech model |
 | [`baku`](docs/baku.md) | Headless Blender through the `ba` CLI and its upstream OpenCode skill, with optional managed Windows Blender and Cycles HIP rendering from WSL. |
-| [`browser`](packages/browser/README.md) | Browser automation: agent-browser (a shared tool the package requires) drives a headless Chromium, and Browse drives the user's own Chrome, installed once and self-updating; each an MCP server where it applies, with a skill saying which to use when. `office init` adds it |
-| [`commit-hooks`](packages/commit-hooks/README.md) | pre-commit (a shared tool the package requires) and git's pre-commit hook in the office's clone, which `office up` installs, so commits run the hooks in `.pre-commit-config.yaml`; `office check` warns when the hook isn't working. `office init` adds it |
-| [`secret-scanning`](packages/secret-scanning/README.md) | gitleaks (a shared tool the package requires) wherever agents work; with `commit-hooks` selected, it seeds a `.pre-commit-config.yaml` whose gitleaks hook blocks commits that contain secrets. `office init` adds it |
+| [`browser`](packages/browser/README.md) | Browser automation: agent-browser (a shared tool the package requires) drives a headless Chromium, and Browse drives the user's own Chrome, installed once and self-updating; each an MCP server where it applies, with a skill saying which to use when. Select it explicitly in `office.ts` |
+| [`commit-hooks`](packages/commit-hooks/README.md) | pre-commit (a shared tool the package requires) and git's pre-commit hook in the office's clone, which `office up` installs, so commits run the hooks in `.pre-commit-config.yaml`; `office check` warns when the hook isn't working. Select it explicitly in `office.ts` |
+| [`secret-scanning`](packages/secret-scanning/README.md) | gitleaks (a shared tool the package requires) wherever agents work; with `commit-hooks` selected, it seeds a `.pre-commit-config.yaml` whose gitleaks hook blocks commits that contain secrets. Select it explicitly in `office.ts` |
 | [`aws`](packages/aws/README.md) | The AWS CLI (a shared tool the package requires), and as options the AWS SAM CLI, the AWS CDK CLI and a local AWS emulator: with `emulator: true` the office runs [Floci](https://github.com/floci-io/floci) and its web console as package services, and every session gets the `floci` skill, to test against AWS APIs without a real account |
 | [`fanout`](packages/fanout/README.md) | Sessions fan work out to many subagents from one Code Mode script and get one compact result back: sets OpenCode's `experimental.codemode_agents` flag for the managed server, which gives `execute` scripts `agent()` and `llm()`, and its plugin registers the `fanout` skill, the office's pattern for a batch of workers |
 | [`skills`](packages/skills/README.md) | The `skill-creator` skill in OpenCode and standalone skills enabled by ID and delivered into `.agents/skills/` |
@@ -985,7 +987,7 @@ A plugin or script reads it with `readSecret(officeRoot, { package, name })` fro
 | `repos/<name>/mise.toml` | That working repository | The repository |
 | A repository's `mise.toml` | That repository | The project |
 
-`.office/` is the tool's; what you edit is at the root. Each file's header comment says which kind it is, `machine.mise.toml`'s and the root `mise.toml`'s each naming the other. `office init` writes a starter `machine.mise.toml`.
+`.office/` is the tool's; what you edit is at the root. `office init` writes a starter `machine.mise.toml`.
 
 mise loads neither `machine.mise.toml` nor `.office/mise/` where they are (it reads `mise.toml`, `mise.<env>.toml` and a few other names in a folder, not these), so the machine-wide files apply only through links in mise's global conf.d: `office sync` makes them, once you agreed in `office setup` (see "Machine"). Without the links the files apply nowhere, so `office check` fails without consent. Through the links they are global config, in every folder alike, the office's included: `machine.mise.toml` wins over the packages' fragments everywhere, and a `mise.toml` (the office's, a working repository's) wins over both in its folder, as project config wins over global. mise does load `mise/config.toml` and `mise.toml` in place below `.office/`, so `config` and `mise`, like `machine`, are reserved package names.
 
@@ -1256,7 +1258,7 @@ See [Applied package commands](docs/applied-commands.md) for restarting one runn
 
 Git holds what you author: `office.ts`, optional `packages.ts`, `config/`, project manifests, `pnpm-lock.yaml`, `skills.lock` when present, `office.lock`, `packages/<name>/`, `executor-apps/`, `skills/`, docs, your OpenCode config and plugins and skills you manage yourself. It also holds folders that packages declare `committed`, such as `.office/seeds/` (receipts and seed bytes).
 
-Sync keeps rebuildable plumbing out of Git with a block in `info/exclude`: `.office/` state except committed folders, `packages/node_modules/`, and the exact paths of Office's plugin and skill deliveries. The plugin receipt records copied folders; the skills receipt records copies and links. Each copy is excluded before its first file. Sync leaves your `.gitignore`, other `info/exclude` lines and Git index alone.
+Sync keeps rebuildable plumbing out of Git with a block in `info/exclude`: `.office/` state except committed folders (a package cannot declare another selected package’s namesake folder committed), `packages/node_modules/`, and the exact paths of Office's plugin and skill deliveries. The plugin receipt records copied folders; the skills receipt records copies and links. Each copy is excluded before its first file. Sync leaves your `.gitignore`, other `info/exclude` lines and Git index alone.
 
 The template's `.gitignore` ignores `repos/` and `scratch/`; check requires each of these folders to be ignored and untracked when it exists or its package is selected. Check warns about missing or changed seed bytes; restore them from Git or copy the original seed into `.office/seeds/<sha256>`. A fresh clone needs installation and sync to rebuild its deliveries. See [OpenCode sources](docs/opencode-sources.md#who-owns-each-source).
 
@@ -1282,7 +1284,7 @@ Set both `name` and `email` or omit both. Setup checks credentials and declared 
 
 ## First run
 
-Follow [Quick start](#quick-start) through installation and pinning. `office setup` checks Git and host tools, plus Docker (including Compose and Buildx) when there are Compose files to run. With no files, `office up` stops any previously recorded project; otherwise both `up` and `down` skip Docker when there is nothing to run or stop. It offers dependency installation (`--install-deps`), creation of a missing age identity (`--generate-age-key`) and machine management (`--manage-machine`). For a fresh Executor, answer the package's dashboard email prompt or set `EXECUTOR_OWNER_EMAIL` for unattended setup. System setup recipes may still need interactive approval. Fix the reported stage and rerun setup to resume.
+Follow [Quick start](#quick-start) through installation. For an office selecting managed tools, run `office pin` and review `office.lock` before setup. `office setup` checks Git and host tools, plus Docker (including Compose and Buildx) when there are Compose files to run. With no files, `office up` stops any previously recorded project; otherwise both `up` and `down` skip Docker when there is nothing to run or stop. It offers dependency installation (`--install-deps`), creation of a missing age identity (`--generate-age-key`) and machine management (`--manage-machine`). For a fresh Executor, answer the package's dashboard email prompt or set `EXECUTOR_OWNER_EMAIL` for unattended setup. System setup recipes may still need interactive approval. Fix the reported stage and rerun setup to resume.
 
 Setup can activate schedules and start services. Review cron overrides before running it. On a clone, use the existing recipients and an authorized identity.
 

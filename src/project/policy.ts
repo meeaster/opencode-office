@@ -2,6 +2,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
 import { parse } from "yaml";
 
+import { WorkspaceMembers, auxiliaryMembers } from "../../sdk/workspace-members.ts";
 import { sha256 } from "../lib/hash.ts";
 import { machineFile } from "../machine-file.ts";
 import { OfficeError } from "../office-error.ts";
@@ -32,12 +33,15 @@ export type Manifest = typeof Manifest.Type;
 const PolicyManifest = Schema.Struct({
   ...Manifest.fields, overrides: forbidden, pnpm: forbidden, resolutions: forbidden, devEngines: forbidden, workspaces: forbidden,
 });
-export const pluginOverrides = Schema.optionalKey(Schema.Record(Schema.String, Schema.Literal("4.1.0")).check(
-  Schema.makeFilter(overrides => Object.keys(overrides).every(name => name === "@effect/platform-bun@4.1.0>@effect/platform-node-shared")),
+export const approvedOverrides: typeof Versions.Type = {
+  "@effect/platform-bun@4.1.0>@effect/platform-node-shared": "4.1.0",
+};
+export const dependencyOverrides = Schema.optionalKey(Versions.check(
+  Schema.makeFilter(overrides => Object.entries(overrides).every(([key, value]) => approvedOverrides[key] === value)),
 ));
 const Workspace = Schema.Struct({
-  overrides: pluginOverrides,
-  packages: Schema.Array(Schema.Literals(["packages/*", "test/plugin-host"])),
+  overrides: dependencyOverrides,
+  packages: WorkspaceMembers,
   autoInstallPeers: Schema.Literal(false),
   strictPeerDependencies: Schema.Literal(true),
   blockExoticSubdeps: Schema.Literal(true),
@@ -106,6 +110,14 @@ export function gitSource(spec: string): GitSource | undefined {
 const registryOnly = (deps: Manifest["dependencies"], reserved: ReadonlySet<string>) =>
   Object.entries(deps ?? {}).every(([name, spec]) => validName(name) && !reserved.has(name) && !/[:/@\\#]/.test(spec));
 
+export const workspacePolicy = (yaml: string) =>
+  Effect.try({
+    try: () => Schema.decodeUnknownResult(Workspace, { onExcessProperty: "error" })(parse(yaml)),
+    catch: () => problem("Invalid pnpm-workspace.yaml"),
+  }).pipe(Effect.flatMap(Effect.fromResult), Effect.catchTag("SchemaError", () => Effect.fail(problem(
+    "Unsupported pnpm-workspace.yaml: require packages/* or named test workspaces, autoInstallPeers: false, strictPeerDependencies and blockExoticSubdeps: true, whole-hour minimumReleaseAge in minutes and no unapproved overrides",
+  ))));
+
 export const projectPolicy = Effect.fn("project.policy")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const files = new Map<string, string>();
@@ -122,12 +134,7 @@ export const projectPolicy = Effect.fn("project.policy")(function* (root: string
     return yield* problem(`package.json: remove packageManager; the pnpm line in ${machineFile} chooses pnpm`);
   }
   const yaml = yield* required("pnpm-workspace.yaml");
-  const workspace = yield* Effect.try({
-    try: () => Schema.decodeUnknownResult(Workspace, { onExcessProperty: "error" })(parse(yaml)),
-    catch: () => problem("Invalid pnpm-workspace.yaml"),
-  }).pipe(Effect.flatMap(Effect.fromResult), Effect.catchTag("SchemaError", () => Effect.fail(problem(
-    "Unsupported pnpm-workspace.yaml: require packages/* or test/plugin-host, autoInstallPeers: false, strictPeerDependencies and blockExoticSubdeps: true, whole-hour minimumReleaseAge in minutes and no unapproved overrides",
-  ))));
+  const workspace = yield* workspacePolicy(yaml);
   const dependencies: Readonly<Record<string, string>> = manifest.dependencies ?? {};
   const reserved = new Set(Object.keys(dependencies));
   if (!dependencies[core] || !/^\d+\.\d+\.\d+$/.test(dependencies.effect) || dependencies.effect !== dependencies[platform]) {
@@ -175,8 +182,8 @@ export const projectPolicy = Effect.fn("project.policy")(function* (root: string
       locals.set(member.name, { path, manifest: member });
     }
   }
-  if (workspace.packages.includes("test/plugin-host") && (yield* entry(join(root, "test/plugin-host")))) {
-    const name = "test/plugin-host/package.json";
+  for (const path of auxiliaryMembers(workspace.packages)) {
+    const name = path + "/package.json";
     const host = yield* Effect.fromResult(readManifest(yield* required(name), name, true));
     if (host.dependencies || host.optionalDependencies || !registryOnly(host.devDependencies, new Set([...git.keys(), ...locals.keys()]))) {
       return yield* problem(`${name}: expected registry devDependencies only`);

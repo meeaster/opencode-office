@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import manifest from "../../package.json";
+import { approvedOverrides } from "../../src/project/policy.ts";
 import template from "../../template/office/package.json";
 
 const root = resolve(import.meta.dir, "../..");
@@ -70,7 +71,7 @@ try {
     }
     strictEqual(Bun.resolveSync(specifier, cwd), realpathSync(join(installed, file)));
   }
-  execFileSync("pnpm", ["run", "typecheck"], { cwd, stdio: "inherit" });
+  execFileSync(join(cwd, "node_modules/.bin/tsc"), ["--noEmit", "-p", "tsconfig.json"], { cwd, stdio: "inherit" });
   const declarations = Object.values(manifest.exports).filter(path => path.endsWith("/declaration.ts"));
   const all = { extends: "./tsconfig.json", files: declarations.map(path => join(installed, path)) };
 
@@ -87,11 +88,24 @@ try {
     import { deepStrictEqual } from "node:assert/strict";
     import { loadSelection } from "@office/core";
     const selection = await loadSelection(() => import("./office.ts"));
-    deepStrictEqual(selection.packages.map(entry => entry.id), [
-      "tools", "mise-integration", "opencode", "office", "references", "seeds", "cron", "systemd", "secrets",
-      "executor", "knowledge", "browser", "commit-hooks", "secret-scanning",
-    ]);
+    deepStrictEqual(selection.packages, []);
   `], { cwd, stdio: "inherit" });
+  const authoring = join(installed, "packages/opencode/authoring");
+  const host = join(cwd, "test/plugin-host");
+  mkdirSync(host, { recursive: true });
+  copyFileSync(join(authoring, "host/package.json"), join(host, "package.json"));
+  copyFileSync(join(authoring, "host/types.ts.example"), join(host, "types.ts"));
+  copyFileSync(join(authoring, "tsconfig.plugins.json"), join(cwd, "tsconfig.plugins.json"));
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({
+    ...project, devDependencies: {
+      ...project.devDependencies, "@opencode/plugin": manifest.devDependencies["@opencode/plugin"], redis: manifest.devDependencies.redis,
+    },
+  }));
+  const workspace = join(cwd, "pnpm-workspace.yaml");
+  const policy = readFileSync(workspace, "utf8").replace('["packages/*"]', '["packages/*", "test/plugin-host"]');
+  writeFileSync(workspace, policy + "overrides: " + JSON.stringify(approvedOverrides) + "\n");
+  execFileSync("pnpm", ["install", "--ignore-scripts"], { cwd, stdio: "inherit" });
+  execFileSync(join(cwd, "node_modules/.bin/tsc"), ["-p", "tsconfig.plugins.json"], { cwd, stdio: "inherit" });
   deepStrictEqual(issues, []);
 } finally {
   rmSync(fixture, { recursive: true, force: true });

@@ -122,14 +122,13 @@ configure_project() {
 import json, pathlib, sys
 name, port, executor_port, source = sys.argv[1:]
 owner = pathlib.Path("office.ts")
-text = owner.read_text()
-identity = '{ name: "' + name + '" }'
-url = "http://127.0.0.1:49374"
-if text.count(identity) != 1 or text.count(url) != 1:
-    sys.exit("Unexpected starter identity or OpenCode URL")
-owner.write_text(text.replace(identity, '{ name: "' + name + '", state: "../state" }')
-                     .replace("Office.Executor()", "Office.Executor({ port: " + executor_port + " })")
-                     .replace(url, "http://127.0.0.1:" + port))
+owner.write_text(f'''import {{ Effect }} from "effect";
+import {{ Office }} from "@office/core";
+export default Office.define({{ name: "{name}", state: "../state" }}, Effect.gen(function* () {{
+  yield* Office.Standard({{ opencode: {{ server: {{ url: "http://127.0.0.1:{port}" }} }} }});
+  yield* Office.Executor({{ port: {executor_port} }});
+}}));
+''')
 manifest = pathlib.Path("package.json")
 data = json.loads(manifest.read_text())
 if data["name"] != name or "@office/core" not in data["dependencies"]:
@@ -182,7 +181,6 @@ ENV
     export_line DOCKER_HOST "${DOCKER_HOST:-}"
     export_line TMPDIR "$dir/tmp"
     export_line PATH "$home/.local/bin:$home/.local/share/office/sfw/bin:$dir/tools:/usr/bin:/bin"
-    export_line OPENCODE_PORT "$opencode_port"
     printf 'if [[ -d %q ]]; then cd -- %q || return; fi\n' "$dir/office" "$dir/office"
   } > "$dir/env.sh"
 }

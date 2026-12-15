@@ -18,10 +18,8 @@ export const typecheck = Effect.fn("project.typecheck")(function* (dir: string) 
       (yield* manifest(compiler)).version !== requested) {
     return yield* new OfficeError({ message: "Pin typescript in devDependencies and run office install --resolve" });
   }
-  for (const project of ["tsconfig.json", "tsconfig.plugins.json"]) {
-    if (project === "tsconfig.plugins.json" && !(yield* fs.exists(join(dir, project)))) {
-      continue;
-    }
+  const auxiliary = (yield* fs.readDirectory(dir)).filter(name => /^tsconfig\.[^/]+\.json$/.test(name)).sort();
+  for (const project of ["tsconfig.json", ...auxiliary]) {
     const child = yield* ChildProcess.make(join(dir, "node_modules/.bin/tsc"), ["--noEmit", "-p", project], {
       cwd: dir, stdin: "ignore", stdout: "inherit", stderr: "inherit", detached: false,
     });
@@ -38,6 +36,6 @@ export const typecheckCommand = Command.make("typecheck", {}, () => Effect.gen(f
   }
   yield* typecheck(projectDir);
 })).pipe(
-  Command.withDescription("check the owner and plugin TypeScript programs without evaluating office.ts"),
+  Command.withDescription("check the root TypeScript programs without evaluating office.ts"),
   Command.withGlobalFlags([OfficeFlag]),
 );

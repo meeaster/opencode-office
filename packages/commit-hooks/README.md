@@ -8,7 +8,7 @@ In `office.ts`, add `import { CommitHooks } from "@office/core/commit-hooks"` at
 yield* CommitHooks();
 ```
 
-`office init` selects it. It has no settings.
+CommitHooks has no settings.
 
 ## What it does
 

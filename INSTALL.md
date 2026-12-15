@@ -2,7 +2,7 @@
 
 This runbook is for an AI agent installing `office` for a person, and readable by that person. It gets you from nothing to a running office that is committed and checked. Read all of it before you run anything. For background, see [README.md](README.md). This file is the procedure.
 
-An **office** is a git repository for a person's work: instructions, skills, packages and the working repositories they edit. OpenCode serves the office from this machine, and the starter’s optional Executor package runs in Docker and holds service accounts and schedules.
+An **office** is a git repository for a person's work: instructions, skills, packages and the working repositories they edit. The starter selects no packages. An AI office can run OpenCode on the host and select Executor for service accounts and schedules.
 
 ## 1. Ask first, in one message
 
@@ -10,7 +10,7 @@ Ask the user every question below, together, before you run any command other th
 
 1. **Office name**: lowercase letters, digits and dashes, such as `home` or `acme`. It names the office's Docker containers and the state folder.
 2. **Folder**: where the office repository goes. It must not exist yet, or must be empty. Default: `~/office`.
-3. **OpenCode server**: the office's sessions run on an OpenCode server on this machine, so agents work directly on it. The office runs it as a systemd user service (Linux with systemd) at a loopback URL; the default is `http://127.0.0.1:49374`, OpenCode's background service port. Ask for the URL, or whether the office should have no OpenCode server.
+3. **OpenCode server**: if the user wants a managed server, the OpenCode package runs it as a systemd user service (Linux with systemd) at a loopback URL; the default is `http://127.0.0.1:49374`, OpenCode's background service port. Ask for the URL, or whether the office should have no OpenCode server.
 4. **Working repositories**: the Git repositories the user works in from this office, each with a folder name, one line on what it holds and, when it has one, its clone URL, such as `notes`: "reading and research notes". None is fine. A repository without a URL is listed for sessions; the user creates or moves its checkout into `repos/<name>/` themselves.
 5. **Executor owner email** (only with `Office.Executor()` selected): a real address in the form `user@domain.tld`. It becomes the login of the office's Executor account. `office setup` generates the password and stores it encrypted. You never see it.
 6. **Commit identity**: the name and email the office commits as. Offer the output of `git config --global user.name` and `git config --global user.email` if they are set.
@@ -39,7 +39,7 @@ Check the prerequisites. If one is missing, the user installs it, because it nee
 
 ```sh
 git --version
-# The starter selects Executor. Skip this check for an office without Compose services.
+# Only for offices selecting Executor or another Compose service:
 docker info >/dev/null && docker compose version && docker buildx version
 command -v python3   # needed for the gitleaks commit hook (the commit-hooks package's pre-commit); see step 5 if missing
 uname -sm            # releases are Linux x86_64 only
@@ -64,10 +64,10 @@ cd <folder>
 
 **Review the project before authorizing code execution.** Check the collection URL and ref in `package.json`, the dependency policy in `pnpm-workspace.yaml`, and the `pnpm` line in `machine.mise.toml`, which chooses the version `office install` runs. The ref must contain the typed distribution. Arrange access to any private Git collection before installation.
 
-Edit `office.ts` using the [configuration example](README.md#configure-an-office):
+Leave `Effect.void` for an empty office. To select packages, replace it with `Effect.gen(function* () { ... })` as in the [configuration example](README.md#configure-an-office):
 - Set `git.name` and `git.email` on the identity passed to `Office.define`. Include `credentials: "gh"` in `git` for private GitHub repositories.
-- For working repositories, import `Repos` from `@office/core/repos` and add `yield* Repos({ entries: [...] })` to the existing generator. Give each entry a name, description and, when available, URL.
-- Set `opencode.server.url` in the existing `Standard` call. For no server, remove its `server` setting. For a managed server follow [OpenCode on the host](README.md#opencode-on-the-host); the user handles the server password.
+- For working repositories, import `Repos` from `@office/core/repos` and add `yield* Repos({ entries: [...] })` to the generator with its prerequisites. Give each entry a name, description and, when available, URL.
+- For an AI office, add `yield* Office.Standard()`. To configure a server, pass `{ opencode: { server: { url: "http://127.0.0.1:49374" } } }` to that call. Yield `Office.Executor()` separately if requested. For a managed server follow [OpenCode on the host](README.md#opencode-on-the-host).
 
 Resolve the new project and inspect the generated lock before running the project. `office install` fetches verified mise and Socket Firewall into `~/.local/share/office/host-tools` when they are missing (leave out `--install-deps` if the user refused tool installs, question 7; it then stops and names what's missing), then has mise install pnpm behind Socket Firewall, at the version `machine.mise.toml` names:
 
@@ -108,11 +108,12 @@ office check          # every line ok or warn; exit status 0
 git status --short
 ```
 
-Setup never commits. Commit everything it wrote, which includes `office.ts`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `office.lock`, `.sops.yaml`, `secrets/*.enc.json` and the office's own files. Working repositories under `repos/` are checkouts of their own, which the office's `.gitignore` keeps out. All of it is safe to commit: the secrets are encrypted, and the private age key lives outside the repository. `.office/` is the tool's and stays out of Git, except `.office/seeds/`, the seed store, which is committed with `office.lock`: sync keeps the rest out through the repository's `info/exclude`, so `git add -A` leaves it alone.
+Setup never commits. Commit everything it wrote, which includes the selected packages’ applicable files: `office.ts`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `office.lock`, `.sops.yaml`, `secrets/*.enc.json` and the office's own files. Working repositories under `repos/` are checkouts of their own, which the office's `.gitignore` keeps out. All of it is safe to commit: the secrets are encrypted, and the private age key lives outside the repository. `.office/` is the tool's and stays out of Git, except `.office/seeds/`, the seed store, which is committed with `office.lock`: sync keeps the rest out through the repository's `info/exclude`, so `git add -A` leaves it alone.
 
-The commit hook runs the office's gitleaks, which is on PATH only through the environment file setup wrote, so source it in this shell first:
+If Commit Hooks and Secret Scanning are selected, the commit hook runs the office's gitleaks, which is on PATH only through the environment file setup wrote, so source it in this shell first:
 
 ```sh
+# Only when setup wrote this environment file:
 . ~/.local/share/office/env.sh
 git add -A && git commit -m "Set up the office"
 ```
@@ -127,8 +128,8 @@ If they'd rather set it globally, they can run `git config --global ...` themsel
 
 **Finish by telling the user:**
 - Where the office is, its working repositories, and that `office check` passed.
-- **Back up the age key** `~/.config/sops/age/keys.txt` somewhere safe and private. Without it, the office's encrypted secrets can't be recovered. Never commit it.
-- **Connect the app:** run `office opencode pair` in the office folder, which prints a one-time link for the OpenCode app or a browser. The link grants access, so the user runs it.
-- **Model sign-in is theirs.** A new office can already use OpenCode's free hosted models with no login. Prompts then go to OpenCode's service. For another provider, they use `/connect` in OpenCode.
+- **If setup created an age key, back up** `~/.config/sops/age/keys.txt` somewhere safe and private. Without it, the office's encrypted secrets can't be recovered. Never commit it.
+- **With a managed OpenCode server, connect the app:** run `office opencode pair` in the office folder, which prints a one-time link for the OpenCode app or a browser. The link grants access, so the user runs it.
+- **Model sign-in is theirs.** An office with OpenCode can use OpenCode's free hosted models with no login. Prompts then go to OpenCode's service. For another provider, they use `/connect` in OpenCode.
 - With `Office.Executor()` selected, the Executor dashboard is at `http://localhost:41440`. They get its login by running `office executor credentials` themselves.
 - Anything you stopped on or skipped, with its exact output.

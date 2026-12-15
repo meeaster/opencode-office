@@ -3,7 +3,7 @@ import definition from "./office.ts";
 
 export const OpenCode = Package.declare(import.meta.url, {
   id: "opencode",
-  description: "OpenCode's native launcher, installed by its own installer and upgraded daily, and delivery of package plugins, desktop panels and configuration to the managed server.",
-  requires: ["cron", "mise-integration", "tools"],
-  integrations: { desktop: "./desktop.ts", executor: "./executor.ts" },
+  description: "OpenCode's native launcher, plugin and desktop panel delivery, and optional managed server with daily upgrades.",
+  requires: ["mise-integration", "tools"],
+  integrations: { seeds: "./seeds.ts", desktop: "./desktop.ts", executor: "./executor.ts" },
 }, definition);

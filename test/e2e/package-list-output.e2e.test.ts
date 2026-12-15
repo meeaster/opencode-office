@@ -21,7 +21,6 @@ test("cron list and references list print only their text beside a noisy package
   using f = await office(report, `{ cron: { overrides: {
     "package.references.update": { enabled: false },
     "package.office.upgrade-tools": { enabled: false },
-    "package.opencode.upgrade": { enabled: false },
   } } }`);
   const full = { REPORT_FULL: "1" };
 

@@ -32,7 +32,7 @@ test("applied pins reject unknown keys as excess properties", async () => {
   const valid = { pins: defaultPins };
 
   for (const [record, key] of [
-    [{ ...valid, pins: { ...valid.pins, opencode: defaultPins.mise } }, "pins.opencode"],
+    [{ ...valid, pins: { ...valid.pins, unknown: defaultPins.mise } }, "pins.unknown"],
     [{ ...valid, extra: true }, "extra"],
   ] as const) {
     writeFileSync(join(dir, "applied.json"), JSON.stringify(record));

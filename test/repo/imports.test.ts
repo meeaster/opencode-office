@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, posix } from "node:path";
+import { parse } from "yaml";
+import { approvedOverrides } from "../../src/project/policy.ts";
+import host from "../plugin-host/package.json";
+import authoringHost from "../../packages/opencode/authoring/host/package.json";
 import manifest from "../../package.json";
 import { toolPath } from "../../src/tool.ts";
 
@@ -358,6 +362,36 @@ function cycleProblems(graph: ReadonlyMap<string, ReadonlySet<string>>): Array<s
 }
 
 const root = toolPath(".");
+
+test("the standalone shell installer uses the release repository from the distribution manifest", () => {
+  expect(readFileSync(join(root, "install.sh"), "utf8").split("\n")).toContain(`repo=${manifest.officeRepository}`);
+});
+
+test("the authoring host and workspace use the dependency pins admitted by the kernel", () => {
+  expect(parse(readFileSync(join(root, "pnpm-workspace.yaml"), "utf8")).overrides).toEqual(approvedOverrides);
+  expect(authoringHost).toEqual(host);
+  const version = host.devDependencies.effect;
+  expect(host.devDependencies["@effect/platform-bun"]).toBe(version);
+  expect(approvedOverrides).toEqual({ [`@effect/platform-bun@${version}>@effect/platform-node-shared`]: version });
+});
+
+test("the kernel and SDK have no OpenCode references", () => {
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", "src", "sdk"], { cwd: root, encoding: "utf8" });
+  const problems: Array<string> = [];
+  for (const path of tracked.split("\0").filter(Boolean)) {
+    if (/opencode/i.test(path)) {
+      problems.push(`path match: ${path}`);
+    }
+    const file = join(root, path);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile()) {
+      problems.push(`${stat ? "not a regular file" : "missing tracked file"}: ${path}`);
+    } else if (/opencode/i.test(readFileSync(file, "utf8"))) {
+      problems.push(`content match: ${path}`);
+    }
+  }
+  expect(problems).toEqual([]);
+});
 
 test("the plugin host checks against its own Effect without pulling in the project evaluator", () => {
   const files = execFileSync(join(root, "node_modules/.bin/tsc"), ["-p", "tsconfig.plugins.json", "--listFilesOnly"], {

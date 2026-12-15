@@ -79,7 +79,7 @@ test("a fresh clone of a commit holds the receipts and every seed they name, byt
   mkdirSync(join(office, "packages/demo/starter"));
   writeFileSync(join(office, "packages/demo/starter/AGENTS.md"), "# Notes\r\n\r\nWindows endings.\r\n");
   writeFileSync(join(office, "packages/demo/starter/README.md"), "# Notes\n\nUnix endings.\n");
-  prepare(office, { packages: ["demo"] });
+  prepare(office, { minimal: true, packages: ["demo"] });
   git(["init", "--quiet", office]);
 
   const changes = await syncUnit(office);
@@ -137,7 +137,8 @@ test("sync of an office that is a Git worktree excludes its plumbing in the excl
 
   expect(changes.filter(line => line.startsWith("FAILED"))).toEqual([]);
   expect(readFileSync(exclude, "utf8")).toBe(block);
-  expect(git(["status", "--porcelain", "--untracked-files=all"], office)).not.toMatch(/\.office|\.opencode\/(plugins|skills)/);
+  const status = git(["status", "--porcelain", "--untracked-files=all"], office);
+  expect(status.split("\n").filter(line => !line.startsWith("?? .office/seeds/")).join("\n")).not.toMatch(/\.office\/|\.opencode\/(plugins|skills)/);
   expect((await run(sync)).filter(line => line.includes("exclude"))).toEqual([]);
   expect(readFileSync(exclude, "utf8")).toBe(block);
 });

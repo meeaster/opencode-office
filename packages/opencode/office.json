@@ -1,6 +1,6 @@
 {
   "name": "@office/opencode",
-  "description": "OpenCode's native launcher, installed by its own installer and upgraded daily, and delivery of package plugins, desktop panels and configuration to the managed server.",
+  "description": "OpenCode's native launcher, plugin and desktop panel delivery, and optional managed server with daily upgrades.",
   "private": true,
   "exports": {
     ".": "./handles.ts",
@@ -10,7 +10,6 @@
     "definition": "./office.ts",
     "integrations": { "@office/desktop": "./desktop.ts", "@office/executor": "./executor.ts" },
     "dependencies": [
-      "@office/cron",
       "@office/mise-integration",
       "@office/tools"
     ]

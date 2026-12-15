@@ -18,7 +18,7 @@ declare const OFFICE_VERSION: string;
 const root = typeof OFFICE_VERSION === "string" ? import.meta.dir : resolve(import.meta.dir, "..");
 
 /** The tool's GitHub repository, which publishes its releases and first-party packages. */
-export const toolRepository = "meeaster/opencode-office";
+export const toolRepository = manifest.officeRepository;
 
 /** A path inside the tool's files, such as "template/office" or "packages/knowledge". */
 export function toolPath(path: string): string {

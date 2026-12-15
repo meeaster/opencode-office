@@ -9,7 +9,7 @@ yield* CommitHooks();
 yield* SecretScanning();
 ```
 
-`office init` selects both. It has no settings.
+SecretScanning has no settings.
 
 ## What it does
 

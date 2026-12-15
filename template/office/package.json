@@ -4,17 +4,15 @@
   "type": "module",
   "office": { "format": 1 },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.plugins.json"
+    "typecheck": "office typecheck"
   },
   "dependencies": {
-    "@office/core": "git+https://github.com/meeaster/opencode-office.git#main",
+    "@office/core": "git+https://github.com/__OFFICE_REPOSITORY__.git#main",
     "@effect/platform-bun": "4.2.1",
     "effect": "4.2.1"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.5.0",
     "@types/bun": "1.4.5",
-    "redis": "5.11.0",
     "typescript": "7.0.2"
   }
 }

@@ -8,7 +8,7 @@ import { Effect } from "effect";
 
 import { machineFixture } from "../../../../test/support/machine.fixture.ts";
 import type { UnitPackage } from "../../../../test/support/typed-unit.ts";
-import { readUnit, unitPackage, writeUnit } from "../../../../test/support/typed-unit.ts";
+import { readUnit, unitPackage, writeToolUnit } from "../../../../test/support/typed-unit.ts";
 import { applyTools } from "../apply.ts";
 import { activeRecord, currentLink, readRecord, resolveIn } from "../../../../packages/tools/applied.ts";
 import { toolsState } from "../applied.ts";
@@ -63,7 +63,7 @@ export function provides(name: string, tool: string, version: string, listed: Re
 }
 
 export function select(...packages: Array<UnitPackage>): void {
-  writeUnit(office, { packages });
+  writeToolUnit(office, { packages });
 }
 
 /** An office selecting no package yet, with the office package's tools recorded and applied and consent to manage the machine; only handle resolution needs sync to publish tools.json. */
