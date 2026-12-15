@@ -1,6 +1,6 @@
 import { Effect } from "effect";
-import type { Host } from "../../../../packages/fanout/plugin/index.ts";
-import { importPlugin, skillEditor, startPlugin } from "../../../../test/support/plugin-office.fixture.ts";
+import type { Host } from "../../fanout/plugin/index.ts";
+import { importPlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 
 const loaded = await importPlugin<Host>(process.argv[2]);
 const registered: Array<string> = [];

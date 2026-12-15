@@ -8,13 +8,11 @@ import { prepareAppliedSettings } from "../applied-settings.ts";
 import { pulledFolder } from "../bound-paths.ts";
 import { desiredObservation } from "../desired.ts";
 import type { DesiredProject } from "../desired.ts";
-import { excludeAppliedSettings, excludePlumbing, gitMarkerAbove, updateExcluded } from "../exclude-plumbing.ts";
+import { excludeAppliedSettings, excludePlumbing, gitMarkerAbove } from "../exclude-plumbing.ts";
 import { readCompose } from "../features/recovery/native.ts";
 import { appliedServices } from "../features/compose/services.ts";
 import { fragmentOwner } from "../features/mise-integration/delivery.ts";
 import { claimAssetProblems, destinationProblems, recipeSystem } from "../features/mise-integration/projection.ts";
-import { requirePluginDestination } from "../features/opencode/delivery.ts";
-import { preparePlugins } from "../features/opencode/typed-delivery.ts";
 import { planUnmet } from "../features/tools/host.ts";
 import type { Gathered } from "../gather.ts";
 import { runGit } from "../git.ts";
@@ -24,8 +22,7 @@ import type { Change } from "../lib/change.ts";
 import { renameNoReplace } from "../lib/no-replace.ts";
 import { checkPath } from "../loader/installed/paths.ts";
 import { checkRetirement } from "../loader/lifecycle/shutdown.ts";
-import { applyHooks, checkMachine, fullSyncHooks, installPanels, leaseProjectPublication, prepareHooks } from "../loader/publication/publish.ts";
-import { selectsPackage } from "../office.ts";
+import { applyHooks, checkMachine, fullSyncHooks, leaseProjectPublication, prepareHooks } from "../loader/publication/publish.ts";
 import type { Office } from "../office.ts";
 import { OfficeError } from "../office-error.ts";
 import { regularText } from "../project/policy.ts";
@@ -80,11 +77,8 @@ const nativeInputs = (dir: string) => Effect.all([
   readLockText(dir), regularText(join(dir, "skills.lock")), regularText(join(dir, "machine.mise.toml")),
 ], { concurrency: 3 });
 
-const destinations = Effect.fnUntraced(function* (office: Office, opencode: boolean) {
+const destinations = Effect.fnUntraced(function* (office: Office) {
   const dir = office.dir;
-  if (opencode) {
-    yield* requirePluginDestination(office);
-  }
   for (const path of [".office", pulledFolder, ".office/tmp", ".office/resolved", ".office/resolved/checkout-leases", ".office/runtime", ".office/mise"]) {
     yield* checkPath(join(dir, path), "folder");
   }
@@ -179,7 +173,7 @@ export const publishProject = Effect.fn("publication.publishProject")(function* 
       selection.packages.length !== gather.packages.length || selection.packages.some((pkg, i) => gather.packages[i].entry.name !== pkg.id)) {
     return yield* problem("Cannot publish an incomplete or inconsistent gathering");
   }
-  yield* destinations(office, selectsPackage(office, "opencode"));
+  yield* destinations(office);
   const previous = yield* prior(dir);
   const inputs = yield* nativeInputs(dir);
   const sections = lockSections(inputs[0]);
@@ -201,23 +195,14 @@ export const publishProject = Effect.fn("publication.publishProject")(function* 
   const jobs = yield* preflight(office, candidate);
   const resolution = yield* resolutionKey(dir, installation.graph);
   const prepared = yield* prepareHooks(resolved, candidate, temporary, resolution);
-  const plugins = selectsPackage(office, "opencode") ? yield* preparePlugins(office, gather, temporary, staged, resolution) : undefined;
   const delivered = view(candidate, staged, "root");
   yield* checkMachine(resolved, delivered);
   const tools = yield* planUnmet(resolved, candidate.packages);
   if (tools.failures.length) {
     return yield* problem(tools.failures.join("; "));
   }
-  const panels = new Map<string, string>();
-  for (const item of staged) {
-    const panel = gather.assets.get(item.id)?.panel;
-    if (panel) {
-      panels.set(item.id, join(item.root, panel));
-    }
-  }
-
   yield* leaseProjectPublication(dir);
-  yield* destinations(office, selectsPackage(office, "opencode"));
+  yield* destinations(office);
   if ((yield* fingerprint(dir)) !== fingerprintBefore || !isDeepStrictEqual(yield* prior(dir), previous) || !isDeepStrictEqual(yield* nativeInputs(dir), inputs)) {
     return yield* problem("Publication superseded: project inputs, applied record, locks or machine.mise.toml changed; retry sync");
   }
@@ -226,9 +211,6 @@ export const publishProject = Effect.fn("publication.publishProject")(function* 
   yield* prepareAppliedSettings(office);
   changes.push(...yield* excludeAppliedSettings(office));
   yield* failChanges(changes);
-  if (plugins?.paths.length) {
-    changes.push(...yield* updateExcluded(office, { add: plugins.paths.map(path => path + "/") }));
-  }
   yield* writeDesired(dir, observation);
 
   const pending = yield* beginApplication({ office, gather: candidate, selection, installation, staged, jobs, fingerprint: fingerprintBefore });
@@ -261,10 +243,6 @@ export const publishProject = Effect.fn("publication.publishProject")(function* 
   const excluded = new Set<string>();
   yield* applyHooks(resolved, delivered, changes, excluded, prepared);
   yield* failChanges(changes);
-  if (plugins) {
-    changes.push(...yield* plugins.deliver(), ...yield* installPanels(office, panels, []));
-    yield* failChanges(changes);
-  }
   changes.push(...yield* excludePlumbing(office, gather.committed, [...excluded]));
   yield* failChanges(changes);
   yield* completeApplication(pending);

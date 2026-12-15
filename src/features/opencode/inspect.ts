@@ -1,15 +1,15 @@
 import { basename, dirname, join, relative, sep } from "node:path";
 import { Effect, FileSystem } from "effect";
-import { configFile, installedPanelNames, isRegistered, locate, panelDir, readPanelRecord } from "./desktop.ts";
+import { configFile, installedPanelNames, isRegistered, locate, panelDir, readPanelRecord } from "../../../packages/opencode/panels.ts";
 import { OfficeError } from "../../office.ts";
-import type { Gathered } from "../../gather.ts";
-import { deliveredDifferences, readBundleRecords } from "./bundles.ts";
+import type { AssetPaths } from "../../../packages/opencode/assets.ts";
+import { bundleChecks } from "../../../packages/opencode/bundles.ts";
 import type { Office } from "../../office.ts";
 import { separateFolders } from "../../layout.ts";
 import { configSources, conventionSources, projectDirectories } from "./native.ts";
 import type { Source } from "./native.ts";
-import { officeTarget, pluginFolder, readCopies } from "./ownership.ts";
-import { typeAt } from "./files.ts";
+import { officeTarget, pluginFolder, readCopies } from "../../../packages/opencode/ownership.ts";
+import { typeAt } from "../../lib/files.ts";
 
 /** Desktop registrations can outlive the declaration or the entire package. */
 const desktopSources = Effect.fnUntraced(function* (office: Office, { selected, assets }: Inspection) {
@@ -60,22 +60,7 @@ function scopePath(office: Office, dir: string) {
   return parts.map((part, i) => i < known ? part : `<folder-${i + 1}>`).join("/");
 }
 
-/** Check the recorded bytes, without compiling or executing any plugin during inspection. */
-export const bundleChecks = Effect.fn("opencode.bundleChecks")(function* (office: Office, copies: ReadonlySet<string>) {
-  const records = yield* readBundleRecords(office);
-  return Effect.fnUntraced(function* (name: string) {
-    const record = records.get(name);
-    const path = join(pluginFolder, name);
-    if (!copies.has(name) || !record || !Object.hasOwn(record.files, "index.js") ||
-        !Object.keys(record.files).every(file => /^(index|rpc|tui)\.js$/.test(file))) {
-      return `${path}: missing or invalid bundle receipt; run office sync`;
-    }
-    const differences = yield* deliveredDifferences(join(office.dir, path), record.files);
-    return differences.length ? `${path}: plugin bundle missing or changed; run office sync` : undefined;
-  });
-});
-
-type Inspection = Pick<Gathered, "selected" | "assets">;
+type Inspection = { selected: ReadonlySet<string>; assets: ReadonlyMap<string, AssetPaths> };
 
 export const inspectProject = Effect.fn("opencode.inspectProject")(function* (folder: string, office: Office, gathered: Inspection) {
   const fs = yield* FileSystem.FileSystem;

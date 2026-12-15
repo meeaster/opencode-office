@@ -5,10 +5,10 @@ import { join } from "node:path";
 
 import { Effect } from "effect";
 
-import { installPanel, locate, panelState, register, withPlugin } from "../desktop.ts";
-import type { AppMachine, Probe } from "../desktop.ts";
-import { OfficeError } from "../../../office.ts";
-import { run } from "../../../../test/support/effect.ts";
+import { installPanel, locate, panelState, register, withPlugin } from "../panels.ts";
+import type { AppMachine, Probe } from "../panels.ts";
+import { OfficeError } from "../../../src/office.ts";
+import { run } from "../../../test/support/effect.ts";
 
 let dir: string;
 

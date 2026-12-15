@@ -71,7 +71,7 @@ test("a changed plugin survives withdrawal and cannot be reclaimed on reselectio
   await run(p.sync);
   p.write(entry, "owner edit");
   p.write("withdraw", "");
-  expect(await run(p.sync)).toContain("kept changed plugin .opencode/plugins/demo");
+  expect(await run(p.sync)).toContain("package opencode: kept changed plugin .opencode/plugins/demo");
   expect(existsSync(p.path(".office/packages/demo"))).toBe(false);
   rmSync(p.path("withdraw"));
   expectOfficeError(await failureOf(p.sync), "cannot replace unowned or changed plugin");

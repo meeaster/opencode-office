@@ -12,12 +12,9 @@ import { Settings as SecretsSettings } from "../packages/secrets/declared.ts";
 import { isEnvironment, secrets } from "../packages/secrets/handles.ts";
 import { cron } from "../packages/cron/handles.ts";
 import { mise } from "../packages/mise-integration/handles.ts";
-import { opencode } from "../packages/opencode/handles.ts";
 import { tools } from "../packages/tools/handles.ts";
 import { floors } from "../packages/office/floors.ts";
 import { compareToolVersions } from "./features/tools/versions.ts";
-import { contributedAssets } from "./features/opencode/assets.ts";
-import type { AssetPaths } from "./features/opencode/assets.ts";
 import { destinationProblems, machineCollection, project, recipeSystem } from "./features/mise-integration/projection.ts";
 import type { ProjectedPackage } from "./features/mise-integration/projection.ts";
 import { installRegistryMise } from "./features/tools/mise/pinned.ts";
@@ -79,12 +76,6 @@ export type Gathered = {
   committed: Array<string>;
   /** Reads a registry; throws when the gathering is incomplete. */
   entries: Entries;
-  /**
-   * What each package registered with OpenCode, by package, read from every package whose
-   * registrations parsed without a problem, even while another package is unread: native delivery
-   * and its admission only, never handed to package code.
-   */
-  assets: ReadonlyMap<string, AssetPaths>;
 };
 
 export function publishedView(office: Office, gathered: Gathered): Gathered {
@@ -144,7 +135,7 @@ export const gatherInventory = Effect.fn("gather.gatherInventory")(function* (of
   if (problems.length) {
     return yield* new OfficeError({ message: problemLines(problems).join("; ") });
   }
-  const required = [tools.requirements, tools.providers, mise.startup, mise.tasks, mise.installs, mise.recipes, opencode.plugins, opencode.panels, opencode.config, secrets, cron.jobs];
+  const required = [tools.requirements, tools.providers, mise.startup, mise.tasks, mise.installs, mise.recipes, secrets, cron.jobs];
   for (const handle of required) {
     const owner = handle.id.split(".")[0];
     if (!selectsPackage(office, owner)) {
@@ -207,11 +198,8 @@ export const gatherInventory = Effect.fn("gather.gatherInventory")(function* (of
   }
 
   const added = parsed.entries;
-  const failed = new Set(problems.flatMap(problem => problem.packages));
-  const native = added.filter(row => parsed.rows.has(row.owner) && !failed.has(row.owner));
   const complete = !inventory.blocked && !problems.length && !inventory.unread.size;
   const incomplete = () => problems.map(problemText).join("; ") || `not loaded: ${[...inventory.unread].join(", ")}`;
-  const assets = selectsPackage(office, "opencode") ? contributedAssets(registry => readEntries(native, registry)) : new Map<string, AssetPaths>();
 
   const gathered: Gathered = {
     selected: inventory.selected, unread: inventory.unread, inventory, packages, commands, problems, complete,
@@ -225,7 +213,6 @@ export const gatherInventory = Effect.fn("gather.gatherInventory")(function* (of
 
       return readEntries(added, registry);
     },
-    assets,
   };
 
   return gathered;

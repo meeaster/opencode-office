@@ -37,6 +37,8 @@ export default Office.define({ name: "notes" }, Effect.void);
   f.cli(0, "typecheck");
   f.cli(0, "plan");
   expect(JSON.parse(f.read(".office/runtime/desired.json")).packages).toEqual([]);
+  // An unselected runtime does not inspect or repair its old receipts.
+  f.write(".office/opencode/copies.json", "left by another selection");
   f.cli(0, "sync");
   f.cli(0, "setup");
   expect(existsSync(f.env.OFFICE_MACHINE_RECORD)).toBe(false);
@@ -60,6 +62,7 @@ if [ "$1" = "--version" ]; then echo 2026.10.0; fi
   expect(checked).not.toMatch(/WARN|FAIL/);
   expect(existsSync(join(f.env.XDG_STATE_HOME, "office/compose"))).toBe(false);
   expect(existsSync(f.env.OFFICE_SYSTEMD_USER_DIR)).toBe(false);
+  expect(f.read(".office/opencode/copies.json")).toBe("left by another selection");
   expect(existsSync(join(f.dir, ".opencode"))).toBe(false);
   expect(existsSync(join(f.dir, ".sops.yaml"))).toBe(false);
   expect(existsSync(miseCalls)).toBe(false);

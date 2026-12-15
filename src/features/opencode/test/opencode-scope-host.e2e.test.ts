@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { fixture, write } from "./opencode-scope.fixture.ts";
+import { fixture, write } from "../../../../packages/opencode/test/opencode-scope.fixture.ts";
 
 test("isolated OpenCode host loads shared commands across repositories, scoped commands only under builder", async () => {
   using f = await fixture();

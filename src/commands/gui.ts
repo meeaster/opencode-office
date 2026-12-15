@@ -9,9 +9,9 @@ import { commandProject, OfficeFlag } from "./invocation.ts";
 import { basename, dirname, join, relative } from "node:path";
 
 import type { DesiredProject } from "../desired.ts";
-import { installPanel, locate } from "../features/opencode/desktop.ts";
+import { installPanel, locate } from "../../packages/opencode/panels.ts";
 import { OfficeError } from "../office.ts";
-import { validateAssets } from "../features/opencode/assets.ts";
+import { contributedAssets, validateAssets } from "../../packages/opencode/assets.ts";
 
 const panelSource = Effect.fnUntraced(function* (project: DesiredProject, name: string) {
   const resolved = project.gather.inventory.installed.find(item => item.entry.name === name);
@@ -22,7 +22,7 @@ const panelSource = Effect.fnUntraced(function* (project: DesiredProject, name: 
   if (resolved.kind !== "local") {
     return yield* new OfficeError({ message: `${name} is a ${resolved.kind} package; office gui dev works on the office's own packages, in packages/<name>/` });
   }
-  const panel = project.gather.assets.get(name)?.panel;
+  const panel = contributedAssets(project.gather.entries).get(name)?.panel;
   if (!panel) {
     return yield* new OfficeError({ message: `${name} has no panel registered with opencode.panels.add` });
   }

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { commitProject, standardProgram, typedProject } from "../../../../test/support/typed-project.ts";
+import { commitProject, standardProgram, typedProject } from "../../../test/support/typed-project.ts";
 import { command, gitAt, snapshot, write } from "./opencode-scope.fixture.ts";
 
 test("frozen repair restores the pinned plugin; an invalid update preserves its delivery and withdrawal retains the panel", async () => {

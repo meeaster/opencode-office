@@ -4,10 +4,10 @@ import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Version } from "effect";
-import { devDependencies } from "../../../../test/plugin-host/package.json";
-import { failureOf, run } from "../../../../test/support/effect.ts";
-import { importPlugin } from "../../../../test/support/plugin-office.fixture.ts";
-import { toolPath } from "../../../tool.ts";
+import { devDependencies } from "../../../test/plugin-host/package.json";
+import { failureOf, run } from "../../../test/support/effect.ts";
+import { importPlugin } from "../../../test/support/plugin-office.fixture.ts";
+import { toolPath } from "../../../src/tool.ts";
 import { bundlePackagePlugin, deliveredDifferences, recordCurrent } from "../bundles.ts";
 
 let sandbox: string;

@@ -3,14 +3,15 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Result, Schema } from "effect";
-import { expectOfficeError, failureOf, run } from "../../../../test/support/effect.ts";
-import type { GatheredPackage } from "../../../gather.ts";
-import { parseManifest } from "../../../loader/sources/manifest-schema.ts";
-import { loadOffice } from "../../../office.ts";
-import { OfficeConfig } from "../../../schema.ts";
-import { toolPath } from "../../../tool.ts";
-import { resolutionKey } from "../../../typed-publication/inputs.ts";
-import { stagePackages } from "../../../typed-publication/stage.ts";
+import { failureOf, run } from "../../../test/support/effect.ts";
+import type { GatheredPackage } from "../../../src/gather.ts";
+import { readEntries } from "../../../src/gather.ts";
+import { parseManifest } from "../../../src/loader/sources/manifest-schema.ts";
+import { loadOffice } from "../../../src/office.ts";
+import { OfficeConfig } from "../../../src/schema.ts";
+import { toolPath } from "../../../src/tool.ts";
+import { resolutionKey } from "../../../src/typed-publication/inputs.ts";
+import { stagePackages } from "../../../src/typed-publication/stage.ts";
 import { preparePlugins } from "../typed-delivery.ts";
 
 let dir: string;
@@ -59,9 +60,14 @@ async function prepare(label: string, selected = true, staging = mkdtempSync(fil
     claims: { required: [], provided: [], tasks: [] }, system: undefined,
   };
   const packages = selected ? [pkg] : [];
-  const assets = new Map(packages.map(() => ["demo", { server: "plugin" }]));
   const staged = await run(stagePackages(office, packages, staging));
-  return preparePlugins(office, { complete: true, packages, assets }, staging, staged, await run(resolutionKey(dir, "fixture")));
+  return preparePlugins({
+    office: { name, dir, launcher: "office" }, stagingDir: staging, resolutionKey: await run(resolutionKey(dir, "fixture")),
+    entries: registry => readEntries(staged.map(item => ({
+      ...item, id: "opencode.plugins", owner: item.id, namespace: item.id, settings: pkg.settings,
+      source: pkg.source, value: { directory: "plugin" },
+    })), registry),
+  });
 }
 
 async function publish(label: string, selected = true) {
@@ -94,7 +100,7 @@ test("the stable entry switches code, skill and settings together, even for loca
 
   write("packages/demo/helper.ts", 'export const code = "B";');
   write(skill, "bad\n---\ndescription: Demo\n---\ntwo");
-  expectOfficeError(await failureOf(await prepare("second")), "front matter");
+  expect(await failureOf(await prepare("second"))).toHaveProperty("message", expect.stringContaining("front matter"));
   expect(lstatSync(path).ino).toBe(before.ino);
   write(skill, "---\ndescription: Demo\n---\ntwo");
   const plan = await run(await prepare("second"));
@@ -155,7 +161,7 @@ test("reuse refuses altered retained assets and restores a missing generation", 
   const settings = join(retained, "settings.json");
   const original = readFileSync(settings, "utf8");
   writeFileSync(settings, "{}");
-  expectOfficeError(await failureOf(await prepare("first")), "retained plugin assets changed");
+  expect(await failureOf(await prepare("first"))).toHaveProperty("message", expect.stringContaining("retained plugin assets changed"));
   expect(readFileSync(settings, "utf8")).toBe("{}");
   rmSync(retained, { recursive: true });
   await publish("first");
@@ -164,12 +170,12 @@ test("reuse refuses altered retained assets and restores a missing generation", 
 
 test("foreign destinations and edits between preparation and application retain their bytes", async () => {
   write(entry, "mine");
-  expectOfficeError(await failureOf(await prepare("first")), "unowned");
+  expect(await failureOf(await prepare("first"))).toHaveProperty("message", expect.stringContaining("unowned"));
   rmSync(dirname(file(entry)), { recursive: true });
   await publish("first");
   const plan = await run(await prepare("next"));
   write(entry, "changed");
-  expectOfficeError(await failureOf(plan.deliver()), "changed plugin");
+  expect(await failureOf(plan.deliver())).toHaveProperty("message", expect.stringContaining("changed plugin"));
   await publish("", false);
   expect(readFileSync(file(entry), "utf8")).toBe("changed");
 });
@@ -178,7 +184,7 @@ test("a redirected retained root cannot receive the candidate after preparation"
   const plan = await run(await prepare("first"));
   mkdirSync(file(".office/runtime"), { recursive: true });
   symlinkSync(dir, file(".office/runtime/plugins"));
-  expectOfficeError(await failureOf(plan.deliver()), "expected a real directory");
+  expect(await failureOf(plan.deliver())).toHaveProperty("message", expect.stringContaining("expected a real directory"));
   expect(existsSync(file("demo"))).toBe(false);
   expect(existsSync(file(entry))).toBe(false);
 });
@@ -194,8 +200,11 @@ test("a collection's shipped plugin registers its retained skill without the ins
   };
   const staging = mkdtempSync(file("stage-"));
   const staged = await run(stagePackages(office, [pkg], staging));
-  const assets = new Map([["fanout", { server: "plugin" }]]);
-  const plan = await run(preparePlugins(office, { complete: true, packages: [pkg], assets }, staging, staged, "fixture"));
+  const plan = await run(preparePlugins({
+    office: { name: office.name, dir, launcher: "office" }, stagingDir: staging, resolutionKey: "fixture",
+    entries: registry => readEntries([{ ...staged[0], id: "opencode.plugins", owner: "fanout", namespace: "fanout",
+      source: pkg.source, settings: {}, value: { directory: "plugin" } }], registry),
+  }));
   await run(plan.deliver());
   rmSync(file("node_modules"), { recursive: true });
   rmSync(staging, { recursive: true });

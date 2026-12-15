@@ -1,14 +1,13 @@
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Effect, FileSystem, Schema } from "effect";
-import { canonicalJson } from "../../../sdk/applied-settings.ts";
-import type { Gathered, GatheredPackage } from "../../gather.ts";
-import { sha256 } from "../../lib/hash.ts";
-import { renameNoReplace } from "../../lib/no-replace.ts";
-import type { Office } from "../../office.ts";
-import { OfficeError } from "../../office-error.ts";
-import { digestFiles, treeFiles } from "../../typed-publication/inputs.ts";
-import type { StagedPackage } from "../../typed-publication/stage.ts";
+import { canonicalJson } from "@office/core/sdk/applied-settings";
+import { sha256 } from "./hash.ts";
+import { renameNoReplace } from "./no-replace.ts";
+import type { Entry, OfficeInfo, PrepareSyncInputs } from "@office/core/sdk";
+import { PackageError } from "@office/core/sdk";
+import type { ServerPlugin } from "./handles.ts";
+import { opencode } from "./handles.ts";
 import { validateAssets } from "./assets.ts";
 import { bundlePackagePlugin, deliveredDifferences, readBundleRecords, recordCurrent, writeBundleRecords } from "./bundles.ts";
 import type { BundleRecord } from "./bundles.ts";
@@ -17,7 +16,7 @@ import { officeFailure, readText, typeAt } from "./files.ts";
 import { copyFolder, pluginFolder, readCopies, writeCopies } from "./ownership.ts";
 
 const pluginAssets = (id: string, digest: string) => join(".office/runtime/plugins", id, digest);
-const error = (message: string) => new OfficeError({ message });
+const error = (message: string) => new PackageError({ message });
 const skill = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
 
 const validateSkill = Effect.fnUntraced(function* (path: string) {
@@ -31,26 +30,46 @@ const validateSkill = Effect.fnUntraced(function* (path: string) {
 });
 
 const retainedDigest = Effect.fnUntraced(function* (path: string, validate: boolean = false) {
-  const files = yield* treeFiles(path);
-  if (validate) {
-    for (const file of files) {
-      if (/^package\/skills\/[^/]+\/SKILL\.md$/.test(file.path)) {
-        yield* validateSkill(join(path, file.path));
+  const fs = yield* FileSystem.FileSystem;
+  const folders = [""];
+  const files: Array<{ path: string; mode: number }> = [];
+  if ((yield* fs.lstat(path)).type !== "Directory" || (yield* fs.realPath(path)) !== path) {
+    return yield* error(`expected a real directory without redirects: ${path}`);
+  }
+  for (const folder of folders) {
+    for (const name of yield* fs.readDirectory(join(path, folder))) {
+      const file = join(folder, name);
+      const full = join(path, file);
+      const stat = yield* fs.lstat(full);
+      if (stat.type === "Directory") {
+        folders.push(file);
+      } else if (stat.type === "File") {
+        files.push({ path: file, mode: stat.mode & 0o7777 });
+        if (validate && /^package\/skills\/[^/]+\/SKILL\.md$/.test(file)) {
+          yield* validateSkill(full);
+        }
+      } else {
+        return yield* error(`expected a regular file or directory without redirects: ${full}`);
       }
     }
   }
-  return yield* digestFiles(path, files);
+  files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const rows = yield* Effect.forEach(files, Effect.fnUntraced(function* (file) {
+    return [file.path, file.mode, sha256(yield* fs.readFile(join(path, file.path)))];
+  }), { concurrency: 8 });
+  return sha256(JSON.stringify(rows));
 });
 
-const candidate = Effect.fnUntraced(function* (office: Office, staging: string, pkg: GatheredPackage, source: string, previous: BundleRecord | undefined, resolution: string, staged: StagedPackage) {
-  const { entry: { name: id }, kind, settings } = pkg;
-  const prefix = kind === "built-in" ? "office.core." : kind === "local" ? `office.${office.name}.` : "";
+const candidate = Effect.fnUntraced(function* (office: OfficeInfo, staging: string, pkg: Entry<ServerPlugin>, previous: BundleRecord | undefined, resolution: string) {
+  const { owner: id, settings } = pkg;
+  const source = join(pkg.source.dir, pkg.value.directory);
+  const prefix = pkg.source.collection === "@office/core" ? "office.core." : pkg.source.kind === "workspace" ? `office.${office.name}.` : "";
   const fs = yield* FileSystem.FileSystem;
   const assets = join(staging, "plugin-assets", id);
   const entries = join(staging, "plugins", id);
   const text = canonicalJson({ packages: { [id]: settings } });
   const target = join(office.dir, pluginFolder, id);
-  const key = sha256(JSON.stringify([resolution, id, prefix, staged.digest, text]));
+  const key = sha256(JSON.stringify([resolution, id, prefix, yield* retainedDigest(pkg.folder), text]));
   if (previous?.binding?.key === key && (yield* typeAt(target)) === "Directory" && (yield* recordCurrent(office.dir, source, previous))) {
     const retained = join(office.dir, pluginAssets(id, previous.binding.digest));
     if (yield* typeAt(retained)) {
@@ -58,7 +77,7 @@ const candidate = Effect.fnUntraced(function* (office: Office, staging: string, 
     }
   }
   yield* fs.makeDirectory(assets, { recursive: true });
-  yield* fs.copy(staged.folder, join(assets, "package"), { overwrite: false });
+  yield* fs.copy(pkg.folder, join(assets, "package"), { overwrite: false });
   yield* fs.writeFileString(join(assets, "settings.json"), text, { flag: "wx", mode: 0o600 });
   const content = yield* retainedDigest(assets, true);
   const built = yield* bundlePackagePlugin(office.dir, id, source, prefix).pipe(
@@ -84,7 +103,7 @@ const candidate = Effect.fnUntraced(function* (office: Office, staging: string, 
 
 type Candidate = Effect.Success<ReturnType<typeof candidate>>;
 
-const retained = Effect.fnUntraced(function* (office: Office, item: Candidate) {
+const retained = Effect.fnUntraced(function* (office: OfficeInfo, item: Candidate) {
   for (const path of [".office/runtime", ".office/runtime/plugins", `.office/runtime/plugins/${item.id}`]) {
     const type = yield* typeAt(join(office.dir, path));
     if (type && type !== "Directory") {
@@ -107,7 +126,7 @@ const unchanged = Effect.fnUntraced(function* (target: string, record?: BundleRe
   return (yield* typeAt(target)) === "Directory" && !(yield* deliveredDifferences(target, record.files)).length;
 });
 
-const receipts = Effect.fnUntraced(function* (office: Office) {
+const receipts = Effect.fnUntraced(function* (office: OfficeInfo) {
   yield* requirePluginDestination(office);
   const copies = yield* readCopies(office);
   const path = join(office.dir, copyFolder, "bundles.json");
@@ -120,7 +139,7 @@ const receipts = Effect.fnUntraced(function* (office: Office) {
 
 type Receipts = Effect.Success<ReturnType<typeof receipts>>;
 
-const inspect = Effect.fnUntraced(function* (office: Office, items: Array<Candidate>, previous: Receipts) {
+const inspect = Effect.fnUntraced(function* (office: OfficeInfo, items: Array<Candidate>, previous: Receipts) {
   const present = new Set<string>();
   const reusable = new Set<string>();
   for (const item of items) {
@@ -143,7 +162,7 @@ const inspect = Effect.fnUntraced(function* (office: Office, items: Array<Candid
 
 const place = (source: string, target: string) => renameNoReplace(source, target).pipe(Effect.mapError(reason => error(reason.message)));
 
-const deliver = Effect.fn("opencode.deliverPreparedPlugins")(function* (office: Office, items: Array<Candidate>, previous: Receipts) {
+const deliver = Effect.fn("opencode.deliverPreparedPlugins")(function* (office: OfficeInfo, items: Array<Candidate>, previous: Receipts) {
   const fs = yield* FileSystem.FileSystem;
   if (!isDeepStrictEqual(previous, yield* receipts(office))) {
     return yield* error("plugin receipts changed during sync; retry");
@@ -201,24 +220,20 @@ const deliver = Effect.fn("opencode.deliverPreparedPlugins")(function* (office: 
   return changes;
 }, officeFailure);
 
-/** Run after stagePackages: bundle from the install graph, retain assets from the filtered staging copy. */
-export const preparePlugins = Effect.fn("opencode.preparePlugins")(function* (office: Office, gathered: Pick<Gathered, "packages" | "assets" | "complete">, stagingDir: string, staged: ReadonlyArray<StagedPackage>, resolution: string) {
-  if (!gathered.complete) {
-    return yield* error("cannot prepare plugins from an incomplete gathering");
-  }
+/** Resolve imports in the verified installation, and freeze assets from the filtered staging copy. */
+export const preparePlugins = Effect.fn("opencode.preparePlugins")(function* ({ office, entries, stagingDir, resolutionKey }: Pick<PrepareSyncInputs<unknown>, "office" | "entries" | "stagingDir" | "resolutionKey">) {
   const previous = yield* receipts(office);
   const items: Array<Candidate> = [];
-  for (const [id, paths] of gathered.assets) {
-    const pkg = gathered.packages.find(item => item.entry.name === id);
-    const delivery = staged.find(item => item.id === id);
-    if (!pkg || !delivery) {
-      return yield* error(`no package for OpenCode registration ${id}`);
-    }
-    yield* validateAssets(pkg.dir, pkg.dir, paths);
-    yield* validateAssets(stagingDir, join(stagingDir, "packages", id), paths);
-    if (paths.server) {
-      items.push(yield* candidate(office, stagingDir, pkg, join(pkg.dir, paths.server), previous.records.get(id), resolution, delivery));
-    }
+  for (const row of entries(opencode.plugins)) {
+    const paths = { server: row.value.directory };
+    yield* validateAssets(row.source.dir, row.source.dir, paths);
+    yield* validateAssets(row.folder, row.folder, paths);
+    items.push(yield* candidate(office, stagingDir, row, previous.records.get(row.owner), resolutionKey));
+  }
+  for (const row of entries(opencode.panels)) {
+    const paths = { panel: row.value.file };
+    yield* validateAssets(row.source.dir, row.source.dir, paths);
+    yield* validateAssets(row.folder, row.folder, paths);
   }
   yield* inspect(office, items, previous);
   return { paths: items.map(item => `${pluginFolder}/${item.id}`), deliver: () => deliver(office, items, previous) };

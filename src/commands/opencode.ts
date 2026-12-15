@@ -3,6 +3,7 @@ import { Console, Effect, Option } from "effect";
 import { Argument, Command } from "effect/cli";
 import { resolve } from "node:path";
 
+import { contributedAssets } from "../../packages/opencode/assets.ts";
 import { inspectProject } from "../features/opencode/inspect.ts";
 import { commandProject, OfficeFlag } from "./invocation.ts";
 
@@ -12,7 +13,7 @@ const inspectCommand = Command.make(
   ({ folder }) => Effect.gen(function* () {
     const { office, gather } = yield* commandProject;
     const path = resolve(office.dir, Option.getOrElse(folder, () => "."));
-    const lines = yield* inspectProject(path, office, gather);
+    const lines = yield* inspectProject(path, office, { selected: gather.selected, assets: contributedAssets(gather.entries) });
     yield* Console.log(lines.join("\n"));
   }),
 ).pipe(Command.withDescription("list office-local native config and plugin sources on disk (offline)"));

@@ -20,7 +20,7 @@ import type { Report } from "./context.ts";
 import { firewallChecks, officeToolChecks, officeToolLookup, shellCheck, toolsNotes } from "./host.ts";
 import { inOrder } from "./ordered.ts";
 import type { Emit } from "./ordered.ts";
-import { drift, packageChecks, panelChecks } from "./packages.ts";
+import { drift, packageChecks } from "./packages.ts";
 import { claudeNote } from "../../features/opencode/outside.ts";
 import { outsideSection, versionChecks } from "./repository.ts";
 import { runtime } from "./runtime.ts";
@@ -103,7 +103,6 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
     }))),
     step(output => unitStatus(office, run.gathered, output.report)),
     step(output => machine === "wanted" ? shellCheck(output.report) : Effect.void),
-    step(output => selectsPackage(office, "opencode") ? panelChecks(office, output.report, run) : Effect.void),
     step(output => selectsPackage(office, "tools") ? versionChecks(office, output.report) : Effect.void),
     step(output => output.report(true, "effect", "using the verified project peer")),
     step(output => Effect.gen(function* () {

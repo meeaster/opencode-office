@@ -1,9 +1,9 @@
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
-import type { Entries } from "../../../sdk/index.ts";
-import { opencode } from "../../../packages/opencode/handles.ts";
-import { assetPath } from "../../../packages/opencode/paths.ts";
-import { OfficeError } from "../../office.ts";
+import type { Entries } from "@office/core/sdk";
+import { opencode } from "./handles.ts";
+import { assetPath } from "./paths.ts";
+import { PackageError } from "@office/core/sdk";
 import { officeFailure, typeAt } from "./files.ts";
 
 // Portable package-relative names, so a registered path never leads outside its package.
@@ -26,7 +26,7 @@ export const validateAssets = Effect.fn("opencode.validateAssets")(function* (ro
     const refused = inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside) || type !== (part === "server" ? "Directory" : "File") || (yield* fs.realPath(dest)) !== expected;
 
     if (refused) {
-      return yield* new OfficeError({ message: `OpenCode ${part} asset must be an existing ${part === "server" ? "directory" : "regular file"} inside the package, without redirected paths: ${path}` });
+      return yield* new PackageError({ message: `OpenCode ${part} asset must be an existing ${part === "server" ? "directory" : "regular file"} inside the package, without redirected paths: ${path}` });
     }
   }
 }, officeFailure);

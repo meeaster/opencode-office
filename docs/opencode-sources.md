@@ -85,7 +85,7 @@ Packages [register their server plugin and panel](opencode-authoring.md) in `set
 From the CLI checkout:
 
 ```sh
-./bin/test --compile ./src/features/opencode/test/opencode-scope-{host,inventory,ownership}.e2e.test.ts
+./bin/test --compile ./src/features/opencode/test/opencode-scope-host.e2e.test.ts ./packages/opencode/test/opencode-scope-{inventory,ownership}.e2e.test.ts
 ```
 
 The host fixture checks that a package command is visible from the office root and its working repositories, while repository commands stay scoped to their subtree. The inventory test checks inspect without contacting a running server. The Git exclusion tests are in `test/kernel/git.test.ts`.

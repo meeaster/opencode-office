@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { ConfigProvider, Effect, Schema } from "effect";
 
 import { appConfigDirVariable as configDirVariable, appPanelsDirVariable as panelsDirVariable } from "../../../lib/env.ts";
-import { installPanel, locate } from "../desktop.ts";
+import { installPanel, locate } from "../../../../packages/opencode/panels.ts";
 import { loadOffice } from "../../../office.ts";
 import { OfficeConfig } from "../../../schema.ts";
 import { inspectProject } from "../inspect.ts";

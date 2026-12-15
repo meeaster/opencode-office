@@ -25,7 +25,7 @@ export default Package.define({
 });
 ```
 
-A package that adds to them sets `requires: ["opencode"]` in `Package.declare`.
+Use an optional `opencode` integration for contributions that only apply when OpenCode is selected; otherwise declare `requires: ["opencode"]`. OpenCode builds plugins and checks destination ownership before sync switches package files. After the ordinary sync hooks it publishes the bundles, retains their matching assets and settings, and installs the registered panels. Without OpenCode, sync and check leave these outputs alone.
 
 ## Executor app
 

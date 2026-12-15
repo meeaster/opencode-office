@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { Config, Effect, Result } from "effect";
 import { Package, PackageError } from "@office/core/sdk";
-import type { Lifecycle, Problem } from "@office/core/sdk";
+import type { Lifecycle, Problem, SyncInputs } from "@office/core/sdk";
 import { readAppliedSettings } from "@office/core/sdk/applied-settings";
 import { cron } from "@office/core/cron/handles";
 import { mise } from "@office/core/mise-integration/handles";
@@ -10,6 +10,10 @@ import { mergedConfig, writeConfig, writtenConfig } from "./config.ts";
 import { contextCommand, summary, usage } from "./context/command.ts";
 import { opencode } from "./handles.ts";
 import { describeIgnoredSkills, ignoredFolders, ignoredSkills } from "./plugin/ignored-skills.ts";
+import { preparePlugins } from "./typed-delivery.ts";
+import { deliveryChecks } from "./delivery-checks.ts";
+import { officeEntries } from "./ownership.ts";
+import { installPanels } from "./panels.ts";
 import { Settings } from "./settings.ts";
 import { installWindowsDesktop, windowsDesktopProblems } from "./windows-desktop.ts";
 
@@ -41,16 +45,24 @@ export default Package.define({
     });
     yield* cron.jobs.add(ctx, { name: "upgrade", schedule: "30 7 * * *", script: "scripts/upgrade.sh" });
   }),
-  sync: inputs => Effect.gen(function* () {
-    const { text } = yield* merge(inputs);
-
-    yield* writeConfig(inputs.machineData, text);
+  prepareSync: inputs => Effect.gen(function* () {
+    const plugins = yield* preparePlugins(inputs);
+    return { publish: (published: SyncInputs<typeof Settings.Type>) => Effect.gen(function* () {
+      const { text } = yield* merge(published);
+      yield* writeConfig(published.machineData, text);
+      const lines = [...yield* published.updateExcluded({ add: plugins.paths.map(path => path + "/") })];
+      lines.push(...yield* plugins.deliver());
+      yield* published.exclude(yield* officeEntries(published.office));
+      lines.push(...yield* installPanels(published));
+      return lines;
+    }).pipe(Effect.mapError(failure)) };
   }).pipe(Effect.mapError(failure)),
   up: ({ office, settings }) => settings.windows_desktop === true ? installWindowsDesktop(office.dir) : Effect.succeed([]),
   check: inputs => Effect.gen(function* () {
     const configured = inputs.entries(opencode.config);
     const problems: Array<Problem> = inputs.settings.windows_desktop === true ? yield* windowsDesktopProblems(inputs.office.dir) : [];
 
+    problems.push(...yield* deliveryChecks(inputs));
     const applied = yield* readAppliedSettings(inputs.office.dir, "opencode").pipe(
       Effect.catchIf(error => error.problem === "missing-snapshot", () => Effect.succeed(undefined)),
       Effect.mapError(error => new PackageError({ message: error.message })),

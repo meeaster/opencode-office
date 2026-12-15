@@ -1,18 +1,17 @@
-import { failure } from "../../lib/change.ts";
-import type { Change } from "../../lib/change.ts";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { Clock, Effect, FileSystem, Result, Schema, SchemaGetter, Stream } from "effect";
+import { Clock, Config, Effect, FileSystem, Result, Schema, SchemaGetter, Stream } from "effect";
 import { Digest } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { appConfigDir, appConfigDirVariable as configDirVariable, appPanelsDir, appPanelsDirVariable as panelsDirVariable, home, xdgConfigHome, xdgDataHome } from "../../lib/env.ts";
-import { OfficeError } from "../../office.ts";
-import { decode, openDecodeOptions, parseJson } from "../../parse.ts";
-import { looseStruct } from "../../schema.ts";
+import type { Lifecycle } from "@office/core/sdk";
+import { opencode } from "./handles.ts";
+import { PackageError } from "@office/core/sdk";
+import { decode, openDecodeOptions, parseJson } from "./decode.ts";
+import { homedir } from "node:os";
 import { exists, officeFailure, readText, typeAt } from "./files.ts";
-import { PluginSource as NativePluginSource } from "./native.ts";
+import { looseStruct, PluginSource as NativePluginSource } from "./plugin-source.ts";
 
 /** A machine whose desktop app can load panels, with its folders as this machine sees them. */
 export type AppMachine = {
@@ -39,12 +38,15 @@ export type Probe = {
   run(command: string, args: Array<string>): Effect.Effect<string, { readonly message: string }>;
 };
 
+const configDirVariable = "OFFICE_APP_CONFIG_DIR";
+const panelsDirVariable = "OFFICE_APP_PANELS_DIR";
+const optional = (name: string) => Config.String(name).pipe(Effect.orElseSucceed(() => undefined));
 const probeVariables = Effect.all({
-  [configDirVariable]: appConfigDir,
-  [panelsDirVariable]: appPanelsDir,
-  XDG_CONFIG_HOME: xdgConfigHome,
-  XDG_DATA_HOME: xdgDataHome,
-  home,
+  [configDirVariable]: optional(configDirVariable),
+  [panelsDirVariable]: optional(panelsDirVariable),
+  XDG_CONFIG_HOME: optional("XDG_CONFIG_HOME"),
+  XDG_DATA_HOME: optional("XDG_DATA_HOME"),
+  home: Config.String("HOME").pipe(Effect.orElseSucceed(homedir)),
 });
 
 const systemProbe = Effect.gen(function* () {
@@ -59,13 +61,13 @@ const systemProbe = Effect.gen(function* () {
     const [stdout, status] = yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode], { concurrency: "unbounded" });
 
     if (Number(status) !== 0) {
-      return yield* new OfficeError({ message: `Command failed: ${[command, ...args].join(" ")}` });
+      return yield* new PackageError({ message: `Command failed: ${[command, ...args].join(" ")}` });
     }
 
     return stdout;
   })).pipe(
-    Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.fail(new OfficeError({ message: `${command} did not finish within 15 seconds` })) }),
-    Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))),
+    Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.fail(new PackageError({ message: `${command} did not finish within 15 seconds` })) }),
+    Effect.catchTag("PlatformError", (error) => Effect.fail(new PackageError({ message: error.message }))),
   );
 
   return {
@@ -381,7 +383,7 @@ export const register = Effect.fn("opencode.register")(function* (machine: AppMa
     yield* fs.makeDirectory(machine.configDir, { recursive: true });
     yield* fs.writeFileString(path, `${JSON.stringify({ plugins: [url] }, null, 2)}\n`);
 
-    const created: Array<Change> = [`created ${path} with ${url} in plugins`];
+    const created: Array<string | { failure: string }> = [`created ${path} with ${url} in plugins`];
 
     return created;
   }
@@ -393,7 +395,7 @@ export const register = Effect.fn("opencode.register")(function* (machine: AppMa
   }
 
   if (edit.kind === "failed") {
-    return [failure(`FAILED to add ${url} to plugins in ${path}: ${edit.reason}; add it yourself`)];
+    return [{ failure: `FAILED to add ${url} to plugins in ${path}: ${edit.reason}; add it yourself` }];
   }
 
   yield* fs.writeFileString(path, edit.text);
@@ -488,7 +490,7 @@ export const installPanel = Effect.fn("opencode.installPanel")(function* (machin
   const hash = yield* sha256(content);
   const state = yield* panelState(machine, panel);
   const recorded = state.record?.sha256 === hash && state.record.office === office.name && state.record.dir === office.dir;
-  const changes: Array<Change> = [];
+  const changes: Array<string> = [];
 
   if (!state.current || !recorded) {
     const manifest = `${JSON.stringify({ name: panelId(panel.name), exports: { "./gui-experimental": `./${installedBundle}` } }, null, 2)}\n`;
@@ -511,4 +513,26 @@ export const installPanel = Effect.fn("opencode.installPanel")(function* (machin
 /** How to remove a panel by hand: the install is per machine and other offices may use it. */
 export const removalNote = Effect.fn("opencode.removalNote")(function* (machine: AppMachine, name: string) {
   return `panel ${panelId(name)} stays installed on ${machine.label}, since other offices may use it; to remove it, delete ${panelDir(machine, name)} and remove ${machine.url(name)} from plugins in ${yield* configFile(machine)}`;
+});
+
+/** Install the published bundles, probing the app machine only when a package has a panel. */
+export const installPanels = Effect.fn("opencode.installPanels")(function* ({ office, entries }: Lifecycle<unknown>) {
+  const panels = entries(opencode.panels);
+  if (!panels.length) {
+    return [];
+  }
+  const where = yield* locate();
+  if (where.kind === "unreachable") {
+    return [`not installing panels (${panels.map(row => panelId(row.owner)).join(", ")}): ${where.reason}`];
+  }
+  const lines: Array<string> = [];
+  for (const row of panels) {
+    for (const change of yield* installPanel(where.machine, office, { name: row.owner, bundle: join(row.folder, row.value.file) })) {
+      if (typeof change !== "string") {
+        return yield* new PackageError({ message: change.failure });
+      }
+      lines.push(change);
+    }
+  }
+  return lines;
 });

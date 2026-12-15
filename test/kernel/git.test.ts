@@ -155,7 +155,6 @@ function linkedOffice(office: string) {
   };
 
   file(".opencode/plugins/office/index.js", "export default {}\n");
-  file(".office/opencode/copies.json", JSON.stringify({ copies: [".opencode/plugins/office"] }));
   file("skills/alpha/SKILL.md", "---\nname: alpha\ndescription: fixture\n---\n");
   file(".opencode/plugins/owner-plugin/index.js", "export default {}\n");
   file(".opencode/skills/owner-skill/SKILL.md", "---\nname: owner-skill\ndescription: fixture\n---\n");
@@ -168,22 +167,14 @@ function linkedOffice(office: string) {
   })));
 }
 
-test("sync keeps delivered OpenCode links excluded when OpenCode is unselected", async () => {
-  const root = join(dir, "office");
-  const host = await linkedOffice(root);
-  git(["init", "--quiet", root]);
-  await run(excludePlumbing({ ...host, packages: [] }, []));
-  const exclude = readFileSync(join(root, ".git/info/exclude"), "utf8");
-  expect(exclude).toContain("/.opencode/plugins/common");
-  expect(exclude).toContain("/.opencode/plugins/office");
-});
+const pluginPaths = [".opencode/plugins/common", ".opencode/plugins/office"];
 
 test("info/exclude: a malformed block is left alone and reported, CRLF endings are kept, and the file is replaced whole", async () => {
   const office = join(dir, "office");
   const exclude = join(office, ".git/info/exclude");
   const host = await linkedOffice(office);
   git(["init", "--quiet", office]);
-  const plumbing = async () => (await run(excludePlumbing(host, []))).map(changeText);
+  const plumbing = async () => (await run(excludePlumbing(host, [], pluginPaths))).map(changeText);
   const lines = ["/.office/*", "/.office/runtime/", "/.opencode/plugins/common", "/.opencode/plugins/office"];
   const block = (eol: string) => [excludeStart, ...lines, excludeEnd].map(line => line + eol).join("");
 
@@ -240,7 +231,7 @@ test("info/exclude holds Office's plumbing in one block after the owner's lines,
   // The owner's lines around a block that holds other lines than office sync wants.
   writeFileSync(exclude, `# the owner's\n*.log\n${excludeStart}\n/.office/\n${excludeEnd}\n/after\n`);
   const all = plumbingBlock(["/.agents/skills/alpha", "/.opencode/plugins/common", "/.opencode/plugins/office"]);
-  const changes = await run(excludePlumbing(host, [], [".agents/skills/alpha"]));
+  const changes = await run(excludePlumbing(host, [], [...pluginPaths, ".agents/skills/alpha"]));
 
   expect(changes).toContain("excluded /.office/* from commits (info/exclude)");
   expect(changes).toContain("stopped excluding /.office/ from commits (info/exclude)");
@@ -258,14 +249,15 @@ test("info/exclude holds Office's plumbing in one block after the owner's lines,
   for (const name of ["a*b?[c] ", "axb_c "]) {
     writeFileSync(join(office, "odd", name), "");
   }
-  await run(excludePlumbing(host, [], [".agents/skills/alpha", "odd/a*b?[c] "]));
+  await run(excludePlumbing(host, [], [...pluginPaths, ".agents/skills/alpha", "odd/a*b?[c] "]));
   expect(readFileSync(exclude, "utf8")).toContain("\n/odd/a\\*b\\?\\[c]\\ \n");
   expect(git(["status", "--porcelain", "--untracked-files=all"], office).split("\n").filter(line => line.includes("odd/"))).toEqual(['?? "odd/axb_c "']);
   rmSync(join(office, "odd"), { recursive: true });
 
   // Withdrawn entries leave the block, which stays in place; the owner's lines around it stay.
   rmSync(join(office, ".opencode/plugins/common"));
-  const withdrawn = await run(excludePlumbing(host, []));
+  const remaining = [".opencode/plugins/office"];
+  const withdrawn = await run(excludePlumbing(host, [], remaining));
 
   expect(withdrawn).toContain("stopped excluding /.opencode/plugins/common from commits (info/exclude)");
   expect(withdrawn).toContain("stopped excluding /.agents/skills/alpha from commits (info/exclude)");
@@ -274,12 +266,12 @@ test("info/exclude holds Office's plumbing in one block after the owner's lines,
   // Committed folders packages declare are taken back out, sorted; an empty list drops them again.
   const kept = ["/.opencode/plugins/office"];
   const committed = [excludeStart, "/.office/*", "/.office/runtime/", "!/.office/alpha/", "!/.office/notes/", ...kept, excludeEnd].join("\n");
-  mkdirSync(join(office, ".office/notes"));
+  mkdirSync(join(office, ".office/notes"), { recursive: true });
   writeFileSync(join(office, ".office/notes/x.md"), "x\n");
-  expect(await run(excludePlumbing(host, [".office/notes/", ".office/alpha/"]))).toEqual(["stopped excluding /.office/alpha/ from commits (info/exclude)", "stopped excluding /.office/notes/ from commits (info/exclude)"]);
+  expect(await run(excludePlumbing(host, [".office/notes/", ".office/alpha/"], remaining))).toEqual(["stopped excluding /.office/alpha/ from commits (info/exclude)", "stopped excluding /.office/notes/ from commits (info/exclude)"]);
   expect(readFileSync(exclude, "utf8")).toBe(`# the owner's\n*.log\n${committed}\n/after\n`);
   expect(git(["status", "--porcelain", "--untracked-files=all"], office).split("\n").filter(line => line.includes(".office/"))).toEqual(["?? .office/notes/x.md"]);
-  expect(await run(excludePlumbing(host, []))).toEqual(["excluded /.office/alpha/ from commits (info/exclude)", "excluded /.office/notes/ from commits (info/exclude)"]);
+  expect(await run(excludePlumbing(host, [], remaining))).toEqual(["excluded /.office/alpha/ from commits (info/exclude)", "excluded /.office/notes/ from commits (info/exclude)"]);
   expect(readFileSync(exclude, "utf8")).toBe(`# the owner's\n*.log\n${plumbingBlock(kept)}\n/after\n`);
   expect(git(["status", "--porcelain", "--untracked-files=all"], office)).not.toContain(".office/");
 });
@@ -356,7 +348,7 @@ test("an immediate exclusion update changes only its paths' lines, literally, so
   // Before any sync wrote a block, removing nothing writes nothing.
   expect(await run(updateExcluded(host, { remove: [".agents/skills/alpha"] }))).toEqual([]);
   expect(existsSync(exclude) ? readFileSync(exclude, "utf8") : "").not.toContain(excludeStart);
-  await run(excludePlumbing(host, [], [".agents/skills/alpha", ".agents/skills/b*"]));
+  await run(excludePlumbing(host, [], [...pluginPaths, ".agents/skills/alpha", ".agents/skills/b*"]));
   const before = readFileSync(exclude, "utf8");
   writeFileSync(exclude, `# the owner's\n${before}/after\n`);
   mkdirSync(join(office, ".agents/skills/alpha"), { recursive: true });

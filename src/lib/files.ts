@@ -1,6 +1,6 @@
 import { Effect, FileSystem, PlatformError } from "effect";
 
-import { OfficeError } from "../../office.ts";
+import { OfficeError } from "../office.ts";
 
 /** A file or process failure as the one line office prints, in the platform's own words. */
 export function officeFailure<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, Exclude<E, PlatformError.PlatformError> | OfficeError, R>;
@@ -16,8 +16,3 @@ export const typeAt = (path: string) => Effect.flatMap(FileSystem.FileSystem, (f
 
 /** Whether anything is at `path`, following links; false when it can't be told. */
 export const exists = (path: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(path).pipe(Effect.orElseSucceed(() => false)));
-
-const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
-
-/** A file's text with every byte kept, a leading byte order mark included (`readFileString` drops it). */
-export const readText = (path: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => Effect.map(fs.readFile(path), (bytes) => utf8.decode(bytes)));

@@ -1,8 +1,7 @@
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { Effect, FileSystem, Option, Result, Schema } from "effect";
 import { git, runGit } from "./git.ts";
-import { officeFailure } from "./features/opencode/files.ts";
-import { officeEntries } from "./features/opencode/ownership.ts";
+import { officeFailure } from "./lib/files.ts";
 import { atomicWrite } from "./lib/atomic-write.ts";
 import { OfficeError } from "./office.ts";
 import type { Office } from "./office.ts";
@@ -48,9 +47,9 @@ const unlocated = "could not locate the office repository's info/exclude; Office
 
 /**
  * Keeps Office's plumbing out of commits without touching the owner's .gitignore: one block in the
- * repository's info/exclude naming every entry of `.office/` (packages, clones, staging and
+ * repository's info/exclude naming every entry of `.office/` (packages, staging and
  * generated state) but the `committed` folders packages declare, sorted, each written
- * `.office/<name>/`, which are committed, each Office plugin delivery, and each path packages' sync
+ * `.office/<name>/`, which are committed, and each path packages' sync
  * functions `excluded`, with a leading slash and no trailing one so a link matches, and a path's
  * pattern characters escaped so it names that one path. Lines outside the block are the
  * owner's and stay, byte for byte, CRLF endings included. An office that isn't a Git repository's
@@ -63,8 +62,7 @@ const unlocated = "could not locate the office repository's info/exclude; Office
  * edit made within that moment, between a sync's read and its rename, can be overwritten.
  */
 export const excludePlumbing = Effect.fn("excludePlumbing")(function* (office: Office, committed: ReadonlyArray<string>, excluded: ReadonlyArray<string> = []) {
-  const plugins = yield* officeEntries(office);
-  const paths = [...new Set([...plugins, ...excluded])].sort();
+  const paths = [...new Set(excluded)].sort();
   const wanted = ["/.office/*", runtimeLine, ...[...committed].sort().map(folder => `!/${folder}`), ...paths.map(literal)];
 
   return yield* editExcludeBlock(office, () => wanted);

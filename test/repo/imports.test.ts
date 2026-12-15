@@ -16,9 +16,7 @@ type Allowed = { from: string; to: Feature | Package | "kernel/commands"; needsA
 const allowed: ReadonlyArray<Allowed> = [
   { from: "src/commands/instructions.ts", to: "packages/office", needsApi: true },
   { from: "src/commands/setup.ts", to: "packages/secrets", needsApi: true },
-  { from: "src/exclude-plumbing.ts", to: "features/opencode", needsApi: true },
   { from: "src/gather.ts", to: "features/mise-integration", needsApi: true },
-  { from: "src/gather.ts", to: "features/opencode", needsApi: true },
   { from: "src/gather.ts", to: "features/tools", needsApi: true },
   { from: "src/gather.ts", to: "packages/secrets", needsApi: true },
   { from: "src/github.ts", to: "features/tools" },
@@ -32,7 +30,6 @@ const allowed: ReadonlyArray<Allowed> = [
   { from: "src/lib/services.ts", to: "features/tools" },
   { from: "src/loader/publication/application.ts", to: "features/machine", needsApi: true },
   { from: "src/loader/publication/application.ts", to: "features/mise-integration", needsApi: true },
-  { from: "src/loader/publication/application.ts", to: "features/opencode", needsApi: true },
   { from: "src/loader/publication/application.ts", to: "features/tools", needsApi: true },
   { from: "src/loader/definitions/inventory.ts", to: "features/compose", needsApi: true },
   { from: "src/features/mise-integration/projection.ts", to: "packages/tools" },
@@ -41,12 +38,15 @@ const allowed: ReadonlyArray<Allowed> = [
 
 // The distribution wires the host contracts and applied records to these specific modules.
 const distributionImports = [
+  ["src/commands/check/context.ts", "packages/opencode/handles.ts"],
+  ["src/commands/gui.ts", "packages/opencode/panels.ts"],
+  ["src/commands/gui.ts", "packages/opencode/assets.ts"],
+  ["src/commands/opencode.ts", "packages/opencode/assets.ts"],
   ["src/desired.ts", "packages/cron/effective.ts"],
   ["src/desired.ts", "packages/cron/handles.ts"],
   ["src/gather.ts", "packages/cron/handles.ts"],
   ["src/gather.ts", "packages/mise-integration/handles.ts"],
   ["src/gather.ts", "packages/office/floors.ts"],
-  ["src/gather.ts", "packages/opencode/handles.ts"],
   ["src/gather.ts", "packages/tools/handles.ts"],
   ["src/project/pnpm.ts", "src/features/machine/paths.ts"],
   ["src/project/receipt.ts", "src/features/machine/paths.ts"],

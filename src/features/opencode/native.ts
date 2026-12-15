@@ -1,19 +1,13 @@
 // Read native source declarations, never substitute variables or evaluate OpenCode's config.
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
+import { Effect, FileSystem, Result, Schema } from "effect";
 import { OfficeError } from "../../office.ts";
 import { decode, openDecodeOptions } from "../../parse.ts";
-import { looseStruct } from "../../schema.ts";
-import { exists, typeAt } from "./files.ts";
+import { exists, typeAt } from "../../lib/files.ts";
 
 /** A plugin entry as its source: the source itself, `{ package, options }`, or V1's `[source, options]`. */
-export const PluginSource = Schema.Union([
-  Schema.String,
-  looseStruct({ package: Schema.String }).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(entry => entry.package), encode: SchemaGetter.transform(source => ({ package: source })) })),
-  Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Unknown]).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(([source]) => source), encode: SchemaGetter.transform(source => [source] as const) })),
-]);
-
+import { PluginSource } from "../../../packages/opencode/plugin-source.ts";
 const Plugins = Schema.Array(PluginSource.pipe(Schema.catchDecoding(() => Effect.succeedSome("")))).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([])));
 const Declaration = Schema.Struct({ plugin: Plugins, plugins: Plugins });
 

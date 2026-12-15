@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { Effect, FileSystem, Schema, Stream } from "effect";
 import type { Gathered } from "../../gather.ts";
 import { officeInfo, runPackageHooks } from "../../lifecycle-inputs.ts";
-import { installPanel, locate, panelId, removalNote } from "../../features/opencode/desktop.ts";
 import { claim } from "../../features/machine/record.ts";
 import { fileState, occupied, syncMachine } from "../../features/machine/owned-files.ts";
 import { machineUse, machineReconciliation } from "../../features/machine/plan.ts";
@@ -17,38 +16,6 @@ import type { Change } from "../../lib/change.ts";
 import type { SyncInputs } from "../../../sdk/index.ts";
 import { PackageError } from "../../../sdk/index.ts";
 import { excludedPath } from "../../exclude-plumbing.ts";
-
-/**
- * Installs each package's desktop app panel on the machine the app runs on, and says how to remove
- * the panel of a package that was deselected. The app machine is looked up only when there is a
- * panel to handle; when it can't be reached, nothing is installed.
- */
-export const installPanels = Effect.fn("publication.installPanels")(function* (office: Office, bundles: ReadonlyMap<string, string>, removed: Array<string>) {
-  const panels = [...bundles].map(([name, bundle]) => ({ name, bundle }));
-
-  if (panels.length === 0 && removed.length === 0) {
-    return [];
-  }
-
-  const where = yield* locate();
-  const names = panels.map((panel) => panelId(panel.name)).join(", ");
-
-  if (where.kind === "unreachable") {
-    return panels.length === 0 ? [] : [`not installing panels (${names}): ${where.reason}`];
-  }
-
-  const changes: Array<Change> = [];
-
-  for (const panel of panels) {
-    changes.push(...yield* installPanel(where.machine, office, panel));
-  }
-
-  for (const name of removed) {
-    changes.push(yield* removalNote(where.machine, name));
-  }
-
-  return changes;
-});
 
 export const checkMachine = Effect.fn("publication.checkMachine")(function* (office: Office, gather: Gathered) {
   const current = yield* claim(office);

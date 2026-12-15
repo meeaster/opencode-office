@@ -1,16 +1,14 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Effect, FileSystem, Result, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
-import { atomicWrite } from "../../lib/atomic-write.ts";
-import { sha256 } from "../../lib/hash.ts";
-import { BundleOutcome, PluginBundleError } from "../../lib/plugin-bundle.ts";
-import { OfficeError } from "../../office.ts";
-import type { Office } from "../../office.ts";
-import { decode, parseJson } from "../../parse.ts";
-import { keysAre, Name } from "../../schema.ts";
-import { toolPath } from "../../tool.ts";
+import { atomicWrite } from "./atomic-write.ts";
+import { sha256 } from "./hash.ts";
+import { BundleOutcome, PluginBundleError } from "./plugin-bundle.ts";
+import { PackageError } from "@office/core/sdk";
+import type { OfficeInfo } from "@office/core/sdk";
+import { decode, parseJson } from "./decode.ts";
 import { officeFailure, readText, typeAt } from "./files.ts";
-import { copyFolder } from "./ownership.ts";
+import { copyFolder, pluginFolder } from "./ownership.ts";
 
 const recordFile = `${copyFolder}/bundles.json`;
 
@@ -31,7 +29,7 @@ const BundleRecord = Schema.Struct({
 
 export type BundleRecord = typeof BundleRecord.Type;
 
-const BundleRecords = Schema.Record(Schema.String, BundleRecord).check(keysAre(Name));
+const BundleRecords = Schema.Record(Schema.String, BundleRecord).check(Schema.makeFilter(records => Object.keys(records).every(name => /^[a-z0-9][a-z0-9-]*$/.test(name))));
 
 /** The parts of a plugin folder OpenCode loads, as its `Host.resolve` finds them in a folder without package exports: the server's (`server`, else `index`), `tui` and `rpc`, delivered as `index.js`, `tui.js` and `rpc.js`. */
 const parts = [["server", "index"], ["tui"], ["rpc"]];
@@ -60,10 +58,10 @@ const pluginParts = (directory: string) => {
 
 const buildIdentity = `bun ${Bun.version}`;
 
-// Bun caches resolution for the life of a process. Start the installed core's bundler in a
+// Bun caches resolution for the life of a process. Start the package's bundler in a
 // fresh Bun outside the project, then change directory only for office-relative output.
 const bundleInChild = Effect.fnUntraced(function* (base: string, entry: string, banner: string, prefix: string) {
-  const args = ["--no-install", "--no-env-file", "--config=/dev/null", toolPath("src/lib/plugin-bundle.ts"), base, entry, banner, prefix];
+  const args = ["--no-install", "--no-env-file", "--config=/dev/null", join(import.meta.dir, "plugin-bundle.ts"), base, entry, banner, prefix];
   const child = yield* ChildProcess.make(Bun.isStandaloneExecutable ? "bun" : process.execPath, args, {
     cwd: "/", extendEnv: true, detached: false, stdin: "ignore",
   });
@@ -72,7 +70,7 @@ const bundleInChild = Effect.fnUntraced(function* (base: string, entry: string, 
   const outcome = Result.isSuccess(parsed) ? decode(BundleOutcome, parsed.success) : undefined;
 
   if (Number(status) !== 0 || outcome === undefined || Result.isFailure(outcome)) {
-    return yield* new OfficeError({ message: `bundling ${relative(base, entry)} failed: ${stderr.trim() || `exit status ${status}`}` });
+    return yield* new PackageError({ message: `bundling ${relative(base, entry)} failed: ${stderr.trim() || `exit status ${status}`}` });
   }
 
   if ("failure" in outcome.success) {
@@ -163,12 +161,12 @@ export const deliveredDifferences = Effect.fn("opencode.deliveredDifferences")(f
   return differences.sort();
 }, officeFailure);
 
-const recordPath = Effect.fnUntraced(function* (office: Office) {
+const recordPath = Effect.fnUntraced(function* (office: Pick<OfficeInfo, "dir">) {
   for (const parent of [".office", copyFolder]) {
     const type = yield* typeAt(join(office.dir, parent));
 
     if (type !== undefined && type !== "Directory") {
-      return yield* new OfficeError({ message: `cannot use ${recordFile}: ${parent} is not a real folder` });
+      return yield* new PackageError({ message: `cannot use ${recordFile}: ${parent} is not a real folder` });
     }
   }
 
@@ -176,7 +174,7 @@ const recordPath = Effect.fnUntraced(function* (office: Office) {
 });
 
 /** What each delivered bundle was made from. A record that can't be read is none: sync bundles again. */
-export const readBundleRecords = Effect.fn("opencode.readBundleRecords")(function* (office: Office) {
+export const readBundleRecords = Effect.fn("opencode.readBundleRecords")(function* (office: Pick<OfficeInfo, "dir">) {
   const path = yield* recordPath(office);
 
   if ((yield* typeAt(path)) !== "File") {
@@ -188,8 +186,24 @@ export const readBundleRecords = Effect.fn("opencode.readBundleRecords")(functio
   return new Map(read && Result.isSuccess(read) ? Object.entries(read.success) : []);
 }, officeFailure);
 
-export const writeBundleRecords = Effect.fn("opencode.writeBundleRecords")(function* (office: Office, records: ReadonlyMap<string, BundleRecord>) {
+export const writeBundleRecords = Effect.fn("opencode.writeBundleRecords")(function* (office: Pick<OfficeInfo, "dir">, records: ReadonlyMap<string, BundleRecord>) {
   const sorted = Object.fromEntries([...records].sort(([a], [b]) => a.localeCompare(b)));
 
   yield* atomicWrite(yield* recordPath(office), `${JSON.stringify(sorted, null, 2)}\n`, 0o644);
 }, officeFailure);
+
+/** Check the recorded bytes, without compiling or executing any plugin during inspection. */
+export const bundleChecks = Effect.fn("opencode.bundleChecks")(function* (office: Pick<OfficeInfo, "dir">, copies: ReadonlySet<string>) {
+  const records = yield* readBundleRecords(office);
+  return Effect.fnUntraced(function* (name: string) {
+    const record = records.get(name);
+    const path = join(pluginFolder, name);
+    if (!copies.has(name) || !record || !Object.hasOwn(record.files, "index.js") ||
+        !Object.keys(record.files).every(file => /^(index|rpc|tui)\.js$/.test(file))) {
+      return `${path}: missing or invalid bundle receipt; run office sync`;
+    }
+    const differences = yield* deliveredDifferences(join(office.dir, path), record.files);
+    return differences.length ? `${path}: plugin bundle missing or changed; run office sync` : undefined;
+  });
+});
+

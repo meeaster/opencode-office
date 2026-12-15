@@ -25,7 +25,7 @@ import { shellQuote } from "../tools/sfw.ts";
 import { fromPackage } from "../../office-error.ts";
 import { compareVersions } from "../../versions.ts";
 import { say } from "../../report/index.ts";
-import { exists, officeFailure, typeAt } from "./files.ts";
+import { exists, officeFailure, typeAt } from "../../lib/files.ts";
 
 const legacyUnit = "opencode-serve.service";
 const isServerVariable = Schema.is(ServerVariable);

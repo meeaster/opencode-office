@@ -10,7 +10,7 @@ import { secrets } from "../../packages/secrets/handles.ts";
 import type { Secret } from "../../packages/secrets/generated.ts";
 import type { Secret as AddedSecret } from "../../packages/secrets/handles.ts";
 import { opencode } from "../../packages/opencode/handles.ts";
-import { contributedAssets } from "../../src/features/opencode/assets.ts";
+import { contributedAssets } from "../../packages/opencode/assets.ts";
 import { commandHelp, dispatchCommand } from "../support/direct-commands.fixture.ts";
 import { runPackageHooks } from "../../src/lifecycle-inputs.ts";
 import { parseEntries, readEntries } from "../../src/gather.ts";

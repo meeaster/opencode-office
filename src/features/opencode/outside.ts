@@ -9,8 +9,8 @@ import type { Office } from "../../office.ts";
 import { home as homeFolder, opencodeConfigDir, path as searchPath, programData, xdgConfigHome } from "../../lib/env.ts";
 import { decode, parseJson } from "../../parse.ts";
 import { looseStruct } from "../../schema.ts";
-import { exists } from "./files.ts";
-import { PluginSource } from "./native.ts";
+import { exists } from "../../lib/files.ts";
+import { PluginSource } from "../../../packages/opencode/plugin-source.ts";
 
 type OutsideKind = "config" | "instructions" | "skill" | "plugin" | "agent" | "command" | "MCP server";
 

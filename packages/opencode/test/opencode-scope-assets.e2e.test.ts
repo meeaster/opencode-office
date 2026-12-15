@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
-import { standardProgram, typedProject } from "../../../../test/support/typed-project.ts";
-import { toolPath } from "../../../tool.ts";
+import { standardProgram, typedProject } from "../../../test/support/typed-project.ts";
+import { toolPath } from "../../../src/tool.ts";
 import { snapshot } from "./opencode-scope.fixture.ts";
 
 test("compiled sync delivers real Fanout skills independent of the install and the mutable package tree", async () => {

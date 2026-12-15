@@ -159,12 +159,6 @@ export const appConfigDirVariable = "OFFICE_APP_CONFIG_DIR";
 /** Replaces the desktop app's panels folder, for tests and scratch offices. */
 export const appPanelsDirVariable = "OFFICE_APP_PANELS_DIR";
 
-/** The `appConfigDirVariable` folder, when set. */
-export const appConfigDir = optional(appConfigDirVariable);
-
-/** The `appPanelsDirVariable` folder, when set. */
-export const appPanelsDir = optional(appPanelsDirVariable);
-
 /** Whether `docker compose` builds add provenance attestations; office's default, `1`, leaves them out, as they change cached builds' image IDs. */
 export const buildxNoDefaultAttestations = Effect.map(optional("BUILDX_NO_DEFAULT_ATTESTATIONS"), value => value ?? "1");
 

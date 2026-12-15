@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout } from "bun:test";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { standardProgram, typedProject } from "../../../../test/support/typed-project.ts";
+import { standardProgram, typedProject } from "../../../test/support/typed-project.ts";
 
 setDefaultTimeout(30_000);
 

@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { Effect, FileSystem, Result, Schema } from "effect";
-import { atomicWrite } from "../../lib/atomic-write.ts";
-import { OfficeError } from "../../office.ts";
-import type { Office } from "../../office.ts";
-import { decode } from "../../parse.ts";
+import { atomicWrite } from "./atomic-write.ts";
+import { PackageError } from "@office/core/sdk";
+import type { OfficeInfo } from "@office/core/sdk";
+import { decode } from "./decode.ts";
 import { Asset } from "./assets.ts";
 import { officeFailure, readText, typeAt } from "./files.ts";
 
@@ -30,12 +30,12 @@ export function officeTarget(entry: string, target: string): boolean {
   return rest.startsWith(prefix) && isAsset(rest.slice(prefix.length));
 }
 
-const copyReceipt = Effect.fnUntraced(function* (office: Office) {
+const copyReceipt = Effect.fnUntraced(function* (office: Pick<OfficeInfo, "dir">) {
   for (const parent of [".office", copyFolder]) {
     const type = yield* typeAt(join(office.dir, parent));
 
     if (type !== undefined && type !== "Directory") {
-      return yield* new OfficeError({ message: `cannot use ${receiptFile}: ${parent} is not a real folder` });
+      return yield* new PackageError({ message: `cannot use ${receiptFile}: ${parent} is not a real folder` });
     }
   }
 
@@ -43,34 +43,34 @@ const copyReceipt = Effect.fnUntraced(function* (office: Office) {
   const type = yield* typeAt(path);
 
   if (type !== undefined && type !== "File") {
-    return yield* new OfficeError({ message: `${receiptFile} is not a regular file` });
+    return yield* new PackageError({ message: `${receiptFile} is not a regular file` });
   }
 
   return { path, present: type !== undefined };
 });
 
-export const readCopies = Effect.fn("opencode.readCopies")(function* (office: Office) {
+export const readCopies = Effect.fn("opencode.readCopies")(function* (office: Pick<OfficeInfo, "dir">) {
   const { path, present } = yield* copyReceipt(office);
 
   if (!present) {
     return new Set<string>();
   }
-  const text = yield* readText(path).pipe(Effect.mapError(error => new OfficeError({ message: `cannot read ${receiptFile}: ${error.message}` })));
+  const text = yield* readText(path).pipe(Effect.mapError(error => new PackageError({ message: `cannot read ${receiptFile}: ${error.message}` })));
   const parsed = decode(Schema.fromJsonString(Schema.Unknown), text);
 
   if (Result.isFailure(parsed)) {
-    return yield* new OfficeError({ message: `cannot read ${receiptFile}: ${parsed.failure.join("; ")}` });
+    return yield* new PackageError({ message: `cannot read ${receiptFile}: ${parsed.failure.join("; ")}` });
   }
   const read = decode(Receipt, parsed.success);
 
   if (Result.isFailure(read)) {
-    return yield* new OfficeError({ message: `${receiptFile} is not a record of folders in ${pluginFolder}/` });
+    return yield* new PackageError({ message: `${receiptFile} is not a record of folders in ${pluginFolder}/` });
   }
 
   return new Set(read.success.copies.map(path => path.slice(pluginFolder.length + 1)));
 }, officeFailure);
 
-export const writeCopies = Effect.fn("opencode.writeCopies")(function* (office: Office, copies: ReadonlySet<string>) {
+export const writeCopies = Effect.fn("opencode.writeCopies")(function* (office: Pick<OfficeInfo, "dir">, copies: ReadonlySet<string>) {
   const { path } = yield* copyReceipt(office);
   const text = `${JSON.stringify({ copies: [...copies].sort().map(name => `${pluginFolder}/${name}`) }, null, 2)}\n`;
 
@@ -86,7 +86,7 @@ type Entry = {
 };
 
 /** Each entry of the root's plugin folder, read without following links. A missing folder has none. */
-export const entries = Effect.fn("opencode.entries")(function* (office: Office, copies: ReadonlySet<string>) {
+export const entries = Effect.fn("opencode.entries")(function* (office: Pick<OfficeInfo, "dir">, copies: ReadonlySet<string>) {
   const folder = join(office.dir, pluginFolder);
 
   if ((yield* typeAt(join(office.dir, ".opencode"))) !== "Directory") {
@@ -110,7 +110,7 @@ export const entries = Effect.fn("opencode.entries")(function* (office: Office, 
 }, officeFailure);
 
 /** The entry at `.opencode/plugins/<name>` as `entries` would describe it, or undefined when nothing is there. */
-const entry = Effect.fn("opencode.entry")(function* (office: Office, entryName: string, copies: ReadonlySet<string>) {
+const entry = Effect.fn("opencode.entry")(function* (office: Pick<OfficeInfo, "dir">, entryName: string, copies: ReadonlySet<string>) {
   if ((yield* typeAt(join(office.dir, ".opencode"))) !== "Directory") {
     return;
   }
@@ -131,7 +131,7 @@ const entry = Effect.fn("opencode.entry")(function* (office: Office, entryName: 
 }, officeFailure);
 
 /** Office's entries in the root's plugin folder, as office-relative paths. */
-export const officeEntries = Effect.fn("opencode.officeEntries")(function* (office: Office) {
+export const officeEntries = Effect.fn("opencode.officeEntries")(function* (office: Pick<OfficeInfo, "dir">) {
   const copies = yield* readCopies(office);
   const names = [...copies];
 

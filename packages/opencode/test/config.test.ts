@@ -35,7 +35,9 @@ const host: Host = { timers: { set: () => Effect.succeed([]), clear: () => Effec
 
 const syncInputs = (entries: Entries) => ({ office: office(), entries, settings: { executor_app: false, ignore_claude_synced_skills: true, ignore_skill_folders: [] }, machineData: machineData(), exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) });
 
-const sync = (entries: Entries) => run(definition.sync!(syncInputs(entries)));
+const prepare = (entries: Entries) => definition.prepareSync!({ ...syncInputs(entries), stagingDir: root, resolutionKey: "fixture" });
+const publish = (entries: Entries) => prepare(entries).pipe(Effect.flatMap(plan => plan.publish(syncInputs(entries))));
+const sync = (entries: Entries) => run(publish(entries));
 const check = (entries: Entries) => run(definition.check!({ ...syncInputs(entries), host }).pipe(Effect.map(results => results.filter(result => result.level !== "passed"))));
 
 test("the package check uses defaults before sync and the published folders thereafter, regardless of desired settings", async () => {
@@ -66,11 +68,11 @@ test("sync merges the entries into one document for the managed server, and remo
 });
 
 test("a key the owner's own file sets is left out, and check names the key, the package and the file", async () => {
+  const entries = entriesOf(worktrees, ["notes", { key: "share", value: "manual" }]);
+  const plan = await run(prepare(entries));
   mkdirSync(join(root, "office/.opencode"));
   writeFileSync(join(root, "office/.opencode/opencode.jsonc"), '{\n  // the owner\'s\n  "worktree": { "directory": "/mine" },\n  "limit": 1e400,\n}\n');
-  const entries = entriesOf(worktrees, ["notes", { key: "share", value: "manual" }]);
-
-  await sync(entries);
+  await run(plan.publish(syncInputs(entries)));
   expect(JSON.parse(readFileSync(written(), "utf8"))).toEqual({ share: "manual" });
   expect(await check(entries)).toEqual([{ level: "warning", message: "opencode.config: worktree.directory from the worktrees package is left out: .opencode/opencode.jsonc sets it" }]);
 
@@ -113,7 +115,7 @@ test("names an object inherits are ordinary keys, and with no entries a malforme
 });
 
 test("a key inside another package's key fails sync, naming both", async () => {
-  const message = (await failureOf(definition.sync!(syncInputs(entriesOf(worktrees, ["other", { key: "worktree", value: {} }])))))?.message;
+  const message = (await failureOf(publish(entriesOf(worktrees, ["other", { key: "worktree", value: {} }]))))?.message;
 
   expect(message).toContain("worktree.directory from the worktrees package and worktree from the other package overlap");
 });

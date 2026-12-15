@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { opencode } from "../../../packages/opencode/handles.ts";
 import { Effect, Schema } from "effect";
 
 import { appliedState } from "../../applied-settings.ts";
@@ -25,18 +25,7 @@ type Selection = Pick<DesiredProject, "access" | "origins">;
 export type Context = { desired: Selection; gathered: Gathered; loaded: ReturnType<typeof typedPlan>; applied: AppliedState };
 
 function typedPlan(gathered: Gathered) {
-  const plugins = new Set<string>();
-  const panels = new Map<string, string>();
-  for (const { entry: { name }, dir } of gathered.packages) {
-    const assets = gathered.assets.get(name);
-    if (assets?.server) {
-      plugins.add(name);
-    }
-    if (assets?.panel) {
-      panels.set(name, join(dir, assets.panel));
-    }
-  }
-  return { plugins, panels };
+  return { plugins: new Set(gathered.entries(opencode.plugins).map(row => row.owner)) };
 }
 
 export const context = Effect.fn("check.context")(function* (office: Office, gathered: Gathered, desired: Selection) {
