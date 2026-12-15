@@ -1,6 +1,7 @@
 // The inventory, read from files only: the office's root apps and the folders packages contribute,
 // rejected before any request when a contribution leaves its package, lacks package.json, or
 // shares a slug.
+import { workspaceSource } from "../../../test/support/package-source.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,7 +46,7 @@ function write(path: string, content: string): void {
 /** Package `demo`'s contribution of `directory`, as office attaches it: namespace `widget` and its settings. */
 const contribution = (directory = "executor-app"): Entry<App> => ({
   value: { directory }, owner: "demo", namespace: "widget", settings: { app: true },
-  folder: join(dir, "packages/demo"), root: join(dir, "packages/demo"),
+  source: workspaceSource(join(dir, "packages/demo")), folder: join(dir, "packages/demo"), root: join(dir, "packages/demo"),
 });
 
 test("the office's apps are root executor-apps/<slug>/ by folder name, beside contributed ones under their package's namespace and settings; an app in a top-level folder's executor-apps/ is not the office's", async () => {

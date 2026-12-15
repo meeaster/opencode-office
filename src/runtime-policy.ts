@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 import { sha256 } from "./lib/hash.ts";
 import { LockEntry } from "./lock-schema.ts";
 import type { ToolLock } from "./lock-schema.ts";
+import { selectsPackage } from "./office.ts";
 import type { Office } from "./office.ts";
 import { OfficeError } from "./office-error.ts";
 import { ageHours, Name, pinnedTools, Text } from "./schema.ts";
@@ -53,7 +54,9 @@ export const requireRuntimePins = Effect.fn("runtimePolicy.requireRuntimePins")(
 
 /** Keep the lock snapshot separate from the owner's tracks, including on repeated reads. */
 export const runtimeOffice = Effect.fn("runtimePolicy.runtimeOffice")(function* (office: Office) {
-  return { ...office, runtimePins: yield* requireRuntimePins(office) };
+  return selectsPackage(office, "tools")
+    ? { ...office, runtimePins: yield* requireRuntimePins(office) }
+    : office;
 });
 
 const bins = Schema.Array(Text).check(Schema.isMinLength(1));

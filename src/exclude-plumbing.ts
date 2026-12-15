@@ -63,7 +63,8 @@ const unlocated = "could not locate the office repository's info/exclude; Office
  * edit made within that moment, between a sync's read and its rename, can be overwritten.
  */
 export const excludePlumbing = Effect.fn("excludePlumbing")(function* (office: Office, committed: ReadonlyArray<string>, excluded: ReadonlyArray<string> = []) {
-  const paths = [...new Set([...yield* officeEntries(office), ...excluded])].sort();
+  const plugins = yield* officeEntries(office);
+  const paths = [...new Set([...plugins, ...excluded])].sort();
   const wanted = ["/.office/*", runtimeLine, ...[...committed].sort().map(folder => `!/${folder}`), ...paths.map(literal)];
 
   return yield* editExcludeBlock(office, () => wanted);

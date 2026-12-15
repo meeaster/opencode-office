@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { readSynced } from "../../../sdk/inspection.ts";
 import { desiredObservation } from "../../desired.ts";
 import type { DesiredProject } from "../../desired.ts";
+import { selectsPackage } from "../../office.ts";
 import { OfficeError } from "../../office-error.ts";
 import { matchesPolicy, requireRuntimePins, requireSharedPolicy } from "../../runtime-policy.ts";
 import { pinnedTools } from "../../schema.ts";
@@ -16,9 +17,9 @@ const stale = (what: string) => new OfficeError({ message: `${what}; run office 
 /** Compare live declarations, source and delivery bytes before probing the configured runtime. */
 export const checkApplication = Effect.fn("check.application")(function* (project: DesiredProject) {
   const { office, installation, gather, selection, origins, fingerprintBefore } = project;
-  const pins = yield* requireRuntimePins(office);
+  const pins = selectsPackage(office, "tools") ? yield* requireRuntimePins(office) : undefined;
   const record = yield* readCompleted(installation);
-  if (!pinnedTools.every(tool => matchesPolicy(record.office, tool, pins[tool]))) {
+  if (pins && !pinnedTools.every(tool => matchesPolicy(record.office, tool, pins[tool]))) {
     return yield* stale("Runtime policies changed since sync");
   }
   yield* requireSharedPolicy(office, record, gather.packages);

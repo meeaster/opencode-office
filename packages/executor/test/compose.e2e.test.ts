@@ -78,7 +78,7 @@ test("a renamed workspace copy provides commands and Compose, including native s
   const folder = "packages/local/hub";
   cpSync(join(import.meta.dir, ".."), join(f.dir, folder), { recursive: true, filter: path => path !== import.meta.dir });
   f.write(`${folder}/declaration.ts`, f.read(`${folder}/declaration.ts`).replace('id: "executor"', 'id: "hub"'));
-  f.write(`${folder}/handles.ts`, f.read(`${folder}/handles.ts`).replace('id: "executor.apps"', 'id: "hub.apps"'));
+  f.write(`${folder}/handles.ts`, f.read(`${folder}/handles.ts`).replaceAll('id: "executor.', 'id: "hub.'));
   f.sync();
   expect(f.cli(1, "apps", "deploy")).toContain("Executor key missing");
   expect(await f.up(0)).toContain("package hub: Executor needs an office key");

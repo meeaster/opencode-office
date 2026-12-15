@@ -33,6 +33,10 @@ test("compiled desktop serve authenticates package APIs with Office services and
     export const uninstall = open;
   `);
   f.write("packages/local/demo/index.ts", declaration("demo", `{
+    commands: {
+      "demo context": { summary: "Command context", result: inputs => Effect.succeed("applied" in inputs ? "applied" : "ordinary") },
+      "demo lookup": { summary: "Look up a unit", result: ({ applied }) => Effect.as(applied.runningUnit("api"), "found") },
+    },
     setup: ctx => desktop.apis.add(ctx, {
       handle: ({ office, request, path }) => Effect.gen(function* () {
         if (path === "/fail") return yield* new PackageError({ message: "private detail" });
@@ -43,22 +47,30 @@ test("compiled desktop serve authenticates package APIs with Office services and
     }),
   }`, 'import { FileSystem } from "effect"; import { desktop } from "@office/core/desktop/handles";', ["desktop"]));
   f.write("office.ts", standardProgram(`
-    import { Systemd } from "@office/core/systemd";
     import { Desktop } from "./packages/local/desktop/declaration.ts";
     import { Workflows } from "@office/core/workflows";
     import { Knowledge } from "@office/core/knowledge";
     import Demo from "./packages/local/demo/index.ts";
-  `, `yield* Systemd(); yield* Desktop({ port: ${port} }); yield* Workflows(); yield* Knowledge(); yield* Demo();`));
+  `, `yield* Desktop({ port: ${port} }); yield* Workflows(); yield* Knowledge(); yield* Demo();`));
   f.cli(0, "sync", "--packages");
   const endpoint = connection(readFileSync(file, "utf8"));
   expect(endpoint).toMatchObject({ port, office: "studio" });
   expect(statSync(file).mode & 0o777).toBe(0o600);
   const headers = { authorization: `Bearer ${endpoint.token}` };
+  expect(f.cli(0, "demo", "context").trim()).toBe("ordinary");
   f.write("office.ts", 'throw Error("must not evaluate owner on service restart");');
+  expect(f.cli(0, "applied", "command", "demo", "context").trim()).toBe("applied");
+  expect(f.cli(1, "applied", "command", "demo", "absent")).toContain("Unknown applied package command: demo absent; run office sync");
+  expect(f.cli(1, "applied", "command", "demo", "lookup")).toContain("Package demo has no user unit api");
+  const delivered = join(f.dir, ".office/packages/desktop/serve.sh");
+  const script = readFileSync(delivered);
+  writeFileSync(delivered, "# drift");
+  expect(f.cli(1, "applied", "command", "demo", "context")).toContain("package desktop: delivery missing or changed");
+  writeFileSync(delivered, script);
   const modules = join(f.dir, "node_modules");
   const hidden = join(f.root, "hidden-modules");
   renameSync(modules, hidden);
-  expect(f.cli(1, "applied", "desktop", "serve")).toContain("run office install");
+  expect(f.cli(1, "applied", "command", "desktop", "serve")).toContain("run office install");
   renameSync(hidden, modules);
   mkdirSync(join(f.dir, "workflows"));
   const child = Bun.spawn(["/bin/bash", "serve.sh"], {

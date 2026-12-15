@@ -54,7 +54,7 @@ afterEach(() => rmSync(dirname(dir), { recursive: true, force: true }));
 async function prepare(label: string, selected = true, staging = mkdtempSync(file("stage-")), name = "studio") {
   const office = await run(loadOffice(dir, Schema.decodeUnknownSync(OfficeConfig)({ name })));
   const pkg: GatheredPackage = {
-    entry: { name: "demo", settings: {}, source: undefined }, kind: "local", dir: file("packages/demo"),
+    entry: { name: "demo", settings: {}, source: undefined }, source: { kind: "workspace", collection: "@test/local", dir: file("packages/demo") }, kind: "local", dir: file("packages/demo"),
     manifest: Result.getOrThrow(parseManifest("demo", {})), settings: { label }, integrations: [], active: [],
     claims: { required: [], provided: [], tasks: [] }, system: undefined,
   };
@@ -188,7 +188,7 @@ test("a collection's shipped plugin registers its retained skill without the ins
   const source = file("node_modules/collection/packages/fanout");
   cpSync(toolPath("packages/fanout"), source, { recursive: true });
   const pkg: GatheredPackage = {
-    entry: { name: "fanout", settings: {}, source: undefined }, kind: "remote", dir: source,
+    entry: { name: "fanout", settings: {}, source: undefined }, source: { kind: "git", collection: "@test/remote", dir: source, commit: "a".repeat(40) }, kind: "remote", dir: source,
     manifest: Result.getOrThrow(parseManifest("fanout", {})), settings: {}, integrations: [], active: [],
     claims: { required: [], provided: [], tasks: [] }, system: undefined,
   };

@@ -5,7 +5,7 @@ import type { GatheredPackage } from "../../gather.ts";
 import { envFileVariable, machineDirVariable, machineEnvironment, sourcedEnvFile, zdotdir } from "../../lib/env.ts";
 import { sha256 } from "../../lib/hash.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
-import { OfficeError } from "../../office.ts";
+import { OfficeError, selectsPackage } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { managedAgentEnvironment } from "../../schema.ts";
 import { projectionPath } from "../tools/applied.ts";
@@ -62,7 +62,10 @@ export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (o
   const problems = conflicts.map(conflict => `${conflictMessage(conflict)}, so ${envFile} sets neither; remove it from one`);
   const variables: Array<[string, string]> = releaseAgeVariables(office.tools.minimumReleaseAge);
   // The shared tools applied on this machine come before mise's shims, so a desired pin is never what runs.
-  const path = [...(office.socketFirewall ? [hostWrappers(folders)] : []), projectionPath(office), folders.miseShims, folders.opencodeBin];
+  const path = [...(office.socketFirewall ? [hostWrappers(folders)] : []), projectionPath(office), folders.miseShims];
+  if (selectsPackage(office, "opencode")) {
+    path.push(folders.opencodeBin);
+  }
 
   if (office.opencode !== undefined) {
     variables.push(...Object.entries(managedAgentEnvironment));

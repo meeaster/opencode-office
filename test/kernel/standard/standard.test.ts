@@ -9,6 +9,7 @@ import { References } from "../../../packages/references/declaration.ts";
 import { Secrets } from "../../../packages/secrets/declaration.ts";
 import { Seeds } from "../../../packages/seeds/declaration.ts";
 import { Standard } from "../../../packages/standard.ts";
+import { Systemd } from "../../../packages/systemd/declaration.ts";
 import { Tools } from "../../../packages/tools/declaration.ts";
 import { loadSelection, Office } from "../../../sdk/selection.ts";
 
@@ -16,7 +17,7 @@ function select(program: Parameters<typeof Office.define>[1]) {
   return loadSelection(async () => ({ default: Office.define({ name: "studio" }, program) }));
 }
 
-test("Standard selects the explicit eight in order and returns their decoded defaults", async () => {
+test("Standard selects its packages in order and returns their decoded defaults", async () => {
   const preset = await select(Effect.gen(function* () {
     const base = yield* Standard();
 
@@ -28,6 +29,7 @@ test("Standard selects the explicit eight in order and returns their decoded def
       references: { entries: [] },
       seeds: {},
       cron: {},
+      systemd: {},
       secrets: { entries: [] },
     });
   }));
@@ -39,6 +41,7 @@ test("Standard selects the explicit eight in order and returns their decoded def
     yield* References();
     yield* Seeds();
     yield* Cron();
+    yield* Systemd();
     yield* Secrets();
   }));
   const rows = (selection: typeof preset) => selection.packages.map(({ id, input, settings }) => ({ id, input, settings }));
@@ -68,7 +71,7 @@ test("slots take encoded inputs, snapshot them at construction and return frozen
   }));
 
   expect(Object.fromEntries(selection.packages.map(p => [p.id, p.input]))).toEqual({
-    ...options, office: {}, opencode: { ...options.opencode, server: { ...server, url: "http://127.0.0.1:49374" } }, "mise-integration": {}, seeds: {},
+    ...options, office: {}, opencode: { ...options.opencode, server: { ...server, url: "http://127.0.0.1:49374" } }, "mise-integration": {}, seeds: {}, systemd: {},
   });
 });
 
@@ -81,7 +84,7 @@ test("untyped callers cannot add slots, switch them off, or pass excess settings
 
   for (const [args, problem] of [
     [[false], /Standard/], [[null], /Standard/], [[[]], /Standard/], [[{}, {}], /Standard/],
-    [[{ typo: {} }], /slot typo/], [[{ mise: {} }], /slot mise/], [[{ seeds: {} }], /slot seeds/],
+    [[{ typo: {} }], /slot typo/], [[{ mise: {} }], /slot mise/], [[{ seeds: {} }], /slot seeds/], [[{ systemd: {} }], /slot systemd/],
     [[{ cron: false }], /cron/], [[{ tools: null }], /tools/], [[{ office: { ignore_claude_synced_skills: false } }], /slot office/],
   ] as const) {
     await rejects(select(Effect.gen(function* () {

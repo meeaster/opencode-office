@@ -2,6 +2,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect, FileSystem, Predicate, Result, Schema } from "effect";
 
+import type { PackageSource } from "../../../sdk/index.ts";
 import { markedAccess, markedDefinition } from "../../../sdk/mark.ts";
 import { matchesDeclaration } from "../../../sdk/selection.ts";
 import type { SelectedPackage } from "../../../sdk/selection.ts";
@@ -107,6 +108,9 @@ export const loadDeclarations = Effect.fn("typed.loadDeclarations")(function* (o
     const active = yield* importIntegrations(id, dir, enabled).pipe(Effect.mapError(errorAt(path)));
     const origin = { collection: collection.name, module: relative(collection.folder, path), revision: collection.commit };
     const kind = collection.name === core ? "built-in" as const : collection.commit ? "remote" as const : "local" as const;
-    return { origin, access, installed: { entry, dir, kind, manifest, settings, integrations, active } };
+    const source: PackageSource = collection.commit
+      ? { kind: "git", collection: collection.name, dir, commit: collection.commit }
+      : { kind: "workspace", collection: collection.name, dir };
+    return { origin, access, installed: { entry, dir, source, kind, manifest, settings, integrations, active } };
   }));
 });

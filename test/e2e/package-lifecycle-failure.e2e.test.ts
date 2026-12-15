@@ -39,6 +39,6 @@ test("failed sync blocks later hooks, plugin publication, cloning and applied st
   rmSync(join(o.dir, "trace"));
   o.cli(0, "sync");
   expect(o.read("trace")).toBe("first\nthrower\nafter\n");
-  expect(o.read(".opencode/plugins/linked/index.js")).toContain("__officePluginBinding");
+  expect(o.read(".opencode/plugins/linked/index.js")).toContain("__officeBinding");
   expect(o.read("references/work/README.md")).toBe("work");
 }, 40_000);

@@ -24,7 +24,6 @@ export type FakeApp = {
   requirements?: { accounts: Record<string, { scope: string; provider?: string }> };
 };
 
-export const opencode = { url: "http://host.docker.internal:4096", directory: "/workspace/proof" } as const;
 
 /** Links the test's cache to the repository's node_modules, which hold the TypeScript deploy type-checks with. */
 export function typecheckCache(dir: string, version = "1.0.0"): void {
@@ -124,7 +123,7 @@ export function fakeExecutor(override?: (path: string, request: Request) => Resp
         return Response.json(accountLinks.get(app.id) ?? []);
       }
 
-      if (request.method === "PUT" && rest.startsWith("accounts/app/opencode/")) {
+      if (request.method === "PUT" && /^accounts\/app\/[^/]+\/[^/]+$/.test(rest)) {
         return new Response("");
       }
 
@@ -138,7 +137,6 @@ export function fakeExecutor(override?: (path: string, request: Request) => Resp
 
   const access: ExecutorAccess = {
     request: client({ url: server.url.origin, token: Redacted.make("fixture") }),
-    opencode,
   };
 
   /** The requests that change Executor, which a no-write run makes none of. */

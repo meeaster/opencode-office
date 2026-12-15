@@ -1,7 +1,7 @@
 import { Data, Option, Predicate, Result, Schema, SchemaGetter } from "effect";
 
 import type { Effect } from "effect";
-import type { CheckInputs, CommandInputs, DownInputs, EntrySchema, FullSyncInputs, JsonValue, OnboardInputs, PackageInputs, PackageServices, RegistryDefinition, ResolutionInputs, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
+import type { CheckInputs, CommandInputs, DownInputs, EntrySchema, FullSyncInputs, JsonValue, OnboardInputs, PackageInputs, PackageServices, PrepareSyncInputs, RegistryDefinition, ResolutionInputs, SettingValue, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { decode } from "../../parse.ts";
 import { jsonValue, managedAgentEnvironment, mappingOf, mapping, Name, recordOf, Text } from "../../schema.ts";
 
@@ -303,6 +303,7 @@ export function packageManifestSchema(packageName: string) {
       commands: withDefault(PackageCommands, () => ({}), commandsMessage),
       resolve: optionalField(handler<(inputs: PackageInputs) => Called>(functionMessage)),
       requireResolved: optionalField(handler<(inputs: ResolutionInputs) => Called>(functionMessage)),
+      prepareSync: optionalField(handler<(inputs: PrepareSyncInputs<Record<string, SettingValue>>) => Called<(inputs: SyncInputs) => Called>>(functionMessage)),
       sync: optionalField(handler<(inputs: SyncInputs) => Called>(functionMessage)),
       fullSync: optionalField(handler<(inputs: FullSyncInputs) => Called>(functionMessage)),
       check: optionalField(handler<(inputs: CheckInputs) => Called>(functionMessage)),
@@ -320,7 +321,7 @@ export function packageManifestSchema(packageName: string) {
       // The boolean setting without which its compose.yaml doesn't count.
       servicesSetting: optionalField(Schema.String, "must be the name of a setting"),
     },
-    "must be a mapping of namespace, settings, commands, setup, resolve, requireResolved, sync, fullSync, check, up, onboard, down, committed, secrets, host, spawns and servicesSetting",
+    "must be a mapping of namespace, settings, commands, setup, resolve, requireResolved, prepareSync, sync, fullSync, check, up, onboard, down, committed, secrets, host, spawns and servicesSetting",
   ).check(
     // Every compose file of the office is interpolated with the same process environment, which wins
     // over a package's own values, so a package's secrets carry its namespace.

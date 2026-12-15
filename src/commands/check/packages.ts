@@ -27,7 +27,7 @@ const exists = (path: string) => Effect.gen(function* () {
 
 export const drift = Effect.fn("check.drift")(function* (office: Office, { loaded, gathered: { selected }, applied: appliedSettings }: Context) {
   const problems: Array<string> = [];
-  problems.push(...yield* unignoredFolders(office.dir));
+  problems.push(...yield* unignoredFolders(office.dir, selected));
 
   for (const clone of clones(office)) {
     if (!(yield* exists(join(clone.dir, ".git")))) {
@@ -40,7 +40,7 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
 
   for (const name of copies) {
     if (!loaded.plugins.has(name)) {
-      problems.push(`${pluginFolder}/${name} is a copy of no declared package plugin (office sync removes it)`);
+      problems.push(`${pluginFolder}/${name} is a delivered copy with no declared package plugin`);
     }
   }
 
@@ -48,7 +48,7 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
     if (copied || !owned || target === undefined || loaded.plugins.has(name) || (cloned.has(name) && target === cloneTarget(name))) {
       continue;
     }
-    problems.push(`${pluginFolder}/${name} links to ${target}, the plugin of no declared package or clone (office sync removes it)`);
+    problems.push(`${pluginFolder}/${name} links to ${target}, the plugin of no declared package or clone`);
   }
 
   for (const clone of pluginClones(office)) {

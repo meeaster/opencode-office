@@ -34,6 +34,10 @@ export type Office = {
   packages: Array<PackageEntry>;
 };
 
+export function selectsPackage(office: Pick<Office, "packages">, name: string): boolean {
+  return office.packages.some(pkg => pkg.name === name);
+}
+
 // A host server on loopback is reached from containers through Docker's name for the host.
 const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);
 

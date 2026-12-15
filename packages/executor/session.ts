@@ -1,6 +1,6 @@
 // The apps a session is told about: the office's own `executor-apps/<slug>/` as they are now, the
 // apps packages contributed at the last sync (which `sync` records, since a plugin gets no registry
-// entries), and the catalog apps the settings list. The package's OpenCode plugin builds the text;
+// entries), and the catalog apps the settings list. The session plugin builds the text;
 // it needs no platform services, so its reads are Node's, inside named Effects.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

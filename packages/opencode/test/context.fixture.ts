@@ -1,3 +1,4 @@
+import { workspaceSource } from "../../../test/support/package-source.ts";
 // Fixtures for `office opencode context`: a recording `opencode` executable that answers `opencode
 // service status` and `opencode api` from a scenario, the same scenario as a Desktop transport, and
 // OpenCode answers with distinct sentinels in every body a report must not show unasked.
@@ -142,7 +143,7 @@ export function write(path: string, text: string) {
 
 /** Config entries of the office's packages, as `office.ts` would register them. */
 export function registries(config: ReadonlyArray<[owner: string, key: string]>): Entries {
-  return registry => readEntries(config.map(([owner, key]) => ({ id: opencode.config.id, value: { key, value: { type: "remote", url: "https://example.invalid" } }, owner, namespace: owner, settings: {}, folder: "", root: "" })), registry);
+  return registry => readEntries(config.map(([owner, key]) => ({ id: opencode.config.id, value: { key, value: { type: "remote", url: "https://example.invalid" } }, owner, namespace: owner, settings: {}, source: workspaceSource(""), folder: "", root: "" })), registry);
 }
 
 /** A fixture office: four installed packages, with the executor and office plugins delivered. */

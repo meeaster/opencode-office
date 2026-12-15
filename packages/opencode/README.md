@@ -38,7 +38,7 @@ yield* Office.Executor();
 
 If an older starter gave you `executor-apps/opencode/`, that copy is yours. Keep the setting off to maintain it yourself. To switch to the packaged app, review any local changes and remove the local folder before syncing. Both sources claim the slug `opencode`, so sync refuses the duplicate and names both paths.
 
-Run `office sync`, then `office up`. Deploy supplies the server address, credential host and office directory in the app's `office.ts`. Follow the link Executor prints to connect the OpenCode account if one isn't already linked for that host.
+Run `office sync`, then `office up`. Whenever a server is configured and Executor is selected, OpenCode supplies the server address, credential host and office directory for authored apps with an `office.ts`, including root `executor-apps/`. These apps can reuse a linked OpenCode account for the same host even with `executor_app: false`. Follow the link Executor prints to connect the OpenCode account if one isn't already linked for that host.
 
 ## Install and daily upgrade
 

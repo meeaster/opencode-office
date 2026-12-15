@@ -27,16 +27,16 @@ const within = (folder: string, path: string) => {
   return !location.startsWith("..") && !isAbsolute(location);
 };
 
-/** The age identity `file`, absolute, refused inside the office or its state, which are mounted into OpenCode. */
+/** The age identity `file`, absolute, refused inside the office or its state. */
 export const requireHostIdentity = Effect.fn("secrets.requireHostIdentity")(function* (place: Place, file: string) {
   const key = resolve(file);
 
   if (within(place.dir, key)) {
-    return yield* new PackageError({ message: "the age private identity must be outside the office repository, which is mounted into OpenCode" });
+    return yield* new PackageError({ message: "the age private identity must be outside the office repository" });
   }
 
   if (within(place.state, key)) {
-    return yield* new PackageError({ message: "the age private identity must be outside office runtime state; parts of that state are mounted into OpenCode" });
+    return yield* new PackageError({ message: "the age private identity must be outside office runtime state" });
   }
 
   return key;

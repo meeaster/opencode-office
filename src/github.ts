@@ -9,7 +9,8 @@ import { parse } from "yaml";
 
 import { redactUrl } from "../sdk/redact-url.ts";
 import { ghConfigOverride, home as homeFolder, xdgConfigHome } from "./lib/env.ts";
-import { ghLink, officeTool } from "./features/tools/host-tools.ts";
+import { compareToolVersions } from "./features/tools/versions.ts";
+import { ghLink, officeTool, startingVersions } from "./features/tools/host-tools.ts";
 import { runGit } from "./git.ts";
 import type { InstalledTool } from "./features/tools/mise-bootstrap.ts";
 import { clones } from "./layout.ts";
@@ -257,6 +258,15 @@ const interactiveLogin = Effect.fnUntraced(function* (gh: InstalledTool, host: s
   })).pipe(Effect.catchTag("PlatformError", () => Effect.succeed(1)));
 });
 
+export function credentialGh(found: InstalledTool | undefined) {
+  const minimum = startingVersions().gh;
+  if (found === undefined || (compareToolVersions(found.version, minimum) ?? -1) < 0) {
+    const actual = found ? `found ${found.version} at ${found.path}` : "gh is missing";
+    return Result.fail(new OfficeError({ message: `GitHub credentials require gh >= ${minimum}; ${actual}. Install a supported gh on PATH` }));
+  }
+  return Result.succeed(found);
+}
+
 /** Only an explicit Git credential policy authorizes configuring the host's gh helper. */
 export const githubStep = Effect.fn("github.githubStep")(function* (office: Office, plan: GithubPlan, ask: Ask | undefined) {
   if (office.git?.credentials !== "gh") {
@@ -271,11 +281,7 @@ export const githubStep = Effect.fn("github.githubStep")(function* (office: Offi
     return;
   }
 
-  const gh = yield* officeTool(office, "gh");
-
-  if (gh === undefined) {
-    return yield* new OfficeError({ message: "office.ts selects GitHub through gh, but gh isn't installed. Rerun office setup --install-deps or install gh on PATH" });
-  }
+  const gh = yield* Effect.fromResult(credentialGh(yield* officeTool(office, "gh")));
 
   for (const host of plan.hosts) {
     const login = yield* ghLogin(gh, host);
@@ -355,7 +361,7 @@ function cause(error: string, loggedIn: boolean | undefined): string {
  * per source that doesn't read, with the likely cause.
  */
 export const unreachableSources = Effect.fn("github.unreachableSources")(function* (office: Office, declared: ReadonlyArray<DeclaredAccess>) {
-  const gh = office.git?.credentials === "gh" ? yield* officeTool(office, "gh") : undefined;
+  const gh = office.git?.credentials === "gh" ? yield* Effect.fromResult(credentialGh(yield* officeTool(office, "gh"))) : undefined;
   const all = sources(office, declared);
   const reads = yield* reachAll(all.map((source) => source.url));
 

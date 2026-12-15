@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Effect, Result } from "effect";
+import { gitChecks } from "../../src/commands/check/repository.ts";
 import { githubStep, planGithub, sources, unreachableSources } from "../../src/github.ts";
 import { resolveTools } from "../../src/schema.ts";
 import { capturingLog, run } from "../support/effect.ts";
@@ -49,4 +51,18 @@ test("setup uses selected read and write declarations, leaves native credentials
     }
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Git credentials reject an old gh even without Workspace", async () => {
+  const office = {
+    name: "notes", dir: "/", state: "/", git: { credentials: "gh" as const },
+    opencode: undefined, plugins: [], packages: [], socketFirewall: false, tools: resolveTools({}),
+  };
+  const failures: Array<string> = [];
+  await run(gitChecks(office, (ok, name, detail) => Effect.sync(() => {
+    if (!ok) {
+      failures.push(`${name}: ${detail}`);
+    }
+  }), [], () => Effect.succeed(Result.succeed({ version: "2.103.0", path: "/fixture/gh", managed: false }))));
+  expect(failures).toEqual([expect.stringContaining("GitHub credentials require gh >= 2.104.0; found 2.103.0")]);
 });

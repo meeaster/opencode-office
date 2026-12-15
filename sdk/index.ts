@@ -73,12 +73,18 @@ export type AddTo<Value> = (ctx: AddContext, value: Value) => Effect.Effect<void
 /** A registry declaration with its generated `add`. */
 export type Registry<S extends EntrySchema> = RegistryDefinition<S> & { add: AddTo<S["Encoded"]> };
 
+/** The verified collection and module-resolution directory of a contributor. */
+export type PackageSource =
+  | { readonly kind: "workspace"; readonly collection: string; readonly dir: string }
+  | { readonly kind: "git"; readonly collection: string; readonly dir: string; readonly commit: string };
+
 /**
  * An entry a command reads: the decoded, frozen value, who added it, and where that package is.
  * Office supplies every field but `value` from the adding package, never from what it added.
  */
 export type Entry<Value> = {
   value: Value;
+  readonly source: PackageSource;
   /** The adding package's name. */
   owner: string;
   /** The adding package's namespace, its name unless its definition sets one. */
@@ -175,6 +181,17 @@ export type SyncInputs<Settings = Readonly<Record<string, SettingValue>>> = Life
   exclude(paths: ReadonlyArray<string>): Effect.Effect<void, PackageError>;
 } & ExclusionUpdate;
 
+/** Prepare in the package's temporary directory, before any delivered package is switched. */
+export type PrepareSyncInputs<S> = Lifecycle<S> & {
+  readonly stagingDir: string;
+  readonly resolutionKey: string;
+};
+
+/** Publish prepared outputs after all ordinary sync hooks, with the same inputs and results. */
+export type PreparedSync<S> = {
+  publish(inputs: SyncInputs<S>): Run<ReadonlyArray<string> | void>;
+};
+
 /** How one item of a package's full-sync work ended: done, with an optional summary, or failed with the reason sync names. */
 export type ItemResult = { ok: true; summary?: string } | { ok: false; reason: string };
 
@@ -264,10 +281,21 @@ export type DownInputs<Settings = Readonly<Record<string, SettingValue>>> = {
 /** A result a package's `check` reports: a warning leaves `office check`'s exit status alone; a failure makes it 1. */
 export type Problem = { level: "passed" | "warning" | "failed"; message: string };
 
+export type RunningUnit = {
+  readonly pid: number;
+  applyUpgrade(): Run<{ readonly pid: number }>;
+};
+
+export type AppliedCommand = {
+  runningUnit(id: string): Run<RunningUnit | undefined>;
+  installedSfw(): Run<string>;
+};
+
 /**
  * What a command's handler gets: the office, registries, current decoded settings and arguments.
  */
 export type CommandInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & {
+  readonly applied?: AppliedCommand;
   readonly args: ReadonlyArray<string>;
 } & ExclusionUpdate;
 
@@ -305,7 +333,7 @@ export type SetupContext<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly providers: {
     /**
      * Whether office.ts selects the package `name`, as office.ts names it (`notes`, not
-     * `@office/notes`); a required built-in always is. A selected package that didn't load
+     * `@office/notes`). A selected package that didn't load
      * still is: that is its own failure, never absence.
      */
     selected(name: string): boolean;
@@ -346,6 +374,8 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
   resolve?(inputs: PackageInputs<S["Type"]>): Run<void>;
   /** Read-only preflight of the resolutions needed for this phase. */
   requireResolved?(inputs: ResolutionInputs<S["Type"]>): Run<void>;
+  /** Stage outputs before delivery switches; return a publish function to apply them after all sync hooks succeed. */
+  prepareSync?(inputs: PrepareSyncInputs<S["Type"]>): Run<PreparedSync<S["Type"]>>;
   /**
    * Runs at each sync that switches and applies the package set with every selected package loaded,
    * after every `setup`, in the order packages load. Succeeds with the lines to print. A failure stops the sync.

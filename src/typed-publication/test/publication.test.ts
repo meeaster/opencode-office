@@ -84,7 +84,7 @@ test("authoring inputs refuse redirected roots, helpers and assets even over tra
 
 function item(name = "demo", path = "packages/example", kind: GatheredPackage["kind"] = "local"): GatheredPackage {
   return {
-    entry: { name, settings: {}, source: undefined }, kind, dir: file(path),
+    entry: { name, settings: {}, source: undefined }, source: kind === "local" ? { kind: "workspace", collection: "@test/local", dir: file(path) } : { kind: "git", collection: "@test/remote", dir: file(path), commit: "a".repeat(40) }, kind, dir: file(path),
     manifest: Result.getOrThrow(parseManifest("demo", {})), settings: {}, integrations: [], active: [],
     claims: { required: [], provided: [], tasks: [] }, system: undefined,
   };

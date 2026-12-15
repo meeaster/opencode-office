@@ -83,7 +83,7 @@ function machine(root: string) {
 }
 
 type Machine = ReturnType<typeof machine>;
-function installer(root: string, env: Machine, registry: string, offline: boolean) {
+export function installer(root: string, env: Machine, registry: string, offline: boolean) {
   const url = new URL(registry);
   if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") {
     throw new Error("Expected a loopback registry");

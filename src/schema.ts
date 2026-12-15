@@ -311,7 +311,7 @@ const PackageEntryFields = mappingOf({
     message: "needs repo, path and ref together, or none of them for a built-in package or one in packages/<name>/",
   }),
   Schema.makeFilter((entry) => entry.track === undefined || entry.repo !== undefined, { message: "track needs repo, path and ref: only a package from another repository follows a branch or tags" }),
-  Schema.makeFilter((entry) => entry.name !== "office" || entry.repo === undefined, { message: "the required office package is built in: its entry can only configure settings" }),
+  Schema.makeFilter((entry) => entry.name !== "office" || entry.repo === undefined, { message: "the office package is built in: its entry can only configure settings" }),
 );
 
 const PackageEntry = PackageEntryFields.pipe(

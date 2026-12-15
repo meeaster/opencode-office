@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
 
 import { runGit } from "./git.ts";
+import { OfficeError } from "./office-error.ts";
 import type { Office } from "./office.ts";
 import { pluginClones } from "./features/opencode/delivery.ts";
 
@@ -32,7 +33,7 @@ const git = (dir: string, args: Array<string>) => runGit(args, dir).pipe(
  * an ignore rule doesn't untrack, and one Git can't be asked about; none outside a Git repository.
  * The rules and the index are the owner's, so this only reads and says.
  */
-export const unignoredFolders = Effect.fn("layout.unignoredFolders")(function* (dir: string) {
+export const unignoredFolders = Effect.fn("layout.unignoredFolders")(function* (dir: string, selected: ReadonlySet<string>) {
   const fs = yield* FileSystem.FileSystem;
 
   if (!(yield* fs.exists(join(dir, ".git")).pipe(Effect.orElseSucceed(() => false)))) {
@@ -40,6 +41,9 @@ export const unignoredFolders = Effect.fn("layout.unignoredFolders")(function* (
   }
 
   const problems = yield* Effect.forEach(separateFolders, Effect.fnUntraced(function* (folder) {
+    if (!selected.has(folder) && !(yield* fs.exists(join(dir, folder)))) {
+      return [];
+    }
     const ignored = yield* git(dir, ["check-ignore", "--quiet", "--no-index", "--", `${folder}/checkout/file`]);
 
     if (ignored.status === 1) {
@@ -60,4 +64,4 @@ export const unignoredFolders = Effect.fn("layout.unignoredFolders")(function* (
   }), { concurrency: 1 });
 
   return problems.flat();
-});
+}, Effect.mapError(error => new OfficeError({ message: error.message })));

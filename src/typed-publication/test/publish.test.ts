@@ -13,7 +13,7 @@ import { sha256 } from "../../lib/hash.ts";
 import { pendingHook } from "../../loader/lifecycle/shutdown.ts";
 import type { Installation } from "../../project/receipt.ts";
 import { gatherProject } from "../../typed-gather.ts";
-import { fingerprint } from "../inputs.ts";
+import { fingerprint, resolutionKey } from "../inputs.ts";
 import { publishProject } from "../../commands/publication.ts";
 import { readCompleted } from "../record.ts";
 
@@ -67,6 +67,21 @@ beforeEach(() => {
           return yield* new PackageError({ message: "resolve sample first" });
         }
       }),
+      prepareSync: ({ office, stagingDir, resolutionKey, entries }) => Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        if (yield* fs.exists(office.dir + "/fail-prepare")) return yield* new PackageError({ message: "cannot prepare sample" });
+        const row = entries(cron.jobs).find(row => row.owner === "sample");
+        if (row.source.dir !== import.meta.dir || row.folder === row.root || row.folder === row.source.dir) {
+          return yield* new PackageError({ message: "expected a staged entry with its original module directory" });
+        }
+        yield* fs.writeFileString(stagingDir + "/resolution", resolutionKey);
+        return { publish: ({ exclude }) => Effect.gen(function* () {
+          const observed = yield* fs.readFileString(office.dir + "/observed");
+          yield* fs.writeFileString(office.dir + "/published", observed + "|" + (yield* fs.readFileString(stagingDir + "/resolution")));
+          yield* exclude(["published"]);
+          return ["published sample"];
+        }) };
+      }),
       sync: ({ office, entries }) => Effect.gen(function* () {
         const row = entries(cron.jobs).find(row => row.owner === "sample");
         const fs = yield* FileSystem.FileSystem;
@@ -114,11 +129,13 @@ const current = () => run(isolated(readCompleted(root)));
 
 test("one evaluation publishes real packages, settings, plugins and jobs before full-only work", async () => {
   const project = await candidate();
-  await run(publish(project));
+  expect(await run(publish(project))).toContain("package sample: published sample");
+  expect(git(["check-ignore", "published"], root)).toBe("published");
+  expect(read("published")).toBe(read("observed") + "|" + await run(resolutionKey(root, project.installation.graph)));
   const target = path(".office/packages/sample");
   expect(read("observed")).toBe(`${target}|${target}|1`);
   expect(read(".office/packages/sample/run.sh")).toBe("exit 0");
-  expect(read(".opencode/plugins/sample/index.js")).toContain("__officePluginBinding");
+  expect(read(".opencode/plugins/sample/index.js")).toContain("__officeBinding");
   expect((await current()).jobs.find(job => job.owner === "sample")?.script).toBe(join(target, "run.sh"));
   expect(existsSync(path("packages/node_modules/@office"))).toBe(false);
   expect(existsSync(path("full"))).toBe(false);
@@ -144,6 +161,16 @@ test("unresolved pins, stale inputs and changed delivery folders leave the compl
   expectOfficeError(await failureOf(publish(project)), "changed since sync");
   expect(read(".office/packages/sample/run.sh")).toBe("foreign");
   expect((await current()).token).toBe(token);
+});
+
+test("a failed preparation preserves the completed record and delivered files", async () => {
+  await run(publish(await candidate()));
+  const previous = await current();
+  write("packages/local/run.sh", "exit 1");
+  write("fail-prepare", "");
+  expectOfficeError(await failureOf(publish(await candidate())), "package sample: its prepareSync failed: cannot prepare sample");
+  expect(await current()).toEqual(previous);
+  expect(read(".office/packages/sample/run.sh")).toBe("exit 0");
 });
 
 test("a failed hook leaves an incomplete receipt and a retry can finish", async () => {

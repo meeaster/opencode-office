@@ -1,3 +1,4 @@
+import { workspaceSource } from "../../../test/support/package-source.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,7 +28,7 @@ afterEach(() => {
 /** What the secrets registry holds: `notes` declares NOTES_KEY, generated, and NOTES_TOKEN, provided. */
 const generated: Generated = { name: "NOTES_KEY", generate: "hex", bytes: 16 };
 const provided: Provided = { name: "NOTES_TOKEN", label: "Notes token", guide: "From the notes service.", pattern: "^nt_" };
-const entries: Entries = registry => readEntries([generated, provided].map(value => ({ id: secrets.id, value, owner: "notes", namespace: "notes", settings: {}, folder: "", root: "" })), registry);
+const entries: Entries = registry => readEntries([generated, provided].map(value => ({ id: secrets.id, value, owner: "notes", namespace: "notes", settings: {}, source: workspaceSource(""), folder: "", root: "" })), registry);
 const settings: Settings = { entries: [{ name: "ROUTER_PASSWORD", label: "Router admin password" }] };
 
 const sentinel = "nt_SENTINEL-4c1d-never-shown";

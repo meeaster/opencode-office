@@ -1,3 +1,4 @@
+import { workspaceSource } from "../../../test/support/package-source.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -108,7 +109,7 @@ test("Desktop authenticates the score, refuses writes and arbitrary paths, and r
     throw new Error("No loopback port");
   }
   const token = "a".repeat(64);
-  const api = [{ id: desktop.apis.id, owner: "cron", namespace: "cron", folder: dir, root: dir, settings: {}, value: { handle } }];
+  const api = [{ id: desktop.apis.id, owner: "cron", namespace: "cron", source: workspaceSource(dir), folder: dir, root: dir, settings: {}, value: { handle } }];
   const headers = { authorization: `Bearer ${token}` };
   const url = `http://127.0.0.1:${port}/api/cron/score`;
   const read = Schema.decodeUnknownSync(Schema.Struct({ jobs: Schema.Array(Schema.Unknown) }));

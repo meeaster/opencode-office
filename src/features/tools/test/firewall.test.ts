@@ -8,12 +8,12 @@ import { sharedToolsLock } from "../../../../test/support/test-package.ts";
 import { sha256 } from "../../../lib/hash.ts";
 import { behindSfwVariable } from "../../../lib/env.ts";
 import { defaultPins } from "../../../versions.ts";
-import { hostPlatform } from "../runtime-pins.ts";
+import { hostPlatform, writeApplied } from "../runtime-pins.ts";
 import { machineReport, releaseMachine } from "../../machine/owned-files.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
-import { installSfw, miseInstallCommand, sfwState } from "../firewall.ts";
+import { installSfw, miseInstallCommand, sfwState, verifiedAppliedSfw } from "../firewall.ts";
 import { hostWrappers, wrappedCommands } from "../sfw.ts";
 import { managedSfwPath } from "../tools-root.ts";
 import { expectOfficeError, failureOf, run } from "../../../../test/support/effect.ts";
@@ -57,6 +57,7 @@ test("with the firewall on, sync writes the wrappers and the environment file an
   // Until sfw is installed, the wrappers and office's mise installs refuse rather than download unchecked.
   const refused = Bun.spawnSync(["sh", "-c", "npm --version"], { env: { PATH: `${hostWrappers(hostFolders())}:/usr/bin:/bin` } });
 
+  expectOfficeError(await failureOf(verifiedAppliedSfw(await readOffice(office))), "disabled or missing");
   expect(refused.exitCode).toBe(127);
   expect(refused.stderr.toString()).toStartWith(`office: Socket Firewall is not installed at ${sfwPath()}`);
   expectOfficeError(await failureOf(miseInstallCommand(await readOffice(office), "/bin/mise")), `Socket Firewall isn't installed at ${sfwPath()}, so mise installs nothing unscreened`);
@@ -106,9 +107,15 @@ test.skipIf(hostPlatform() === undefined)("office up installs sfw checked agains
   expect(await syncMachineUnit(office)).toEqual([]);
   expect((await run(miseInstallCommand(await readOffice(office), "/bin/mise"))).argv).toEqual([sfwPath(), "/bin/mise"]);
 
+  const synced = await readOffice(office);
+  expectOfficeError(await failureOf(verifiedAppliedSfw(synced)), "does not match an applied");
+  await run(writeApplied(synced, { ...defaultPins, sfw: pin }));
+  expect(await run(verifiedAppliedSfw(synced))).toBe(sfwPath());
+
   // A newer pin replaces it; check names the copy that isn't the applied one.
   const newer = fakeSfw("1.17.0");
   expect(await run(await install(office, newer.pin, newer.bytes, urls))).toEqual([`office: installed Socket Firewall 1.17.0 in ${sfwPath()}, checked against office.lock`]);
+  expectOfficeError(await failureOf(verifiedAppliedSfw(synced)), "does not match an applied");
   expect(await run(sfwState(await readOffice(office)))).toEqual({ ok: false, detail: `${sfwPath()} isn't the sfw ${defaultPins.sfw.version} office applies; office up installs it` });
 });
 
@@ -127,9 +134,9 @@ test("with the firewall off in office.ts, mise installs run mise itself and offi
   // Behind the wrappers already, mise runs alone.
   mkdirSync(dirname(sfwPath()), { recursive: true });
   writeFileSync(sfwPath(), "#!/bin/sh\n", { mode: 0o755 });
+  expectOfficeError(await failureOf(verifiedAppliedSfw(await readOffice(office))), "disabled or missing");
   makeOffice(office);
-  const env = { ...process.env, [behindSfwVariable]: "1" } as Record<string, string>;
-  const behind = await run(miseInstallCommand(await readOffice(office), "/bin/mise").pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }))));
+  const behind = await run(miseInstallCommand(await readOffice(office), "/bin/mise").pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { [behindSfwVariable]: "1", HOME: hostFolders().home, OFFICE_MACHINE_DIR: data() } }))));
   expect(behind.argv).toEqual(["/bin/mise"]);
 });
 

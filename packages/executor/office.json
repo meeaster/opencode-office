@@ -1,6 +1,6 @@
 {
   "name": "@office/executor",
-  "description": "The office's Executor in OpenCode and its apps: its plugin connects every session to the office-executor MCP server, offers the executor skill and lists the apps; it deploys the office's executor-apps/, the apps packages offer and the catalog apps it lists, with office apps deploy and office up, and checks them.",
+  "description": "The office's Executor and its apps: its plugin connects every session to the office-executor MCP server, offers the executor skill and lists the apps; it deploys the office's executor-apps/, the apps packages offer and the catalog apps it lists, with office apps deploy and office up, and checks them.",
   "private": true,
   "exports": {
     ".": "./handles.ts"

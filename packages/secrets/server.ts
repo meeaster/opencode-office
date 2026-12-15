@@ -1,4 +1,4 @@
-// The managed OpenCode server's secrets: a flat SOPS file whose values `sops exec-env` gives the server.
+// The shared environment secrets: a flat SOPS file whose values `sops exec-env` gives the server.
 import { Effect, Schema } from "effect";
 import { PackageError } from "@office/core/sdk";
 import { decrypt, parsed } from "./store.ts";
@@ -14,6 +14,6 @@ export const validateServerSecrets = Effect.fn("secrets.validateServerSecrets")(
   const values = yield* parsed(Values.check(Schema.makeFilter(record => Object.keys(record).every(allowed))), yield* decrypt(dir, file, tools), file);
 
   if (Object.keys(values).some((key) => taken.includes(key))) {
-    return yield* new PackageError({ message: `${file}: a variable is also defined by opencode.env_commands (contents withheld)` });
+    return yield* new PackageError({ message: `${file}: a variable is also defined by a server environment command (contents withheld)` });
   }
 });

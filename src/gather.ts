@@ -7,7 +7,7 @@
 // earlier run, and nothing is saved for a later one.
 import { Effect, Result, Schema } from "effect";
 
-import type { Entries, RegistryRef, SettingValue } from "../sdk/index.ts";
+import type { Entries, PackageSource, RegistryRef, SettingValue } from "../sdk/index.ts";
 import { Settings as SecretsSettings } from "../packages/secrets/declared.ts";
 import { isEnvironment, secrets } from "../packages/secrets/handles.ts";
 import { cron } from "../packages/cron/handles.ts";
@@ -27,7 +27,7 @@ import { declaredCommands, nameProblems } from "./command-table.ts";
 import { isClaim } from "./registry-claim.ts";
 import type { NameProblem, RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
-import { OfficeError } from "./office.ts";
+import { OfficeError, selectsPackage } from "./office.ts";
 import { ServerVariable } from "./schema.ts";
 import { packageDeliveryDir } from "./bound-paths.ts";
 import { problemLine } from "./loader/definitions/inventory.ts";
@@ -48,7 +48,7 @@ export type DeclaredCommand = { owner: string; command: RegisteredCommand; setti
 export type GatherProblem = PackageProblem & { named?: true };
 
 /** Who added an entry, as the loader knows it, never from the entry: the package, its namespace and settings in this run, the folder it loaded from and its delivery folder. */
-type Contributor = { owner: string; namespace: string; settings: Record<string, SettingValue>; folder: string; root: string };
+type Contributor = { source: PackageSource; owner: string; namespace: string; settings: Record<string, SettingValue>; folder: string; root: string };
 
 /** A validated entry: its registry, its frozen value, and who added it. */
 export type Entry = Contributor & { id: string; value: unknown };
@@ -115,7 +115,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 
 export const gatherCandidate = Effect.fn("gather.gatherCandidate")(function* (office: Office, inventory: InstalledPackages, setup?: { installDeps: boolean }) {
   const admission = yield* forAdmission(office);
-  if (setup?.installDeps) {
+  if (setup?.installDeps && selectsPackage(office, "tools")) {
     yield* installRegistryMise(admission);
   }
   const gather = yield* gatherInventory(admission, inventory);
@@ -144,9 +144,12 @@ export const gatherInventory = Effect.fn("gather.gatherInventory")(function* (of
   if (problems.length) {
     return yield* new OfficeError({ message: problemLines(problems).join("; ") });
   }
-  const required = [tools.requirements, tools.providers, mise.startup, mise.tasks, mise.installs, mise.recipes, opencode.plugins, opencode.panels, opencode.config, secrets];
-  for (const handle of inventory.selected.has("cron") ? [...required, cron.jobs] : required) {
+  const required = [tools.requirements, tools.providers, mise.startup, mise.tasks, mise.installs, mise.recipes, opencode.plugins, opencode.panels, opencode.config, secrets, cron.jobs];
+  for (const handle of required) {
     const owner = handle.id.split(".")[0];
+    if (!selectsPackage(office, owner)) {
+      continue;
+    }
     const actual = setUp.find(item => item.name === owner)?.registered.registries.get(handle.id);
     if (actual !== handle) {
       return yield* new OfficeError({ message: `${handle.id}: ${actual ? "expected the canonical registry" : "expected registration missing"}; nothing published` });
@@ -159,7 +162,7 @@ export const gatherInventory = Effect.fn("gather.gatherInventory")(function* (of
   problems.push(...parsed.problems, ...environmentProblems(parsed.entries, setUp, office));
 
   const requirements = readEntries(parsed.entries, tools.requirements).filter(row => row.owner === "office");
-  for (const [name, minimum] of Object.entries(floors)) {
+  for (const [name, minimum] of Object.entries(selectsPackage(office, "office") ? floors : {})) {
     const tool = requirements.find(row => row.value.name === name)?.value;
     const bins = name === "age" ? [name, "age-keygen"] : [name];
     if (!tool || (compareToolVersions(tool.minimum, minimum) ?? -1) < 0 || bins.some(bin => !tool.bin.includes(bin))) {
@@ -208,7 +211,7 @@ export const gatherInventory = Effect.fn("gather.gatherInventory")(function* (of
   const native = added.filter(row => parsed.rows.has(row.owner) && !failed.has(row.owner));
   const complete = !inventory.blocked && !problems.length && !inventory.unread.size;
   const incomplete = () => problems.map(problemText).join("; ") || `not loaded: ${[...inventory.unread].join(", ")}`;
-  const assets = contributedAssets(registry => readEntries(native, registry));
+  const assets = selectsPackage(office, "opencode") ? contributedAssets(registry => readEntries(native, registry)) : new Map<string, AssetPaths>();
 
   const gathered: Gathered = {
     selected: inventory.selected, unread: inventory.unread, inventory, packages, commands, problems, complete,
@@ -250,7 +253,7 @@ function committedFolders(definitions: ReadonlyMap<string, Pick<PackageManifest,
 
 /** A registry's entries, sharing the frozen values. */
 export function readEntries<T>(entries: ReadonlyArray<Entry>, registry: RegistryRef<T>) {
-  return entries.flatMap(entry => isClaim(entry, registry) ? [{ value: entry.value, owner: entry.owner, namespace: entry.namespace, settings: structuredClone(entry.settings), folder: entry.folder, root: entry.root }] : []);
+  return entries.flatMap(entry => isClaim(entry, registry) ? [{ value: entry.value, owner: entry.owner, namespace: entry.namespace, settings: structuredClone(entry.settings), source: { ...entry.source }, folder: entry.folder, root: entry.root }] : []);
 }
 
 /** The objects an entry's value holds, itself included, or why the value isn't plain data. */
@@ -356,7 +359,7 @@ export function parseEntries(setUp: Array<SetUp>, declared: ReadonlyMap<string, 
 
   const entries: Array<Entry> = [];
 
-  for (const { name, namespace, settings, folder, root, registered } of setUp) {
+  for (const { name, namespace, settings, folder, root, source, registered } of setUp) {
     const own = registered.additions.map(({ id, value }): Result.Result<Candidate, string> => {
       const provider = providers.get(id);
 
@@ -372,12 +375,12 @@ export function parseEntries(setUp: Array<SetUp>, declared: ReadonlyMap<string, 
         }
       }
 
-      return Result.mapBoth(entryData(value), { onFailure: failure => `${id}: ${failure}`, onSuccess: () => ({ provider, entry: { id, value, owner: name, namespace, settings, folder, root } }) });
+      return Result.mapBoth(entryData(value), { onFailure: failure => `${id}: ${failure}`, onSuccess: () => ({ provider, entry: { id, value, owner: name, namespace, settings, folder, root, source } }) });
     });
 
     const provider = providers.get(secrets.id) ?? secrets;
     const fromField = Object.entries(declared.get(name) ?? {}).map(([key, secret]): Result.Result<Candidate, string> =>
-      Result.succeed({ provider, entry: { id: secrets.id, value: { name: key, ...secret }, owner: name, namespace, settings, folder, root } }));
+      Result.succeed({ provider, entry: { id: secrets.id, value: { name: key, ...secret }, owner: name, namespace, settings, folder, root, source } }));
     const additions = Result.all([...own, ...fromField]);
 
     if (Result.isFailure(additions)) {

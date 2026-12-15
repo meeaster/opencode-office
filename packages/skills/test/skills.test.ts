@@ -1,3 +1,4 @@
+import { workspaceSource } from "../../../test/support/package-source.ts";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -74,7 +75,7 @@ type Offered = { owner: string; root: string; directory: string };
 
 /** Entries holding the skill offers `offered`, whatever else is asked for. */
 function entriesOf(offered: Array<Offered> = []): Entries {
-  const rows = offered.map(({ owner, root: at, directory }) => ({ id: skills.id, value: { directory }, owner, namespace: owner, settings: {}, folder: at, root: at }));
+  const rows = offered.map(({ owner, root: at, directory }) => ({ id: skills.id, value: { directory }, owner, namespace: owner, settings: {}, source: workspaceSource(at), folder: at, root: at }));
 
   return registry => readEntries(rows, registry);
 }

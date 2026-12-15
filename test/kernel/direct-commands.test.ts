@@ -1,3 +1,4 @@
+import { workspaceSource } from "../support/package-source.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -320,7 +321,7 @@ test("a missing declared dependency blocks setup even when its module exists on 
 const registered = (part: Partial<Registered>): Registered => ({ registries: new Map(), additions: [], ...part });
 const provider = (...handles: Parameters<typeof registryProviders>) => registered({ registries: registryProviders(...handles) });
 const Named = Schema.Struct({ name: Schema.String });
-const setUp = (name: string, part: Registered, contributor: Pick<SetUp, "namespace" | "settings"> = { namespace: name, settings: {} }): SetUp => ({ name, ...contributor, folder: `/set/${name}`, root: `/packages/${name}`, registered: part });
+const setUp = (name: string, part: Registered, contributor: Pick<SetUp, "namespace" | "settings"> = { namespace: name, settings: {} }): SetUp => ({ name, ...contributor, source: workspaceSource(`/set/${name}`), folder: `/set/${name}`, root: `/packages/${name}`, registered: part });
 const add = (id: string, ...values: Array<object>) => registered({ additions: values.map(value => ({ id, value })) });
 const messages = (load: ReturnType<typeof parseEntries>) => load.problems.map(problem => [problem.packages, problem.message]);
 
@@ -330,8 +331,8 @@ test("each package's secrets field fills the secrets registry as that package, w
 
   expect(load.problems).toEqual([]);
   expect(readEntries(load.entries, secrets)).toEqual([
-    { value: { name: "NOTES_KEY", generate: "hex", bytes: 16 }, owner: "notes", namespace: "notes", settings: {}, folder: "/set/notes", root: "/packages/notes" },
-    { value: { name: "DOOP_AUTH", generate: "base64", bytes: 32, prefix: "k1:" }, owner: "doop", namespace: "doop", settings: { port: 1 }, folder: "/set/doop", root: "/packages/doop" },
+    { value: { name: "NOTES_KEY", generate: "hex", bytes: 16 }, owner: "notes", namespace: "notes", settings: {}, source: workspaceSource("/set/notes"), folder: "/set/notes", root: "/packages/notes" },
+    { value: { name: "DOOP_AUTH", generate: "base64", bytes: 32, prefix: "k1:" }, owner: "doop", namespace: "doop", settings: { port: 1 }, source: workspaceSource("/set/doop"), folder: "/set/doop", root: "/packages/doop" },
   ]);
   // Office fills it without the secrets package's registration too.
   expect(readEntries(parseEntries([setUp("notes", registered({}))], declared).entries, secrets)).toHaveLength(1);
@@ -388,7 +389,7 @@ test("reads share one deeply frozen decoded value, with schema defaults and live
     setUp("beta", add(items.id, value)),
   ]);
 
-  const alpha = { owner: "alpha", namespace: "a", settings: { title: "T" }, folder: "/set/alpha", root: "/packages/alpha" };
+  const alpha = { owner: "alpha", namespace: "a", settings: { title: "T" }, source: workspaceSource("/set/alpha"), folder: "/set/alpha", root: "/packages/alpha" };
 
   expect(load.problems).toEqual([]);
   expect(readEntries(load.entries, references)).toEqual([

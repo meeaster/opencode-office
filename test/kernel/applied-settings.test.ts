@@ -48,6 +48,38 @@ function watchesOn(folder: string): number {
 /** The next element a watch emits; the timeout only bounds a failing test. */
 const next = <A>(queue: Queue.Queue<A>) => Queue.take(queue).pipe(Effect.timeout("3 seconds"));
 
+test("a bound reader rejects absolute, escaping and non-normalized asset paths before walking parents", async () => {
+  symlinkSync(join(import.meta.dir, "../../node_modules"), join(dir, "node_modules"));
+  writeFileSync(join(dir, "package.json"), '{"office":{"format":1}}');
+  const build = await Bun.build({
+    entrypoints: [join(import.meta.dir, "../../sdk/applied-settings.ts")],
+    target: "bun", external: ["effect"],
+  });
+  const reader = await build.outputs[0].text();
+  async function load(assets: string) {
+    const file = join(dir, `reader-${encodeURIComponent(assets)}.mjs`);
+    writeFileSync(file, `const __officeBinding = ${JSON.stringify({ package: "demo", assets })};\n` + reader);
+    const bound: { appliedSettingsFile: typeof appliedSettingsFile; packageFolderOf: typeof packageFolderOf; readAppliedSettings: typeof readAppliedSettings } = await import(file);
+    return bound;
+  }
+
+  // If the reader inspects the symlink before rejecting the spelling, it reports the link instead.
+  symlinkSync(dir, join(dir, "link"));
+  for (const assets of ["", ".", "..", "../sibling", "/outside", "a/../b", "./b", "link//b", "a/", String.raw`a\b`, "a\0b"]) {
+    const bound = await load(assets);
+    expect(await failure(bound.appliedSettingsFile(dir))).toMatchObject({
+      problem: "redirected-snapshot", path: dir, message: "Bound assets must be a normalized relative path inside the office",
+    });
+    expect((await failure(bound.packageFolderOf(dir, "demo"))).message).toContain("normalized relative path");
+  }
+
+  await run(writeAppliedSnapshot(dir, { demo: { generation: "live" } }));
+  const retained = ".office/retained/demo";
+  mkdirSync(join(dir, retained), { recursive: true });
+  writeFileSync(join(dir, retained, "settings.json"), JSON.stringify({ packages: { demo: { generation: "retained" } } }));
+  expect(await run((await load(retained)).readAppliedSettings(dir, "demo"))).toEqual({ generation: "retained" });
+});
+
 test("publishing writes sorted entries by rename, and only when the bytes change", async () => {
   const file = snapshot(dir);
 

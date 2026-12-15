@@ -15,6 +15,7 @@ export type UnitFacts = {
   readonly office: OfficeInfo;
   /** The package's folder, as the office delivered it. */
   readonly dir: string;
+  readonly machineData: string;
   /**
    * The `Environment=` and `ExecStart=` lines that run a script from the package's folder, with
    * the office launcher and the verified machine environment.

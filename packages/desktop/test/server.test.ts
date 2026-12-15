@@ -1,3 +1,4 @@
+import { workspaceSource } from "../../../test/support/package-source.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
@@ -15,7 +16,7 @@ test("each package can supply one crate and one API", () => {
     { id: desktop.apis.id, value: { handle: () => Effect.succeed(Response.json({})) } },
   ];
   const contribution = (name: string, twice = false) => ({
-    name, namespace: name, settings: {}, folder: name, root: name,
+    name, namespace: name, settings: {}, source: workspaceSource(name), folder: name, root: name,
     registered: { additions: twice ? [...additions, ...additions] : additions, registries: registryProviders(desktop.pages, desktop.apis) },
   });
 

@@ -53,12 +53,12 @@ Cargo renders [Bookend](app/bookend.svg) for the sidebar and embeds an icon
 with sizes from 16 to 256 pixels in the Windows executable. Explorer, the Start
 shortcut, the taskbar and the window title bar use that same resource.
 
-In `office.ts`, add `import { Systemd } from "@office/core/systemd"` and `import { Desktop } from "@office/core/desktop"` and `import { Workflows } from "@office/core/workflows"` at module scope. Inside the generator after `Standard`, add or edit these calls:
+Desktop requires Mise Integration, Systemd and Tools, all included in `Standard()`. OpenCode is optional; selecting it adds the `office-desktop` skill to sessions.
+
+In `office.ts`, add `import { Desktop } from "@office/core/desktop"` at module scope. Inside the generator after `Standard`, select Desktop:
 
 ```ts
-yield* Systemd();
 yield* Desktop();
-yield* Workflows();
 ```
 
 Run `office sync`, which writes the service's connection file, then `office up`,

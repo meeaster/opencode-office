@@ -100,12 +100,6 @@ export const wantedMiseFiles = Effect.fn("mise.wantedMiseFiles")(function* ({ of
   return wanted;
 }, Effect.catchTag("PlatformError", platformFailure));
 
-export const prepareConfD = Effect.fn("mise.prepareConfD")(function* () {
-  const fs = yield* FileSystem.FileSystem;
-
-  yield* fs.makeDirectory(yield* globalConfD(), { recursive: true });
-}, Effect.catchTag("PlatformError", platformFailure));
-
 export const miseRemovalReason = Effect.fn("mise.miseRemovalReason")(function* (office: Office, file: MachineFile) {
   if (file.package !== null) {
     return `as ${owner(file)} no longer has a fragment`;

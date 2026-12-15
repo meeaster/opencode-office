@@ -3,7 +3,7 @@ import definition from "./office.ts";
 
 export const Workspace = Package.declare(import.meta.url, {
   id: "office",
-  description: "What every office needs from OpenCode, given by its plugin; the guidance for a session's folder and the office skill; and the tools the office CLI itself runs.",
-  requires: ["tools", "cron", "opencode"],
-  integrations: { desktop: "./desktop.ts" },
+  description: "The office CLI's shared tools and upgrade job, with workspace guidance and skills for OpenCode and a Packages page for Desktop.",
+  requires: ["tools", "cron"],
+  integrations: { desktop: "./desktop.ts", opencode: "./opencode.ts" },
 }, definition);

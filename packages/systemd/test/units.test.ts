@@ -1,10 +1,11 @@
+import { workspaceSource } from "../../../test/support/package-source.ts";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { Effect } from "effect";
+import { Effect, FileSystem } from "effect";
 import type { AddContext, Entries } from "@office/core/sdk";
 
 import type { Office } from "../../../src/office.ts";
@@ -12,11 +13,12 @@ import { parseEntries, problemLines, readEntries } from "../../../src/gather.ts"
 import type { SetUp } from "../../../src/gather.ts";
 import { registryProblem, registryProviders } from "../../../test/support/registries.fixture.ts";
 import { collectReports } from "../../../test/support/check-report.ts";
-import { unitDir } from "../../../test/support/machine-folders.ts";
+import { grantConsent, writeMachine } from "../../../src/features/machine/record.ts";
+import { hostFolders, unitDir } from "../../../test/support/machine-folders.ts";
 import { fakeUserSystemd } from "../../../test/support/user-systemd.ts";
 import { failureOf as cliFailureOf, run as cliRun } from "../../../test/support/effect.ts";
 import type { UnitState } from "../../../src/features/systemd/user-systemd.ts";
-import { precheckUnits, readReceipts, reconcileUnits, removeUnits, unitStatus } from "../../../src/features/systemd/units.ts";
+import { precheckUnits, readReceipts, reconcileUnits, removeUnits, runningUnit, unitStatus } from "../../../src/features/systemd/units.ts";
 import type { UnitInputs, UnitPackage } from "../../../src/features/systemd/units.ts";
 import { systemd } from "../handles.ts";
 import type { UnitFacts, UserUnitOptions } from "../handles.ts";
@@ -43,12 +45,20 @@ function write(path: string, text: string) {
 /** An office in a scratch folder, with its own unit folder until `done`. */
 async function scratchOffice() {
   const root = mkdtempSync(join(tmpdir(), "office-user-units-"));
-  const units = process.env.OFFICE_SYSTEMD_USER_DIR;
+  const saved = { ...process.env };
+  process.env.OFFICE_MACHINE_RECORD = join(root, "machine.json");
+  process.env.OFFICE_MACHINE_DIR = join(root, "machine");
 
   process.env.OFFICE_SYSTEMD_USER_DIR = join(root, "units");
 
   const done = () => {
-    process.env.OFFICE_SYSTEMD_USER_DIR = units;
+    for (const key of ["OFFICE_SYSTEMD_USER_DIR", "OFFICE_MACHINE_RECORD", "OFFICE_MACHINE_DIR"]) {
+      if (saved[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = saved[key];
+      }
+    }
     rmSync(root, { recursive: true, force: true });
   };
 
@@ -67,11 +77,11 @@ function inputs(root: string, declared: Record<string, Array<UserUnitOptions>>, 
       Effect.runSync(systemd.userUnits.add(ctx, unit));
     }
 
-    return { name, namespace: name, settings: {}, folder, root: folder, registered };
+    return { name, namespace: name, settings: {}, source: workspaceSource(folder), folder, root: folder, registered };
   });
 
   setUp.push({
-    name: "systemd", namespace: "systemd", settings: {}, folder: root, root,
+    name: "systemd", namespace: "systemd", settings: {}, source: workspaceSource(root), folder: root, root,
     registered: { additions: [], registries: registryProviders(systemd.userUnits) },
   });
   const gathered = parseEntries(setUp);
@@ -151,6 +161,135 @@ test("a shipped unit is installed byte for byte, held while running, and an unch
     await run(reconcileUnits(office, declared, { upgrade: true, patience: quick }));
     expect(fake.calls).toEqual([]);
     expect(fake.units.get(name)?.pid).toBe(102);
+  } finally {
+    done();
+  }
+});
+
+test("an applied upgrade verifies and restarts only its running unit", async () => {
+  const { root, office, done } = await scratchOffice();
+  const { fake, run, failureOf } = manager();
+  const name = "office-test-pkg-demo.worker.service";
+  let version = 1;
+  let probed = 0;
+  const binary = join(root, "packages/demo/binary");
+  write(binary, "one");
+  const declared = inputs(root, {
+    demo: [{ id: "worker", restartWhenChanged: "binary", render: () => shipped + `# release ${version}\n`, ready: ({ pid }) => { probed = pid; return true; } }],
+    other: [{ id: "sibling", render: () => shipped }],
+  });
+  const handle = () => runningUnit(office, declared, "demo", "worker");
+  try {
+    expect((await failureOf(precheckUnits(office, declared))).message).toContain("machine consent");
+    await run(grantConsent(office, "fixture"));
+    await run(precheckUnits(office, declared));
+    expect((await failureOf(runningUnit(office, declared, "demo", "sibling"))).message).toContain("no user unit sibling");
+    expect(await run(handle())).toBeUndefined();
+    expect(fake.calls).toEqual([]);
+    await run(reconcileUnits(office, declared, { upgrade: false }));
+    const unit = (await run(handle()))!;
+    const receipts = await run(readReceipts(office));
+    expect(unit.pid).toBe(101);
+    version++;
+    fake.reset();
+    write(binary, "two");
+    const inside = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      return yield* effect.pipe(Effect.provideService(FileSystem.FileSystem, {
+        ...fs, readFileString: (path, encoding) => path === "/proc/self/cgroup" ? Effect.succeed(`0::/user.slice/${name}/child\n`) : fs.readFileString(path, encoding),
+      }));
+    });
+    expect((await failureOf(inside(unit.applyUpgrade()))).message).toContain("outside terminal");
+    expect((await run(inside(reconcileUnits(office, declared, { upgrade: true })))).failed).toEqual([`${name}: refusing to restart the caller's unit; run from an outside terminal`]);
+    expect(readFileSync(join(unitDir(), name), "utf8")).toBe(shipped + "# release 1\n");
+    const pending = (await run(handle()))!;
+    expect(pending.pid).toBe(101);
+    expect((await failureOf(pending.applyUpgrade())).message).toContain("already pending when the handle was taken");
+    expect(await run(readReceipts(office))).toEqual(receipts);
+    expect(fake.calls).toEqual([]);
+
+    expect(await run(unit.applyUpgrade())).toEqual({ pid: 103 });
+    expect(probed).toBe(103);
+    expect(fake.calls).toEqual(["reload", `try-restart ${name}`]);
+    const { report, reports } = collectReports();
+    await run(unitStatus(office, declared, report));
+    expect(reports).toEqual([[true, name, "active and ready as PID 103"], [true, "office-test-pkg-other.sibling.service", "active and ready as PID 102"]]);
+    fake.overrides.set(name, { invocation: "after-crash", pid: 200 });
+    fake.reset();
+    const restarted = (await run(handle()))!;
+    expect(restarted.pid).toBe(200);
+    expect((await failureOf(restarted.applyUpgrade())).message).toContain("unverified running process");
+    expect(fake.calls).toEqual([]);
+    fake.overrides.clear();
+    const current = (await run(handle()))!;
+    fake.units.set(name, { active: "inactive", enabled: "enabled", pid: 0, invocation: "" });
+    fake.reset();
+    expect((await failureOf(current.applyUpgrade())).message).toContain("running unit changed");
+    expect(fake.calls).toEqual([]);
+  } finally {
+    done();
+  }
+});
+
+test("only the target unit's declaration can refuse its applied upgrade", async () => {
+  const { root, office, done } = await scratchOffice();
+  const { run, failureOf } = manager();
+  const unit = { id: "worker", render: () => shipped };
+  const declared = inputs(root, { demo: [unit], other: [unit] });
+  const broken = inputs(root, { demo: [unit], other: [{ ...unit, restartWhenChanged: greeter }] });
+  try {
+    await run(grantConsent(office, "fixture"));
+    await run(reconcileUnits(office, declared, { upgrade: false }));
+    const other = (await run(runningUnit(office, broken, "other", "worker")))!;
+    expect(other.pid).toBe(102);
+    expect((await failureOf(other.applyUpgrade())).message).toContain("package other: user unit worker restarts with tool npm:greeter");
+    const demo = (await run(runningUnit(office, broken, "demo", "worker")))!;
+    expect(await run(demo.applyUpgrade())).toEqual({ pid: 103 });
+  } finally {
+    done();
+  }
+});
+
+test("an upgrade that fails readiness leaves the new process unverified", async () => {
+  const { root, office, done } = await scratchOffice();
+  const { run, failureOf } = manager();
+  const name = "office-test-pkg-demo.worker.service";
+  const declared = inputs(root, { demo: [{ id: "worker", render: () => shipped, ready: ({ pid }) => pid === 101 }] });
+  try {
+    await run(grantConsent(office, "fixture"));
+    await run(reconcileUnits(office, declared, { upgrade: false }));
+    const handle = (await run(runningUnit(office, declared, "demo", "worker", { patience: quick })))!;
+    expect((await failureOf(handle.applyUpgrade())).message).toContain("PID 102 but not ready");
+    expect((await run(readReceipts(office))).get(name)).toEqual({ owner: "demo", sha256: createHash("sha256").update(shipped).digest("hex") });
+    const { report, reports } = collectReports();
+    await run(unitStatus(office, declared, report));
+    expect(reports).toEqual([["warn", name, unverified(102)]]);
+  } finally {
+    done();
+  }
+});
+
+test("a launch unit tracks the verified host environment", async () => {
+  const { root, office, done } = await scratchOffice();
+  const { run } = manager();
+  const path = hostFolders().envFile;
+  const applyEnv = async (text: string) => {
+    write(path, text);
+    await run(writeMachine({ office: { dir: office.dir, name: office.name }, consented: "fixture", files: [
+      { path, package: null, kind: "file", sha256: createHash("sha256").update(text).digest("hex") },
+    ] }));
+  };
+  try {
+    write(join(root, "packages/bridge/start.sh"), "true");
+    const declared = inputs(root, { bridge: [{ id: "bridge", render: renderBridge }, { id: "plain", render: () => shipped }] });
+    await applyEnv("export VALUE=one");
+    expect((await run(reconcileUnits(office, declared, { upgrade: false }))).failed).toEqual([]);
+    await applyEnv("export VALUE=two");
+    const result = await run(reconcileUnits(office, declared, { upgrade: false }));
+    expect(result.pending).toEqual([expect.stringContaining("launch inputs changed")]);
+    expect(result.lines).toEqual(["office-test-pkg-bridge.plain.service: unchanged, ready as PID 102"]);
+    write(path, "unverified");
+    expect((await run(reconcileUnits(office, declared, { upgrade: true }))).pending[0]).toContain("missing, changed or unrecorded");
   } finally {
     done();
   }

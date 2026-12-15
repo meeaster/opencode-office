@@ -115,16 +115,15 @@ const readValue = Effect.fnUntraced(function* (prompt: string, label: string, he
 const checked = (secret: Provided, value: Redacted.Redacted<string>) =>
   secret.pattern === undefined || new RegExp(secret.pattern).test(Redacted.value(value)) ? Effect.void : Effect.fail(new PackageError({ message: `that isn't a ${secret.label}: it doesn't match ${secret.pattern}; nothing was stored` }));
 
-/** What `set` and `remove` add after changing the server's file: it takes effect only when the server restarts. */
-export const restartPending = "Restart pending: run office up --upgrade to apply.";
+const applyEnvironment = "Run office up --upgrade to apply the environment change.";
 
-/** The file the managed OpenCode server's environment comes from, or why there is none, writing nothing. */
-const serverFile = (office: OfficeInfo) => office.serverSecrets === undefined
-  ? Effect.fail(new PackageError({ message: "office.ts names no secrets.server file, so an environment secret has nowhere to go: set secrets.server to secrets/server.enc.json and configure opencode.server in Standard(); nothing was stored" }))
-  : Effect.succeed(office.serverSecrets);
+/** The file the shared environment comes from, or why there is none, writing nothing. */
+const serverFile = (settings: Settings) => settings.server === undefined
+  ? Effect.fail(new PackageError({ message: "office.ts names no secrets.server file, so an environment secret has nowhere to go: set secrets.server to secrets/server.enc.json; nothing was stored" }))
+  : Effect.succeed(settings.server);
 
-/** The file `owner`'s declared `secret` is kept in: the server's file for an environment secret, else the owner's store. */
-const fileOf = (office: OfficeInfo, owner: string, secret: Secret) => isEnvironment(secret) ? serverFile(office) : Effect.succeed(ownerFile(owner));
+/** The file `owner`'s declared `secret` is kept in: the shared environment file for an environment secret, else the owner's store. */
+const fileOf = (settings: Settings, owner: string, secret: Secret) => isEnvironment(secret) ? serverFile(settings) : Effect.succeed(ownerFile(owner));
 
 export const set: Command<Settings> = {
   summary: "Store a secret a package or the office declares, typed at a hidden prompt or given on standard input",
@@ -134,15 +133,15 @@ export const set: Command<Settings> = {
     const [owner, name] = args;
     const secret = yield* providedOf(declaredSecrets(entries, settings), owner, name);
     const environment = isEnvironment(secret);
-    const file = yield* fileOf(office, owner, secret);
+    const file = yield* fileOf(settings, owner, secret);
     const tools = yield* toolsOf(office.dir, machineData);
-    const heading = environment ? `${secret.label} (injected into the OpenCode server's environment)` : `${secret.label} (${owner} ${name})`;
+    const heading = environment ? `${secret.label} (shared environment secret)` : `${secret.label} (${owner} ${name})`;
 
     const value = yield* readValue(environment ? "Value" : secret.label, secret.label, secret.guide === undefined ? heading : `${heading}\n${secret.guide}`);
 
     yield* checked(secret, value);
     yield* storeValue(office.dir, file, name, value, tools);
-    yield* Console.log(environment ? `Stored in ${file}. ${restartPending}` : `stored ${owner} ${name} in ${file}`);
+    yield* Console.log(environment ? `Stored in ${file}. ${applyEnvironment}` : `stored ${owner} ${name} in ${file}`);
 
     if (isService(secret)) {
       yield* Console.log(`Its services get it when office up next runs.`);
@@ -152,30 +151,30 @@ export const set: Command<Settings> = {
 
 /**
  * Where `remove` takes `name` from: the file its declaration keeps it in; undeclared, the owner's
- * store when it holds it, else, for the office, the server's file when that holds it.
+ * store when it holds it, else, for the office, the shared environment file when that holds it.
  */
-const removalFile = Effect.fnUntraced(function* (office: OfficeInfo, owner: string, name: string, secret: Secret | undefined) {
+const removalFile = Effect.fnUntraced(function* (office: OfficeInfo, settings: Settings, owner: string, name: string, secret: Secret | undefined) {
   if (secret !== undefined) {
-    return yield* fileOf(office, owner, secret);
+    return yield* fileOf(settings, owner, secret);
   }
   const own = yield* storedNames(office.dir, ownerFile(owner));
 
-  if (owner !== officeOwner || office.serverSecrets === undefined || (Option.isSome(own) && own.value.includes(name))) {
+  if (owner !== officeOwner || settings.server === undefined || (Option.isSome(own) && own.value.includes(name))) {
     return ownerFile(owner);
   }
-  const server = yield* storedNames(office.dir, office.serverSecrets);
+  const server = yield* storedNames(office.dir, settings.server);
 
-  return Option.isSome(server) && server.value.includes(name) ? office.serverSecrets : ownerFile(owner);
+  return Option.isSome(server) && server.value.includes(name) ? settings.server : ownerFile(owner);
 });
 
 export const remove: Command<Settings> = {
-  summary: "Remove a secret the owner provided from the office's encrypted store, or the server's",
+  summary: "Remove a secret the owner provided from the office's encrypted store, or the shared environment store",
   usage: "<package|office> <name>",
   result: ({ args, entries, settings, office, machineData }) => Effect.gen(function* () {
     yield* usage(args, 2, "secrets remove <package|office> <name>", true);
     const [owner, name] = args;
-    const file = yield* removalFile(office, owner, name, declarationOf(declaredSecrets(entries, settings), owner, name));
-    const server = file === office.serverSecrets;
+    const file = yield* removalFile(office, settings, owner, name, declarationOf(declaredSecrets(entries, settings), owner, name));
+    const server = file === settings.server;
     const stored = yield* storedNames(office.dir, file);
 
     if (Option.isNone(stored) || !stored.value.includes(name)) {
@@ -184,7 +183,7 @@ export const remove: Command<Settings> = {
     const removed = yield* removeValue(office.dir, file, name, yield* toolsOf(office.dir, machineData), { deleteEmpty: !server });
 
     if (server) {
-      return `removed ${owner} ${name} from ${file}. ${restartPending}`;
+      return `removed ${owner} ${name} from ${file}. ${applyEnvironment}`;
     }
 
     return `removed ${owner} ${name} from ${file}${removed === "deleted" ? ", which held nothing else and is deleted" : ""}`;
@@ -202,7 +201,7 @@ export const get: Command<Settings> = {
     if (secret === undefined || isGenerated(secret)) {
       return { exact: yield* generatedValue(machineData, owner, key, secret !== undefined) };
     }
-    const file = yield* fileOf(office, owner, secret);
+    const file = yield* fileOf(settings, owner, secret);
     const stored = yield* storedNames(office.dir, file);
 
     if (Option.isNone(stored) || !stored.value.includes(key)) {

@@ -1,3 +1,4 @@
+import { workspaceSource } from "../../../test/support/package-source.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -55,7 +56,7 @@ function pack(name: string, files: Record<string, string> = {}): string {
   return link;
 }
 
-const entry = (owner: string, folder: string, value: Seed): Entry<Seed> => ({ owner, namespace: owner, settings: {}, folder, root: folder, value });
+const entry = (owner: string, folder: string, value: Seed): Entry<Seed> => ({ owner, namespace: owner, settings: {}, source: workspaceSource(folder), folder, root: folder, value });
 
 const receipts = async () => Object.fromEntries(await run(readReceipts(office)));
 

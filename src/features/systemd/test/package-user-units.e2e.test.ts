@@ -20,7 +20,8 @@ test("office up installs a package's native unit, holds it unchanged, check sees
   }`, 'import { systemd } from "@office/core/systemd/handles"; import { tools } from "@office/core/tools/handles";', 'requires: ["systemd", "tools"]');
   define();
   o.write("packages/local/greeter/units/greeter.service", shipped);
-  o.select(["greeter"], { imports: 'import { Systemd } from "@office/core/systemd";', before: "yield* Systemd();" });
+  o.select(["greeter"]);
+  o.consent();
   cli("sync", "--packages");
 
   expect(cli("up")).toContain("office-studio-pkg-greeter.greeter.service: started with its new definition, ready as PID 101");

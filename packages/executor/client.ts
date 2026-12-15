@@ -1,6 +1,6 @@
 import { Config, Effect, FileSystem, Option, Redacted, Result, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpMethod } from "effect/http";
-import type { JsonValue, OfficeInfo } from "@office/core/sdk";
+import type { JsonValue } from "@office/core/sdk";
 import { keyFrom } from "./connection.ts";
 
 export class ExecutorRequestError extends Schema.TaggedError<ExecutorRequestError>()("ExecutorRequestError", {
@@ -9,11 +9,10 @@ export class ExecutorRequestError extends Schema.TaggedError<ExecutorRequestErro
 }) {}
 
 type Connection = { url: string; token?: Redacted.Redacted<string>; override?: boolean };
-export type ExecutorAccess = { request: Call; opencode?: { url: string; directory: string } };
+export type ExecutorAccess = { request: Call };
 
-export function access(connection: Connection, server?: OfficeInfo["opencode"], readOnly = false): ExecutorAccess {
-  const request = client(connection, readOnly);
-  return server ? { request, opencode: { url: server.containerUrl, directory: server.directory } } : { request };
+export function access(connection: Connection, readOnly = false): ExecutorAccess {
+  return { request: client(connection, readOnly) };
 }
 
 export const localKey = Effect.fn("executor.localKey")(function* (path: string) {

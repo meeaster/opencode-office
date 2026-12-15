@@ -4,6 +4,7 @@ import { cron } from "../packages/cron/handles.ts";
 import { inspectionFingerprint } from "./inspection.ts";
 import type { InspectionPackage } from "./inspection.ts";
 import { sha256 } from "./lib/hash.ts";
+import { selectsPackage } from "./office.ts";
 import { OfficeError } from "./office-error.ts";
 import type { Installation } from "./project/receipt.ts";
 import { fingerprint } from "./typed-publication/inputs.ts";
@@ -40,10 +41,10 @@ const jobsFor = Effect.fnUntraced(function* ({ office, gather }: DesiredProject)
 });
 
 export const desiredObservation = Effect.fn("desired.observation")(function* (project: DesiredProject) {
-  const { selection, origins, gather, office } = project;
+  const { selection, origins, office } = project;
   const packages = selection.packages.map(({ id, slot, metadata, settings }, index): InspectionPackage => {
     const { collection, revision, module } = origins[index];
-    const integrations = Object.keys(metadata.integrations ?? {}).filter(provider => gather.selected.has(provider));
+    const integrations = Object.keys(metadata.integrations ?? {}).filter(provider => selectsPackage(office, provider));
     const source = revision ? { origin: "git" as const, commit: revision } : { origin: "workspace" as const };
     const row = {
       id, collection, ...source,

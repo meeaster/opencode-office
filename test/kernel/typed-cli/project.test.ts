@@ -113,7 +113,6 @@ test("plan records only the observation", () => {
   const plan = f.cli("plan");
   expect(plan.status).toBe(0);
   expect(plan.stdout).toContain("Standard.tools");
-  expect(plan.stdout).toContain("Host supplied by this distribution");
   expect(plan.stdout).toContain("b".repeat(40));
   const observation = () => readFileSync(join(f.dir, ".office/runtime/desired.json"), "utf8");
   expect(observation()).toContain('"collection":"@test/note"');

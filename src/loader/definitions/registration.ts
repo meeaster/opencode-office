@@ -1,6 +1,6 @@
 import { Effect, Result, Schema } from "effect";
 import { PackageError } from "../../../sdk/index.ts";
-import type { SettingValue, SetupContext } from "../../../sdk/index.ts";
+import type { PackageSource, SettingValue, SetupContext } from "../../../sdk/index.ts";
 import type { Office } from "../../office.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
 import type { RegistryHandle } from "../sources/manifest-schema.ts";
@@ -16,7 +16,7 @@ export type Registered = {
   additions: Array<{ id: string; value: unknown }>;
 };
 
-type SetUp = { name: string; namespace: string; settings: Record<string, SettingValue>; folder: string; root: string; registered: Registered };
+type SetUp = { source: PackageSource; name: string; namespace: string; settings: Record<string, SettingValue>; folder: string; root: string; registered: Registered };
 
 /** With any invalid settings or a blocked inventory, no setup runs. A package whose setup fails is `onProblem`'s, with what it failed with, and isn't set up. */
 export const registerPackages = Effect.fn("registration.registerPackages")(function* (office: Pick<Office, "dir">, inventory: InstalledPackages, onProblem: (name: string, cause: unknown) => void) {
@@ -34,7 +34,7 @@ export const registerPackages = Effect.fn("registration.registerPackages")(funct
     }));
 
     if (Result.isSuccess(registered)) {
-      setUp.push({ name, namespace: item.manifest.namespace, settings: item.settings, folder, root: packageDeliveryDir(office.dir, item), registered: registered.success });
+      setUp.push({ source: item.source, name, namespace: item.manifest.namespace, settings: item.settings, folder, root: packageDeliveryDir(office.dir, item), registered: registered.success });
     } else {
       yield* Effect.sync(() => onProblem(name, registered.failure));
     }
@@ -51,7 +51,7 @@ type SetupInput = {
   settings: Record<string, SettingValue>;
   /** Its integrations whose provider is selected, whose setups run after its own, adding as this package. */
   integrations: ReadonlyArray<Integration>;
-  /** The packages the office selects, the required built-ins included, for `ctx.providers.selected`. */
+  /** The packages the office selects, for `ctx.providers.selected`. */
   selected: ReadonlySet<string>;
 };
 

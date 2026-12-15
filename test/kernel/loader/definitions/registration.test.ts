@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { parseEntries, problemLines } from "../../../../src/gather.ts";
+import { join, resolve } from "node:path";
+import { parseEntries, readEntries, problemLines } from "../../../../src/gather.ts";
 import { failureOf } from "../../../support/effect.ts";
 import { declarations } from "./declarations.fixture.ts";
 
@@ -27,6 +28,14 @@ test("selected integrations run sequentially after base setup even when the prov
 
   p.select("consumer", "provider");
   const active = await p.register();
+  const rows = parseEntries(active.setUp).entries;
+  const workspace = {
+    kind: "workspace" as const, collection: "@test/local", dir: join(p.dir, "packages/consumer"),
+  };
+  expect(readEntries(rows, { id: "provider.offers" }).map(row => row.source)).toEqual([workspace, workspace]);
+  expect(readEntries(rows, { id: "cron.jobs" }).find(row => row.owner === "office")?.source).toEqual({
+    kind: "git", collection: "@office/core", dir: resolve(import.meta.dir, "../../../../packages/office"), commit: "a".repeat(40),
+  });
   expect(active.failures).toEqual([]);
   expect(active.setUp.slice(-2).map(pkg => pkg.name)).toEqual(["consumer", "provider"]);
   expect(active.setUp.at(-1)?.registered.registries.has("provider.offers")).toBe(true);

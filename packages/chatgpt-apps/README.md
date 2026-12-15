@@ -5,7 +5,6 @@ Use linked ChatGPT connectors from OpenCode, Executor or both. The host needs Li
 In `office.ts`, after `yield* Office.Standard()`, select each package once:
 
 ```ts
-yield* Office.Systemd();
 yield* Office.ChatGPTApps({ connectors: ["gmail"] });
 ```
 
@@ -32,7 +31,6 @@ The host bridge reads synced settings on every request. Run `office sync` after 
 For Executor alone, use this selection after Standard:
 
 ```ts
-yield* Office.Systemd();
 yield* Office.Executor();
 yield* Office.ChatGPTApps({ connectors: ["gmail"], executor_app: true });
 ```

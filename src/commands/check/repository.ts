@@ -2,9 +2,9 @@ import { Effect, FileSystem, Result } from "effect";
 import { join } from "node:path";
 
 import { changes, describeMove, readApplied, wantedPins } from "../../features/tools/runtime-pins.ts";
-import { claudeNote, describeOutside, scanOutside, sessionPlaces, shadowing, withLoaded } from "../../features/opencode/outside.ts";
+import { describeOutside, scanOutside, sessionPlaces, shadowing, withLoaded } from "../../features/opencode/outside.ts";
 import type { Loaded, Provided } from "../../features/opencode/outside.ts";
-import { ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem } from "../../github.ts";
+import { credentialGh, ghLogin, githubHosts, gitHelper, isGhHelper, loginProblem } from "../../github.ts";
 import type { DeclaredAccess } from "../../github.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
@@ -59,18 +59,12 @@ export const gitChecks = Effect.fn("check.gitChecks")(function* (office: Office,
     return;
   }
 
-  const found = yield* lookup("gh");
+  const found = Result.flatMap(yield* lookup("gh"), credentialGh);
 
   if (Result.isFailure(found)) {
     return yield* report(false, "GitHub", found.failure.message);
   }
   const gh = found.success;
-
-  if (gh === undefined) {
-    yield* report(false, "GitHub", "the project shares the host's gh login, but gh isn't installed on this host (office setup --install-deps)");
-
-    return;
-  }
 
   const hosts = yield* githubHosts(office, declared);
 
@@ -151,12 +145,6 @@ export const outsideSection = Effect.fn("check.outsideSection")(function* (offic
 
   for (const line of lines) {
     yield* info(`     - ${line}`);
-  }
-
-  const claude = yield* claudeNote(office.packages);
-
-  if (claude !== undefined) {
-    yield* info(`info outside the office: ${claude}`);
   }
 
   const provided: Provided = {

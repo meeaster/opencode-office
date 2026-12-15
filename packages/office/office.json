@@ -1,6 +1,6 @@
 {
   "name": "@office/office",
-  "description": "What every office needs from OpenCode, given by its plugin; the guidance for a session's folder and the office skill; and the tools the office CLI itself runs.",
+  "description": "The office CLI's shared tools and upgrade job, with workspace guidance and skills for OpenCode and a Packages page for Desktop.",
   "private": true,
   "exports": {
     "./floors": "./floors.ts"
@@ -8,12 +8,12 @@
   "office": {
     "definition": "./office.ts",
     "integrations": {
-      "@office/desktop": "./desktop.ts"
+      "@office/desktop": "./desktop.ts",
+      "@office/opencode": "./opencode.ts"
     },
     "dependencies": [
       "@office/tools",
-      "@office/cron",
-      "@office/opencode"
+      "@office/cron"
     ]
   }
 }

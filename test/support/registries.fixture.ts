@@ -1,3 +1,4 @@
+import { workspaceSource } from "./package-source.ts";
 import type { EntrySchema, RegistryDefinition } from "../../sdk/index.ts";
 import { parseEntries, problemText } from "../../src/gather.ts";
 
@@ -9,7 +10,7 @@ export function registryProviders(...handles: Array<Handle>) {
 
 export function registryProblem(handle: Handle, value: unknown) {
   const { problems } = parseEntries([{
-    name: "demo", namespace: "demo", settings: {}, folder: "/office/packages/demo", root: "/office/packages/demo",
+    name: "demo", namespace: "demo", settings: {}, source: workspaceSource("/office/packages/demo"), folder: "/office/packages/demo", root: "/office/packages/demo",
     registered: { additions: [{ id: handle.id, value }], registries: registryProviders(handle) },
   }]);
 

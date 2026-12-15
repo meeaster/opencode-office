@@ -14,15 +14,6 @@ import { verifyInstallation } from "./project/receipt.ts";
 import type { Installation } from "./project/receipt.ts";
 import { OfficeConfig } from "./schema.ts";
 
-const host = new Map([
-  ["tools", "runtime and tool policy"],
-  ["mise-integration", "machine projection"],
-  ["opencode", "plugin and server configuration"],
-  ["office", "CLI tool floors and guidance"],
-  ["secrets", "secret stores"],
-]);
-export const hostRequirements = [...host.keys()];
-
 function missingEdges({ packages }: SelectedOffice) {
   const selected = new Set(packages.map(item => item.id));
   const problems: Array<string> = [];
@@ -31,10 +22,7 @@ function missingEdges({ packages }: SelectedOffice) {
       return;
     }
     const call = id === "office" ? "Workspace" : id === "opencode" ? "OpenCode" : id.split("-").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join("");
-    problems.push(`${owner} requires ${id}; yield* ${call}()${host.has(id) || id === "cron" ? " or use Standard()" : ""}`);
-  }
-  for (const [id, reason] of host) {
-    require(`host: ${reason}`, id);
+    problems.push(`${owner} requires ${id}; yield* ${call}()`);
   }
   for (const { id, metadata, definition } of packages) {
     const requires = new Set(metadata.requires);
@@ -48,7 +36,6 @@ function missingEdges({ packages }: SelectedOffice) {
   if (problems.length) {
     return new OfficeError({ message: [
       `selected: ${[...selected].join(", ") || "(none)"}`,
-      `host supplied by this distribution: ${hostRequirements.join(", ")}`,
       ...problems,
     ].join("\n") });
   }
@@ -57,9 +44,9 @@ function missingEdges({ packages }: SelectedOffice) {
 function configOf(selection: SelectedOffice, hours: number) {
   const settings = new Map(selection.packages.map(item => [item.id, item.settings]));
   return Result.gen(function* () {
-    const tools = yield* decode(Tools, settings.get("tools"));
-    const opencode = yield* decode(OpenCode, settings.get("opencode"));
-    const { entries: _, ...secrets } = yield* decode(Secrets, settings.get("secrets"));
+    const tools = yield* decode(Tools, settings.get("tools") ?? {});
+    const opencode = yield* decode(OpenCode, settings.get("opencode") ?? {});
+    const { entries: _, ...secrets } = yield* decode(Secrets, settings.get("secrets") ?? {});
     for (const id of Object.keys(tools.ages)) {
       if (!settings.has(id)) {
         return yield* Result.fail([`tools.ages.${id}: package not selected`]);
@@ -71,7 +58,7 @@ function configOf(selection: SelectedOffice, hours: number) {
     }
     const config = {
       ...selection.identity, minimum_release_age: `${hours}h`,
-      tools: { mise: runtime(tools.mise), sfw: runtime(tools.sfw) },
+      tools: { mise: runtime(tools.mise), sfw: { ...runtime(tools.sfw), enabled: settings.has("tools") && tools.sfw.enabled } },
       plugins: opencode.plugins, secrets,
       packages: selection.packages.map(({ id, input }) => {
         const entry = { name: id, settings: input };

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { lifecycleProject } from "../../../../test/e2e/lifecycle-project.fixture.ts";
 
@@ -20,8 +20,8 @@ test("the installed unit keeps its installer identity and no-install policy acro
   const record = env.OFFICE_MACHINE_RECORD;
   const unit = join(o.units, "office-studio-pkg-probe.observe.service");
   const configure = (name: string) => o.select([], {
-    name, imports: 'import { Systemd } from "@office/core/systemd"; import Probe from "./packages/local/probe/index.ts";',
-    before: "yield* Systemd(); yield* Probe({recipe:true});",
+    name, imports: 'import Probe from "./packages/local/probe/index.ts";',
+    before: "yield* Probe({recipe:true});",
   });
   o.pkg("probe", `{
     settings: Schema.Struct({ recipe: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }),
@@ -38,6 +38,7 @@ test("the installed unit keeps its installer identity and no-install policy acro
   configure("studio");
   env.XDG_CONFIG_HOME = "";
   env.XDG_CACHE_HOME = "";
+  o.consent();
   o.sync();
   o.cli(0, "up");
   const original = readFileSync(unit, "utf8");
@@ -78,11 +79,12 @@ test("the installed unit keeps its installer identity and no-install policy acro
     return result.stdout.toString().trim();
   };
 
+  renameSync(record, record + ".saved");
   expect(observe()).toBe("none:0/0:manager-profile");
   o.write("office.ts", 'throw Error("broken owner");');
   expect(observe()).toBe("none:0/0:manager-profile");
+  renameSync(record + ".saved", record);
   configure("studio");
-  o.consent();
   o.sync();
   expect(observe()).toBe("visible:0/0:manager-profile");
   o.write("office.ts", 'throw Error("broken owner");');

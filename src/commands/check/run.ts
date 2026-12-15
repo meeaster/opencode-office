@@ -4,13 +4,13 @@ import { Command } from "effect/cli";
 import { requireResolutions } from "../../resolutions.ts";
 import { checkApplication } from "./project.ts";
 import { machineReport } from "../../features/machine/owned-files.ts";
-import { machineReconciliation } from "../../features/machine/plan.ts";
+import { machineUse, machineReconciliation } from "../../features/machine/plan.ts";
 import { matchesServerUnit, requireServerConsent } from "../../features/opencode/server-units.ts";
 import { planServer, serverReport } from "../../features/opencode/host-server.ts";
 import { unitStatus } from "../../features/systemd/units.ts";
 import { officeCommands } from "../../features/tools/host-tools.ts";
 import type { Gathered } from "../../gather.ts";
-import { OfficeError } from "../../office.ts";
+import { OfficeError, selectsPackage } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { onTerminal } from "../../report/index.ts";
 import type { Reporter, Stage } from "../../report/index.ts";
@@ -21,6 +21,7 @@ import { firewallChecks, officeToolChecks, officeToolLookup, shellCheck, toolsNo
 import { inOrder } from "./ordered.ts";
 import type { Emit } from "./ordered.ts";
 import { drift, packageChecks, panelChecks, withdrawnClones } from "./packages.ts";
+import { claudeNote } from "../../features/opencode/outside.ts";
 import { outsideSection, versionChecks } from "./repository.ts";
 import { runtime } from "./runtime.ts";
 import { servicesRunning, serviceStates, spawnChecks } from "./services.ts";
@@ -54,7 +55,7 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
   const states = yield* Effect.cached(serviceStates(office));
   const asked = { states, running: servicesRunning(states), lookup: yield* officeToolLookup(office) };
 
-  yield* Effect.forkScoped(Effect.all([Effect.ignore(asked.running), ...officeCommands.map(asked.lookup)], { concurrency: officeCommands.length + 1, discard: true }));
+  yield* Effect.forkScoped(Effect.all([Effect.ignore(asked.running), ...(selectsPackage(office, "office") ? officeCommands.map(asked.lookup) : [])], { concurrency: officeCommands.length + 1, discard: true }));
 
   yield* detail("office folders and packages");
   const run = yield* context(office, delivered, desired);
@@ -74,14 +75,18 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
     stage: stage === undefined ? undefined : { detail: text => emit(stage.detail(text)) },
   }));
 
+  const machine = yield* machineUse(office, delivered);
   const steps = [
     step(output => packageChecks(office, output.report, run, asked.running)),
     step(output => withdrawnClones(office, output.report)),
     step(output => spawnChecks(office, output.report, asked.running)),
-    step(output => Effect.andThen(output.detail("host tools and machine settings"), officeToolChecks(office, output.report, asked.lookup))),
-    step(output => Effect.flatMap(toolsNotes(office), notes => Effect.forEach(notes, note => output.report("warn", "tools", note), { discard: true }))),
-    step(output => firewallChecks(office, output.report)),
+    step(output => selectsPackage(office, "office") ? Effect.andThen(output.detail("host tools and machine settings"), officeToolChecks(office, output.report, asked.lookup)) : Effect.void),
+    step(output => selectsPackage(office, "tools") ? Effect.flatMap(toolsNotes(office), notes => Effect.forEach(notes, note => output.report("warn", "tools", note), { discard: true })) : Effect.void),
+    step(output => selectsPackage(office, "tools") ? firewallChecks(office, output.report) : Effect.void),
     step(output => Effect.gen(function* () {
+      if (machine === "none") {
+        return;
+      }
       for (const line of yield* machineReport(office, yield* machineReconciliation, run.gathered)) {
         yield* output.report(line.ok, line.name, line.detail);
       }
@@ -98,13 +103,20 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
       onFailure: (error) => output.report(false, "managed OpenCode", messageOf(error)),
     }))),
     step(output => unitStatus(office, run.gathered, output.report)),
-    step(output => shellCheck(output.report)),
-    step(output => panelChecks(office, output.report, run)),
-    step(output => versionChecks(office, output.report)),
+    step(output => machine === "wanted" ? shellCheck(output.report) : Effect.void),
+    step(output => selectsPackage(office, "opencode") ? panelChecks(office, output.report, run) : Effect.void),
+    step(output => selectsPackage(office, "tools") ? versionChecks(office, output.report) : Effect.void),
     step(output => output.report(true, "effect", "using the verified project peer")),
     step(output => Effect.gen(function* () {
       const root = yield* runtime(office, output.report, run, asked, output.stage);
 
+      const claude = yield* claudeNote(office.packages);
+      if (claude !== undefined) {
+        yield* output.show("note", `info outside the office: ${claude}`);
+      }
+      if (!selectsPackage(office, "opencode")) {
+        return;
+      }
       yield* output.detail("outside skills and plugins");
       yield* outsideSection(office, output.report, root, line => output.show("note", line), run);
     })),

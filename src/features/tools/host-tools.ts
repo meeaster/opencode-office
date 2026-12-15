@@ -2,7 +2,7 @@
 //
 // - mise, which installs everything else, is the one program it keeps privately, in host-tools, off
 //   PATH, at the version the office's shared tools run (src/features/tools/mise/pinned.ts).
-// - SOPS, age (with age-keygen) and gh are the required `office` package's tools, which
+// - SOPS, age (with age-keygen) and gh are the `office` package's tools, which
 //   `office up` applies as the office's shared tools (src/features/tools/). The CLI runs the applied
 //   one; until there is one, the newest copy found serves: one mise installed, found through `mise
 //   ls` and `mise which --tool` (no shims, PATH, link or consent needed, so it works from cron,

@@ -1,3 +1,4 @@
+import { workspaceSource } from "../../../test/support/package-source.ts";
 // Packages' OpenCode config entries: what sync writes for the managed server, and what check says.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,7 +27,7 @@ const machineData = () => join(root, "state/data/opencode");
 const written = () => join(machineData(), "config.json");
 
 const entriesOf = (...added: Array<[owner: string, entry: ConfigEntry]>): Entries => registry =>
-  readEntries(added.map(([owner, value]) => ({ id: opencode.config.id, value, owner, namespace: owner, settings: {}, folder: "", root: "" })), registry);
+  readEntries(added.map(([owner, value]) => ({ id: opencode.config.id, value, owner, namespace: owner, settings: {}, source: workspaceSource(""), folder: "", root: "" })), registry);
 
 const office = (): OfficeInfo => ({ dir: join(root, "office"), name: "test", launcher: "office" });
 

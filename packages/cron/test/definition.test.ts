@@ -1,3 +1,4 @@
+import { workspaceSource } from "../../../test/support/package-source.ts";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,7 +58,7 @@ const refuse = () => Effect.die("not in these tests");
 
 /** The inputs of package demo's jobs with `settings` for the cron package. */
 function inputs(list: Array<Job>, settings: Settings = {}, args: Array<string> = []) {
-  const rows = list.map(value => ({ id: cron.jobs.id, value, owner: "demo", namespace: "demo", settings: {}, folder: join(root, "packages/demo"), root: join(root, "packages/demo") }));
+  const rows = list.map(value => ({ id: cron.jobs.id, value, owner: "demo", namespace: "demo", settings: {}, source: workspaceSource(join(root, "packages/demo")), folder: join(root, "packages/demo"), root: join(root, "packages/demo") }));
   const entries: Entries = registry => readEntries(rows, registry);
 
   return { office: { dir: root, name: "test", launcher: "/bin/false" }, machineData: join(root, "state/data/cron"), entries, settings, args, exclude: refuse, updateExcluded: refuse, ...fakeHost() };

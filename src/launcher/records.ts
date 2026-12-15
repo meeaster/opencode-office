@@ -61,13 +61,24 @@ const applied = reader("applied", Schema.Struct({
   packages: Schema.Array(Schema.Struct({ id: Name })),
 }));
 
-export const application = Effect.fn("launcher.application")(function* (dir: string, requireComplete = true) {
+export const recordedApplication = Effect.fn("launcher.recordedApplication")(function* (dir: string, mismatch: string = `No matching private applied record for ${dir}; run office sync`) {
   const record = yield* applied(dir);
-  if (!record || record.root !== dir || record.office.state === dir || record.office.state.startsWith(dir + "/")) {
+  if (!record) {
+    return undefined;
+  }
+  if (record.root !== dir || record.office.state === dir || record.office.state.startsWith(dir + "/")) {
+    return yield* problem(mismatch);
+  }
+  return { dir, name: record.identity.name, state: record.office.state, graph: record.graph, coreRevision: record.coreRevision, phase: record.phase, packages: record.packages };
+});
+
+export const application = Effect.fn("launcher.application")(function* (dir: string, requireComplete = true) {
+  const record = yield* recordedApplication(dir);
+  if (!record) {
     return yield* problem(`No matching private applied record for ${dir}; run office sync`);
   }
   if (requireComplete && record.phase !== "complete") {
     return yield* problem("Application incomplete; run office sync");
   }
-  return { dir, name: record.identity.name, state: record.office.state, graph: record.graph, coreRevision: record.coreRevision, phase: record.phase, packages: record.packages };
+  return record;
 });

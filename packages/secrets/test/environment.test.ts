@@ -1,5 +1,6 @@
 // Environment secrets (`env: true`): kept in the file secrets.server names, which get, remove,
 // list and check read from its plain key names, beside the provided and generated ones.
+import { workspaceSource } from "../../../test/support/package-source.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,26 +31,26 @@ const server = "secrets/server.enc.json";
 const generated: Generated = { name: "NOTES_KEY", generate: "hex", bytes: 16 };
 const provided: Provided = { name: "NOTES_TOKEN", label: "Notes token" };
 const injected: Provided = { name: "NOTES_HOST", label: "Notes host", env: true };
-const entries: Entries = registry => readEntries([generated, provided, injected].map(value => ({ id: secrets.id, value, owner: "notes", namespace: "notes", settings: {}, folder: "", root: "" })), registry);
-const settings: Settings = { entries: [{ name: "ROUTER_PASSWORD", label: "Router admin password" }, { name: "HA_PATH", label: "Home Assistant path", env: true }] };
-const managed: OfficeInfo = { dir: "", name: "test", launcher: "office", serverSecrets: server };
+const entries: Entries = registry => readEntries([generated, provided, injected].map(value => ({ id: secrets.id, value, owner: "notes", namespace: "notes", settings: {}, source: workspaceSource(""), folder: "", root: "" })), registry);
+const settings: Settings = { server, entries: [{ name: "ROUTER_PASSWORD", label: "Router admin password" }, { name: "HA_PATH", label: "Home Assistant path", env: true }] };
+const managed: OfficeInfo = { dir: "", name: "test", launcher: "office" };
 
 const refuse = () => Effect.die("not in these tests");
 const host = { timers: { set: refuse, clear: refuse, status: refuse } };
 
-function inputs(args: Array<string>, info: Partial<OfficeInfo> = {}): CommandInputs<Settings> {
-  return { office: { ...managed, dir: office.dir, ...info }, machineData: office.machineData, entries, settings, args, updateExcluded: refuse };
+function inputs(args: Array<string>, overrides: Partial<Settings> = {}): CommandInputs<Settings> {
+  return { office: { ...managed, dir: office.dir }, machineData: office.machineData, entries, settings: { ...settings, ...overrides }, args, updateExcluded: refuse };
 }
 
-const command = (name: string, args: Array<string>, info: Partial<OfficeInfo> = {}) => {
+const command = (name: string, args: Array<string>, overrides: Partial<Settings> = {}) => {
   const declared = definition.commands![`secrets ${name}`];
 
-  return declared.result ? declared.result(inputs(args, info)) : declared.run(inputs(args, info)).pipe(Effect.as(""));
+  return declared.result ? declared.result(inputs(args, overrides)) : declared.run(inputs(args, overrides)).pipe(Effect.as(""));
 };
 
 const store = (file: string, name: string, value: string) => run(storeValue(office.dir, file, name, Redacted.make(value), { sops: "sops", identity: identity() }));
 
-const check = (info: Partial<OfficeInfo> = {}) => definition.check!({ office: inputs([], info).office, entries, settings, machineData: office.machineData, host } satisfies CheckInputs<Settings>);
+const check = (overrides: Partial<Settings> = {}) => definition.check!({ office: inputs([]).office, entries, settings: { ...settings, ...overrides }, machineData: office.machineData, host } satisfies CheckInputs<Settings>);
 
 const marker = "envq8w2-never-shown";
 
@@ -114,18 +115,18 @@ test("get and remove reach an environment secret in the server's file; removing 
 
   expect(await run(command("get", ["office", "HA_PATH"]))).toEqual({ exact: marker });
   // Undeclared, it is the server's file's when the office's own store doesn't hold it.
-  expect(await run(command("remove", ["office", "LEGACY_THING"]))).toBe(`removed office LEGACY_THING from ${server}. Restart pending: run office up --upgrade to apply.`);
+  expect(await run(command("remove", ["office", "LEGACY_THING"]))).toBe(`removed office LEGACY_THING from ${server}. Run office up --upgrade to apply the environment change.`);
   expect(JSON.parse(readFileSync(join(office.dir, server), "utf8")).HA_PATH).toBe(kept);
-  expect(await run(command("remove", ["office", "HA_PATH"]))).toBe(`removed office HA_PATH from ${server}. Restart pending: run office up --upgrade to apply.`);
+  expect(await run(command("remove", ["office", "HA_PATH"]))).toBe(`removed office HA_PATH from ${server}. Run office up --upgrade to apply the environment change.`);
   expect(sopsDecrypt(office.dir, server)).toEqual({});
   expect((await failureOf(command("remove", ["office", "HA_PATH"]))).message).toBe(`office: HA_PATH isn't stored in ${server}`);
   expect(sopsDecrypt(office.dir, "secrets/provided/office.enc.json")).toEqual({ ROUTER_PASSWORD: "router" });
 });
 
 test("without secrets.server, set refuses an environment secret before reading a value and get names the file to add", async () => {
-  const unset = { serverSecrets: undefined };
+  const unset = { server: undefined };
 
-  expect((await failureOf(command("set", ["office", "HA_PATH"], unset))).message).toBe("office.ts names no secrets.server file, so an environment secret has nowhere to go: set secrets.server to secrets/server.enc.json and configure opencode.server in Standard(); nothing was stored");
+  expect((await failureOf(command("set", ["office", "HA_PATH"], unset))).message).toBe("office.ts names no secrets.server file, so an environment secret has nowhere to go: set secrets.server to secrets/server.enc.json; nothing was stored");
   expect((await failureOf(command("get", ["office", "HA_PATH"], unset))).message).toContain("office.ts names no secrets.server file");
 });
 
@@ -139,14 +140,14 @@ test("check warns of an environment secret that isn't in the server's file and o
     { level: "warning", message: "package notes's secret NOTES_HOST is not provided; run: office secrets set notes NOTES_HOST" },
     { level: "warning", message: `${server} holds LEGACY_THING, which nothing declares; run: office secrets remove office LEGACY_THING, or declare it with env: true` },
   ]);
-  expect(await run(check({ serverSecrets: undefined }))).toEqual([
-    { level: "warning", message: "package notes's secret NOTES_HOST is declared env: true, but office.ts names no secrets.server file to keep it in: set secrets.server to secrets/server.enc.json and configure opencode.server in Standard()" },
-    { level: "warning", message: "the office's secret HA_PATH is declared env: true, but office.ts names no secrets.server file to keep it in: set secrets.server to secrets/server.enc.json and configure opencode.server in Standard()" },
+  expect(await run(check({ server: undefined }))).toEqual([
+    { level: "warning", message: "package notes's secret NOTES_HOST is declared env: true, but office.ts names no secrets.server file to keep it in: set secrets.server to secrets/server.enc.json" },
+    { level: "warning", message: "the office's secret HA_PATH is declared env: true, but office.ts names no secrets.server file to keep it in: set secrets.server to secrets/server.enc.json" },
   ]);
 });
 
 test("a YAML server file works the same: its keys are read without decrypting, and a new one is written as YAML", async () => {
-  const yaml = { serverSecrets: "secrets/server.enc.yaml" };
+  const yaml = { server: "secrets/server.enc.yaml" };
 
   await store("secrets/server.enc.yaml", "HA_PATH", marker);
   await store("secrets/server.enc.yaml", "LEGACY_THING", "legacy");
@@ -163,7 +164,7 @@ test("a YAML server file works the same: its keys are read without decrypting, a
 });
 
 test("a server file outside the office is refused before anything reads or changes it", async () => {
-  const outside = { serverSecrets: "../elsewhere.enc.json" };
+  const outside = { server: "../elsewhere.enc.json" };
 
   expect((await failureOf(command("get", ["office", "HA_PATH"], outside))).message).toBe("secret/config sources must be relative paths inside the office");
   expect((await failureOf(command("remove", ["office", "HA_PATH"], outside))).message).toBe("secret/config sources must be relative paths inside the office");

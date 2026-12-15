@@ -74,6 +74,19 @@ export const installedSfw = Effect.fn("firewall.installedSfw")(function* (office
   return office.socketFirewall ? yield* installedSfwPath() : undefined;
 });
 
+/** The managed executable authorized by the last applied policy; no fallback to desired pins. */
+export const verifiedAppliedSfw = Effect.fn("firewall.verifiedAppliedSfw")(function* (office: Office) {
+  const path = yield* installedSfw(office);
+  if (!path) {
+    return yield* new OfficeError({ message: "Managed Socket Firewall is disabled or missing; refusing an unscreened upgrade" });
+  }
+  const applied = yield* readApplied(office);
+  if (!applied || sha256(yield* (yield* FileSystem.FileSystem).readFile(path)) !== sfwDigest(applied.pins.sfw)) {
+    return yield* new OfficeError({ message: `${path} does not match an applied Socket Firewall release; run office up` });
+  }
+  return path;
+});
+
 /**
  * How to run a mise install: behind the office's Socket Firewall, refused while it isn't installed;
  * mise itself only with the firewall off in office.ts.

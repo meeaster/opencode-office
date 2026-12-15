@@ -10,7 +10,15 @@ import { lstatSync, readFileSync, realpathSync, watch } from "node:fs";
 import type { WatchEventType } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { Cause, Effect, Option, Queue, Result, Schema, Stream } from "effect";
-import { boundAssets, pluginBinding } from "./plugin-assets.ts";
+
+// Bundlers inject this name lexically; an unbound reader can also see a host global of the same name.
+declare const __officeBinding: { readonly package: string; readonly assets: string } | undefined;
+const binding = typeof __officeBinding === "object" ? __officeBinding : undefined;
+
+function validAssets(assets: string): boolean {
+  return typeof assets === "string" && !isAbsolute(assets) && !/[\\\0]/.test(assets) &&
+    assets.split("/").every(part => part !== "" && part !== "." && part !== "..");
+}
 
 export { readDesired, readSynced, inspectionFingerprint, isInputFile, inputTrees } from "./inspection.ts";
 
@@ -63,13 +71,14 @@ const unreadable = (path: string, error: unknown) => new AppliedSettingsError({ 
  */
 export const appliedSettingsFile = Effect.fn("AppliedSettings.appliedSettingsFile")(function* (officeRoot: string) {
   const root = resolve(officeRoot);
-  const file = join(root, boundAssets ? join(boundAssets, "settings.json") : appliedSettingsPath);
-  const parents = [];
-  for (let dir = dirname(file); dir !== root; dir = dirname(dir)) {
-    parents.unshift(dir);
+  if (binding && !validAssets(binding.assets)) {
+    return yield* new AppliedSettingsError({ problem: "redirected-snapshot", path: root, message: "Bound assets must be a normalized relative path inside the office" });
   }
-
-  for (const path of [...parents, file]) {
+  const parts = (binding ? `${binding.assets}/settings.json` : appliedSettingsPath).split("/");
+  const file = join(root, ...parts);
+  let path = root;
+  for (const part of parts) {
+    path = join(path, part);
     const wanted = path === file ? "file" : "folder";
     const info = yield* Effect.try({ try: () => lstatSync(path, { throwIfNoEntry: false }), catch: error => unreadable(file, error) });
 
@@ -197,9 +206,12 @@ export const officeRootOf = Effect.fn("AppliedSettings.officeRootOf")(function* 
 /** A bound plugin reads its retained assets. A source entry resolves its original or delivered package. */
 export const packageFolderOf = Effect.fn("AppliedSettings.packageFolderOf")(function* (pluginDir: string, packageName: string) {
   const office = yield* officeRootOf(pluginDir);
-  if (pluginBinding && boundAssets) {
-    const path = join(office, boundAssets, "package");
-    if (pluginBinding.id !== packageName || !lstatSync(path, { throwIfNoEntry: false })?.isDirectory() || realpathSync(path) !== path) {
+  if (binding) {
+    if (!validAssets(binding.assets)) {
+      return yield* new PackageFolderError({ path: office, message: "Bound assets must be a normalized relative path inside the office" });
+    }
+    const path = join(office, binding.assets, "package");
+    if (binding.package !== packageName || !lstatSync(path, { throwIfNoEntry: false })?.isDirectory() || realpathSync(path) !== path) {
       return yield* new PackageFolderError({ path, message: `no bound assets for package ${packageName} at ${path}; run office sync` });
     }
     return path;
@@ -273,7 +285,7 @@ function folderEvents(folder: string, purpose: string, wanted: (event: WatchEven
  * replacement; the watcher closes with the stream's scope.
  */
 export function watchPackageFolder(officeRoot: string, packageName: string): Stream.Stream<void, AppliedSettingsWatchError> {
-  if (pluginBinding) {
+  if (binding) {
     return Stream.empty;
   }
   const parent = join(officeRoot, ".office/packages");
@@ -312,7 +324,7 @@ export function watchPackageFolder(officeRoot: string, packageName: string): Str
 export function watchAppliedSettings(officeRoot: string, packageName: string): Stream.Stream<Result.Result<AppliedSettings, AppliedSettingsError>, AppliedSettingsError | AppliedSettingsWatchError> {
   const folder = dirname(join(resolve(officeRoot), appliedSettingsPath));
   const read = Effect.result(readAppliedSettings(officeRoot, packageName));
-  if (pluginBinding) {
+  if (binding) {
     return Stream.fromEffect(read);
   }
 

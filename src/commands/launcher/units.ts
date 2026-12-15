@@ -10,7 +10,7 @@ import { changeText } from "../../lib/change.ts";
 import { regularText } from "../../project/policy.ts";
 import { Name } from "../../schema.ts";
 import { readTimers } from "../../features/recovery/native.ts";
-import { digest, filesystemError, forgetPrivate, problem } from "../../launcher/records.ts";
+import { digest, filesystemError, forgetPrivate, problem, recordedApplication } from "../../launcher/records.ts";
 import type { Identity } from "../../launcher/records.ts";
 
 const receipt = Schema.fromJsonString(Schema.Struct({
@@ -52,6 +52,7 @@ export const removeRecordedUnits = Effect.fn("launcher.removeUnits")(function* (
       yield* owned(join(folder, name), hash);
       yield* removeUnit(folder, name);
       yield* fs.remove(path);
+      yield* Console.log(`${name}: removed`);
     }));
     if (Result.isFailure(removed)) {
       failures.push(removed.failure.message);
@@ -117,6 +118,10 @@ export const release = Effect.fn("launcher.release")(function* (dir: string) {
     return yield* problem(`This machine belongs to ${record.office.dir}; refusing release from ${dir}`);
   }
   const manager = yield* UserSystemd;
+  const applied = yield* recordedApplication(dir, `Cannot release machine: applied record does not match ${dir}; cannot locate its package units to remove`);
+  if (applied) {
+    yield* removeRecordedUnits(applied);
+  }
   const keep: Array<MachineFile> = [];
   const removeServer = Effect.fnUntraced(function* (file: MachineFile) {
     if (file.kind !== "file" || file.service !== "opencode") {

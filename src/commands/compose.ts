@@ -18,7 +18,7 @@ import { requireResolutions } from "../resolutions.ts";
 import type { Completed } from "../typed-publication/record.ts";
 import { packageDigest } from "../typed-publication/stage.ts";
 import { runPackageHooks } from "../lifecycle-inputs.ts";
-import { OfficeError, readEnvFile } from "../office.ts";
+import { OfficeError, readEnvFile, selectsPackage } from "../office.ts";
 import type { Office } from "../office.ts";
 import { planServer, serverIncumbent, startServer } from "../features/opencode/host-server.ts";
 import { claim } from "../features/machine/record.ts";
@@ -206,7 +206,7 @@ const installTools = Effect.fnUntraced(function* (office: Office) {
     yield* miseInstall(office, office.dir, [config]);
   }
 
-  if ((yield* machineFiles(office)).length === 0) {
+  if (!selectsPackage(office, "mise-integration") || (yield* machineFiles(office)).length === 0) {
     return;
   }
 
@@ -395,7 +395,8 @@ export const startPreparedUp = Effect.fn("compose.startPreparedUp")(function* (s
 
   yield* removeUnwantedServer(office);
 
-  const { pins, moved } = yield* choosePins(office, upgrade);
+  const runtime = selectsPackage(office, "tools") ? yield* choosePins(office, upgrade) : undefined;
+  const moved = runtime?.moved ?? [];
   const services = yield* preparePackageServices(office, upgrade, packages, plan);
 
   if (upgrade) {
@@ -407,8 +408,8 @@ export const startPreparedUp = Effect.fn("compose.startPreparedUp")(function* (s
     const mise = moved.find((move) => move.tool === "mise");
 
     // Before anything stops: a mise that can't be installed leaves the office running as it was.
-    if (mise !== undefined) {
-      for (const line of yield* applyMise(office, mise.from, pins.mise)) {
+    if (mise && runtime) {
+      for (const line of yield* applyMise(office, mise.from, runtime.pins.mise)) {
         yield* say(line, "office: ");
       }
     }
@@ -421,30 +422,33 @@ export const startPreparedUp = Effect.fn("compose.startPreparedUp")(function* (s
   const files = yield* composeFiles(office, services.files);
   yield* startCompose(office, files, services.apply);
 
-  // Before the tools, so their installs go through it.
-  yield* progress("installing Socket Firewall");
+  if (runtime) {
+    const { pins } = runtime;
+    // Before the tools, so their installs go through it.
+    yield* progress("installing Socket Firewall");
 
-  for (const line of yield* installSfw(office, pins.sfw)) {
-    yield* say(line);
+    for (const line of yield* installSfw(office, pins.sfw)) {
+      yield* say(line);
+    }
+
+    // The packages' shared tools: plain up installs what is missing and holds the rest; --upgrade
+    // stages every change first. A refusal or failed stage switches nothing and stops up here,
+    // after recording the applied runtime pins: mise's own install, whose postinstall
+    // hooks run the packages' installers with the applied bun first on PATH, the host's timers,
+    // the managed server and the packages' up hooks would depend on the tools.
+    yield* progress("installing the packages' shared tools");
+    const tools = yield* reconcileTools(office, packages, { upgrade });
+
+    if (tools.failures.length > 0) {
+      yield* writeApplied(office, pins);
+    }
+    yield* sharedToolsOutcome(tools);
   }
-
-  // The packages' shared tools: plain up installs what is missing and holds the rest; --upgrade
-  // stages every change first. A refusal or failed stage switches nothing and stops up here,
-  // after recording the applied runtime pins: mise's own install, whose postinstall
-  // hooks run the packages' installers with the applied bun first on PATH, the host's timers,
-  // the managed server and the packages' up hooks would depend on the tools.
-  yield* progress("installing the packages' shared tools");
-  const tools = yield* reconcileTools(office, packages, { upgrade });
-
-  if (tools.failures.length > 0) {
-    yield* writeApplied(office, pins);
-  }
-  yield* sharedToolsOutcome(tools);
-
   yield* installTools(office);
   const failedPostinstalls = yield* runToolPostinstalls(office, packages.packages);
-
-  yield* writeApplied(office, pins);
+  if (runtime) {
+    yield* writeApplied(office, runtime.pins);
+  }
   const units = yield* reconcileUnits(office, packages, { upgrade });
 
   for (const line of units.lines) {

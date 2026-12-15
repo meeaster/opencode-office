@@ -111,5 +111,5 @@ test("checking out a tracked package tree blocks writers; switching back restore
   cli(0, "sync", "--packages");
   expect(statSync(packages).isDirectory()).toBe(true);
   expect(f.read(".office/packages/knowledge/plugin/index.ts")).toBe(f.read("node_modules/@office/core/packages/knowledge/plugin/index.ts"));
-  expect(f.read(".opencode/plugins/knowledge/index.js")).toContain("__officePluginBinding");
+  expect(f.read(".opencode/plugins/knowledge/index.js")).toContain("__officeBinding");
 });

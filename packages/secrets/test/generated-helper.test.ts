@@ -1,3 +1,4 @@
+import { workspaceSource } from "../../../test/support/package-source.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +26,7 @@ function write(path: string, text: string) {
 }
 
 const item = (name: string, dir: string, definition: unknown): GatheredPackage => ({
-  entry: { name, settings: {}, source: undefined }, kind: name === "notes" ? "local" : "remote", dir,
+  entry: { name, settings: {}, source: undefined }, kind: name === "notes" ? "local" : "remote", dir, source: workspaceSource(dir),
   manifest: Result.getOrThrow(parseManifest(name, definition)), settings: {}, integrations: [], active: [],
   claims: { required: [], provided: [], tasks: [] }, system: undefined,
 });

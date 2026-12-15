@@ -167,7 +167,7 @@ test("packages-only sync applies changed settings and bundles plugins without vi
   expect(changes.filter(line => line.startsWith("FAILED"))).toEqual([]);
   expect((await run(readAppliedSettings(office, "demo"))).title).toBe("After");
   expect(existsSync(join(pkg, ".settings.json"))).toBe(false);
-  expect(readFileSync(join(office, ".opencode/plugins/demo/index.js"), "utf8")).toContain("__officePluginBinding");
+  expect(readFileSync(join(office, ".opencode/plugins/demo/index.js"), "utf8")).toContain("__officeBinding");
   for (const path of ["references/docs", ".office/plugins/other", ".opencode/plugins/other"]) {
     expect(existsSync(join(office, path))).toBe(false);
   }
@@ -278,9 +278,19 @@ function linkedOffice(office: string) {
   // A link a package's sync placed, excluded only because that sync names it.
   link("../../skills/alpha", ".agents/skills/alpha");
   return run(loadOffice(office, Schema.decodeUnknownSync(OfficeConfig)({
-    name: "t", opencode: { url: "http://127.0.0.1:49374" }, plugins: [{ name: "imported", repo: join(dir, "remote") }],
+    name: "t", packages: [{ name: "opencode" }], opencode: { url: "http://127.0.0.1:49374" }, plugins: [{ name: "imported", repo: join(dir, "remote") }],
   })));
 }
+
+test("sync keeps delivered OpenCode links excluded when OpenCode is unselected", async () => {
+  const root = join(dir, "office");
+  const host = await linkedOffice(root);
+  git(["init", "--quiet", root]);
+  await run(excludePlumbing({ ...host, packages: [] }, []));
+  const exclude = readFileSync(join(root, ".git/info/exclude"), "utf8");
+  expect(exclude).toContain("/.office/*");
+  expect(exclude).toContain("/.opencode/plugins/imported");
+});
 
 test("info/exclude: a malformed block is left alone and reported, CRLF endings are kept, and the file is replaced whole", async () => {
   const office = join(dir, "office");

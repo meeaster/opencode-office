@@ -1,4 +1,6 @@
 import { Effect } from "effect";
+import { deliveredPackages } from "../commands/compose.ts";
+import { appliedCommands } from "../commands/applied.ts";
 import { divertStdout } from "../command-stdout.ts";
 import { dispatchGathered } from "../direct-commands.ts";
 import { OfficeError } from "../office-error.ts";
@@ -17,12 +19,13 @@ export const runApplied = Effect.fn("application.dispatch")(function* (dir: stri
     const { runAppliedDown } = yield* Effect.promise(() => import("./lifecycle.ts"));
     return yield* runAppliedDown(dir);
   }
-  if (words.length === 2 && words[0] === "desktop" && words[1] === "serve") {
+  if (words[0] === "command") {
     const restore = yield* divertStdout;
-    const { office, gather } = yield* replayProject(dir);
-    const result = yield* dispatchGathered(office, gather, words, restore);
+    const { office, gather, record } = yield* replayProject(dir);
+    const packages = yield* deliveredPackages(record, gather);
+    const result = yield* dispatchGathered(office, packages, words.slice(1), restore, yield* appliedCommands(office, packages));
     if (!result.found) {
-      return yield* new OfficeError({ message: "Desktop is not in the synced selection; run office sync" });
+      return yield* new OfficeError({ message: `Unknown applied package command: ${words.slice(1).join(" ") || "(missing command)"}; run office sync` });
     }
     return;
   }

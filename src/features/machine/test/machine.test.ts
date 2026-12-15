@@ -3,16 +3,62 @@ import { chmodSync, existsSync, readdirSync, readFileSync, readlinkSync, renameS
 import { join } from "node:path";
 
 import { machineFixture, makeMachineUnit as makeOffice, machineOffice as readOffice, machineUnitReport as report, syncMachineUnit as sync, write } from "../../../../test/support/machine.fixture.ts";
+import { applyHooks } from "../../../loader/publication/publish.ts";
 import { changeText } from "../../../lib/change.ts";
 import { OfficeError } from "../../../office.ts";
 import { releaseMachine, syncMachine } from "../owned-files.ts";
-import { machineReconciliation } from "../plan.ts";
+import { readUnit, writeUnit } from "../../../../test/support/typed-unit.ts";
+import { machineReconciliation, machineUse } from "../plan.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { claim, grantConsent, readMachine, serviceEnvironment } from "../record.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 
 const fixture = machineFixture();
 const links = () => (existsSync(fixture.confD) ? readdirSync(fixture.confD).sort() : []);
+
+test("registry providers alone do not need a machine; projecting a machine mise file does", async () => {
+  const { office: root } = fixture;
+  writeUnit(root);
+  write(join(root, "office.ts"), `
+    import { Effect } from "effect";
+    import { Office } from "@office/core";
+    export default Office.define({ name: "notes" }, Effect.gen(function* () {
+      yield* Office.Systemd();
+      yield* Office.MiseIntegration();
+    }));
+  `);
+  const { office, gather } = await readUnit(root);
+  expect(await run(machineUse(office, gather))).toBe("none");
+  write(join(root, "machine.mise.toml"), '[tools]\njq = "1.8.0"\n');
+  expect(await run(machineUse(office, gather))).toBe("wanted");
+});
+
+test("an empty selection reconciles only its own machine record", async () => {
+  const { office: dir } = fixture;
+  const notes = join(fixture.dir, "notes");
+  writeUnit(notes);
+  write(join(notes, "office.ts"), `
+    import { Effect } from "effect";
+    import { Office } from "@office/core";
+    export default Office.define({ name: "t" }, Effect.void);
+  `);
+  const { office, gather } = await readUnit(notes);
+  expect(await run(machineUse(office, gather))).toBe("none");
+
+  makeOffice(dir);
+  await run(grantConsent(await readOffice(dir), ""));
+  await sync(dir);
+  const paths = (await run(readMachine()))?.files.map(file => file.path) ?? [];
+  expect(paths).toContain(hostFolders().envFile);
+  expect(paths).toContain(join(fixture.confD, "office-t-1-demo.toml"));
+  expect(await run(machineUse(office, gather))).toBe("none");
+
+  const emptied = { ...office, dir };
+  expect(await run(machineUse(emptied, gather))).toBe("claimed");
+  await run(applyHooks(emptied, gather, [], new Set(), new Map()));
+  expect((await run(readMachine()))?.files).toEqual([]);
+  expect(paths.filter(existsSync)).toEqual([]);
+});
 
 test("without consent, sync writes nothing outside the office and says what to run; check fails, as the office's tools apply nowhere", async () => {
   const { office, dir, confD } = fixture;
@@ -119,7 +165,7 @@ test("a service can load only the verified environment of the office that instal
   const { office: dir } = fixture;
 
   makeOffice(dir);
-  const office = await readOffice(dir);
+  const { office, gather } = await readUnit(dir);
   const record = hostFolders().machineRecord;
   const file = hostFolders().envFile;
 
@@ -129,7 +175,7 @@ test("a service can load only the verified environment of the office that instal
   expect(statSync(record).mode & 0o777).toBe(0o600);
   expect((await failureOf(serviceEnvironment(office))).message).toContain("unrecorded");
   rmSync(file);
-  await run(syncMachine(office, await run(machineReconciliation), { unread: new Set(), packages: [] }));
+  await run(syncMachine(office, await run(machineReconciliation), gather));
   expect(await run(serviceEnvironment(office))).toContain("export MISE_MINIMUM_RELEASE_AGE=");
   expect(await run(serviceEnvironment({ ...office, dir: join(dir, "other") }))).toBe("");
 

@@ -1,8 +1,9 @@
 import { Console, Effect, Redacted, Result } from "effect";
 import { Package, PackageError } from "@office/core/sdk";
+import { secrets } from "@office/core/secrets/handles";
 import type { Entries, OnboardInputs, PackageInputs, Problem } from "@office/core/sdk";
 
-import { credentials, distinctStore, ensureKey, publish } from "./auth.ts";
+import { credentials, ensureKey, publish } from "./auth.ts";
 import { access, localKey } from "./client.ts";
 import { pointer } from "./connection.ts";
 import { executor } from "./handles.ts";
@@ -18,24 +19,29 @@ import type { Settings } from "./settings.ts";
 
 type Inputs = PackageInputs<Settings> & { entries: Entries };
 
-const required = Effect.fnUntraced(function* ({ office, machineData, settings }: Inputs) {
+const required = Effect.fnUntraced(function* ({ machineData, settings }: Inputs) {
   const { url, envFile } = pointer(machineData, settings.port);
   const key = yield* localKey(envFile);
   if (!key) {
     return yield* new PackageError({ message: "Executor key missing; run office executor setup" });
   }
-  return access({ url, ...key }, office.opencode);
+  return access({ url, ...key });
 });
 
 /** Every app source of the office, checked from files alone before any request. */
 const inventory = ({ office, settings, entries }: { office: { dir: string }; settings: Settings; entries: Entries }) => appFolders(office.dir, settings.catalog_apps, entries(executor.apps));
+
+const deploymentRules = ({ entries, office }: Inputs) => ({
+  modules: new Map(entries(executor.generatedModules).map(({ value }) => [value.path, value.render(office)])),
+  links: new Map(entries(executor.accountLinks).map(({ value }) => [value.requirement, value.matchesLabel])),
+});
 
 const terminal = (verbose: boolean): Reporting => ({ line: text => Console.log(text), progress: text => verbose ? Console.error(text) : Effect.void, verbose });
 
 const usage = (command: string) => new PackageError({ message: `usage: office ${command}` });
 
 const reconcile = Effect.fnUntraced(function* (inputs: Inputs & { compose?: string }, setup?: { email?: string; prompt?: OnboardInputs<Settings> }) {
-  const { office, settings, machineData } = inputs;
+  const { settings, machineData } = inputs;
   const { url } = pointer(machineData, settings.port);
   yield* ready(access({ url }));
   if (!setup) {
@@ -63,7 +69,7 @@ const reconcile = Effect.fnUntraced(function* (inputs: Inputs & { compose?: stri
     progress: text => setup?.prompt?.progress(text) ?? Effect.void,
     verbose: false,
   };
-  const summary = yield* deploy(access({ url, token: key.token }, office.opencode), yield* inventory(inputs), settings.catalog_apps, reporting);
+  const summary = yield* deploy(access({ url, token: key.token }), yield* inventory(inputs), settings.catalog_apps, reporting, deploymentRules(inputs));
   if (!setup?.prompt) {
     lines.push(summary);
   }
@@ -115,7 +121,7 @@ export default Package.define({
 
         const access = yield* required(inputs);
 
-        yield* Console.log(yield* deploy(access, yield* inventory(inputs), settings.catalog_apps, terminal(args[0] === "--verbose")));
+        yield* Console.log(yield* deploy(access, yield* inventory(inputs), settings.catalog_apps, terminal(args[0] === "--verbose"), deploymentRules(inputs)));
       }),
     },
     "apps adopt": {
@@ -134,9 +140,13 @@ export default Package.define({
       }),
     },
   },
-  setup: ctx => ctx.registry(executor.apps),
+  setup: ctx => Effect.gen(function* () {
+    yield* ctx.registry(executor.apps);
+    yield* ctx.registry(executor.generatedModules);
+    yield* ctx.registry(executor.accountLinks);
+    yield* secrets.stores.add(ctx, { path: ctx.settings.owner_store });
+  }),
   requireResolved: inputs => Effect.gen(function* () {
-    yield* distinctStore(inputs);
     if (inputs.phase === "up") {
       yield* guardVersion(inputs);
     }
@@ -153,7 +163,7 @@ export default Package.define({
   check: inputs => Effect.gen(function* () {
     const { url, envFile } = pointer(inputs.machineData, inputs.settings.port);
     const key = yield* localKey(envFile);
-    const executor = access({ url, ...key }, inputs.office.opencode, true);
+    const executor = access({ url, ...key }, true);
     const health = yield* Effect.result(executor.request("GET", "/health", undefined, { timeout: 5000 }));
     if (Result.isFailure(health)) {
       return [{ level: "failed", message: `Executor not ready: ${health.failure.message}` }];

@@ -54,7 +54,7 @@ test("a yielded preset projects the host config and gathers real registrations i
     secrets: { server: "secrets/server.enc.json" },
   })`));
   const { office, gather } = result;
-  expect([...gather.selected]).toEqual(["tools", "mise-integration", "opencode", "office", "references", "seeds", "cron", "secrets"]);
+  expect([...gather.selected]).toEqual(["tools", "mise-integration", "opencode", "office", "references", "seeds", "cron", "systemd", "secrets"]);
   expect(office.opencode?.containerUrl).toBe("http://host.docker.internal:1234");
   expect(office.plugins[0]?.url).toBe("https://example.org/lint.git");
   expect(office.secrets?.server).toBe("secrets/server.enc.json");
@@ -86,9 +86,18 @@ test("a wrapper cannot stand in for the selected declaration during replay", asy
   expect(message).toContain("expected one Package.declare export");
 });
 
-test("reports the host baseline and prerequisites before any setup", async () => {
+test("an empty selection needs no canonical registries or office tool floors", async () => {
+  const { office, gather } = await run(project(""));
+  expect(gather.complete).toBe(true);
+  expect([...gather.selected]).toEqual([]);
+  expect(office.opencode).toBeUndefined();
+  expect(office.socketFirewall).toBe(false);
+  expect(office.tools.minimumReleaseAge).toBe("24h");
+});
+
+test("reports selected packages’ missing prerequisites before any setup", async () => {
   const { message } = await failureOf(project("yield* Workspace();"));
-  expect(message).toContain("secret stores requires secrets");
+  expect(message).toContain("office requires tools");
   expect(message).toContain("office requires cron");
 });
 

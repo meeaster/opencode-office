@@ -59,8 +59,8 @@ test("an env: true entry is set into the server's file, listed and checked; a na
 
   const stored = await office(0, ["secrets", "set", "office", "HA_PATH"], `${sentinel}\n`);
 
-  expect(stored.stderr).toContain("Home Assistant path (injected into the OpenCode server's environment)");
-  expect(stored.stdout).toBe("Stored in secrets/server.enc.json. Restart pending: run office up --upgrade to apply.\n");
+  expect(stored.stderr).toContain("Home Assistant path (shared environment secret)");
+  expect(stored.stdout).toBe("Stored in secrets/server.enc.json. Run office up --upgrade to apply the environment change.\n");
   const decrypted = Bun.spawnSync(["sops", "decrypt", "--output-type", "json", "secrets/server.enc.json"], { cwd: f.dir, env: { ...f.env, SOPS_AGE_KEY_FILE: identity } });
 
   expect(JSON.parse(decrypted.stdout.toString())).toEqual({ HA_PATH: sentinel });
@@ -78,7 +78,7 @@ test("an env: true entry is set into the server's file, listed and checked; a na
   expect((await office(1, ["check"])).both.split("\n").filter(line => /^WARN package secrets:/.test(line))).toEqual([
     "WARN package secrets: secrets/server.enc.json holds HA_PATH, which nothing declares; run: office secrets remove office HA_PATH, or declare it with env: true",
   ]);
-  expect((await office(0, ["secrets", "remove", "office", "HA_PATH"])).stdout).toBe("removed office HA_PATH from secrets/server.enc.json. Restart pending: run office up --upgrade to apply.\n");
+  expect((await office(0, ["secrets", "remove", "office", "HA_PATH"])).stdout).toBe("removed office HA_PATH from secrets/server.enc.json. Run office up --upgrade to apply the environment change.\n");
 
   expect(holding(f.root, marker)).toEqual([]);
   expect(readFileSync(trace, "utf8")).toContain("package.secrets.");

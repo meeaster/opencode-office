@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 
-import { expectOfficeError, failureOf, run } from "../../../test/support/effect.ts";
+import { capturingLog, expectOfficeError, failureOf, run } from "../../../test/support/effect.ts";
 import { unitDir } from "../../../test/support/machine-folders.ts";
 import { fakeUserSystemd } from "../../../test/support/user-systemd.ts";
 import { readMachine, writeMachine } from "../../features/machine/record.ts";
+import { savePrivate } from "../records.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { readTimers, recordTimers } from "../../features/recovery/native.ts";
 import { release, removeRecordedUnits, removeTimers, stopServer } from "../../commands/launcher/units.ts";
@@ -59,9 +60,29 @@ test("foreign and modified machine claims survive; stopping the recorded server 
   await run(stopServer(dir).pipe(Effect.provide(manager.layer)));
   expect(manager.calls).toContain(`stop ${unit}`);
   expect(existsSync(path)).toBe(true);
-  const remove = release(dir).pipe(Effect.provide(manager.layer));
+  const state = mkdtempSync(join(tmpdir(), "release-state-"));
+  const name = "office-studio-pkg-alpha.test.service";
+  const receipts = join(state, "systemd");
+  mkdirSync(receipts);
+  writeFileSync(join(receipts, name + ".json"), JSON.stringify({ owner: "alpha", sha256: sha256("service") }));
+  writeFileSync(join(unitDir(), name), "service");
+  const applied = {
+    format: 1, root: dir, phase: "complete", graph: "a".repeat(64), coreRevision: "b".repeat(40),
+    identity: { name: office.name }, office: { state }, packages: [],
+  };
+  const lines: Array<string> = [];
+  const remove = capturingLog(release(dir).pipe(Effect.provide(manager.layer)), lines);
+  await run(savePrivate(dir, "applied", { ...applied, root: dir + "-other" }));
+  expectOfficeError(await failureOf(remove), "cannot locate its package units to remove");
+  expect(existsSync(join(unitDir(), name))).toBe(true);
+  expect(await run(readMachine())).toBeDefined();
+  await run(savePrivate(dir, "applied", applied));
   expectOfficeError(await failureOf(remove), "Unresolved machine files");
+  expect(lines).toContain(`${name}: removed`);
   expect(existsSync(path)).toBe(false);
+  expect(existsSync(join(unitDir(), name))).toBe(false);
+  expect(existsSync(join(receipts, name + ".json"))).toBe(false);
+  rmSync(state, { recursive: true });
   expect(readFileSync(profile, "utf8")).toBe("modified");
   expect((await run(readMachine()))?.files).toHaveLength(1);
   writeFileSync(profile, "original");

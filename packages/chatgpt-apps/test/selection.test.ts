@@ -5,7 +5,7 @@ import { writeUnit } from "../../../test/support/typed-unit.ts";
 async function select(program: string) {
   using project = declarations();
 
-  writeUnit(project.dir, { program: `yield* Office.Systemd(); ${program}` });
+  writeUnit(project.dir, { program });
   const { setUp, failures } = await project.register();
   const item = setUp.find(entry => entry.name === "chatgpt-apps");
 

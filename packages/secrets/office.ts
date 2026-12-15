@@ -4,6 +4,7 @@ import type { CheckInputs, Problem } from "@office/core/sdk";
 import { decryptCommand, get, remove, set, toolsOf } from "./commands.ts";
 import { declaredSecrets, officeOwner, Settings } from "./declared.ts";
 import { isEnvironment, isGenerated, secrets } from "./handles.ts";
+import { officeEnvironment } from "./environment.ts";
 import { list } from "./list.ts";
 import { decrypts, ownerFile, providedFolder, storedNames, storedOwners } from "./store.ts";
 
@@ -14,7 +15,7 @@ const whose = (owner: string, name: string) => `${owner === officeOwner ? "the o
  * For every owner with a declaration or a store in `secrets/provided/`: a warning for each provided
  * secret its store doesn't hold and each value it holds that nothing declares, from the plain key
  * names, and a failure for a store this machine can't decrypt. Environment secrets the same way,
- * against the server's file, whose decryption the managed server's own check covers. Never a value.
+ * against the shared environment file, checking names only.
  */
 const check = ({ office, entries, settings, machineData }: CheckInputs<Settings>) => Effect.gen(function* () {
   const declared = declaredSecrets(entries, settings);
@@ -50,11 +51,11 @@ const check = ({ office, entries, settings, machineData }: CheckInputs<Settings>
   }
 
   const environment = declared.filter(entry => isEnvironment(entry.secret));
-  const file = office.serverSecrets;
+  const file = settings.server;
 
   if (file === undefined) {
     for (const { owner, secret } of environment) {
-      problems.push({ level: "warning", message: `${whose(owner, secret.name)} is declared env: true, but office.ts names no secrets.server file to keep it in: set secrets.server to secrets/server.enc.json and configure opencode.server in Standard()` });
+      problems.push({ level: "warning", message: `${whose(owner, secret.name)} is declared env: true, but office.ts names no secrets.server file to keep it in: set secrets.server to secrets/server.enc.json` });
     }
 
     return problems;
@@ -83,6 +84,15 @@ export default Package.define({
     "secrets list": list,
     "secrets decrypt": decryptCommand,
   },
-  setup: ctx => ctx.registry(secrets),
+  setup: ctx => Effect.gen(function* () {
+    yield* ctx.registry(secrets);
+    yield* ctx.registry(secrets.stores);
+    yield* ctx.registry(officeEnvironment);
+    const { server, entries } = ctx.settings;
+    if (server) {
+      yield* secrets.stores.add(ctx, { path: server });
+    }
+    yield* officeEnvironment.add(ctx, { ...(server && { file: server }), names: entries.filter(isEnvironment).map(entry => entry.name) });
+  }),
   check,
 });

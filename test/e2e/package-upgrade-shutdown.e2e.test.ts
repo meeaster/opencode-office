@@ -11,7 +11,8 @@ test("down uses applied Compose inputs, labels and native unit even when owner c
   }`, 'import { systemd } from "@office/core/systemd/handles";', 'requires: ["systemd"]');
   f.write("packages/local/notes/bridge.service", "[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=default.target\n");
   f.write("packages/local/notes/compose.yaml", "services: {notes: {image: example/notes}}\n");
-  f.select(["notes"], { imports: 'import { Systemd } from "@office/core/systemd";', before: "yield* Systemd();" });
+  f.select(["notes"]);
+  f.consent();
   f.sync();
   const unit = "office-studio-pkg-notes.bridge.service";
   expect(f.cli(0, "up")).toContain(`${unit}: started with its new definition, ready as PID`);

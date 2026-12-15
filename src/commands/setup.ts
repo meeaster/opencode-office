@@ -11,6 +11,7 @@ import { requireSharedPolicy, runtimeOffice } from "../runtime-policy.ts";
 import { precheckTools } from "../features/tools/host.ts";
 import { requireResolutions } from "../resolutions.ts";
 import { githubStep, planGithub, unreachableSources } from "../github.ts";
+import { machineUse } from "../features/machine/plan.ts";
 import { machineFolders } from "../features/machine/paths.ts";
 import { hostLayout } from "../features/tools/sfw.ts";
 import { sourceLine } from "../features/machine/host-env.ts";
@@ -21,7 +22,7 @@ import { hostIdentity, hostTool, onboardHostTools, requireOfficeTool } from "../
 import { onboardPackages } from "../lifecycle-inputs.ts";
 import { claim, consentCommand, grantConsent, ownedElsewhere } from "../features/machine/record.ts";
 import { requireServerConsent, writeServerUnit } from "../features/opencode/server-units.ts";
-import { OfficeError } from "../office.ts";
+import { OfficeError, selectsPackage } from "../office.ts";
 import type { Office } from "../office.ts";
 import { say, terminalAsk } from "../report/index.ts";
 import type { Ask, NextStep, Reporter, Stage } from "../report/index.ts";
@@ -112,10 +113,12 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
 
   yield* stage.detail("checking which sources read without a login");
   const github = yield* planGithub(office, access);
-  yield* stage.detail("checking the office's tools");
   const secured = yield* runtimeOffice(office);
-  yield* onboardHostTools(secured, options.installDeps === true, ask);
-  yield* stage.done(files.length ? "docker, git and the office's tools" : "git and the office's tools");
+  if (selectsPackage(office, "office")) {
+    yield* stage.detail("checking the office's tools");
+    yield* onboardHostTools(secured, options.installDeps === true, ask);
+  }
+  yield* stage.done([...(files.length ? ["docker"] : []), "git", ...(selectsPackage(office, "office") ? ["the office's tools"] : [])].join(", "));
 
   // Git and GitHub: the commit identity, then a GitHub login only when explicitly configured.
   stage = yield* reporter.stage("Git and GitHub", { key: "git" });
@@ -130,13 +133,17 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
 
   yield* stage.done(secured.git?.credentials === "gh" ? "GitHub through gh" : "native Git credentials");
 
-  let generate = options.generateAgeKey;
-  if (!generate && ask) {
+  const secrets = selectsPackage(office, "secrets");
+  let generate = secrets && options.generateAgeKey;
+  if (secrets && !generate && ask) {
     const fs = yield* FileSystem.FileSystem;
     const exists = (path: string) => fs.exists(path).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
     if (!(yield* exists(join(secured.dir, ".sops.yaml"))) || !(yield* exists(yield* hostIdentity(secured)))) {
       generate = (yield* ask("Create the missing host age identity or public .sops.yaml for secrets (--generate-age-key)? [yes/no]")) === "yes";
     }
+  }
+  if (!secrets && options.generateAgeKey) {
+    yield* say("--generate-age-key skipped: this office does not select Secrets");
   }
   if (generate) {
     stage = yield* reporter.stage("Secrets", { key: "secrets" });
@@ -145,14 +152,19 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
   }
 
   // This machine: consent to write outside the office folder.
-  stage = yield* reporter.stage("This machine", { key: "machine" });
-  const manage = yield* machineConsent(secured, options.manageMachine === true, ask);
-  if (!manage && office.opencode) {
-    yield* requireServerConsent(office);
-  }
-  const shell = manage ? (yield* interactiveShell()) ?? "manual" : "";
+  let shell = "";
+  if ((yield* machineUse(secured, project.gather)) === "wanted") {
+    stage = yield* reporter.stage("This machine", { key: "machine" });
+    const manage = yield* machineConsent(secured, options.manageMachine === true, ask);
+    if (!manage && office.opencode) {
+      yield* requireServerConsent(office);
+    }
+    shell = manage ? (yield* interactiveShell()) ?? "manual" : "";
 
-  yield* stage.done((yield* claim(secured)).kind === "ours" ? `managed by office ${secured.name}` : "not managed by this office");
+    yield* stage.done((yield* claim(secured)).kind === "ours" ? `managed by office ${secured.name}` : "not managed by this office");
+  } else if (options.manageMachine) {
+    yield* say("--manage-machine skipped: this selection needs no machine files or units");
+  }
 
   stage = yield* reporter.stage("Repositories and packages", { key: "repos" });
   const changes = yield* publishProject(project, project.fingerprintBefore, {
@@ -176,26 +188,30 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, pr
   const ask = yield* terminalAsk;
 
   // System packages: before office up installs tools, some of which build against them.
-  const stage = yield* reporter.stage("System packages", { key: "system" });
-
-  const mise = yield* hostTool("mise");
   let instructions = shell === "manual" ? "manual" : "";
-  if (shell === "zsh" || shell === "bash") {
-    const provider = gathered.packages.find(item => item.claims.startup?.shell === shell);
-    const path = provider?.claims.startup && join(provider.dir, provider.claims.startup.script);
-    if (yield* configureStartup(shell, mise, ask, path)) {
-      instructions = path ? startupLine(path) : "manual";
-    }
-  }
-  const outcome = yield* systemStep(office, gathered.packages, { mise, ask });
+  if (selectsPackage(office, "mise-integration") && (shell || gathered.packages.some(item => item.system))) {
+    const stage = yield* reporter.stage("System packages", { key: "system" });
 
-  yield* stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
+    const mise = yield* hostTool("mise");
+    if (shell === "zsh" || shell === "bash") {
+      const provider = gathered.packages.find(item => item.claims.startup?.shell === shell);
+      const path = provider?.claims.startup && join(provider.dir, provider.claims.startup.script);
+      if (yield* configureStartup(shell, mise, ask, path)) {
+        instructions = path ? startupLine(path) : "manual";
+      }
+    }
+    const outcome = yield* systemStep(office, gathered.packages, { mise, ask });
+
+    yield* stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
+  }
 
   const start = startPreparedUp(record.office, prepared);
   const verify = (stage: Stage) => Effect.gen(function* () {
     yield* stage.detail("running the packages' system checks");
 
-    const verified = yield* verifySystems(office, gathered.packages);
+    const verified = gathered.packages.some(item => item.system?.verify)
+      ? yield* verifySystems(office, gathered.packages)
+      : { ok: true, lines: [] };
 
     for (const line of verified.lines) {
       yield* stage.note(`System check: ${line}`);

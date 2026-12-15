@@ -2,7 +2,6 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Effect, FileSystem, Schema } from "effect";
 import { canonicalJson } from "../../../sdk/applied-settings.ts";
-import { pluginAssets } from "../../../sdk/plugin-assets.ts";
 import type { Gathered, GatheredPackage } from "../../gather.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { renameNoReplace } from "../../lib/no-replace.ts";
@@ -17,6 +16,7 @@ import { requirePluginDestination } from "./delivery.ts";
 import { officeFailure, readText, typeAt } from "./files.ts";
 import { copyFolder, pluginFolder, readCopies, writeCopies } from "./ownership.ts";
 
+const pluginAssets = (id: string, digest: string) => join(".office/runtime/plugins", id, digest);
 const error = (message: string) => new OfficeError({ message });
 const skill = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
 
@@ -65,7 +65,7 @@ const candidate = Effect.fnUntraced(function* (office: Office, staging: string, 
     Effect.catchTag("PluginBundleError", failure => Effect.fail(error(`package ${id}: cannot bundle plugin: ${failure.message}`))),
   );
   const digest = sha256(JSON.stringify([id, content, built.record.inputs, built.record.files]));
-  const binding = `const __officePluginBinding = ${JSON.stringify({ id, digest })};\n`;
+  const binding = `const __officeBinding = ${JSON.stringify({ package: id, assets: pluginAssets(id, digest) })};\n`;
   const files: Record<string, string> = {};
   yield* fs.makeDirectory(entries, { recursive: true });
   for (const [name, text] of built.files) {

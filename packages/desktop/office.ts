@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 import { mise } from "@office/core/mise-integration/handles";
-import { opencode } from "@office/core/opencode/handles";
 import { Package, PackageError } from "@office/core/sdk";
 import type { Command, Lifecycle, PackageServices } from "@office/core/sdk";
 import { systemd } from "@office/core/systemd/handles";
@@ -28,7 +27,6 @@ export default Package.define({
   setup: ctx => Effect.gen(function* () {
     yield* ctx.registry(desktop.pages);
     yield* ctx.registry(desktop.apis);
-    yield* opencode.plugins.add(ctx, { directory: "plugin" });
     yield* systemd.userUnits.add(ctx, unit(ctx.settings.port));
     yield* tools.require(ctx, cargoXwin);
     yield* mise.recipes.add(ctx, {

@@ -262,6 +262,15 @@ test("lifecycle functions run as Effects with the platform services, and get eac
   expect((await failureOf(items[1].run(() => {}))).message).toBe("item failed");
 });
 
+test("prepareSync requires a publish function", async () => {
+  using p = declarations();
+  p.pkg("notes", "{ prepareSync: () => Effect.succeed({}) }");
+  p.select("notes");
+  const { manifest } = await notes(p);
+  const inputs = { office, machineData, entries, settings: {}, stagingDir: p.dir, resolutionKey: "candidate" };
+  expect((await failureOf(manifest.prepareSync!(inputs))).message).toBe("expected a publish function");
+});
+
 test("a function that returns something other than an Effect fails naming that, and an Effect needing a service office doesn't provide fails naming the service", async () => {
   using p = declarations();
   p.pkg("notes", '{ sync: () => ["not an Effect"], up: () => Effect.gen(function* () { yield* Terminal.Terminal; return []; }) }', 'import { Terminal } from "effect";');

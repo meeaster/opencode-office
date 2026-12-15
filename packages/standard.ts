@@ -8,6 +8,7 @@ import { OpenCode } from "@office/core/opencode";
 import { References } from "@office/core/references";
 import { Secrets } from "@office/core/secrets";
 import { Seeds } from "@office/core/seeds";
+import { Systemd } from "@office/core/systemd";
 import { Tools } from "@office/core/tools";
 
 const configurable = { tools: Tools, opencode: OpenCode, references: References, cron: Cron, secrets: Secrets };
@@ -33,6 +34,7 @@ export const Standard = Office.preset("Standard", (...args: [options?: Options])
     references: yield* withSlot("Standard.references", options.references === undefined ? References() : References(options.references)),
     seeds: yield* withSlot("Standard.seeds", Seeds()),
     cron: yield* withSlot("Standard.cron", options.cron === undefined ? Cron() : Cron(options.cron)),
+    systemd: yield* withSlot("Standard.systemd", Systemd()),
     secrets: yield* withSlot("Standard.secrets", options.secrets === undefined ? Secrets() : Secrets(options.secrets)),
   });
 }));

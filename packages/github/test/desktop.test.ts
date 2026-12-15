@@ -67,9 +67,8 @@ test("only selecting Desktop offers the GitHub page and read API", async () => {
       const dir = join(root, enabled ? "with" : "without");
       writeUnit(dir, {
         imports: `import { GitHub } from "@office/core/github";
-          import { Desktop } from "@office/core/desktop";
-          import { Systemd } from "@office/core/systemd";`,
-        program: `yield* GitHub({ jira: ${JSON.stringify(links)} });${enabled ? " yield* Systemd(); yield* Desktop();" : ""}`,
+          import { Desktop } from "@office/core/desktop";`,
+        program: `yield* GitHub({ jira: ${JSON.stringify(links)} });${enabled ? " yield* Desktop();" : ""}`,
       });
       const world = pinnedWorld(join(dir, "office.ts"));
       const registry = { ...world.registry, actionlint: "aqua:rhysd/actionlint", shellcheck: "aqua:koalaman/shellcheck", zizmor: "aqua:zizmorcore/zizmor", act: "aqua:nektos/act" };

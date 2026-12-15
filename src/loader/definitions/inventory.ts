@@ -1,3 +1,4 @@
+import type { PackageSource } from "../../../sdk/index.ts";
 import { join } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 import { composeProblems, packageComposeFile, settingsEnv } from "../../features/compose/services.ts";
@@ -13,6 +14,7 @@ export { sameEffect } from "./typed.ts";
 export { effectDefinition } from "./effect-definition.ts";
 
 export type InstalledPackage = ResolvedPackage & {
+  source: PackageSource;
   manifest: PackageManifest;
   /** The settings with defaults applied, as runtimes read them from the office's applied settings snapshot. */
   settings: Record<string, SettingValue>;

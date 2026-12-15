@@ -94,7 +94,7 @@ export const list: Command<Settings> = {
 
         rows.push(Object.hasOwn(values, secret.name) ? { owner, name: secret.name, kind: "generated", state: "set" } : { owner, name: secret.name, kind: "generated", state: "missing", next: "office up" });
       } else if (isEnvironment(secret)) {
-        rows.push({ owner, name: secret.name, kind: "environment", ...yield* stateIn(office.serverSecrets, owner, secret.name) });
+        rows.push({ owner, name: secret.name, kind: "environment", ...yield* stateIn(settings.server, owner, secret.name) });
       } else {
         rows.push({ owner, name: secret.name, kind: "provided", ...yield* stateIn(ownerFile(owner), owner, secret.name) });
       }
@@ -112,10 +112,10 @@ export const list: Command<Settings> = {
       }
     }
 
-    if (office.serverSecrets !== undefined) {
+    if (settings.server !== undefined) {
       const injected = new Set(declared.filter(entry => isEnvironment(entry.secret)).map(entry => entry.secret.name));
 
-      for (const name of (yield* store(office.serverSecrets)).names) {
+      for (const name of (yield* store(settings.server)).names) {
         if (!injected.has(name)) {
           rows.push({ owner: nobody, name, kind: "environment", state: "undeclared", next: removeCommand(officeOwner, name) });
         }

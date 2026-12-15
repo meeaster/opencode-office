@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 import type { PlatformError } from "effect";
 
-import type { GatheredPackage } from "../../gather.ts";
+import type { Gathered } from "../../gather.ts";
 import { failure } from "../../lib/change.ts";
 import type { Change } from "../../lib/change.ts";
 import { sha256 } from "../../lib/hash.ts";
@@ -17,9 +17,9 @@ import type { LinkFile, MachineFile, MachineRecord, RealFile } from "./record.ts
 export type WantedFile = { file: LinkFile; what: string; made: string } | { file: RealFile; what: string; made: string; text: string };
 
 /** The packages a run gathered, with the selected ones it couldn't read. */
-export type MachinePackages = { unread: ReadonlySet<string>; packages: Array<GatheredPackage> };
+export type MachinePackages = Pick<Gathered, "unread" | "packages" | "entries">;
 
-export type PlanContext = MachinePackages & { office: Office; record: MachineRecord };
+export type PlanContext = MachinePackages & { office: Office; record: Pick<MachineRecord, "files"> };
 
 export type WantedFiles = { wanted: Array<WantedFile>; problems: Array<string> };
 
@@ -38,7 +38,6 @@ export type Reconciliation = ReleaseHooks & {
   plan(context: PlanContext): MachineEffect<WantedFiles>;
   currentManagedFile(office: Office, file: MachineFile): MachineEffect<boolean>;
   removalReason(office: Office, file: MachineFile): MachineEffect<string>;
-  prepareFolders(): MachineEffect<void>;
   syncWithoutConsent(office: Office): MachineEffect<string>;
   initialReport(): MachineEffect<Array<MachineLine>>;
   reportWithoutConsent(): MachineEffect<MachineLine>;
@@ -183,7 +182,7 @@ function same(recorded: MachineFile, wanted: MachineFile): boolean {
 }
 
 /** Whether an earlier receipt at this path still matches the wanted file on disk. */
-export const stillRecorded = Effect.fn("machine.stillRecorded")(function* (record: MachineRecord, file: MachineFile) {
+export const stillRecorded = Effect.fn("machine.stillRecorded")(function* (record: Pick<MachineRecord, "files">, file: MachineFile) {
   for (const prior of record.files) {
     if (prior.path === file.path && same(prior, file) && (yield* fileState(prior)) === "present") {
       return true;
@@ -256,7 +255,7 @@ export const syncMachine = Effect.fn("machine.syncMachine")(function* (office: O
     return yield* Effect.die(new Error("linking a host office's machine files needs its gathered packages"));
   }
   const { record, movedFrom } = current;
-  const { wanted, problems } = yield* hooks.plan({ office, record, packages: packages.packages, unread: packages.unread });
+  const { wanted, problems } = yield* hooks.plan({ office, record, ...packages });
   const lines: Array<Change> = [...(movedFrom === undefined ? [] : [`office ${office.name} moved from ${movedFrom}; ${recordPath} now names ${office.dir}`]), ...problems.map((problem) => failure(`FAILED ${problem}`))];
   const files: Array<MachineFile> = [];
 
@@ -283,7 +282,6 @@ export const syncMachine = Effect.fn("machine.syncMachine")(function* (office: O
   }
 
   yield* hooks.removeEmptyFolders();
-  yield* hooks.prepareFolders();
 
   for (const entry of wanted) {
     const result = yield* place(entry, record.files.find((file) => file.path === entry.file.path), recordPath);
@@ -345,7 +343,7 @@ export const machineReport = Effect.fn("machine.machineReport")(function* (offic
     return lines;
   }
 
-  const { wanted, problems } = yield* hooks.plan({ office, record, packages: packages.packages, unread: packages.unread });
+  const { wanted, problems } = yield* hooks.plan({ office, record, ...packages });
 
   lines.push(...problems.map((problem) => ({ ok: false, name: "machine", detail: problem })));
 

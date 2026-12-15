@@ -1,6 +1,6 @@
 # Packages in Office Desktop
 
-Selecting `desktop` adds the **Packages** page automatically. Without Desktop the required `office` package loads without the page or its API.
+Workspace (`office`) requires Tools and Cron for its CLI tools and upgrade job. Select Desktop alongside Workspace to add the **Packages** page and its API. Select OpenCode to add workspace guidance and skills to sessions. Run `office instructions [folder]` to read the static workspace guidance without a running session.
 
 **Installed** shows synced packages with a delivery directory, including packages withdrawn in a later plan. Select a package to highlight its direct requirements. Follow **Requires**, **Required by** or **Optional integrations** in the inspector to open another package. Optional integrations are declarations, not required dependencies.
 

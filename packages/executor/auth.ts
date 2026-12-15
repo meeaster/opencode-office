@@ -1,4 +1,4 @@
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import { Config, Effect, FileSystem, Option, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -25,10 +25,6 @@ const Configuration = Schema.Struct({ setup: Schema.Boolean });
 const Organizations = Schema.Array(Schema.Struct({ id: Schema.NonEmptyString, name: Schema.String }));
 const Token = Schema.Struct({ key: Schema.NonEmptyString });
 const Context = Schema.Struct({ organization: Schema.NonEmptyString });
-
-export const distinctStore = ({ office, settings }: Inputs) => office.serverSecrets && posix.normalize(office.serverSecrets) === posix.normalize(settings.owner_store)
-  ? Effect.fail(new PackageError({ message: "owner_store must be distinct from secrets.server" }))
-  : Effect.void;
 
 export const credentials = Effect.fn("executor.credentials")(function* ({ office, machineData, settings }: Inputs) {
   const file = settings.owner_store;
@@ -109,7 +105,6 @@ export const publish = Effect.fn("executor.publish")(function* ({ office, settin
 
 export const ensureKey = Effect.fn("executor.ensureKey")(function* (inputs: Inputs, setup?: { email?: string; prompt?: Prompt }) {
   const { office, settings, machineData } = inputs;
-  yield* distinctStore(inputs);
   const { url, envFile } = pointer(machineData, settings.port);
   const key = yield* localKey(envFile);
   if (key) {

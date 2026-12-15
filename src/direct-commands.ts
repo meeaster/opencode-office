@@ -8,7 +8,7 @@ import type { DeclaredCommand, Gathered } from "./gather.ts";
 import { exclusionUpdate, officeInfo } from "./lifecycle-inputs.ts";
 import { machineData, OfficeError } from "./office.ts";
 import { Console, Effect, Result, Schema } from "effect";
-import type { CommandInputs } from "../sdk/index.ts";
+import type { AppliedCommand, CommandInputs } from "../sdk/index.ts";
 
 /** A result written exactly as it is (`ResultText`). */
 const ExactText = Schema.Struct({ exact: Schema.String });
@@ -101,7 +101,7 @@ function helpFor(commands: ReadonlyArray<DeclaredCommand>, words: ReadonlyArray<
  * matched command, fails it. A `run` handler gets standard output back; a `result` handler's text
  * is all the command writes there, and nothing when it fails.
  */
-export const dispatchGathered = Effect.fn("directCommands.dispatchGathered")(function* (office: Office, load: Gathered, words: Array<string>, restore: Effect.Effect<void>) {
+export const dispatchGathered = Effect.fn("directCommands.dispatchGathered")(function* (office: Office, load: Gathered, words: Array<string>, restore: Effect.Effect<void>, applied?: (owner: string) => AppliedCommand) {
   const requested = words.join(" ");
 
   // With the gate's problems, ownership conflicts too: no package loaded, so the command may be a typo.
@@ -132,7 +132,7 @@ export const dispatchGathered = Effect.fn("directCommands.dispatchGathered")(fun
     return yield* new OfficeError({ message: `${match.name}: ${problems.join("; ")}` });
   }
   const [{ owner, command, settings = {} }] = match.matches;
-  const inputs: CommandInputs = { office: officeInfo(office), machineData: machineData(office, owner), entries: load.entries, settings: structuredClone(settings), args: match.args, updateExcluded: yield* exclusionUpdate(office) };
+  const inputs: CommandInputs = { ...(applied && { applied: applied(owner) }), office: officeInfo(office), machineData: machineData(office, owner), entries: load.entries, settings: structuredClone(settings), args: match.args, updateExcluded: yield* exclusionUpdate(office) };
 
   if (command.run) {
     yield* restore;

@@ -63,7 +63,7 @@ const isReturnedLines = Schema.is(Schema.UndefinedOr(Schema.Array(Schema.String)
 /** A package function's lines, each under the package's name, or the problem naming the package. */
 export type PackageLines = { ok: true; lines: Array<string> } | { ok: false; problem: string };
 
-type Phase = "sync" | "up" | "down";
+type Phase = "publish" | "sync" | "up" | "down";
 
 function failed(name: string, phase: Phase | "onboard", error: unknown) {
   return { ok: false, problem: `package ${name}: its ${phase} failed: ${error instanceof Error ? error.message : String(error)}` } satisfies PackageLines;
@@ -88,7 +88,7 @@ export const packageLines = Effect.fn("lifecycleInputs.packageLines")(function* 
   return { ok: true, lines: (returned.success ?? []).map(line => `package ${name}: ${line}`) } satisfies PackageLines;
 });
 
-type SyncRun = { phase: "sync" } & Pick<SyncInputs, "exclude">;
+type SyncRun = ({ phase: "sync" } | { phase: "publish"; prepared: ReadonlyMap<string, (inputs: SyncInputs) => Called> }) & Pick<SyncInputs, "exclude">;
 
 type UpRun = { phase: "up"; starting: (name: string) => Effect.Effect<void> } & Pick<UpInputs, "toolPostinstallFailed" | "upgrade" | "compose">;
 
@@ -101,8 +101,9 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
 
   const updateExcluded = yield* exclusionUpdate(office);
 
-  if (run.phase === "sync") {
-    return yield* packageLines(name, run.phase, () => manifest.sync?.({ ...inputs(), exclude: run.exclude, updateExcluded }));
+  if (run.phase !== "up") {
+    const hook = run.phase === "sync" ? manifest.sync : run.prepared.get(name);
+    return yield* packageLines(name, run.phase, () => hook?.({ ...inputs(), exclude: run.exclude, updateExcluded }));
   }
 
   yield* run.starting(name);
@@ -118,7 +119,7 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
 export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: SyncRun): Stream.Stream<PackageLines, never, PackageServices>;
 export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: UpRun): Stream.Stream<PackageLines, never, PackageServices | UserSystemd>;
 export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices | UserSystemd> {
-  return Stream.fromIterable(gathered.packages.filter(({ manifest }) => manifest[run.phase] !== undefined)).pipe(Stream.mapEffect(item => runHook(office, gathered, run, item)));
+  return Stream.fromIterable(gathered.packages.filter(({ entry, manifest }) => run.phase === "publish" ? run.prepared.has(entry.name) : manifest[run.phase] !== undefined)).pipe(Stream.mapEffect(item => runHook(office, gathered, run, item)));
 }
 
 export function dependencies(packages: Completed["packages"]) {

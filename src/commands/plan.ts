@@ -3,7 +3,6 @@ import { Command } from "effect/cli";
 
 import { desiredObservation } from "../desired.ts";
 import { writeDesired } from "../inspection.ts";
-import { hostRequirements } from "../typed-gather.ts";
 import { commandProject, Invocation, OfficeFlag } from "./invocation.ts";
 
 export const planCommand = Command.make("plan", {}, () => Effect.gen(function* () {
@@ -23,8 +22,6 @@ export const planCommand = Command.make("plan", {}, () => Effect.gen(function* (
       `  ${id}`, slot, commit ? `${collection}@${commit.slice(0, 12)}` : `${collection} (workspace)`,
       integrations?.length ? `integrations: ${integrations.join(", ")}` : undefined,
     ].filter(Boolean).join(" · ")),
-    "Host supplied by this distribution:",
-    `  ${hostRequirements.join(", ")}`,
   ].join("\n"));
 })).pipe(
   Command.withDescription("validate office.ts and record the desired selection without applying it"),

@@ -30,15 +30,16 @@ import { systemd } from "../../../packages/systemd/handles.ts";
 import type { UnitFacts, UnitToolClaim, UserUnit } from "../../../packages/systemd/handles.ts";
 import { activeBin, readRecord, resolveIn } from "../../../packages/tools/applied.ts";
 import type { AppliedRecord, Resolved } from "../../../packages/tools/applied.ts";
-import type { Entries } from "../../../sdk/index.ts";
+import type { Entries, RunningUnit } from "../../../sdk/index.ts";
 import type { MachineClaims } from "../mise-integration/projection.ts";
 import { officeInfo } from "../../lifecycle-inputs.ts";
-import { OfficeError } from "../../office.ts";
+import { machineData, OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { launchProfile, packageLaunch } from "./package-launch.ts";
 import type { LaunchProfile } from "./package-launch.ts";
 import { decode } from "../../parse.ts";
 import { atomicWrite } from "../../lib/atomic-write.ts";
+import { claim, consentCommand, serviceEnvironment } from "../machine/record.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { activationProblem, enableUnit, installProblem, ownershipProblem, removeUnit, running, unitPresent, unitSha256, writeUnit } from "./user-units.ts";
 import { UserSystemd } from "./user-systemd.ts";
@@ -196,12 +197,19 @@ function declaresTool(item: UnitPackage, tool: UnitToolClaim): boolean {
 /** The units packages declare, and a problem for each declaration office can't use. */
 type Declarations = { units: Array<Declared>; problems: Array<string> };
 
+export function hasDeclaredUnits(entries: Entries) {
+  return entries(systemd.userUnits).length > 0;
+}
+
 /** The units the office's packages declare. */
-function declaredUnits(office: Office, gathered: UnitInputs): Declarations {
+function declaredUnits(office: Office, gathered: UnitInputs, only?: { owner: string; id: string }): Declarations {
   const units: Array<Declared> = [];
   const problems: Array<string> = [];
 
   for (const { value, owner } of gathered.entries(systemd.userUnits)) {
+    if (only && (only.owner !== owner || only.id !== value.id)) {
+      continue;
+    }
     const item = gathered.packages.find(found => found.entry.name === owner);
     const name = unitName(office, owner, value.id);
 
@@ -243,6 +251,7 @@ function facts(office: Office, declared: Declared, launch: LaunchProfile, script
   return {
     office: officeInfo(office),
     dir: declared.dir,
+    machineData: machineData(office, declared.owner),
     launch: (script) => {
       scripts.push(script);
 
@@ -308,6 +317,10 @@ const render = Effect.fnUntraced(function* (office: Office, declared: Declared, 
       yield* packageFile(dir, script, what);
     }
 
+    if (scripts.length) {
+      inputs.push(["host environment", unitSha256(yield* serviceEnvironment(office))]);
+    }
+
     if (text.trim() === "" || text.includes("\0")) {
       return { ok: false, problem: `${what}: its unit text must be the unit file's contents` } satisfies Rendered;
     }
@@ -371,9 +384,18 @@ const admit = Effect.fnUntraced(function* (office: Office, gathered: UnitInputs)
   return { context, units, receipts };
 });
 
+const requireConsent = Effect.fnUntraced(function* (office: Office) {
+  if ((yield* claim(office)).kind !== "ours") {
+    return yield* new OfficeError({ message: `Package user units require machine consent; run ${consentCommand}` });
+  }
+});
+
 /** What `up` refuses before it starts any service: declarations office can't use and destinations it doesn't own. */
 export const precheckUnits = Effect.fn("units.precheckUnits")(function* (office: Office, gathered: UnitInputs) {
-  yield* admit(office, gathered);
+  const { units } = yield* admit(office, gathered);
+  if (units.length) {
+    yield* requireConsent(office);
+  }
 });
 
 /** Whether the package's probe, if any, says the unit's main process `pid` serves; a probe that throws says no. */
@@ -423,7 +445,7 @@ const ready = (context: UnitsContext, desired: Desired, accepts: (invocation: st
 );
 
 /** What one unit's step said, and which of `Reconciled`'s lists it goes in: done (and verified ready), pending an upgrade, or the failure. */
-type Step = [keyof Reconciled, string];
+type Step = ["lines", string, number] | ["pending" | "failed", string];
 
 /**
  * Why a running unit isn't current: its definition changed, its launch inputs differ from the
@@ -443,7 +465,7 @@ function staleDetail(pid: number): string {
 }
 
 /** Brings one rendered unit to its desired state, as the module comment says. */
-const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desired, receipt: Receipt | undefined, { upgrade, wait }: { upgrade: boolean; wait: Patience }) {
+const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desired, receipt: Receipt | undefined, { upgrade, wait, expected }: { upgrade: boolean; wait: Patience; expected?: Served }) {
   const { office, dir } = context;
   const systemd = yield* UserSystemd;
   const state = yield* systemd.state(desired.name);
@@ -453,7 +475,11 @@ const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desir
   const activation = Effect.flatMap(systemd.state(desired.name), now => activationProblem(dir, desired.name, desired.sha256, now));
   const unreadyNow = Effect.map(systemd.state(desired.name), now => unready(desired.name, now));
 
-  if (up && current) {
+  const sameProcess = (now: UnitState, prior: Served) => now.active === "active" && now.pid === prior.pid && now.invocation === prior.invocation;
+  if (expected && (!sameProcess(state, expected) || state.stale || state.enabled !== "enabled")) {
+    return ["failed", `${desired.name}: running unit changed before upgrade`] satisfies Step;
+  }
+  if (up && current && !expected) {
     // Systemd's view is stale though the file is office's bytes (touched, or a drop-in removed): only --upgrade reloads, then checks again.
     if (state.stale && !upgrade) {
       return ["pending", `${desired.name}: ${staleDetail(state.pid)}`] satisfies Step;
@@ -471,18 +497,27 @@ const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desir
     }
     const served = yield* ready(context, desired, invocation => invocation === receipt.invocation, wait);
 
-    return (served === undefined ? ["failed", yield* unreadyNow] : ["lines", `${desired.name}: unchanged, ready as PID ${served.pid}`]) satisfies Step;
+    return (served === undefined ? ["failed", yield* unreadyNow] : ["lines", `${desired.name}: unchanged, ready as PID ${served.pid}`, served.pid]) satisfies Step;
   }
 
   if (up && !upgrade) {
     return ["pending", `${desired.name}: ${pendingDetail(state.pid, changed, receipt?.applied, desired.revision)}`] satisfies Step;
   }
 
+  if (up && process.platform === "linux") {
+    const groups = yield* (yield* FileSystem.FileSystem).readFileString("/proc/self/cgroup");
+    if (groups.split(/[/\n]/).includes(desired.name)) {
+      return ["failed", `${desired.name}: refusing to restart the caller's unit; run from an outside terminal`] satisfies Step;
+    }
+  }
   const enable = state.enabled !== "enabled";
   // Before anything starts, the receipt stops vouching for a process: only a verified one gets it back.
   const unverified: Receipt = { owner: desired.owner, sha256: desired.sha256 };
 
   if (changed) {
+    if (expected && receipt) {
+      yield* saveReceipt(office, desired.name, { owner: receipt.owner, sha256: receipt.sha256 });
+    }
     yield* receiptFolder(office);
     yield* writeUnit(dir, desired.name, desired.text, { enable, record: sha256 => writeReceipt(office, desired.name, { ...unverified, sha256 }) });
   } else {
@@ -500,7 +535,14 @@ const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desir
   if (problem !== undefined) {
     return ["failed", problem] satisfies Step;
   }
-  yield* (up ? systemd.restart(desired.name) : systemd.start(desired.name));
+  if (expected) {
+    if (!sameProcess(yield* systemd.state(desired.name), expected)) {
+      return ["failed", `${desired.name}: running unit changed before restart`] satisfies Step;
+    }
+    yield* systemd.tryRestart(desired.name);
+  } else {
+    yield* (up ? systemd.restart(desired.name) : systemd.start(desired.name));
+  }
   const served = yield* ready(context, desired, invocation => !up || invocation !== state.invocation, wait);
 
   if (served === undefined) {
@@ -508,7 +550,65 @@ const apply = Effect.fnUntraced(function* (context: UnitsContext, desired: Desir
   }
   yield* saveReceipt(office, desired.name, { ...unverified, applied: desired.revision, invocation: served.invocation });
 
-  return ["lines", `${desired.name}: ${up ? "restarted" : "started"}${changed ? " with its new definition" : ""}, ready as PID ${served.pid}`] satisfies Step;
+  return ["lines", `${desired.name}: ${up ? "restarted" : "started"}${changed ? " with its new definition" : ""}, ready as PID ${served.pid}`, served.pid] satisfies Step;
+});
+
+/** A handle for the command owner's live invocation. Its baseline precedes the package's upgrade. */
+export const runningUnit = Effect.fn("units.runningUnit")(function* (office: Office, gathered: UnitInputs, owner: string, id: string, { patience: wait = patience }: UnitsRun = {}) {
+  const { units: [declared], problems } = declaredUnits(office, gathered, { owner, id });
+  if (!declared) {
+    return yield* new OfficeError({ message: `Package ${owner} has no user unit ${id}` });
+  }
+
+  const context = { office, dir: (yield* machineFolders).systemdUser };
+  const { name } = declared;
+  const manager = yield* UserSystemd;
+  const state = yield* manager.state(name);
+  if (!running(state) || state.pid <= 0) {
+    return undefined;
+  }
+  const inspect = Effect.fnUntraced(function* () {
+    const receipt = (yield* readReceipts(office)).get(name);
+    if (!receipt || !(yield* unitPresent(context.dir, name))) {
+      return yield* new OfficeError({ message: `${name}: missing recorded unit; run office up --upgrade` });
+    }
+    const problem = yield* activationProblem(context.dir, name, receipt.sha256, yield* manager.state(name));
+    if (problem || problems.length) {
+      return yield* new OfficeError({ message: problem ?? problems.join("; ") });
+    }
+    const rendered = yield* render(office, declared, gathered.entries);
+    if (!rendered.ok) {
+      return yield* new OfficeError({ message: rendered.problem });
+    }
+    return { desired: rendered.desired, receipt };
+  });
+  const baseline = yield* Effect.result(inspect());
+  const expected = { pid: state.pid, invocation: state.invocation };
+  return {
+    pid: state.pid,
+    applyUpgrade: () => Effect.gen(function* () {
+      yield* requireConsent(office);
+      if (Result.isFailure(baseline)) {
+        return yield* baseline.failure;
+      }
+      const before = baseline.success;
+      if (state.active !== "active" || !expected.invocation || before.receipt.invocation !== expected.invocation) {
+        return yield* new OfficeError({ message: `${name}: unverified running process; run office up --upgrade` });
+      }
+      if (state.stale || state.enabled !== "enabled" || before.receipt.applied !== before.desired.revision || before.receipt.sha256 !== before.desired.sha256) {
+        return yield* new OfficeError({ message: `${name}: a change was already pending when the handle was taken; take the handle before the upgrade or run office up --upgrade` });
+      }
+      const { desired, receipt } = yield* inspect();
+      if (receipt.applied !== before.receipt.applied || receipt.sha256 !== before.receipt.sha256 || receipt.invocation !== expected.invocation) {
+        return yield* new OfficeError({ message: `${name}: recorded unit changed since the handle was taken; run office up --upgrade` });
+      }
+      const [kind, detail, pid] = yield* apply(context, desired, receipt, { upgrade: true, expected, wait });
+      if (kind !== "lines") {
+        return yield* new OfficeError({ message: detail });
+      }
+      return { pid };
+    }).pipe(Effect.provideService(UserSystemd, manager)),
+  } satisfies RunningUnit;
 });
 
 function unready(name: string, state: UnitState): string {

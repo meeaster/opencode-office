@@ -88,7 +88,7 @@ try {
     import { loadSelection } from "@office/core";
     const selection = await loadSelection(() => import("./office.ts"));
     deepStrictEqual(selection.packages.map(entry => entry.id), [
-      "tools", "mise-integration", "opencode", "office", "references", "seeds", "cron", "secrets",
+      "tools", "mise-integration", "opencode", "office", "references", "seeds", "cron", "systemd", "secrets",
       "executor", "knowledge", "browser", "commit-hooks", "secret-scanning",
     ]);
   `], { cwd, stdio: "inherit" });

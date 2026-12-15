@@ -49,10 +49,9 @@ test("only Desktop with TWG registers the Jira API and page; neither GitHub nor 
       const dir = join(root, String(enabled) + String(twg));
       writeUnit(dir, {
         imports: `import { Atlassian } from "@office/core/atlassian";
-          import { Desktop } from "@office/core/desktop";
-          import { Systemd } from "@office/core/systemd";`,
+          import { Desktop } from "@office/core/desktop";`,
         program: `yield* Atlassian({ twg: ${twg}, enable_skills: false, opencode_mcp: false, jira: ${JSON.stringify(settings)} });
-          ${enabled ? "yield* Systemd(); yield* Desktop();" : ""}`,
+          ${enabled ? "yield* Desktop();" : ""}`,
       });
       const { gather } = await readUnit(dir);
       const expected = enabled && twg;

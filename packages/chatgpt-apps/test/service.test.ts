@@ -14,6 +14,7 @@ import type { Key, KeyReader } from "../service.ts";
 
 const facts = (dir: string): UnitFacts => ({
   office: { dir, name: "test", launcher: "office" },
+  machineData: join(dir, "state/data/chatgpt-apps"),
   dir: join(dir, "packages/chatgpt-apps"),
   launch: script => `Environment="HOME=/home/fixture"\nExecStart="/bin/bash" "-ec" "launch ${script}"`,
   executable: () => "",
