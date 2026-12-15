@@ -1,6 +1,5 @@
 // The one writer of systemd user unit files that office owns by hash. Each destination has one
-// record of the bytes office wrote there, kept by its owner: managed OpenCode's in the machine
-// record, packages' native units in the office's state (src/features/systemd/units.ts). Whoever keeps
+// record of the bytes office wrote there, kept in the office state. Whoever keeps
 // the record decides when a unit starts or restarts; this module only says whether office may
 // write or remove a destination, writes whole files and reloads the user manager after a change.
 //

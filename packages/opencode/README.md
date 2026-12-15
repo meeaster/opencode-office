@@ -4,6 +4,10 @@ Before removing OpenCode from `office.ts`, stop the server with `office down`, t
 
 Pairing, session instructions, measured context probes and runtime checks read the password from the native OpenCode service registration under `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`). The registered URL must match the server configured for this office. For a custom build, set `OPENCODE_CHANNEL` to its build channel to use its channel-specific registration file.
 
+Even without a server, selecting OpenCode contributes `~/.opencode/bin` and `OPENCODE_DISABLE_AUTOUPDATE=1` to the host environment. Applying these to terminals through `env.sh` requires machine consent.
+
+With a configured server this package requires Systemd and registers `office-<name>-pkg-opencode.server.service`. After machine consent, up starts it and verifies its PID and configured origin against the registration and authenticated API. Stop any other listener yourself. Down stops and removes the unit; apply pending launch changes from an outside terminal with `office up --upgrade`.
+
 In `office check`, the outside-the-office inventory counts as one passed check; each shadowed skill or plugin gets its own warning.
 
 Its server plugin offers `opencode-plugin` for building and verifying plugins and desktop panels, and `opencode-sessions` for searching conversation history.
@@ -49,8 +53,9 @@ Run `office sync`, then `office up`. Whenever a server is configured and Executo
 ## Install and daily upgrade
 
 - **Installs** OpenCode's native launcher, `~/.opencode/bin/opencode`, with `mise.installs.add`. Sync writes `.office/mise/opencode.toml` with a `postinstall` hook that runs `scripts/install.ts` while the launcher is missing, and an `opencode:install` task that runs it on demand (`mise run opencode:install`). The package requires Bun to run the script. It downloads <https://opencode.ai/v2/install> to a temporary file and runs it with `bash` and `--no-modify-path`, so no shell startup file changes. Office doesn't pin a version.
-- **Upgrades** it with a daily job, `package.opencode.upgrade`, at 07:30 UTC: `scripts/upgrade.sh` uses the applied `host-opencode-upgrade` route, which upgrades the managed server through OpenCode's own updater and verifies it (see "Managed OpenCode" in the [README](../../README.md)). In an office without a configured `opencode.server` it prints that there is nothing to upgrade and exits 0. In `Standard`’s `cron` options set `overrides: { "package.opencode.upgrade": { schedule: "15 9 * * *" } }` or use `{ enabled: false }` for that job. Run `office sync` then `office up`.
-- The launcher installation and upgrade job are separate from configuring a server.
+- **Upgrade.** Run `office opencode upgrade` manually, or use the daily timer (on by default): `package.opencode.upgrade` runs at 07:30 UTC. Both use `applied command opencode upgrade`, lock beside the native launcher, verify the systemd PID against the native registration and authenticated API, and run the updater through the verified Socket Firewall. Missing or disabled screening refuses the update. A stopped or unconfigured server leaves the binary untouched.
+- **Activation.** `server.after_upgrade` takes `"hold"` (default) or `"restart"`. With `"hold"`, the old process stays up and `office check` reports the pending definition change. Activate it from an outside terminal with `office up --upgrade` after the updater finishes; that command does not take the upgrade lock. With `"restart"`, a newer binary replaces only the verified running server and the command confirms its PID and version. An older installed release is refused. An unrelated pending change or running the restart inside the server’s own cgroup prevents automatic activation.
+- **Terminals.** OpenCode never self-updates in terminals that source the office’s `env.sh`. With a running managed server, the daily job keeps the binary current through the screened upgrade command. Without a configured server, nothing upgrades it automatically: run `opencode upgrade` yourself. This explicit command works with `OPENCODE_DISABLE_AUTOUPDATE=1` set.
 
 ## Desktop app on Windows
 
@@ -69,7 +74,7 @@ yield* Office.Standard({ opencode: { windows_desktop: true } });
 - Two packages setting one key, or keys where one lies inside the other, fail `office sync`, naming both.
 - The owner's own `.opencode/opencode.jsonc` or `.opencode/opencode.json` wins: an entry for a key it sets is left out, and `office check` warns, naming the key, the package and the file. It wins `experimental` whole: OpenCode reads that block from the highest-priority document that sets it, and the merged document ranks above the owner's files, so an `experimental.<key>` entry is left out whenever the owner's file sets `experimental`. An entry the owner's file sets to the same value is left out without a warning.
 - The merged document also ranks above the user's global config, so a package's `experimental` entry replaces a global `experimental` block on the managed server.
-- The merged document is part of the managed server's plan. A change shows as a pending restart; `office up --upgrade` or `office setup` restarts the server with it. With no entries, no document is written and the server gets no `OPENCODE_CONFIG_CONTENT`.
+- The merged document is part of the managed server's plan. A change shows as a pending restart; `office up --upgrade` from an outside terminal restarts the server with it. With no entries, no document is written and the server gets no `OPENCODE_CONFIG_CONTENT`.
 - Only the office's managed server receives them. An office without a configured `opencode.server` has none.
 
 See [Register a package's OpenCode assets](../../docs/opencode-authoring.md) for the plugin and panel contract and the details.

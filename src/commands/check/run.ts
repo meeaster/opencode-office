@@ -5,8 +5,6 @@ import { requireResolutions } from "../../resolutions.ts";
 import { checkApplication } from "./project.ts";
 import { machineReport } from "../../features/machine/owned-files.ts";
 import { machineUse, machineReconciliation } from "../../features/machine/plan.ts";
-import { matchesServerUnit, requireServerConsent } from "../../features/opencode/server-units.ts";
-import { planServer, serverReport } from "../../features/opencode/host-server.ts";
 import { unitStatus } from "../../features/systemd/units.ts";
 import { officeCommands } from "../../features/tools/host-tools.ts";
 import type { Gathered } from "../../gather.ts";
@@ -15,7 +13,7 @@ import type { Office } from "../../office.ts";
 import { onTerminal } from "../../report/index.ts";
 import type { Reporter, Stage } from "../../report/index.ts";
 import { commandOffice, commandProject, exitStatus, OfficeFlag, VerboseFlag, withReporter } from "../invocation.ts";
-import { anyFailure, checkLine, context, messageOf } from "./context.ts";
+import { checkLine, context } from "./context.ts";
 import type { Report } from "./context.ts";
 import { firewallChecks, officeToolChecks, officeToolLookup, shellCheck, toolsNotes } from "./host.ts";
 import { inOrder } from "./ordered.ts";
@@ -90,17 +88,6 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
         yield* output.report(line.ok, line.name, line.detail);
       }
     })),
-    step(output => office.opencode === undefined ? Effect.void : anyFailure(Effect.gen(function* () {
-      yield* requireServerConsent(office);
-
-      const plan = yield* planServer(office);
-      const matches = yield* matchesServerUnit(office, plan);
-
-      return yield* serverReport(office, plan, matches);
-    })).pipe(Effect.matchEffect({
-      onSuccess: (status) => output.report(status.ok, "managed OpenCode", status.detail),
-      onFailure: (error) => output.report(false, "managed OpenCode", messageOf(error)),
-    }))),
     step(output => unitStatus(office, run.gathered, output.report)),
     step(output => machine === "wanted" ? shellCheck(output.report) : Effect.void),
     step(output => selectsPackage(office, "tools") ? versionChecks(office, output.report) : Effect.void),
@@ -163,7 +150,7 @@ export const checkCommand = Command.make("check", {}, () => Effect.gen(function*
     yield* exitStatus(1);
   }
 })).pipe(
-  Command.withDescription("report drift from the project and its last sync, the running containers and opted-in managed OpenCode, the applied settings included; it writes nothing (office sync publishes them)"),
-  Command.withShortDescription("report drift from the project and its last sync, the running services and managed OpenCode; writes nothing"),
+  Command.withDescription("report drift from the project and its last sync, the running services, the applied settings included; it writes nothing (office sync publishes them)"),
+  Command.withShortDescription("report drift from the project and its last sync, the running services; writes nothing"),
   Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
 );

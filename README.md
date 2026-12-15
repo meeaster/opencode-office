@@ -123,7 +123,7 @@ Nothing converts an office; in the office folder, follow the procedure for where
 3. In `package.json`, delete `"packageManager"`, and point `@office/core` at the release to adopt if its ref doesn't already reach it.
 4. Delete `pnpm-lock.yaml`, whose leading document recorded pnpm and is refused even when resolving, then run `office install --resolve --install-deps --office .`: it installs Socket Firewall in `host-tools` at `office.lock`'s pin, then has mise install pnpm behind it, and writes the lock anew. Review it as for a new project.
 5. `office sync`: it removes the old `sfw/sfw` from the machine folder and points the office's link in mise's global conf.d at `machine.mise.toml`.
-6. `office up`, then `office check`. Commit the changed files. If an OpenCode server was started outside the office's unit meanwhile, `office up` refuses until it is stopped or `office up --upgrade` takes over.
+6. `office up`, then `office check`. Commit the changed files. If an OpenCode server was started outside the office's unit meanwhile, `office up` refuses until it is stopped by its supervisor.
 
 `office.ts`, `office.lock` and the files outside the office keep their shapes.
 
@@ -318,14 +318,12 @@ To see where a command's time goes, set `OFFICE_TRACE`. An absolute file path ap
 |---|---|
 | `OFFICE_DIR` | The office's folder |
 | `OFFICE_STATE` | The office's runtime state: `office.ts`'s `state`, else `~/.local/share/office/<name>` |
-| `OFFICE_OPENCODE_URL` | OpenCode as containers reach it: the configured URL with a loopback host replaced by `host.docker.internal`. The office's own services (a dashboard API) use it |
 | `<NAMESPACE>_<SETTING>`, and each secret | Package settings and generated secrets (see "Services") |
 
 The state folder holds:
 
 | Path | Holds |
 |---|---|
-| `secrets.env` | `OPENCODE_PASSWORD`, the OpenCode server's password, which you put there (see "OpenCode on the host") |
 | `data/executor/office-executor.env` | `EXECUTOR_TOKEN` and `EXECUTOR_ORGANIZATION`, the office's one Executor key, which `office setup` keeps (mode 600). The `executor` package's deploys and the office's own services use it |
 | `cron-gitconfig` | With a `git` identity: the global git config the cron timers run with (yours, included, then the office's identity) |
 | `applied.json` | The runtime pins `office up` last applied |
@@ -370,27 +368,11 @@ For an exact runtime use `{ pin: "2026.11.8" }` instead of a track. `ages` overr
 
 `office pin` keeps a held tracked version when possible, using the distribution's tested defaults for a new office. It is not a request for the latest release. `office upgrade-tools` advances eligible tracked versions without rewriting `office.ts`. Review `office.lock` after sync and startup too: shared tools with no pin can be deferred until Socket Firewall is installed. pnpm isn't a runtime office pins: its version is a line of `machine.mise.toml`, which `office upgrade-tools` bumps like the file's other exact pins. An existing unsatisfied pin can block sync.
 
-- `office up` starts from the applied sfw version when present. Use `office up --upgrade` to move it to a newer pin. `office up --upgrade` also applies a bumped `tools.mise`: before anything stops, it installs that version in host-tools (checked against `office.lock`'s SHA-256 on linux-x64, the release's elsewhere), which needs this machine's consent (see "Machine"), and only then records it as applied; without consent, or when a check fails, it stops there and the shared tools keep running the applied mise. A host mise that already reports the bump is applied as it is. A `tools.mise` moved back to an older version, followed by `office pin`, is applied the same way. The `opencode` package's daily job upgrades OpenCode through its native updater, and the `claude` and `codex` packages' jobs update theirs. `office check` reports the host server's OpenCode version.
+- `office up` starts from the applied sfw version when present. Use `office up --upgrade` to move it to a newer pin. `office up --upgrade` also applies a bumped `tools.mise`: before anything stops, it installs that version in host-tools (checked against `office.lock`'s SHA-256 on linux-x64, the release's elsewhere), which needs this machine's consent (see "Machine"), and only then records it as applied; without consent, or when a check fails, it stops there and the shared tools keep running the applied mise. A host mise that already reports the bump is applied as it is. A `tools.mise` moved back to an older version, followed by `office pin`, is applied the same way. The `claude` and `codex` packages' jobs update theirs. `office check` reports the host server's OpenCode version.
 
 ## OpenCode on the host
 
-1. Install OpenCode's native launcher if `~/.opencode/bin/opencode` isn't there yet; `office setup` and `office up` need it before the `opencode` package's own install runs:
-
-   ```sh
-   curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
-   ```
-
-   For a new `studio` office, store the server password as follows. If `secrets.env` already has `OPENCODE_PASSWORD`, update that line instead of adding another:
-
-   ```sh
-   state="$HOME/.local/share/office/studio"  # adjust for the name or state in Office.define
-   password=$(~/.opencode/bin/opencode service get password) && test -n "$password" && mkdir -p "$state" &&
-     (umask 077; printf 'OPENCODE_PASSWORD=%s\n' "$password" >> "$state/secrets.env")
-   unset password
-   ```
-
-   An office without `opencode.server` skips this step.
-
+1. Select the OpenCode package and configure its server as shown below.
 2. `office setup` once, which asks whether the office may manage this machine (see "Machine"); `--manage-machine` says yes unattended.
 3. `office up`. It starts the selected packages' and the office's own Compose services, installs Socket Firewall (see "Socket Firewall"), runs `mise trust` and `mise install` for the root's `mise.toml` if present (through sfw when enabled), then, with Mise Integration selected, runs `mise install` from `/` for machine-wide files linked from `.office/mise/` and `machine.mise.toml`, and installs the cron timers.
 4. `office check`. With the `executor` package, run `office executor setup --owner-email <email>` first if `up` reports a missing key.
@@ -411,25 +393,19 @@ yield* Office.Standard({
 });
 ```
 
-Use the same loopback address as OpenCode's background service (`opencode service get port`; the default is 49374). Leave its password in OpenCode's service settings and put the same password in `<state>/secrets.env` as above. The service registration and the session database stay where OpenCode keeps them. Leave OpenCode's background service enabled in its own settings (`disabled` makes interactive clients use a separate server), and do not set `opencode service set env` variables: OpenCode gives those precedence over the unit. Omit `opencode.server` for an office with no OpenCode server: office then writes no unit, `office check` skips the server's checks, and apps that need the server fail to deploy. Leave `opencode.executor_app` off in that case.
+Use the same loopback address as OpenCode's background service (`opencode service get port`; the default is 49374). Office reads credentials directly from OpenCode’s native service registration. The service registration and the session database stay where OpenCode keeps them. Leave OpenCode's background service enabled in its own settings (`disabled` makes interactive clients use a separate server), and do not set `opencode service set env` variables: OpenCode gives those precedence over the unit. Omit `opencode.server` for an office with no OpenCode server: office then writes no unit, `office check` skips the server's checks, and apps that need the server fail to deploy. Leave `opencode.executor_app` off in that case.
 
-With machine-management consent and after `office sync`, `office up` writes and enables `office-<name>-opencode.service` through the same hash-backed writer as packages' native units (see "Host services"), its hash kept in the machine record: it refuses a file there the record doesn't list, a file changed since office wrote it, a unit systemd loads from another file and a drop-in. It uses `~/.opencode/bin/opencode` if installed there (step 1 above, or later the `opencode` package's install, see below), otherwise looks in the user and system bin directories in the unit's own PATH. It reuses a recorded nonstandard path while that executable is available; the first `up` with a nonstandard installation finds it on PATH. It sources the office's `env.sh` so agents get the same Socket Firewall wrappers, package settings and release ages as the terminal. The unit itself never installs or upgrades OpenCode or Claude Code.
+The OpenCode package registers `office-<name>-pkg-opencode.server.service` with the systemd package when a server is configured. Standalone `OpenCode({ server })` needs `Systemd()`; `Standard()` includes it. After sync and machine consent, `office up` launches the native binary under the verified host environment and waits for its systemd MainPID, native registration and authenticated `/api/info` PID to agree. Stop any foreign listener before starting the unit.
 
 For LAN access, add `listen_host: "0.0.0.0"` under `opencode.server`, keeping `url: "http://127.0.0.1:49374"`. Only the managed OpenCode listener binds all IPv4 interfaces; local clients still use loopback and containers still use `host.docker.internal`. From another device connect to `http://<host-LAN-IP>:49374` with the service credentials. On WSL the Windows network must also route or forward the port to WSL. Removing `listen_host` restores the loopback default. Apply a listener change from a separate terminal with `office sync` then `office up --upgrade`.
 
-The `opencode` package installs OpenCode's native launcher, `~/.opencode/bin/opencode`, when `office up` runs `mise install` and it is missing: `scripts/install.ts` downloads <https://opencode.ai/v2/install> and runs it with `--no-modify-path`, so no shell startup file changes (`mise run opencode:install` repairs an install). It also schedules `package.opencode.upgrade` at **07:30 UTC daily**. In an office without `opencode.server` the job prints `office: this office has no OpenCode server; nothing to upgrade` and exits 0; selecting the package installs the launcher and timer even without a server. Otherwise it runs `sfw opencode upgrade` on the native launcher, with the office's Socket Firewall in `host-tools/bin/sfw` (see "Socket Firewall"). It refuses to upgrade OpenCode while the firewall is off or sfw isn't installed there, and holds a machine-wide lock (`upgrade-opencode.lock` in the machine folder) across the upgrade and its verification. The upgrade follows OpenCode's release channel, not project pins or the ordinary dependency minimum age. While the office has `opencode.server`, `env.sh` disables OpenCode's background auto-update with `OPENCODE_DISABLE_AUTOUPDATE=1` for terminals that source it and for the managed unit, and, when the office selects the `claude` package, Claude Code's with `DISABLE_AUTOUPDATER=1`; it does not configure independently launched clients.
-
-To run the same job on demand, use `office cron run package.opencode.upgrade` from a separate terminal: an upgrade can restart the server. To change the time, set `cron: { overrides: { "package.opencode.upgrade": { schedule: "15 9 * * *" } } }` on `Standard`, then run `office sync` and `office up`. Use `{ enabled: false }` to disable the scheduled run.
+The `opencode` package installs OpenCode's native launcher, `~/.opencode/bin/opencode`, when `office up` runs `mise install` and it is missing: `scripts/install.ts` downloads <https://opencode.ai/v2/install> and runs it with `--no-modify-path`, so no shell startup file changes (`mise run opencode:install` repairs an install). The server disables native auto-update. `office opencode upgrade` and the daily `package.opencode.upgrade` timer use the last synced policy. They verify the running server and run the native updater through the installed Socket Firewall. If the server is stopped or unconfigured, they leave the binary alone.
 
 Claude Code and Codex are packages an office selects: [`claude`](packages/claude/README.md) and [`codex`](packages/codex/README.md). Selecting one is how an office gets the tool installed and kept updated: each installs the vendor's native launcher (`~/.local/bin/claude`, `~/.local/bin/codex`) by running the vendor's own installer when `office up` runs `mise install`, and runs the vendor's updater (`claude update`, `codex update`) in a daily job of its own, `package.claude.update` and `package.codex.update`, at 07:30 UTC, refusing a launcher that isn't the vendor's native one and passing quietly while none is installed. An office that selects neither is left with whatever the machine has: office neither installs nor updates them. Neither package edits a shell startup file: Claude Code's installer only prints the line to add, and the `codex` package runs Codex's installer so that it finds nothing to add (see its README).
 
-Only an OpenCode version mismatch or a verified client takeover triggers reconciliation; the `claude` and `codex` packages' updates leave the server alone. The updater verifies the registered version and systemd PID after a restart. Session records persist, but an active prompt or persistent terminal can be interrupted. A connected client using automatic discovery can compete to start a server; the updater attempts at most one verified takeover and reports a failure if it cannot reclaim the address safely. An explicitly attached client (`opencode --server <managed URL>`, with its normal password environment) does not start a competitor. Check the timer's service journal if a run fails.
+`office check` reports changed launch inputs (the native executable, host environment, merged config and encrypted secrets). Plain up holds a running unit. From a terminal outside the service, `office up --upgrade` applies pending changes. `office down` stops and removes the recorded unit. The upgrade policy setting `server.after_upgrade` accepts `"hold"` (default) or `"restart"`; changing it is not a launch change. With `"hold"`, a newly installed release waits for `office up --upgrade` from an outside terminal. With `"restart"`, the updater restarts just the verified server unit and confirms the new version answers.
 
-- **Start and check.** Plain `office up` starts a stopped service and leaves a running one alone: when the unit, `env.sh`, encrypted secrets or the packages' [OpenCode config entries](docs/opencode-authoring.md#set-opencode-config) have changed, it keeps the installed unit and the running server, and reports the change as pending, never as verified, even when the running server already has the current settings but the installed unit is another one. `office up --upgrade` writes a changed unit and reloads the user manager, then queues the restart; an unchanged server running the current settings isn't restarted or reloaded. The server counts as verified only when its authenticated `/api/info` PID is the unit's main PID and it runs the current settings. `office setup`'s restart offer writes a held unit before restarting. `office down` stops the cron timer and managed service, keeps the unit file, and prevents the installed unit from starting again before `office up`. `office check` compares the unit to what the office would write (matching, pending or different), reports whether it is enabled and active, verifies that the server PID is the unit's PID, and checks encrypted secrets.
-- **Take over.** Plain `office up` refuses if a registered service is running outside the unit or the old `opencode-serve.service` is active. Disable any old supervisor and its restart timer yourself: the office does not disable or delete units it didn't write. `office up --upgrade` takes over the verified local OpenCode background service; another listener must be stopped by its owner. Restart is queued in systemd, so it finishes even when called from an OpenCode session that is disconnected. Saved sessions survive; open terminals and in-flight work may not.
-- **Recover after an OpenCode client restart or upgrade.** A TUI or desktop client may replace the server outside the unit and that replacement won't get office settings or secrets. `office check` detects it; `office up --upgrade` returns ownership to systemd. Use the same OpenCode version for the server and clients. Use `office down`, not `opencode service stop`, to stop the unit; systemd may restart a process stopped from outside. Remove `opencode.server` and `secrets.server`, then `office sync` to stop, disable and remove the unit, or run `office sync --release-machine` to release all machine files; a unit changed by hand, loaded from another file or with a drop-in stays, reported. Use a separate terminal when removing a running unit.
-
-`opencode.server.env_commands` is optional. Each command runs through `/bin/sh` in the office root before secrets are decrypted. The office's absolute gh is used for direct `gh` calls when available. Trimmed stdout becomes the variable. On failure the variable is left unset and the journal names the variable, not either output stream, so a logged-out gh need not keep OpenCode down. Put commands here, not literal credentials.
+`opencode.server.env_commands` is optional. Each command runs in a subshell in the office root before secrets are decrypted. Trimmed stdout becomes the variable. On failure the variable is left unset and the journal names the variable, not either output stream, so a logged-out gh need not keep OpenCode down. Put commands here, not literal credentials.
 
 ## Socket Firewall
 
@@ -526,6 +502,8 @@ A job a package wants only when one of its settings is on is simply not added; i
 **Manual versus scheduled runs.** `office cron run <id>` is a project command. The systemd user timer instead uses `office --office <dir> applied cron run <id>` with the synced job record. `office down` attempts recorded timer cleanup even if package shutdown fails.
 
 The standard selection schedules reference updates at 06:00 UTC, tool maintenance at 06:30 UTC and OpenCode upgrades at 07:30 UTC. The tool job uses the last applied policy. A pending edit to `office.ts` does not change that policy; a lock already rebound to incompatible inputs must be reconciled by sync. Maintenance can commit eligible clean target files. It does not update the project's dependency graph or skill sources.
+
+Selecting OpenCode sets `OPENCODE_DISABLE_AUTOUPDATE=1` in `env.sh`. OpenCode never self-updates in terminals that source it or in the managed unit. With a running managed server, the daily job updates the binary through the screened `office opencode upgrade` command. Without a configured server, nothing upgrades the binary automatically: run `opencode upgrade` yourself. The variable leaves explicit upgrades enabled.
 
 ## Standalone skills
 
@@ -662,7 +640,7 @@ A definition declares:
 | `settings` | One `Schema.Struct` of the package's settings; see "Settings". Without it, the package accepts none |
 | `commands` | Map of command names to `{ summary, usage?, aliases?, result }` or `{ summary, usage?, aliases?, run }`. Handlers get the current decoded settings, arguments and package capabilities. |
 | `resolve(inputs)` | Optional. Refresh calls this to update the package’s resolutions before full sync. It does not deliver them. |
-| `requireResolved(inputs)` | Optional. Read-only readiness check for `phase` (`sync`, `up` or `check`). During `up`, `inputs.compose` is the text of this package’s Compose definition selected for this run, including a held copy, or undefined without services. |
+| `requireResolved(inputs)` | Optional. Read-only readiness check for `phase` (`sync`, `up` or `check`). Read registry contributions with `inputs.entries(handle)`; during `up` these are the applied packages’ entries. During `up`, `inputs.compose` is the text of this package’s Compose definition selected for this run, including a held copy, or undefined without services. |
 | `sync(inputs)` | Optional. Runs at each sync that switches and applies the package set with every selected package loaded, after every `setup`, with `{ office, machineData, entries, settings, exclude, updateExcluded }`. Succeeds with the lines to print, which sync shows under the package's name. See "Sync and check functions" |
 | `prepareSync(inputs)` | Optional. Build and validate outputs in the package’s temporary `stagingDir` before switching deliveries. The inputs include staged entries and the install graph’s `resolutionKey`. Return `{ publish(syncInputs) }`: Office calls it after every ordinary sync hook, with delivered entries. Like `sync`, it can call `exclude(paths)` and return lines to print. |
 | `fullSync(inputs)` | Optional. Work only a full `office sync` does, as a list of items `{ item, run(output) }`, each shown as a part of sync's progress; see "Full-sync work and access" |
@@ -742,7 +720,6 @@ Expose registry handles on their own subpath, for example `@me/notes/handles`. U
 
 Host timers use a fixed PATH that includes the office's Socket Firewall wrappers when enabled, applied tools, paths from packages, the launcher, and the user and system bin directories. Explicit directory and port overrides still describe which profile and ports the timer should use.
 
-**OpenCode address.** `office.opencode` is absent without a managed server. Otherwise it supplies `url` for the host, `containerUrl` for containers and `directory` for the server's session folder.
 
 
 **Machine folder.** Each of a package's own functions and commands gets `machineData`, the package's folder on this machine: `data/<package>/` in the office's state folder, outside the office's folder and never committed. It is for what the package keeps for this machine only, such as values it generates. Office doesn't create it, and a package never gets another package's folder or any other part of the state folder.
@@ -1068,7 +1045,7 @@ The `mise-integration` package exports tasks, install-once hooks and native boot
 
 A selected package's `host: { path: ["bin"] }` adds those folders to PATH in the environment file (see "Socket Firewall"). A `~/…` path is relative to the home folder, `/…` is absolute, and other paths are relative to the package. Folder names hold letters, digits and `. _ @ + -`; `..` cannot be a path segment.
 
-Its `host: { env: { TOOL_HOME: "/opt/tool" } }` sets those variables there, after the release ages, as single-quoted text without expansion; a value is text, a number or true/false. Names office sets itself or that change how a shell runs (`PATH`, `HOME`, the release ages, `OPENCODE_DISABLE_AUTOUPDATE`, `OFFICE_*` and others) are refused. A variable has one setter: two packages that would both set one, through `host.env` or an applying system recipe's `env`, stop publication with a line naming the variable and both packages, and `office check` reports it under machine destinations. Both `path` and `env` reach what sources the environment file: terminals, the managed OpenCode server and the packages' host services. Cron jobs' timers get the packages' PATH folders but not their variables or shell port overrides. Jobs that call Executor read `url` and `envFile` from `.office/executor/connection.json` in the office folder.
+Its `host: { env: { TOOL_HOME: "/opt/tool" } }` sets those variables there, after the release ages, as single-quoted text without expansion; a value is text, a number or true/false. Names office sets itself or that change how a shell runs (`PATH`, `HOME`, the release ages, `OFFICE_*` and others) are refused. A variable has one setter: two packages that would both set one, through `host.env` or an applying system recipe's `env`, stop publication with a line naming the variable and both packages, and `office check` reports it under machine destinations. Both `path` and `env` reach what sources the environment file: terminals, the managed OpenCode server and the packages' host services. Cron jobs' timers get the packages' PATH folders but not their variables or shell port overrides. Jobs that call Executor read `url` and `envFile` from `.office/executor/connection.json` in the office folder.
 
 A package that handles Zsh activation and the office environment itself can register `yield* mise.startup.add(ctx, { shell: "zsh", script: "init.zsh" })`. One package can claim Zsh. Setup offers to source this file from the package root after sync and only edits the startup file with consent.
 
@@ -1104,7 +1081,7 @@ In an office that manages its machine, after consent and sync, `office setup` as
 
 This runs before `office up`, so tools that build against the system packages find them. After `office up`, setup runs each applying block's `verify` in a fresh shell that has sourced only the office's environment file (`env -i` with `HOME`, `USER`, `LOGNAME`, `LANG` and `PATH=/usr/bin:/bin`), and fails if one fails. `office check` fails the package's line while a `ready` path is missing, naming `office setup`, and notes (without failing) a setting that is on where the block doesn't apply. Turning the setting off removes the setup from the fragment (and the fragment, when nothing is left) and its variables from the environment file; what it installed stays, as mise removes no packages, files or sources.
 
-On a new machine `office setup` (with `--install-deps` on a machine without mise) does it in one run: consent, sync, the system step, `office up` (tools, then the managed OpenCode server's first start, with the environment file already complete), package `onboard` hooks, the verify scripts, and `office check`. On a machine whose office already runs, enabling a package's system setup is: change `office.ts`, then `office setup`. Its `office up` rewrites the managed unit but restarts nothing; when the running server predates the current settings (its environment file, unit or secrets), setup offers to restart that unit alone (never `office up --upgrade`, never another process, never a pin) and waits until a new process serves the current settings. Declined, or without a terminal, the server keeps serving as before, and `office check` shows the restart as pending, a warning rather than a failure; rerun `office setup` to restart it. From a terminal inside the managed server, such as an OpenCode session's, the restart is queued in a job of its own as setup's last step, and that terminal closes with the server.
+On a new machine `office setup` (with `--install-deps` on a machine without mise) does it in one run: consent, sync, the system step, `office up` (tools, then the managed OpenCode server's first start, with the environment file already complete), package `onboard` hooks, the verify scripts, and `office check`. On a machine whose office already runs, enabling a package's system setup is: change `office.ts`, then `office setup`. Apply any pending unit changes from an outside terminal with `office up --upgrade`.
 
 ### The office CLI's tools
 
@@ -1142,7 +1119,7 @@ Several offices can share a host, but only one can hold its machine-management c
 |---|---|
 | Links in mise's global `conf.d` | `office sync` |
 | `env.sh` and the Socket Firewall wrappers in the office tool's data folder | `office sync` |
-| `~/.config/systemd/user/office-<name>-opencode.service` (or under `$XDG_CONFIG_HOME`) | `office up` with `opencode.server` in `office.ts`; systemd creates the enablement link |
+| `~/.config/systemd/user/office-<name>-pkg-opencode.server.service` (or under `$XDG_CONFIG_HOME`) | `office up` with `opencode.server` in `office.ts`; systemd creates the enablement link |
 
 Sync links each package's fragment in `.office/mise/` and `machine.mise.toml` into mise's global conf.d (`$MISE_CONFIG_DIR/conf.d`, else `$XDG_CONFIG_HOME/mise/conf.d` or `~/.config/mise/conf.d`) as `office-<name>-1-<package>.toml` (a package's setup) and `office-<name>-2-machine.toml`, with no dot before `.toml`, since mise reads `<name>.<env>.toml` in conf.d as a fragment for that `MISE_ENV` only (office and package names are lowercase letters, digits and dashes). mise loads that folder by name and the last wins, so these come after ordinary fragments such as `10-….toml`, and `machine.mise.toml` after the packages' files, so it wins over them; a global `config.toml` still wins over every fragment, and a project's config over everything global. Links, not copies, so an edit or a bump applies at once. Linked files load from any folder with no trust step, as global config; that trusts only the linked files, not the office folder, whose own `mise.toml` files `office up` trusts. A `mise.lock` in the office doesn't apply through the links: global tools use mise's one global lock, and the office pins exact versions. Never set `MISE_GLOBAL_CONFIG_FILE` where agents or the office's tools run: it switches global fragments off, and `office check` warns when it is set.
 
@@ -1196,7 +1173,6 @@ services:
       AUTH_SECRET: ${NOTES_AUTH_SECRET}
       ENCRYPTION_KEYS: ${NOTES_ENCRYPTION_KEYS}
       TITLE: ${NOTES_TITLE}
-      OPENCODE_URL: ${OFFICE_OPENCODE_URL}
     ports:
       - "127.0.0.1:${NOTES_PORT}:3000"
   notes-db:
@@ -1207,7 +1183,7 @@ volumes:
   notes-data:
 ```
 
-- **Names.** Every service, volume, network, config and secret the file defines is named after the package's namespace, `<namespace>` or `<namespace>-*`. The namespace defaults to the package's name. For example, `design` sets `namespace` to `doop` in its package definition, so its services are `doop` and `doop-db`. Namespaces use lowercase letters, digits and dashes. So packages can't define or change `opencode` or each other's services: a service namespace can't be `opencode`, and two packages in an office can't claim the same one, which `office check` reports on both packages' lines and `office up` refuses, naming both.
+- **Names.** Every service, volume, network, config and secret the file defines is named after the package's namespace, `<namespace>` or `<namespace>-*`. The namespace defaults to the package's name. For example, `design` sets `namespace` to `doop` in its package definition, so its services are `doop` and `doop-db`. Namespaces use lowercase letters, digits and dashes. Two packages in an office can't claim the same one, which `office check` reports on both packages' lines and `office up` refuses, naming both.
 - **Ports.** Every published port binds `127.0.0.1`: `"127.0.0.1:<port>:<port>"`, or `host_ip: 127.0.0.1` in the long syntax. `network_mode: host` is refused. `office check` reports a file that breaks these rules on the package's line, and `office up` refuses to apply it, naming each problem.
 - **Paths.** Relative paths (a `build` context, a bind mount, an `env_file`) are the package's folder: `office up` includes each package's file with that folder as its project directory, while the owner's `compose.yaml` resolves paths against the office folder on both startup and shutdown.
 - **Variables.** Besides the office's variables (see "Runtime"), a package's file gets its settings as `<NAMESPACE>_<SETTING>` (the names in capitals, any character but letters and digits as `_`; `title` in `notes` is `NOTES_TITLE`) and its secrets. The applied settings are authoritative: the Compose launcher reads the generated `settings.env` into its environment, overriding shell variables and making the same values available to the office's compose file. Secrets remain scoped to the package's include; shell variables can override them.
@@ -1318,7 +1294,7 @@ Keep the encrypted owner file and public `.sops.yaml` rules in Git. Keep private
 
 ```sh
 claude auth login
-P=$(grep OPENCODE_PASSWORD ~/.local/share/office/mine/secrets.env | cut -d= -f2)
+P=$(opencode service get password)
 curl -u "opencode:$P" -X POST -H 'content-type: application/json' \
   -H "x-opencode-directory: $HOME/my-office" -d '{"methodID":"claude-login"}' \
   http://127.0.0.1:49374/api/integration/claude-agent/connect/external
@@ -1409,11 +1385,11 @@ Value:
 Stored in secrets/server.enc.json. Run office up --upgrade to apply the environment change.
 ```
 
-`set` creates the file when it is missing and fails, writing nothing, when `secrets.server` is unset. It doesn't restart the server, which would cut off every running session: run `office up --upgrade` when you're ready. `remove` takes a value out and leaves the file a valid empty map, so the server still starts. An environment secret's name must be one the server may take (not `PATH`, `HOME`, the service password or an `OFFICE_`, `XDG_`, `SOPS_` or `LD_` name) and not one `env_commands` sets, and only one owner may declare it; packages fail to load otherwise, naming the entry. Edit the file with `sops` itself only to recover it.
+`set` creates the file when it is missing and fails, writing nothing, when `secrets.server` is unset. It doesn't restart the server, which would cut off every running session: run `office up --upgrade` when you're ready. `remove` takes a value out and leaves the file a valid empty map, so the server still starts. Only one owner may declare an environment secret. With a managed server, sync rejects names reserved for startup (such as `PATH`, `HOME`, the service password or an `OFFICE_`, `XDG_`, `SOPS_` or `LD_` name) and names that `env_commands` sets. Edit the file with `sops` itself only to recover it.
 
 An environment secret is in the server's environment, so every session's shell, and anything it runs, can read it. A plugin that can read its secret on demand should use a provided secret and `readSecret` instead (see "Declaring a provided secret").
 
-`office up` and `office check` validate that the server file decrypts and has the expected shape, withholding values on failure. The unit uses `sops exec-env --same-process` and an absolute age key path to pass plaintext to the server and its children, not a file or container. A changed file shows `restart pending` in `office up` and `office check`; `office up --upgrade` applies it. When there is no server file, the unit runs without SOPS. The Executor owner plaintext stays in host memory.
+`office check` compares stored names with declarations. Before starting the managed server, `office up` verifies that the file decrypts to environment variables, withholding values on failure. The unit uses `sops exec-env --same-process` in its host-service environment to pass plaintext to the server and its children, not a file or container. A changed file shows `restart pending` in `office up` and `office check`; `office up --upgrade` applies it. When there is no server file, the unit runs without SOPS. The Executor owner plaintext stays in host memory.
 
 ### Provided secrets
 

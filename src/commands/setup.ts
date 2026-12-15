@@ -1,4 +1,4 @@
-import { Console, Effect, FileSystem, Ref } from "effect";
+import { Effect, FileSystem } from "effect";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess } from "effect/process";
 import { join } from "node:path";
@@ -16,12 +16,9 @@ import { machineFolders } from "../features/machine/paths.ts";
 import { hostLayout } from "../features/tools/sfw.ts";
 import { sourceLine } from "../features/machine/host-env.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
-import { planServer, queueStaleRestart, restartStaleServer, serverUnit, staleServer } from "../features/opencode/host-server.ts";
-import type { ServerPlan } from "../features/opencode/host-server.ts";
 import { hostIdentity, hostTool, onboardHostTools, requireOfficeTool } from "../features/tools/host-tools.ts";
 import { onboardPackages } from "../lifecycle-inputs.ts";
 import { claim, consentCommand, grantConsent, ownedElsewhere } from "../features/machine/record.ts";
-import { requireServerConsent, writeServerUnit } from "../features/opencode/server-units.ts";
 import { OfficeError, selectsPackage } from "../office.ts";
 import type { Office } from "../office.ts";
 import { say, terminalAsk } from "../report/index.ts";
@@ -29,7 +26,7 @@ import type { Ask, NextStep, Reporter, Stage } from "../report/index.ts";
 import { initializeIdentity } from "../../packages/secrets/store.ts";
 import { fromPackage } from "../office-error.ts";
 import { configureStartup, interactiveShell, startupLine } from "../features/machine/shell-startup.ts";
-import { offerRestart, systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
+import { systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
 import { check } from "./check/run.ts";
 import { setupServiceFiles } from "../features/compose/package-services.ts";
 import { composeFiles, prepareAppliedUp, startPreparedUp } from "./compose.ts";
@@ -97,7 +94,7 @@ const question = Effect.fnUntraced(function* (ask: Ask | undefined, text: string
  * No wizard completion marker: each run inspects files, API state and the real services. Each of
  * its stages reports through `reporter`; a stage that fails stops setup there.
  */
-export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject, options: SetupOptions, reporter: Reporter, queued: Ref.Ref<ServerPlan | undefined>) {
+export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject, options: SetupOptions, reporter: Reporter) {
   const { office, access } = project;
   const ask = yield* terminalAsk;
 
@@ -156,9 +153,6 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
   if ((yield* machineUse(secured, project.gather)) === "wanted") {
     stage = yield* reporter.stage("This machine", { key: "machine" });
     const manage = yield* machineConsent(secured, options.manageMachine === true, ask);
-    if (!manage && office.opencode) {
-      yield* requireServerConsent(office);
-    }
     shell = manage ? (yield* interactiveShell()) ?? "manual" : "";
 
     yield* stage.done((yield* claim(secured)).kind === "ours" ? `managed by office ${secured.name}` : "not managed by this office");
@@ -180,10 +174,10 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
   if (tools.failures.length) {
     return yield* new OfficeError({ message: tools.failures.join("\n") });
   }
-  yield* finishSetup(applied, prepared, shell, reporter, queued);
+  yield* finishSetup(applied, prepared, shell, reporter);
 });
 
-const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, prepared: PreparedUp, shell: string, reporter: Reporter, queued: Ref.Ref<ServerPlan | undefined>) {
+const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, prepared: PreparedUp, shell: string, reporter: Reporter) {
   const { packages: gathered, record } = prepared;
   const ask = yield* terminalAsk;
 
@@ -217,18 +211,6 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, pr
       yield* stage.note(`System check: ${line}`);
     }
 
-    const managed = office.opencode !== undefined;
-    const plan = managed ? yield* planServer(office) : undefined;
-    // An accepted restart applies the unit definition plain up held first, as office up --upgrade would.
-    const restart = plan === undefined ? undefined : yield* offerRestart(ask, {
-      stale: () => staleServer(office, plan),
-      restart: stale => writeServerUnit(office, plan, { upgrade: true }).pipe(Effect.andThen(restartStaleServer(office, plan, stale))),
-    });
-
-    if (restart === "queue" && plan !== undefined) {
-      yield* Ref.set(queued, plan);
-    }
-
     // office check prints its own report; it gets the terminal as it is.
     const checked = yield* stage.inherit("office check", check(record.office, undefined, false, gathered));
 
@@ -260,26 +242,15 @@ export const setupServices = Effect.fn("setup.services")(function* <E, R, E2, R2
   const stage = yield* reporter.stage("Checks", { key: "checks" });
   yield* verify(stage);
   yield* stage.done("office check passed");
-  yield* reporter.finish(yield* setupNextSteps(office, instructions, packageSteps));
-});
-
-/** Applies the held unit definition and queues the restart in a job of its own, which closes a terminal inside the server. */
-const queuedRestart = Effect.fnUntraced(function* (office: Office, plan: ServerPlan) {
-  yield* Console.log("OpenCode: restarting now in a job of its own; this terminal closes with the server. Reconnect, then run office check");
-  yield* writeServerUnit(office, plan, { upgrade: true });
-  yield* queueStaleRestart(office, plan);
+  yield* reporter.finish(yield* setupNextSteps(instructions, packageSteps));
 });
 
 /** What setup says when everything checked out: what only the user can do next. */
-const setupNextSteps = Effect.fnUntraced(function* (office: Office, shell: string, packageSteps: ReadonlyArray<string>) {
+const setupNextSteps = Effect.fnUntraced(function* (shell: string, packageSteps: ReadonlyArray<string>) {
   const steps: Array<NextStep> = [
     {
       title: "Next steps",
-      items: [
-        ...(office.opencode === undefined ? [] : [{ label: "Pair your browser or the OpenCode app", value: "office opencode pair" }]),
-        ...packageSteps.map(label => ({ label })),
-        ...(office.opencode === undefined ? [] : [{ label: "Connect a model provider in OpenCode (provider logins are yours)", value: "/connect, then /models" }]),
-      ],
+      items: packageSteps.map(label => ({ label })),
     },
   ];
 
@@ -303,11 +274,10 @@ const setupNextSteps = Effect.fnUntraced(function* (office: Office, shell: strin
 
 const consentQuestion = Effect.fnUntraced(function* (office: Office) {
   const firewall = office.socketFirewall ? `, and the wrappers that run npm, pnpm, pip, uv, cargo and mise installs through Socket Firewall, in ${hostLayout(yield* machineFolders, "").root}` : "";
-  const server = office.opencode === undefined ? "" : ` It also enables ${serverUnit(office)} for OpenCode.`;
   const confD = yield* globalConfD();
   const { envFile, machineRecord: record } = yield* machineFolders;
 
-  return `Office ${office.name} manages this machine: it links its machine.mise.toml and the packages' setup in .office/mise/ into ${confD} as office-${office.name}-…toml, so its tools apply in every folder (without the links they apply nowhere), and writes ${envFile}, the environment your shell and agents share${firewall}.${server} It lists each file it writes in ${record}, changes no file it didn't write, and never edits your shell's startup files; office sync --release-machine removes them all. Allow it? [yes/no]`;
+  return `Office ${office.name} manages this machine: it links its machine.mise.toml and the packages' setup in .office/mise/ into ${confD} as office-${office.name}-…toml, so its tools apply in every folder (without the links they apply nowhere), and writes ${envFile}, the environment your shell and agents share${firewall}. It lists each file it writes in ${record}, changes no file it didn't write, and never edits your shell's startup files; office sync --release-machine removes them all. Allow it? [yes/no]`;
 });
 
 /**
@@ -373,13 +343,7 @@ export const setupCommand = Command.make(
     const verbose = yield* VerboseFlag;
     const options = { generateAgeKey, installDeps, manageMachine, verbose };
 
-    const queued = yield* Ref.make<ServerPlan | undefined>(undefined);
-    const finished = yield* Effect.exit(withReporter("setup", project.office, reporter => setup(project, options, reporter, queued), { verbose }));
-    const plan = yield* Ref.get(queued);
-    if (plan !== undefined) {
-      yield* queuedRestart(project.office, plan);
-    }
-    return yield* finished;
+    yield* withReporter("setup", project.office, reporter => setup(project, options, reporter), { verbose });
   }),
 ).pipe(
   Command.withDescription("guide resumable onboarding (explicit consent to create a host identity). Declare Git identity and optional gh credentials in office.ts"),

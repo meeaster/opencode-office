@@ -1,9 +1,9 @@
 import { Effect, Schema } from "effect";
 
-const reserved = new Set(["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "TMPDIR", "OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "OPENCODE_PTY_HANDOFF", "OPENCODE_DISABLE_AUTOUPDATE"]);
-const Variable = Schema.String.check(
+const reserved = new Set(["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "TMPDIR"]);
+export const Variable = Schema.String.check(
   Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/),
-  Schema.makeFilter(key => !reserved.has(key) && !/^(OFFICE_|XDG_|SOPS_|LD_)/.test(key), { message: "is reserved for server startup" }),
+  Schema.makeFilter(key => !reserved.has(key) && !/^(OPENCODE_|OFFICE_|XDG_|SOPS_|LD_)/.test(key), { message: "is reserved for server startup" }),
 );
 
 const Server = Schema.Struct({
@@ -12,6 +12,7 @@ const Server = Schema.Struct({
 
     return url !== null && url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.href === `${url.origin}/`;
   }, { message: "a managed server needs a loopback HTTP origin, such as http://127.0.0.1:49374" })),
+  after_upgrade: Schema.Literals(["hold", "restart"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("hold"))),
   listen_host: Schema.optionalKey(Schema.Literal("0.0.0.0")),
   env_commands: Schema.optionalKey(Schema.Record(Variable, Schema.NonEmptyString)),
 }).check(Schema.makeFilter(host => host.listen_host === undefined || new URL(host.url).hostname !== "[::1]" || { path: ["url"], issue: "an IPv4 listener needs an IPv4 loopback URL" }));

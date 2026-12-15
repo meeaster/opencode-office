@@ -5,33 +5,11 @@ import { decode } from "../../src/parse.ts";
 import { OfficeConfig, resolveTools } from "../../src/schema.ts";
 import type { ResolvedTools } from "../../src/schema.ts";
 
-const opencode = { url: "http://127.0.0.1:49374" };
 
 function errors(input: unknown): Array<string> {
   const result = decode(OfficeConfig, input);
   return Result.isSuccess(result) ? [] : result.failure;
 }
-
-test("opencode is optional, requires a URL, and rejects the former mode and managed keys", () => {
-  expect(errors({ name: "t" })).toEqual([]);
-  expect(errors({ name: "t", opencode })).toEqual([]);
-  expect(errors({ name: "t", opencode: {} })).toEqual(["opencode.url: Missing key"]);
-  expect(errors({ name: "t", opencode: { url: "nope" } })).toEqual(["opencode.url: must be a URL such as http://127.0.0.1:49374"]);
-  for (const [key, value] of Object.entries({ mode: "host", managed: true })) {
-    expect(errors({ name: "t", opencode: { ...opencode, [key]: value } })).toEqual([`opencode.${key}: Expected no excess property`]);
-  }
-});
-
-test("managed server settings require a loopback origin and secrets require a server", () => {
-  const secrets = { server: "secrets/server.enc.yaml" };
-  expect(errors({ name: "t", opencode: { ...opencode, env_commands: { GITHUB_MCP_TOKEN: "gh auth token" } }, secrets })).toEqual([]);
-  expect(errors({ name: "t", opencode: { ...opencode, listen_host: "0.0.0.0" } })).toEqual([]);
-  expect(errors({ name: "t", opencode: { url: "http://[::1]:49374", listen_host: "0.0.0.0" } }).join("\n")).toContain("IPv4 loopback");
-  expect(errors({ name: "t", opencode: { url: "http://example.org:49374" } }).join("\n")).toContain("loopback HTTP origin");
-  expect(errors({ name: "t", secrets }).join("\n")).toContain("requires an OpenCode server in office.ts");
-  expect(errors({ name: "t", opencode, secrets: { server: "secrets/./provided/office.enc.json" } })).toEqual(["secrets.server: can't be in secrets/provided/, which holds the stores read on demand"]);
-  expect(errors({ name: "t", opencode: { ...opencode, env_commands: { PATH: "gh auth token" } } })).not.toEqual([]);
-});
 
 test("tools takes a version or a mapping per runtime, and refuses unknown keys and enabled outside sfw", () => {
   expect(errors({ name: "t", minimum_release_age: "3d", tools: { mise: { version: "2026.11.9", minimum_release_age: "7d" }, sfw: { version: "1.16.0", enabled: false } } })).toEqual([]);
@@ -51,19 +29,19 @@ test("tools takes a version or a mapping per runtime, and refuses unknown keys a
 });
 
 test("unknown keys in the office config are refused", () => {
-  expect(errors({ name: "t", versions: { opencode: "2.3.2" } })).toEqual(["versions: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools and packages"]);
+  expect(errors({ name: "t", versions: { opencode: "2.3.2" } })).toEqual(["versions: must be a mapping of name, state, git, secrets, minimum_release_age, tools and packages"]);
   // Cron's configuration is the cron package's settings: the keys before it are unknown like any other.
-  expect(errors({ name: "t", cron: { heartbeat: { schedule: "@hourly", script: "heartbeat.sh" } } })).toEqual(["cron: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools and packages"]);
-  expect(errors({ name: "t", executor: { notifications: "assistant" } })).toEqual(["executor: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools and packages"]);
+  expect(errors({ name: "t", cron: { heartbeat: { schedule: "@hourly", script: "heartbeat.sh" } } })).toEqual(["cron: must be a mapping of name, state, git, secrets, minimum_release_age, tools and packages"]);
+  expect(errors({ name: "t", executor: { notifications: "assistant" } })).toEqual(["executor: must be a mapping of name, state, git, secrets, minimum_release_age, tools and packages"]);
   // References are the references package's settings.
-  expect(errors({ name: "t", references: [{ name: "docs", url: "https://example.com/docs.git" }] })).toEqual(["references: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools and packages"]);
+  expect(errors({ name: "t", references: [{ name: "docs", url: "https://example.com/docs.git" }] })).toEqual(["references: must be a mapping of name, state, git, secrets, minimum_release_age, tools and packages"]);
 
   expect(errors({ name: "t", packages: [{ name: "office", cron: { "upgrade-tools": { enabled: false } } }] })).toEqual(["packages[0].cron: must be a mapping of the fields this schema knows"]);
 });
 
 test("empty lists and settings read as empty, a package from a repository carries its source, and each entry's problems are named", () => {
   const result = decode(OfficeConfig, {
-    name: "t", opencode,
+    name: "t",
     packages: [
       { name: "demo", settings: null },
       { name: "notes", repo: "https://example.com/acme/packages.git", path: "notes", ref: "v1", track: "v1.*", minimum_release_age: "1d" },
@@ -72,7 +50,6 @@ test("empty lists and settings read as empty, a package from a repository carrie
 
   expect(Result.isSuccess(result) && result.success).toEqual({
     name: "t",
-    opencode: { url: "http://127.0.0.1:49374" },
     packages: [
       { name: "demo", settings: {}, source: undefined },
       { name: "notes", settings: {}, source: { repo: "https://example.com/acme/packages.git", path: "notes", ref: "v1", track: "v1.*" }, minimumReleaseAge: "1d" },

@@ -1,7 +1,6 @@
 import { Effect, Result, Schedule, Schema, SchemaIssue } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { PackageError } from "@office/core/sdk";
-import type { OfficeInfo } from "@office/core/sdk";
 import { openDecodeOptions } from "./decode.ts";
 
 export type Report = (ok: boolean | "warn", name: string, detail: string) => Effect.Effect<void>;
@@ -32,11 +31,7 @@ const Plugins = Listing(LoadedPlugin);
 const McpServers = Listing(Schema.Struct({ name: Schema.String, status: Schema.Struct({ status: Schema.String, error: Schema.optionalKey(Schema.String) }) }));
 
 /** Checks the root session and returns its skills and plugins when available. */
-export const rootSession = Effect.fn("check.rootSession")(function* (office: Pick<OfficeInfo, "opencode">, report: Report, plugins: ReadonlySet<string>, { auth, opencode }: { auth: { authorization: string }; opencode: string }) {
-  if (office.opencode === undefined) {
-    return undefined;
-  }
-  const base = office.opencode.directory;
+export const rootSession = Effect.fn("check.rootSession")(function* (base: string, report: Report, plugins: ReadonlySet<string>, { auth, opencode }: { auth: { authorization: string }; opencode: string }) {
   const headers = { ...auth, "x-opencode-directory": base };
   let root: RootAnswer | undefined;
 

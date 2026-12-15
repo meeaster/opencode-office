@@ -4,7 +4,6 @@ import { checkJobScript } from "../../packages/cron/effective.ts";
 import { runJob } from "../../packages/cron/runner.ts";
 import { updateReferences } from "../../packages/references/commands/update.ts";
 import { withReporter } from "../commands/invocation.ts";
-import { opencodeUpgradeJob, upgradeManagedOpenCode } from "../commands/opencode-upgrade.ts";
 import { upgradeTools } from "../commands/upgrade.ts";
 import { officeInfo } from "../lifecycle-inputs.ts";
 import { OfficeError } from "../office.ts";
@@ -19,9 +18,6 @@ function route(args: ReadonlyArray<string>) {
   if (args.length === 2 && args[0] === "references" && args[1] === "update") {
     return { kind: "references", id: "package.references.update" } as const;
   }
-  if (args.length === 1 && args[0] === "host-opencode-upgrade") {
-    return { kind: "opencode", id: opencodeUpgradeJob } as const;
-  }
   if (args.length === 2 && args[0] === "upgrade-tools" && args[1] === "--commit") {
     return { kind: "tools", id: "package.office.upgrade-tools" } as const;
   }
@@ -31,7 +27,7 @@ function route(args: ReadonlyArray<string>) {
 export const runAppliedJob = Effect.fn("application.runJob")(function* (dir: string, args: ReadonlyArray<string>) {
   const request = route(args);
   if (!request) {
-    return yield* new OfficeError({ message: "Unknown applied job command; expected cron run <id>, references update, host-opencode-upgrade or upgrade-tools --commit" });
+    return yield* new OfficeError({ message: "Unknown applied job command; expected cron run <id>, references update or upgrade-tools --commit" });
   }
   const record = yield* readCompleted(dir);
   const installation = yield* verifyInstallation(dir, record);
@@ -44,9 +40,6 @@ export const runAppliedJob = Effect.fn("application.runJob")(function* (dir: str
   }
 
   const { office } = record;
-  if (request.kind === "opencode") {
-    return yield* upgradeManagedOpenCode(office);
-  }
   if (request.kind === "tools") {
     yield* withReporter("upgrade-tools", office, reporter => Effect.gen(function* () {
       const stage = yield* reporter.stage("Tool pins", { key: "tools" });

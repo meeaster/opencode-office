@@ -1,7 +1,7 @@
 // A system recipe sets up software on the office's machine through the operating system's
 // package manager, such as the browser package's Google Chrome.
 // It applies only while the package's own setting for it is on (it defaults to off: the office opts
-// in), the office runs OpenCode on the host, and the machine is one of the platforms the block names.
+// in), and the machine is one of the platforms the block names.
 //
 // Sync writes it to the package's mise fragment as mise `[bootstrap]` tables, with the package's
 // `prepare` script as their `pre-packages` hook, and its variables to the office's environment file

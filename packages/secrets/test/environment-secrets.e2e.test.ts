@@ -1,5 +1,5 @@
 // Environment secrets on the compiled executable: an `env: true` office entry is set into the file
-// secrets.server names, listed and checked; gathering refuses a name the server can't take; and the
+// secrets.server names, listed and checked; the
 // value appears nowhere but encrypted in that file.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, lstatSync } from "node:fs";
@@ -23,7 +23,7 @@ function holding(folder: string, text: string): Array<string> {
   });
 }
 
-test("an env: true entry is set into the server's file, listed and checked; a name the server can't take is refused when packages load; the value is nowhere else", async () => {
+test("an env: true entry is set into the server's file, listed and checked; the value is nowhere else", async () => {
   using f = await typedProject();
   const identity = join(f.env.XDG_CONFIG_HOME, "sops/age/keys.txt");
   const trace = join(f.home, "trace.jsonl");
@@ -44,6 +44,10 @@ test("an env: true entry is set into the server's file, listed and checked; a na
     const options = managed ? { opencode: { server }, secrets: { server: "secrets/server.enc.json", entries } } : { secrets: { entries } };
     f.write("office.ts", standardProgram("", "", JSON.stringify(options)));
   };
+  for (const name of ["SOPS_AGE_KEY_FILE", "GH_TOKEN"]) {
+    select(name);
+    expect(f.cli(1, "sync", "--packages")).toContain("environment secret " + name);
+  }
   select("HA_PATH", false);
   f.cli(0, "sync", "--packages");
   const tools: { tools: string } = JSON.parse(readFileSync(join(f.dir, ".office/runtime/tools.json"), "utf8"));
@@ -65,13 +69,6 @@ test("an env: true entry is set into the server's file, listed and checked; a na
 
   expect(JSON.parse(decrypted.stdout.toString())).toEqual({ HA_PATH: sentinel });
   expect((await office(0, ["secrets", "list", "--env"])).stdout).toBe("OWNER   NAME     KIND         STATE\noffice  HA_PATH  environment  set\n");
-
-  // A reserved name, or one opencode.env_commands sets, fails every secrets command, naming the entry.
-  select("SOPS_AGE_KEY_FILE");
-  expect((await office(1, ["secrets", "set", "office", "SOPS_AGE_KEY_FILE"], `${sentinel}\n`)).stderr).toContain("secrets SOPS_AGE_KEY_FILE: env: true, but the managed OpenCode server reserves SOPS_AGE_KEY_FILE for its startup");
-  select("GH_TOKEN");
-  expect((await office(1, ["secrets", "set", "office", "GH_TOKEN"], `${sentinel}\n`)).stderr).toContain("secrets GH_TOKEN: env: true, but opencode.env_commands also sets GH_TOKEN; remove one");
-  expect(JSON.parse(Bun.spawnSync(["sops", "decrypt", "--output-type", "json", "secrets/server.enc.json"], { cwd: f.dir, env: { ...f.env, SOPS_AGE_KEY_FILE: identity } }).stdout.toString())).toEqual({ HA_PATH: sentinel });
 
   select();
   f.cli(0, "sync", "--packages");

@@ -122,7 +122,7 @@ test("a package's host PATH entries add package-relative, home-relative and abso
   expect(sourced).toBe(`${hostWrappers(hostFolders())}:${projectionPath(await readOffice(office))}:${join(process.env.MISE_DATA_DIR || join(dir, "home/.local/share/mise"), "shims")}:${join(dir, "home/.opencode/bin")}:${join(office, ".office/packages/demo/bin")}:${join(dir, "home/.local/bin")}:/opt/demo/bin:/usr/bin:/bin`);
 });
 
-test("a package's host variables reach the environment file with or without a server", async () => {
+test("a package's host variables reach the environment file", async () => {
   const { office: dir } = fixture;
 
   makeOffice(dir, { env: { DEMO_HOME: "/opt/demo $HOME", DEMO_PORT: 8080, DEMO_MANAGED: "1", DEMO_HOST: "yes" } });
@@ -134,11 +134,7 @@ test("a package's host variables reach the environment file with or without a se
 
   expect(sourced).toBe("/opt/demo $HOME|8080|1|yes");
 
-  const { gather: { packages } } = await readUnit(dir);
-  const managed = { ...office, opencode: { url: "http://127.0.0.1:49999", containerUrl: "http://host.docker.internal:49999", directory: dir, envCommands: {} } };
-  const variables = Object.fromEntries((await run(hostEnvironment(managed, packages))).environment.variables);
 
-  expect(variables).toMatchObject({ DEMO_MANAGED: "1", DEMO_HOST: "yes", OPENCODE_DISABLE_AUTOUPDATE: "1" });
 });
 
 test("two packages setting one host variable are refused before publication, naming both", async () => {
@@ -160,23 +156,11 @@ test("an office that selects claude turns off Claude Code's own updater in its e
   const script = async (claude: boolean) => {
     writeUnit(dir, claude ? { imports: 'import { Claude } from "@office/core/claude";', program: "yield* Claude();" } : {});
     const { office, gather } = await readUnit(dir);
-    const managed = { ...office, opencode: { url: "http://127.0.0.1:49999", containerUrl: "http://host.docker.internal:49999", directory: dir, envCommands: {} } };
-    const text = (target: typeof office) => run(Effect.gen(function* () {
-      return envScript("test", "/env.sh", (yield* hostEnvironment(target, gather.packages)).environment);
-    }));
-
-    return { host: await text(office), managed: await text(managed) };
+    return envScript("test", "/env.sh", (await run(hostEnvironment(office, gather.packages))).environment);
   };
 
-  const selected = await script(true);
-
-  expect(selected.managed).toContain("export DISABLE_AUTOUPDATER='1'\n");
-  expect(selected.host).toContain("export DISABLE_AUTOUPDATER='1'\n");
-
-  const unselected = await script(false);
-
-  expect(unselected.managed).toContain("export OPENCODE_DISABLE_AUTOUPDATE='1'\n");
-  expect(unselected.managed).not.toContain("DISABLE_AUTOUPDATER=");
+  expect(await script(true)).toContain("export DISABLE_AUTOUPDATER='1'\n");
+  expect(await script(false)).not.toContain("DISABLE_AUTOUPDATER=");
 });
 
 test("a Standard package can contribute a host PATH entry without explicit settings", async () => {
@@ -255,7 +239,7 @@ function envErrors(env: unknown) {
 
 test("host variables take a name office doesn't set itself and one line of plain text and reject when objects", () => {
   expect(envErrors({ PATH: "/bin" })).toEqual(["host.env.PATH: is set by office itself, or changes how a shell runs"]);
-  expect(envErrors({ OFFICE_DIR: "x", OPENCODE_DISABLE_AUTOUPDATE: "0" })).toHaveLength(2);
+  expect(envErrors({ OFFICE_DIR: "x", HOME: "/home" })).toHaveLength(2);
   expect(envErrors({ "NOT-A-NAME": "x" })).toEqual(["host.env.NOT-A-NAME: must be an environment variable name"]);
   expect(envErrors({ DEMO: "two\nlines" })).toHaveLength(1);
   expect(envErrors({ DEMO: { value: "1", when: "sometimes" } })).toHaveLength(1);

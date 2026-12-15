@@ -68,7 +68,7 @@ export const machineEnvironment: Effect.Effect<MachineEnvironment> = Effect.gen(
   return { ...env, HOME: env.HOME ?? (yield* Effect.sync(homedir)) };
 });
 
-/** XDG_CONFIG_HOME as set, for programs that read it as they find it (gh, OpenCode, SOPS). */
+/** XDG_CONFIG_HOME as set, for programs that read it as they find it (gh, SOPS). */
 export const xdgConfigHome = optional("XDG_CONFIG_HOME");
 
 /** XDG_DATA_HOME as set, for the desktop app's folders. */

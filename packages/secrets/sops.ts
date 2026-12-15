@@ -6,7 +6,7 @@ import { atomicWrite, encrypt, parsed, runTool } from "./store.ts";
 import type { Tools } from "./store.ts";
 
 export { toolsOf } from "./commands.ts";
-export { decrypt, parsed } from "./store.ts";
+export { decrypt, parsed, source } from "./store.ts";
 
 /** Publish the encrypted file only after this host has recovered the original JSON. */
 export const encryptVerified = Effect.fn("secrets.encryptVerified")(function* (dir: string, file: string, plaintext: Redacted.Redacted<string>, tools: Tools) {

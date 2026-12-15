@@ -62,7 +62,7 @@ async function scratchOffice() {
     rmSync(root, { recursive: true, force: true });
   };
 
-  const office = await fixtureOffice(root, { name: "test", state: join(root, "state"), opencode: { url: "http://localhost:4096" }, tools: { sfw: { enabled: false } } });
+  const office = await fixtureOffice(root, { name: "test", state: join(root, "state"), tools: { sfw: { enabled: false } } });
   return { root, office, done };
 }
 

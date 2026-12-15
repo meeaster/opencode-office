@@ -110,34 +110,6 @@ export function looseStruct<const Fields extends Schema.Struct.Fields>(fields: F
   return Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]);
 }
 
-export const managedAgentEnvironment = { OPENCODE_DISABLE_AUTOUPDATE: "1" };
-
-const reservedServerVariables = new Set(["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "TMPDIR", "OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "OPENCODE_PTY_HANDOFF", ...Object.keys(managedAgentEnvironment)]);
-
-export const ServerVariable = Schema.String.check(
-  Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/, { message: "must be an environment variable name" }),
-  Schema.makeFilter((key) => !reservedServerVariables.has(key) && !/^(OFFICE_|XDG_|SOPS_|LD_)/.test(key), { message: "is reserved for server startup" }),
-);
-
-const managedOrigin = "a managed server needs a loopback HTTP origin, such as http://127.0.0.1:49374";
-
-const opencodeMessage = "must be { url: <the server's loopback HTTP origin> }";
-
-const Opencode = Schema.Struct({
-  url: Text.check(Schema.makeFilter((value) => URL.canParse(value), { message: "must be a URL such as http://127.0.0.1:49374" })),
-  listen_host: Schema.optionalKey(Schema.Literal("0.0.0.0")),
-  env_commands: Schema.optionalKey(Schema.Record(Schema.String, Text).annotate({ message: "must map variable names to shell commands" }).check(keysAre(ServerVariable))),
-})
-  .annotate({ message: opencodeMessage })
-  .check(
-    Schema.makeFilter((host) => host.listen_host === undefined || new URL(host.url).hostname !== "[::1]" || { path: ["url"], issue: "an IPv4 listener needs an IPv4 loopback URL" }),
-    Schema.makeFilter((host) => {
-      const url = new URL(host.url);
-
-      return (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.href === `${url.origin}/`) || { path: ["url"], issue: managedOrigin };
-    }),
-  );
-
 /**
  * The tools whose versions an office pins in office.ts. sfw is Socket Firewall, which every
  * package download goes through (src/features/tools/sfw.ts).
@@ -340,7 +312,6 @@ export const OfficeConfig = mappingOf(
   {
     name: Name,
     state: Schema.optionalKey(Text),
-    opencode: Schema.optionalKey(Opencode),
     git: Schema.optionalKey(Git),
     secrets: Schema.optionalKey(Schema.Struct({ server: Schema.optionalKey(Text) })),
     // How old a release must be before anything takes it: package managers, mise and its tools, and
@@ -349,9 +320,8 @@ export const OfficeConfig = mappingOf(
     tools: Schema.optionalKey(Tools),
     packages: PackageEntries,
   },
-  "must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools and packages",
+  "must be a mapping of name, state, git, secrets, minimum_release_age, tools and packages",
 ).check(
-  Schema.makeFilter(({ secrets, opencode }) => secrets?.server === undefined || opencode !== undefined || { path: ["secrets", "server"], issue: "requires an OpenCode server in office.ts" }),
   // Every file there is an owner's on-demand store; the server's file would inject one into every session.
   Schema.makeFilter(({ secrets }) => secrets?.server === undefined || !posix.normalize(secrets.server).startsWith("secrets/provided/") || { path: ["secrets", "server"], issue: "can't be in secrets/provided/, which holds the stores read on demand" }),
 );

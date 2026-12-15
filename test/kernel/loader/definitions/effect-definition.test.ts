@@ -69,6 +69,19 @@ test("decoded defaults preserve the declared Compose variables and default-off r
 
 const items = 'const items = Registry.define({ id: "provider.items", schema: Schema.Struct({ name: Schema.String, step: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(2))) }), key: entry => entry.name });';
 
+test("requireResolved reads another package's registry contribution", async () => {
+  using p = declarations();
+  p.pkg("provider", `{ setup: ctx => ctx.registry(items),
+    requireResolved: ({ entries }) => Console.log(entries(items)[0].value.name),
+  }`, items);
+  p.pkg("other", '{ setup: ctx => items.add(ctx, { name: "required" }) }', items);
+  p.select("provider", "other");
+  const { office, gather } = await run(p.gather);
+  const lines: Array<string> = [];
+  await run(capturingLog(requireResolutions(office, gather, "up"), lines));
+  expect(lines).toEqual(["required"]);
+});
+
 test("a registry decodes and freezes what packages add, and an integration adds as its package", async () => {
   using p = declarations();
   p.pkg("provider", "{ setup: ctx => ctx.registry(items) }", items);

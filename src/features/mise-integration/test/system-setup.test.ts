@@ -9,7 +9,7 @@ import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent } from "../../machine/record.ts";
 import { capturingLog, failureOf, run as runEffect } from "../../../../test/support/effect.ts";
 import { systemPlatformVariable } from "../../../lib/env.ts";
-import { offerRestart, systemStep, verifySystems } from "../system-setup.ts";
+import { systemStep, verifySystems } from "../system-setup.ts";
 import { Effect } from "effect";
 import type { Layer } from "effect";
 import { MiseUnreadable } from "../../tools/mise/mise.ts";
@@ -239,28 +239,4 @@ test("setup leaves the machine alone without consent, or with nothing declared",
   expect(await runEffect(step(state.loaded, state.installed, { mise: "mise", ask: undefined }, mise))).toBe("skipped");
   expect(mise.calls).toEqual([]);
   expect(printed).toEqual(["System setup: none here (this office doesn't manage this machine)", "System setup: none here (the office declares none)"]);
-});
-
-test("a stale managed server is offered a restart: accepted outside it restarts, inside it queues, declined or unattended it keeps serving", async () => {
-  const restart = (...args: Parameters<typeof offerRestart<never>>) => capturingLog(offerRestart(...args), printed);
-  const stale = { unit: "office-t-opencode.service", pid: 42, inside: false };
-  const restarted: Array<number> = [];
-  const ops = (inside: boolean) => ({ stale: () => Effect.succeed({ ...stale, inside }), restart: (server: typeof stale) => Effect.sync(() => (restarted.push(server.pid), 43)) });
-
-  expect(await runEffect(restart(() => Effect.die(new Error("asked")), { stale: () => Effect.succeed(undefined), restart: () => Effect.die(new Error("restarted")) }))).toBeUndefined();
-
-  expect(await runEffect(restart(undefined, ops(false)))).toBeUndefined();
-  expect(await runEffect(restart(() => Effect.succeed("no"), ops(false)))).toBeUndefined();
-  expect(restarted).toEqual([]);
-  expect(printed.at(-1)).toBe("OpenCode: restart deferred; rerun office setup to restart it; until then it keeps serving as before (office check shows the restart as pending, not as a failure)");
-
-  expect(await runEffect(restart(() => Effect.succeed("yes"), ops(false)))).toBeUndefined();
-  expect(restarted).toEqual([42]);
-  expect(printed.at(-1)).toBe("OpenCode: restarted; PID 43 serves with the current settings");
-
-  const questions: Array<string> = [];
-
-  expect(await runEffect(restart((text) => (questions.push(text), Effect.succeed("yes")), ops(true)))).toBe("queue");
-  expect(restarted).toEqual([42]);
-  expect(questions[0]).toContain("This terminal runs inside it, so the restart is queued as setup's last step");
 });

@@ -26,12 +26,9 @@ export const checkApplication = Effect.fn("check.application")(function* (projec
   if (record.fingerprint !== fingerprintBefore || (yield* fingerprint(office.dir)) !== fingerprintBefore) {
     return yield* stale("Project inputs changed since sync");
   }
-  const server = record.office.opencode;
   if (!isDeepStrictEqual(selection.identity, record.identity) || record.office.state !== office.state ||
-      server?.url !== office.opencode?.url || server?.containerUrl !== office.opencode?.containerUrl ||
-      server?.directory !== office.opencode?.directory || server?.listenHost !== office.opencode?.listenHost ||
-      !isDeepStrictEqual(server?.envCommands, office.opencode?.envCommands) || record.packages.length !== selection.packages.length) {
-    return yield* stale("Office identity, server or selection changed since sync");
+      record.packages.length !== selection.packages.length) {
+    return yield* stale("Office identity or selection changed since sync");
   }
 
   const paths = yield* authoringPaths(office.dir);

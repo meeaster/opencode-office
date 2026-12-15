@@ -1,6 +1,5 @@
 // What `office setup` does about the machine beyond the office's folder, in an office that
-// manages its machine: the system setup the office's own files declare, and the managed OpenCode
-// server running with older settings.
+// manages its machine: the system setup the office files declare.
 //
 // System setup. The packages' system recipes (src/features/mise-integration/system.ts) and the office's machine.mise.toml
 // declare mise `[bootstrap]` packages and files, such as Chrome from apt or the headers a tool
@@ -18,18 +17,12 @@
 // Verification. Once the tools are installed, each applying block's verify script runs in a fresh
 // shell holding only the office's environment file, so it proves what agents and terminals get.
 //
-// The server. After `office up`, a managed server whose running process predates the current
-// settings (its environment file, unit or secrets) is offered a restart of the office's unit alone:
-// never `office up --upgrade`, never another process, never a pin. Declining keeps it serving as it
-// was. A terminal inside the server can't restart it synchronously, so the restart is queued as
-// setup's last act.
 import { join } from "node:path";
 
 import { Effect, FileSystem, Match, Result } from "effect";
 import type { PlatformError } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
-import type { StaleServer } from "../opencode/host-server.ts";
 import { machineFolders } from "../machine/paths.ts";
 import { claim } from "../machine/record.ts";
 import { passedOn } from "../../lib/env.ts";
@@ -285,49 +278,3 @@ export const verifySystems = Effect.fn("mise.verifySystems")(function* (office: 
 
   return { ok, lines } satisfies Verification;
 }, Effect.catchTag("PlatformError", platformFailure));
-
-/** The managed server's lifecycle, as the restart offer needs it. */
-export type RestartOps<R = never> = { stale(): Effect.Effect<StaleServer | undefined, OfficeError, R>; restart(stale: StaleServer): Effect.Effect<number, OfficeError, R> };
-
-/**
- * Offers to restart the office's managed server when it runs with older settings. Returns
- * "queue" when the user agreed from a terminal inside the server, so setup queues the restart last.
- */
-// A plain generic function: a generic generator handed to Effect.fn loses its type parameter.
-export const offerRestart = <R>(ask: Ask | undefined, ops: RestartOps<R>) => Effect.gen(function* () {
-  const stale = yield* ops.stale();
-
-  if (stale === undefined) {
-    return undefined;
-  }
-
-  const what = `OpenCode (${stale.unit}, PID ${stale.pid}) serves with its previous settings, so changes to its environment, such as which browser agent-browser launches, reach sessions once it restarts`;
-  const later = "rerun office setup to restart it; until then it keeps serving as before (office check shows the restart as pending, not as a failure)";
-
-  if (ask === undefined) {
-    yield* say(`OpenCode: ${what}. Not restarted without a terminal: ${later}`);
-
-    return undefined;
-  }
-
-  const inside = stale.inside ? " This terminal runs inside it, so the restart is queued as setup's last step and this terminal closes." : "";
-  const answer = yield* ask(`${what}. Restart it now? Its sessions disconnect and reconnect.${inside} [yes/no]`);
-
-  if (answer !== "yes") {
-    yield* say(`OpenCode: restart deferred; ${later}`);
-
-    return undefined;
-  }
-
-  if (stale.inside) {
-    return "queue" as const;
-  }
-
-  yield* progress("restarting OpenCode");
-
-  const pid = yield* ops.restart(stale);
-
-  yield* say(`OpenCode: restarted; PID ${pid} serves with the current settings`);
-
-  return undefined;
-}).pipe(Effect.withSpan("mise.offerRestart"));

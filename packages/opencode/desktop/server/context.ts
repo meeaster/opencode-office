@@ -9,7 +9,7 @@ import { Active, parse, read, Session, SessionList } from "../../context/api.ts"
 import type { Get } from "../../context/api.ts";
 import { contributionsOf, sessionSnapshot } from "../../context/read.ts";
 import { contributionId, placeOf } from "../../context/report.ts";
-import { unitState } from "./api.ts";
+import { serverUnitName, unitState } from "../../unit-state.ts";
 import type { Get as FetchGet } from "./api.ts";
 import { connection } from "./local.ts";
 
@@ -49,7 +49,7 @@ export const verifiedGet = Effect.fnUntraced(function* (office: OfficeInfo) {
   if (!local?.get || !local.pid) {
     return undefined;
   }
-  const unit = yield* unitState(`office-${office.name}-opencode.service`);
+  const unit = yield* unitState(serverUnitName(office.name));
 
   if (unit.state !== "active" || unit.pid !== local.pid) {
     return undefined;

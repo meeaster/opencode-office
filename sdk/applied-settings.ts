@@ -3,7 +3,7 @@
 // package's entry here, without loading package definitions, evaluating office.ts or reading secrets.
 // It imports only `effect` and Node built-ins and uses only erasable TypeScript, so Bun runs it as
 // it is and a bundler takes it whole, leaving `effect` to the runtime that supplies it:
-// `@office/core/sdk/applied-settings`. OpenCode gives a plugin a Scope and no platform services, so its
+// `@office/core/sdk/applied-settings`. A plugin can run without platform services, so its
 // file work is Node's, inside named Effects that need no services. Node won't strip types under
 // node_modules, so a plain Node reader bundles it or runs `office settings get`.
 import { lstatSync, readFileSync, realpathSync, watch } from "node:fs";

@@ -91,21 +91,6 @@ export const removeTimers = Effect.fn("launcher.removeTimers")(function* (dir: s
   yield* forgetPrivate(dir, "timers");
 });
 
-export const stopServer = Effect.fn("launcher.stopServer")(function* (dir: string) {
-  const record = yield* readMachine();
-  if (record?.office.dir !== dir) {
-    return;
-  }
-  for (const file of record.files) {
-    if (file.kind === "file" && file.service === "opencode") {
-      const state = yield* owned(file.path, file.sha256);
-      if (state.fragment === file.path) {
-        yield* UserSystemd.use(manager => manager.stop([basename(file.path)]));
-      }
-    }
-  }
-});
-
 export const release = Effect.fn("launcher.release")(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;
   const folders = yield* machineFolders;
@@ -117,22 +102,13 @@ export const release = Effect.fn("launcher.release")(function* (dir: string) {
   if (record.office.dir !== dir) {
     return yield* problem(`This machine belongs to ${record.office.dir}; refusing release from ${dir}`);
   }
-  const manager = yield* UserSystemd;
   const applied = yield* recordedApplication(dir, `Cannot release machine: applied record does not match ${dir}; cannot locate its package units to remove`);
   if (applied) {
     yield* removeRecordedUnits(applied);
   }
   const keep: Array<MachineFile> = [];
-  const removeServer = Effect.fnUntraced(function* (file: MachineFile) {
-    if (file.kind !== "file" || file.service !== "opencode") {
-      return false;
-    }
-    yield* owned(file.path, file.sha256);
-    yield* removeUnit(dirname(file.path), basename(file.path));
-    return true;
-  }, Effect.provideService(UserSystemd, manager));
   for (const file of record.files) {
-    const result = yield* removeFile(file, "as office sync --release-machine asked", removeServer);
+    const result = yield* removeFile(file, "as office sync --release-machine asked");
     if (result.line) {
       yield* Console.log(changeText(result.line));
     }

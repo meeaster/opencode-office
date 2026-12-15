@@ -45,7 +45,7 @@ async function office(name: string) {
 
   mkdirSync(dir, { recursive: true });
 
-  return fixtureOffice(dir, { name, opencode: { url: "http://127.0.0.1:49374" } });
+  return fixtureOffice(dir, { name });
 }
 
 const units = () => existsSync(join(root, "units")) ? readdirSync(join(root, "units")).sort() : [];

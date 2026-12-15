@@ -76,7 +76,7 @@ const launchNotes = Effect.fn("browser.launchNotes")(function* (settings: Settin
   }
 
   if (settings.system_chrome) {
-    return ["`agent-browser` launches its own Chrome for Testing: the package's `system_chrome` is on, but this OpenCode server's environment has no AGENT_BROWSER_EXECUTABLE_PATH. The office's environment file sets it where the setup applies (`office check` says), and the server gets it when it restarts, which office setup offers"];
+    return ["`agent-browser` launches its own Chrome for Testing: the package's `system_chrome` is on, but this OpenCode server's environment has no AGENT_BROWSER_EXECUTABLE_PATH. The office's environment file sets it where the setup applies (`office check` says), and the server gets it on restart; run `office up --upgrade` from an outside terminal to apply a changed definition"];
   }
 
   return [];

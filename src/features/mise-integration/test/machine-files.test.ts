@@ -33,7 +33,7 @@ test("with consent, sync links the package fragment before the owner's machine.m
       { kind: "link", path: join(confD, "office-t-1-demo.toml"), package: "demo", target: join(office, ".office/mise/demo.toml") },
       { kind: "link", path: join(confD, "office-t-1-opencode.toml"), package: "opencode", target: join(office, ".office/mise/opencode.toml") },
       { kind: "link", path: join(confD, "office-t-2-machine.toml"), package: null, target: join(office, "machine.mise.toml") },
-      { kind: "file", path: join(dir, "data/env.sh"), package: null, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), contributions: [] },
+      { kind: "file", path: join(dir, "data/env.sh"), package: null, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), contributions: [{ name: "opencode", path: [join(process.env.HOME!, ".opencode/bin")], variables: [["OPENCODE_DISABLE_AUTOUPDATE", "1"]] }] },
     ],
   });
   expect(await sync(office)).toEqual([]);

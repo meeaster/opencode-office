@@ -32,10 +32,6 @@ const Settings = Schema.Record(Schema.String, SettingValue);
 const Runtime = Schema.Struct({ version: Schema.optionalKey(Text), minimumReleaseAge: Age });
 const Resolved = Schema.Struct({
   state: Absolute,
-  opencode: Schema.optionalKey(Schema.Struct({
-    url: Text, containerUrl: Text, directory: Absolute,
-    envCommands: Schema.Record(Text, Text), listenHost: Schema.optionalKey(Schema.Literal("0.0.0.0")),
-  })),
   secrets: Schema.optionalKey(Schema.Struct({ server: Schema.optionalKey(Text) })),
   tools: Schema.Struct({
     minimumReleaseAge: Age, pinsVersions: Schema.Boolean, socketFirewall: Schema.Boolean,
@@ -138,7 +134,6 @@ const decodeRecord = Effect.fnUntraced(function* (root: string, text: string) {
   );
   const ids = new Set(record.packages.map(pkg => pkg.id));
   if (record.root !== root || record.office.state === root || record.office.state.startsWith(`${root}/`) ||
-      (record.office.opencode && record.office.opencode.directory !== root) ||
       record.office.packages.length !== record.packages.length ||
       record.office.packages.some((entry, index) => entry.name !== record.packages[index].id || !isDeepStrictEqual(entry.settings, record.packages[index].input)) ||
       ids.size !== record.packages.length || record.packages.some(pkg => pkg.metadata.id !== pkg.id || locatorDigest(pkg, pkg.digest) !== pkg.locatorDigest ||
@@ -167,7 +162,7 @@ function resolveOffice({ office, root, identity }: RecordData): Office {
   const { mise, sfw } = office.tools.runtimes;
   const runtime = (item: typeof mise) => ({ version: item.version, minimumReleaseAge: item.minimumReleaseAge });
   return {
-    dir: root, name: identity.name, git: identity.git, state: office.state, opencode: office.opencode,
+    dir: root, name: identity.name, git: identity.git, state: office.state,
     secrets: office.secrets, socketFirewall: office.tools.socketFirewall,
     tools: { ...office.tools, runtimes: { mise: runtime(mise), sfw: runtime(sfw) } },
     packages: office.packages.map(entry => ({ ...entry, source: undefined })),
@@ -274,7 +269,7 @@ export const beginApplication = Effect.fn("application.begin")(function* (candid
   const token = randomUUID();
   const text = JSON.stringify({
     format: 1, phase: "applying", token, root, graph, coreRevision, fingerprint, identity: selection.identity,
-    office: { state: office.state, opencode: office.opencode, secrets: office.secrets, tools: office.tools, packages: office.packages },
+    office: { state: office.state, secrets: office.secrets, tools: office.tools, packages: office.packages },
     packages, jobs, toolInputs: toolInputs(candidate.gather?.packages ?? []),
     deliveries: candidate.deliveries ?? Object.fromEntries([...staged.values()].map(item => [item.id, item.digest])),
   });

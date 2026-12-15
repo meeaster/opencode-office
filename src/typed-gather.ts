@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { Effect, FileSystem, Result } from "effect";
 
-import { Settings as OpenCode } from "../packages/opencode/settings.ts";
 import { Settings as Secrets } from "../packages/secrets/declared.ts";
 import { Settings as Tools } from "../packages/tools/settings.ts";
 import { loadSelection } from "../sdk/selection.ts";
@@ -21,7 +20,7 @@ function missingEdges({ packages }: SelectedOffice) {
     if (selected.has(id)) {
       return;
     }
-    const call = id === "office" ? "Workspace" : id === "opencode" ? "OpenCode" : id.split("-").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join("");
+    const call = id === "office" ? "Workspace" : id.split("-").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join("");
     problems.push(`${owner} requires ${id}; yield* ${call}()`);
   }
   for (const { id, metadata, definition } of packages) {
@@ -45,7 +44,6 @@ function configOf(selection: SelectedOffice, hours: number) {
   const settings = new Map(selection.packages.map(item => [item.id, item.settings]));
   return Result.gen(function* () {
     const tools = yield* decode(Tools, settings.get("tools") ?? {});
-    const opencode = yield* decode(OpenCode, settings.get("opencode") ?? {});
     const { entries: _, ...secrets } = yield* decode(Secrets, settings.get("secrets") ?? {});
     for (const id of Object.keys(tools.ages)) {
       if (!settings.has(id)) {
@@ -65,7 +63,7 @@ function configOf(selection: SelectedOffice, hours: number) {
         return Object.hasOwn(tools.ages, id) ? { ...entry, minimum_release_age: tools.ages[id] } : entry;
       }),
     };
-    return yield* decode(OfficeConfig, opencode.server ? { ...config, opencode: opencode.server } : config);
+    return yield* decode(OfficeConfig, config);
   });
 }
 

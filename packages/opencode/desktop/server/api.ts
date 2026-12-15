@@ -1,29 +1,10 @@
 import type { PackageServices } from "@office/core/sdk";
-import { Clock, Effect, Result, Schema, Stream } from "effect";
-import { ChildProcess } from "effect/process";
+import { Clock, Effect, Result, Schema } from "effect";
+import { serverUnitName, unitState } from "../../unit-state.ts";
+import type { Unit } from "../../unit-state.ts";
 import { Active, Automations, Info, Jobs, Locations, schedules, Session, session, Shells, stamp } from "./model.ts";
 
 export type Get = (path: string, signal: AbortSignal) => Promise<Response>;
-type Unit = { state: string; startup?: string; pid?: number };
-export const unitState = Effect.fnUntraced(function* (unit: string) {
-  const child = yield* ChildProcess.make("systemctl", ["--user", "show", unit, "--property=ActiveState,MainPID,UnitFileState,LoadState"], {
-    stdin: "ignore", stdout: "pipe", stderr: "ignore",
-  });
-  const text = yield* Stream.mkString(Stream.decodeText(child.stdout));
-  const fields = new URLSearchParams(text.trim().replaceAll("\n", "&"));
-  if (fields.get("LoadState") === "not-found") {
-    return { state: "not installed" };
-  }
-  if ((yield* child.exitCode) !== 0) {
-    return { state: "unknown" };
-  }
-  const pid = Number(fields.get("MainPID"));
-  return {
-    state: fields.get("ActiveState") || "unknown", startup: fields.get("UnitFileState") || undefined,
-    pid: Number.isSafeInteger(pid) && pid > 1 ? pid : undefined,
-  };
-}, Effect.scoped, Effect.timeout(1500), Effect.orElseSucceed((): Unit => ({ state: "unknown" })));
-
 async function body(response: Response, limit: number) {
   const reader = response.body?.getReader();
   if (!reader) {
@@ -158,7 +139,7 @@ export const snapshot = Effect.fnUntraced(function* (
   office: { name: string; dir: string }, local: Local | undefined | null, full: boolean,
   observe: (unit: string) => Effect.Effect<Unit, never, PackageServices> = unitState,
 ) {
-  const unit = `office-${office.name}-opencode.service`;
+  const unit = serverUnitName(office.name);
   const now = yield* Clock.currentTimeMillis;
   const base = { office: office.name, unit, now, checked: stamp(now), address: local?.address };
   if (!local) {

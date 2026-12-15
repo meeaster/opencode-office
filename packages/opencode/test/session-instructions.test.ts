@@ -9,7 +9,6 @@ import { PackageError } from "@office/core/sdk";
 import { connection, clientLayer } from "../request.ts";
 import { sessionInstructions } from "../session-instructions.ts";
 import { failureOf, run } from "../../../test/support/effect.ts";
-import { fixtureOffice } from "../../../test/support/office.ts";
 
 test("reads only the requested session's stored entries, preserving custom keys and multiline text", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-session-instructions-"));
@@ -41,9 +40,8 @@ test("reads only the requested session's stored entries, preserving custom keys 
 
   try {
     mkdirSync(join(dir, "opencode"));
-    writeFileSync(join(dir, "opencode/service.json"), JSON.stringify({ url: server.url.origin, password: "fixture" }));
-    const office = await fixtureOffice(dir, { name: "proof", state: ".", opencode: { url: server.url.origin } });
-    const read = (id: string) => connection(office).pipe(Effect.flatMap(auth => sessionInstructions(auth, id)),
+    writeFileSync(join(dir, "opencode/service.json"), JSON.stringify({ url: server.url.origin, pid: 100, password: "fixture" }));
+    const read = (id: string) => connection({ url: server.url.origin }).pipe(Effect.flatMap(auth => sessionInstructions(auth, id)),
       Effect.provide(clientLayer), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { XDG_STATE_HOME: dir } })));
 
     expect(await run(read("ses_full"))).toBe("## custom\n\nFirst line\n\n  indented\n\n\n## extra\n\nLast");
@@ -57,11 +55,5 @@ test("reads only the requested session's stored entries, preserving custom keys 
 });
 
 test("requests without an opencode block name the missing configuration", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "office-no-server-"));
-  try {
-    const office = await fixtureOffice(dir, { name: "proof" });
-    expect(await failureOf(connection(office))).toEqual(new PackageError({ message: "no OpenCode server configured; set opencode.server in Standard() in office.ts" }));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  expect(await failureOf(connection(undefined))).toEqual(new PackageError({ message: "no OpenCode server configured; set opencode.server in Standard() in office.ts" }));
 });

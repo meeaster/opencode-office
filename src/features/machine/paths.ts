@@ -26,8 +26,6 @@ export const MachineFolders = Schema.Struct({
   envFile: Schema.String,
   /** mise's shims on this machine, as mise finds its data folder. */
   miseShims: Schema.String,
-  /** Where OpenCode's installer puts the `opencode` command. */
-  opencodeBin: Schema.String,
   /** Where Bun's installer puts `bun`. */
   bunBin: Schema.String,
   /** The systemd user unit folder office writes: `$OFFICE_SYSTEMD_USER_DIR`, else `$XDG_CONFIG_HOME/systemd/user`. */
@@ -59,7 +57,6 @@ export function foldersOf(env: MachineEnvironment): MachineFolders {
     machineRecord: env[machineRecordVariable] || join(xdg.DATA, "office/machine.json"),
     envFile: join(machineDir, "env.sh"),
     miseShims: join(mise.DATA, "shims"),
-    opencodeBin: join(home, ".opencode/bin"),
     bunBin: resolve(env.BUN_INSTALL || join(home, ".bun"), "bin"),
     systemdUser: env[unitDirVariable] || join(xdg.CONFIG, "systemd/user"),
   };

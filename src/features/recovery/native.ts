@@ -13,7 +13,6 @@ const Compose = Schema.Struct({
   format: Schema.Literal(2), ...identity, project: Name,
   files: Schema.NonEmptyArray(File), inputs: Schema.Array(File),
   labels: Schema.Array(Schema.String.check(Schema.isPattern(/^[\w.-]+=[\w.-]+$/))),
-  url: Schema.optionalKey(Schema.String),
 });
 export type Compose = typeof Compose.Type;
 const compose = reader("compose", Compose, file =>
@@ -47,7 +46,7 @@ export const readCompose = Effect.fn("launcher.readCompose")(function* (dir: str
 
 /** Capture only Office's non-secret interpolation values. Package includes retain the env file references. */
 export const recordCompose = Effect.fn("launcher.recordCompose")(function* (
-  office: Identity, paths: ReadonlyArray<string>, { url, labels }: { url?: string; labels?: ReadonlyArray<string> } = {},
+  office: Identity, paths: ReadonlyArray<string>, { labels }: { labels?: ReadonlyArray<string> } = {},
 ) {
   const project = `office-${office.name}`;
   const prior = yield* readCompose(office.dir);
@@ -69,7 +68,7 @@ export const recordCompose = Effect.fn("launcher.recordCompose")(function* (
   }));
   const data = {
     ...binding(office), format: 2, project, labels: labels ?? [...(yield* appliedSpawns(office)).values()],
-    files, inputs: yield* Effect.forEach(inputs, file), ...url && { url },
+    files, inputs: yield* Effect.forEach(inputs, file),
   };
   const record = yield* Schema.decodeUnknownEffect(Compose)(data).pipe(Effect.mapError(() => problem("Invalid Compose launch inputs")));
   yield* savePrivate(office.dir, "compose", record);

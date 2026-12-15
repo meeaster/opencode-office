@@ -46,8 +46,8 @@ esac
 exit 0
 `;
 
-export async function lifecycleProject(withInstaller = false) {
-  const o = await typedProject({ withInstaller, socketFirewall: false });
+export async function lifecycleProject(withInstaller = false, realSecrets = false, socketFirewall = false) {
+  const o = await typedProject({ withInstaller, socketFirewall });
   const state = join(o.root, "runtime-state");
   const units = o.env.OFFICE_SYSTEMD_USER_DIR;
   const calls = join(o.home, "calls");
@@ -56,7 +56,6 @@ export async function lifecycleProject(withInstaller = false) {
   script("systemd-run", "#!/bin/sh\nexit 1\n");
   script("docker", `#!/bin/sh
 echo "docker $*" >> "$HOME/calls"
-echo "\${OFFICE_OPENCODE_URL-unset}" >> "$HOME/compose-env"
 exit 0
 `);
   script("mise", `#!/bin/sh
@@ -65,12 +64,12 @@ case "$1 $3" in "which --tool=pnpm@"*) echo "${o.bin}/pnpm";; esac
 case "$1" in --version) echo 2026.11.7;; outdated) echo '{}';; esac
 exit 0
 `);
-  await applyOfficeTools(state, builtinTools.filter(tool => tool.short === "bun"));
+  await applyOfficeTools(state, builtinTools.filter(tool => tool.short === "bun"), { real: realSecrets });
   function select(names: Array<string>, { imports = "", before = "", options = {}, name = "studio" } = {}) {
     const modules = names.map((id, i) => `import P${i} from "./packages/local/${id}/index.ts";`).join("\n");
     const calls = names.map((_, i) => `yield* P${i}();`).join("\n");
     const program = standardProgram(imports + "\n" + modules, before + "\n" + calls, JSON.stringify({
-      tools: noFirewallTools, cron: { overrides: disabled }, ...options,
+      tools: socketFirewall ? {} : noFirewallTools, cron: { overrides: disabled }, ...options,
     }));
     o.write("office.ts", program.replace('{ name: "studio" }', JSON.stringify({ name, state })));
   }

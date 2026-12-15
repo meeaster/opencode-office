@@ -6,7 +6,6 @@ import { lifecycleProject } from "./lifecycle-project.fixture.ts";
 test("up replays setup once after sync, starts Compose before hooks, and reconciles isolated timers only after resync", async () => {
   using o = await lifecycleProject();
   o.write("compose.yaml", "services: {cache: {image: redis}}\n");
-  Object.assign(o.env, { OFFICE_OPENCODE_URL: "http://stale.example:4096" });
   o.pkg("notes", `{
     settings: Schema.Struct({ two: Schema.Boolean, at: Schema.String }),
     setup: () => Effect.sync(() => appendFileSync(join(process.env.HOME, "counter"), "setup\\n")),
@@ -33,7 +32,6 @@ test("up replays setup once after sync, starts Compose before hooks, and reconci
   const counter = join(o.home, "counter");
   rmSync(counter);
   const first = o.cli(0, "up");
-  expect(readFileSync(join(o.home, "compose-env"), "utf8")).toBe("unset\n");
   expect(first).toContain("package notes: up as studio");
   expect(o.read("notes-up")).toBe("studio");
   expect(o.files()).toEqual(["notes-a", "notes-b", "other-x"].flatMap(id => [".service", ".timer"].map(suffix => `office-studio-${id}${suffix}`)));

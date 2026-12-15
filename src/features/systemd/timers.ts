@@ -113,8 +113,8 @@ const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
   const current = yield* claim(office);
   const recorded = current.kind === "ours" ? current.record.files.find(file => file.path === folders.envFile) : undefined;
   const packageDirs = recorded?.kind === "file" ? recorded.contributions?.flatMap(item => item.path) ?? [] : [];
-  const [local, shims, opencode, bun] = hostBinDirs(folders);
-  const dirs = [projectionPath(office), shims, opencode, ...packageDirs, dirname(officeCommand()), local, bun, ...systemBinDirs];
+  const [local, shims, bun] = hostBinDirs(folders);
+  const dirs = [projectionPath(office), shims, ...packageDirs, dirname(officeCommand()), local, bun, ...systemBinDirs];
 
   if (office.socketFirewall) {
     dirs.unshift(hostWrappers(folders));

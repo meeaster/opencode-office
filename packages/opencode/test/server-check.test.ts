@@ -7,6 +7,7 @@ import { ConfigProvider, Effect, Schema } from "effect";
 import { officeInfo } from "../../../src/lifecycle-inputs.ts";
 import { runtimeChecks } from "../runtime-checks.ts";
 import { Settings } from "../settings.ts";
+import { clientManager } from "./client-manager.fixture.ts";
 import { rootSession } from "../server-check.ts";
 import { opencode } from "../handles.ts";
 import { collectReports } from "../../../test/support/check-report.ts";
@@ -45,7 +46,7 @@ async function rootReports(project: Awaited<ReturnType<typeof readUnit>>) {
   const { office, gather } = project;
   const { report, lines } = collectReports();
   const plugins = new Set(gather.entries(opencode.plugins).map(row => row.owner));
-  const root = await run(rootSession(office, report, plugins, { auth: { authorization }, opencode: office.opencode?.url ?? "" }));
+  const root = await run(rootSession(office.dir, report, plugins, { auth: { authorization }, opencode: server?.url.origin ?? "http://127.0.0.1:1" }));
 
   return { reports: lines(), root };
 }
@@ -76,7 +77,7 @@ test("an answer check can't read is one line naming where it came from", async (
   const project = await officeWith(() => ({ "/api/agent": { data: [{ id: "build" }] }, "/api/skill": { data: [{ id: "a-skill" }] } }));
   const { reports, root } = await rootReports(project);
 
-  expect(reports).toEqual(["ok   root: agents: build", `FAIL root: OpenCode: ${project.office.opencode?.url ?? ""}/api/skill: answer.data[0].path: Missing key`]);
+  expect(reports).toEqual(["ok   root: agents: build", `FAIL root: OpenCode: ${server?.url.origin ?? ""}/api/skill: answer.data[0].path: Missing key`]);
   expect(root).toBeUndefined();
 });
 
@@ -119,11 +120,18 @@ test("runtime checks read native credentials and report the version served at th
   }));
   const state = join(rootDir, ".local/state/opencode");
   const service = join(state, "service-feature-x.json");
-  const check = () => run(runtimeChecks({ office: officeInfo(office), entries: () => [], settings: Schema.decodeUnknownSync(Settings)({}), machineData: rootDir }).pipe(
+  const check = () => run(runtimeChecks({ office: officeInfo(office), entries: () => [], settings: Schema.decodeUnknownSync(Settings)({ server: { url: server?.url.origin } }), machineData: rootDir }).pipe(
     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { HOME: rootDir, XDG_STATE_HOME: "relative", OPENCODE_CHANNEL: "feature/x" } })),
   ));
-  expect(await check()).toContainEqual({ level: "failed", message: `root: OpenCode: cannot read OpenCode credentials from ${service}; run office up` });
-  mkdirSync(state, { recursive: true });
-  writeFileSync(service, JSON.stringify({ url: office.opencode?.url, password: "fixture" }));
-  expect(await check()).toContainEqual({ level: "passed", message: "OpenCode version: the host's server runs 1.2.3 (not pinned by office)" });
+  clientManager(rootDir, 123);
+  const path = process.env.PATH;
+  process.env.PATH = rootDir + ":" + path;
+  try {
+    expect(await check()).toContainEqual({ level: "failed", message: `root: OpenCode: cannot read OpenCode credentials from ${service}; run office up` });
+    mkdirSync(state, { recursive: true });
+    writeFileSync(service, JSON.stringify({ pid: 123, url: server?.url.origin, password: "fixture" }));
+    expect(await check()).toContainEqual({ level: "passed", message: "OpenCode version: the host's server runs 1.2.3 (not pinned by office)" });
+  } finally {
+    process.env.PATH = path;
+  }
 });

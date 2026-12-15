@@ -7,9 +7,7 @@ import type { Gathered } from "../../gather.ts";
 import { miseGlobalConfigFile } from "../../lib/env.ts";
 
 import { globalConfD, miseRemovalReason, wantedMiseFiles } from "../mise-integration/machine-files.ts";
-import { isCurrentServerUnit, removeServerFile, serverRemovalReason } from "../opencode/server-units.ts";
 import { firewallRemovalReason, removeEmptyFirewallFolders, wantedFirewall } from "../tools/firewall.ts";
-import { UserSystemd } from "../systemd/user-systemd.ts";
 import { wantedEnvironment } from "./host-env.ts";
 import type { MachineLine, PlanContext, Reconciliation, WantedFiles } from "./owned-files.ts";
 import { machineFolders } from "./paths.ts";
@@ -26,7 +24,7 @@ export const machinePlan = Effect.fn("machine.machinePlan")(function* (context: 
   // A new package's claims need consent before sync has delivered its fragments.
   const packageEnvironment = packages.some(({ manifest, claims }) => manifest.host ||
     Object.values(claims).some(claim => Array.isArray(claim) ? claim.length > 0 : claim !== undefined));
-  if (wanted.length || office.opencode || packageEnvironment || hasDeclaredUnits(entries)) {
+  if (wanted.length || packageEnvironment || hasDeclaredUnits(entries)) {
     const environment = yield* wantedEnvironment(context);
     wanted.push(environment.entry);
     problems.push(...environment.problems);
@@ -45,16 +43,14 @@ export const machineUse = Effect.fn("machine.machineUse")(function* (office: Off
   return current.kind === "ours" ? "claimed" as const : "none" as const;
 });
 
-/** The machine's reconciliation hooks, on the caller's user manager and mise (the registry for machine.mise.toml's holds, the mise the firewall's wrapper runs): the record runs them with files and processes only. */
-export const machineReconciliation = Effect.map(Effect.all([UserSystemd, Mise]), ([systemd, mise]) => ({
+/** The machine's reconciliation hooks, on the caller's mise (the registry for machine.mise.toml's holds, the mise the firewall's wrapper runs): the record runs them with files and processes only. */
+export const machineReconciliation = Effect.map(Mise, mise => ({
   plan: (context: PlanContext) => machinePlan(context).pipe(Effect.provideService(Mise, mise)),
-  currentManagedFile: isCurrentServerUnit,
-  removeManagedFile: (file, missing) => removeServerFile(file, missing).pipe(Effect.provideService(UserSystemd, systemd)),
   removalReason: (office, file) => Effect.gen(function* () {
     if (file.path === (yield* machineFolders).envFile) {
       return "as this office no longer needs a host environment";
     }
-    return serverRemovalReason(file) ?? (yield* miseRemovalReason(office, file)) ?? (yield* firewallRemovalReason(office, file)) ?? "as machine.mise.toml is gone";
+    return (yield* miseRemovalReason(office, file)) ?? (yield* firewallRemovalReason(office, file)) ?? "as machine.mise.toml is gone";
   }),
   removeEmptyFolders: removeEmptyFirewallFolders,
   syncWithoutConsent: (office) => Effect.gen(function* () {

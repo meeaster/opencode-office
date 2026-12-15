@@ -70,7 +70,7 @@ function host(wrong: boolean, registry = fixtureRegistry, releaseDigest = digest
 }
 
 const lock = (checksum = digest) => writeRuntimeLock({
-  dir: root, name: "studio", state: join(home, "state"), git: undefined, opencode: undefined,
+  dir: root, name: "studio", state: join(home, "state"), git: undefined,
   tools: resolveTools({}), socketFirewall: true, packages: [],
 }, { version, digest: checksum });
 

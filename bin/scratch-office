@@ -201,7 +201,7 @@ enter_run() {
 }
 
 up() {
-  local repo caller_home=$HOME unit_dir parent occupied ports opencode_port executor_port password revision office
+  local repo caller_home=$HOME unit_dir parent occupied ports opencode_port executor_port revision office
   repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
   [[ -x $caller_home/.opencode/bin/opencode ]] || die "no executable OpenCode at $caller_home/.opencode/bin/opencode"
   [[ ${DOCKER_CONTEXT:-default} == default && ${DOCKER_HOST:-unix:///var/run/docker.sock} == unix://* ]] || die "requires local Docker on the default context"
@@ -258,12 +258,10 @@ PY
   grep -Fq "$revision" pnpm-lock.yaml || die "missing scratch revision in pnpm-lock.yaml"
   "$office" pin --office "$dir/office" >&2
   "$HOME/.opencode/bin/opencode" service set port "$opencode_port" >&2
-  password=$("$HOME/.opencode/bin/opencode" service get password)
-  (umask 077; printf 'OPENCODE_PASSWORD=%s\n' "$password" > "$dir/state/secrets.env")
   EXECUTOR_OWNER_EMAIL=scratch@example.com "$office" setup --office "$dir/office" --manage-machine --generate-age-key </dev/null >&2
 
   printf 'scratch office: %s/office (name: %s)\n' "$dir" "$name"
-  printf 'opencode: http://127.0.0.1:%s (unit %s-opencode.service)\nexecutor: %s\n' "$opencode_port" "$project" "$executor_port"
+  printf 'opencode: http://127.0.0.1:%s (unit %s-pkg-opencode.server.service)\nexecutor: %s\n' "$opencode_port" "$project" "$executor_port"
   printf 'source %q before every office command\n' "$dir/env.sh"
 }
 

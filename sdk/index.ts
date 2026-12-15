@@ -103,14 +103,10 @@ export type Entry<Value> = {
 
 /** The office a command or lifecycle function runs in. */
 export type OfficeInfo = {
-  /** The managed server as seen by the host and by containers, and its session folder. */
-  readonly opencode?: { readonly url: string; readonly containerUrl: string; readonly directory: string };
   /** The office's folder, absolute. */
   readonly dir: string;
   /** Its name in office.ts. */
   readonly name: string;
-  /** The office-relative SOPS file whose values the managed OpenCode server gets as its environment: office.ts's `secrets.server`, when it names one. */
-  readonly serverSecrets?: string;
   /** The command that runs office here: the executable, or a checkout's bin/office. For a script or a process a package starts. */
   readonly launcher: string;
 };
@@ -212,7 +208,8 @@ export type PackageInputs<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly settings: Settings;
 } & MachineData;
 
-export type ResolutionInputs<Settings = Readonly<Record<string, SettingValue>>> = PackageInputs<Settings> & {
+/** Readiness checks read registry entries from the selection for this phase (the applied packages during up). */
+export type ResolutionInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & {
   /** This run's package compose.yaml during up, including a held definition awaiting --upgrade. */
   readonly compose?: string;
   readonly phase: "sync" | "up" | "check";

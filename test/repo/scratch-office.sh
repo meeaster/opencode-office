@@ -53,7 +53,6 @@ set -eu
 [[ $HOME == */office-scratch.????/home ]]
 case "$*" in
   "service set port $OPENCODE_PORT") ;;
-  "service get password") echo scratch-password ;;
   *) exit 1 ;;
 esac
 MOCK
@@ -83,7 +82,7 @@ case "$*" in
   "setup --office $root --manage-machine --generate-age-key")
     [[ $EXECUTOR_OWNER_EMAIL == scratch@example.com ]]
     test -e office.lock
-    grep -Fxq 'OPENCODE_PASSWORD=scratch-password' "$run/state/secrets.env"
+    [[ ! -e $run/state/secrets.env ]]
     echo "office-${name}_executor-data" > "$XDG_RUNTIME_DIR/volume"
     mkdir -p "$OFFICE_MACHINE_DIR" "$XDG_STATE_HOME/office/applied"
     echo "{\"office\":{\"dir\":\"$root\",\"name\":\"$name\"}}" > "$OFFICE_MACHINE_RECORD"

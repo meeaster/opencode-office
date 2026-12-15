@@ -20,7 +20,6 @@ const stopCompose = Effect.fnUntraced(function* (record: Compose) {
   const env = {
     ...process.env, ...settings, COMPOSE_PROFILES: "", COMPOSE_DISABLE_ENV_FILE: "1",
     OFFICE_NAME: name, OFFICE_DIR: dir, OFFICE_STATE: state,
-    OFFICE_OPENCODE_URL: record.url,
   };
   const argv = ["docker", "compose", "-p", project, "--project-directory", dir, ...files.flatMap(file => ["-f", file.path]), "down"];
   const result = yield* runCommand(argv, { env, cwd: "/" });

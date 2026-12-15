@@ -3,6 +3,8 @@ import { Config, Effect, Result } from "effect";
 import { Package, PackageError } from "@office/core/sdk";
 import type { Lifecycle, Problem, SyncInputs } from "@office/core/sdk";
 import { readAppliedSettings } from "@office/core/sdk/applied-settings";
+import { systemd } from "@office/core/systemd/handles";
+import { serverUnit, validateServer } from "./server.ts";
 import { cron } from "@office/core/cron/handles";
 import { mise } from "@office/core/mise-integration/handles";
 import { tools } from "@office/core/tools/handles";
@@ -25,11 +27,18 @@ const failure = (error: unknown) => new PackageError({ message: error instanceof
 
 export default Package.define({
   settings: Settings,
+  host: { path: ["~/.opencode/bin"], env: { OPENCODE_DISABLE_AUTOUPDATE: "1" } },
+  requireResolved: validateServer,
+  onboard: ({ settings }) => Effect.succeed({ nextSteps: settings.server ? ["Pair your browser or the OpenCode app: office opencode pair", "Connect a model provider in OpenCode: /connect, then /models"] : [] }),
   commands: {
     ...commands,
     "opencode context": { summary, usage, result: contextCommand },
   },
   setup: ctx => Effect.gen(function* () {
+    if (ctx.settings.server) {
+      yield* ctx.providers.require("systemd", "server");
+      yield* systemd.userUnits.add(ctx, yield* serverUnit(ctx.settings.server));
+    }
     if (ctx.settings.executor_app) {
       yield* ctx.providers.require("executor", "executor_app");
     }

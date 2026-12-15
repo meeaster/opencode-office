@@ -18,7 +18,7 @@ let office: Office;
 beforeEach(async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-setup-"));
   office = {
-    name: "demo", dir, state: join(dir, "state"), opencode: undefined, git: undefined,
+    name: "demo", dir, state: join(dir, "state"), git: undefined,
     tools: resolveTools({}), socketFirewall: true, packages: [],
     secrets: { server: "secrets/server.enc.json" },
   };

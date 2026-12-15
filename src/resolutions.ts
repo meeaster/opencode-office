@@ -6,10 +6,10 @@ import { machineData, OfficeError } from "./office.ts";
 import type { Office } from "./office.ts";
 
 /** Only consuming phases need complete pins. Selection, plan and resolution must admit new policies. */
-export const requireResolutions = Effect.fn("resolutions.requireResolutions")(function* (office: Office, gathered: Pick<Gathered, "packages">, phase: ResolutionInputs["phase"], definitions?: ReadonlyMap<string, string>) {
+export const requireResolutions = Effect.fn("resolutions.requireResolutions")(function* (office: Office, gathered: Pick<Gathered, "packages" | "entries">, phase: ResolutionInputs["phase"], definitions?: ReadonlyMap<string, string>) {
   for (const { entry: { name }, manifest, settings } of gathered.packages) {
     if (manifest.requireResolved) {
-      yield* manifest.requireResolved({ office: officeInfo(office), machineData: machineData(office, name), settings: structuredClone(settings), phase, compose: definitions?.get(name) }).pipe(
+      yield* manifest.requireResolved({ office: officeInfo(office), machineData: machineData(office, name), settings: structuredClone(settings), entries: gathered.entries, phase, compose: definitions?.get(name) }).pipe(
         Effect.mapError(error => new OfficeError({ message: `package ${name}: ${error.message}` })),
       );
     }

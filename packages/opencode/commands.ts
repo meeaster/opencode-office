@@ -11,9 +11,10 @@ import { planWithdrawal } from "./typed-delivery.ts";
 import { planPanelWithdrawal } from "./panels.ts";
 import { pair } from "./pair.ts";
 import { contextReport } from "./probe.ts";
-import { clientLayer, connection } from "./request.ts";
+import { clientLayer, managedConnection } from "./request.ts";
 import type { Settings } from "./settings.ts";
 import { sessionInstructions } from "./session-instructions.ts";
+import { upgrade } from "./upgrade.ts";
 
 const usage = (syntax: string) => new PackageError({ message: `usage: office opencode ${syntax}` });
 
@@ -25,6 +26,7 @@ function valuesFor(args: ReadonlyArray<string>, flag: string, syntax: string) {
 }
 
 export const commands = {
+  "opencode upgrade": { summary: "Screen a native OpenCode update and apply the synced server upgrade policy", run: upgrade },
   "opencode withdraw": {
     summary: "Remove this office's delivered plugins, retained assets, panels and Git exclusions before deselecting OpenCode",
     result: inputs => Effect.gen(function* () {
@@ -59,7 +61,7 @@ export const commands = {
       if (origins.length > 1 || (origins[0] !== undefined && !URL.canParse("/auth/connect", origins[0]))) {
         return yield* usage("pair [--origin <url>]");
       }
-      return yield* pair(yield* connection(office, settings.server?.listen_host), origins[0]);
+      return yield* pair(yield* managedConnection(office.name, settings.server), origins[0]);
     }).pipe(Effect.provide(clientLayer)),
   },
   "opencode gui dev": {
@@ -74,7 +76,7 @@ export const commands = {
         return yield* usage("context probe --model <provider/model[#variant]> ...");
       }
       const folder = yield* Config.String("OFFICE_CALLER_DIR").pipe(Config.withDefault(office.dir));
-      const report = yield* contextReport(connection(office, settings.server?.listen_host), folder, models);
+      const report = yield* contextReport(managedConnection(office.name, settings.server), folder, models);
       yield* Console.log(report.text);
       if (report.failed) {
         yield* Effect.sync(() => { process.exitCode = 1; });
@@ -88,7 +90,7 @@ export const commands = {
       if (sessions.length !== 1) {
         return yield* usage("instructions --session <id>");
       }
-      return yield* sessionInstructions(yield* connection(office, settings.server?.listen_host), sessions[0]);
+      return yield* sessionInstructions(yield* managedConnection(office.name, settings.server), sessions[0]);
     }).pipe(Effect.provide(clientLayer)),
   },
 } satisfies Record<string, Command<typeof Settings.Type>>;

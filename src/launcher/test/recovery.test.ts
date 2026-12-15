@@ -11,7 +11,7 @@ import { readMachine, writeMachine } from "../../features/machine/record.ts";
 import { savePrivate } from "../records.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { readTimers, recordTimers } from "../../features/recovery/native.ts";
-import { release, removeRecordedUnits, removeTimers, stopServer } from "../../commands/launcher/units.ts";
+import { release, removeRecordedUnits, removeTimers } from "../../commands/launcher/units.ts";
 
 test("native timer removal needs unchanged paired files and matching manager ownership", async () => {
   const dir = mkdtempSync(join(tmpdir(), "timers-"));
@@ -41,25 +41,18 @@ test("native timer removal needs unchanged paired files and matching manager own
   rmSync(dir, { recursive: true });
 });
 
-test("foreign and modified machine claims survive; stopping the recorded server preserves consent until release", async () => {
+test("foreign and modified machine claims survive release", async () => {
   const dir = mkdtempSync(join(tmpdir(), "claim-"));
   const manager = fakeUserSystemd();
   const office = { name: "studio", dir };
-  const unit = "office-studio-opencode.service";
-  const path = join(unitDir(), unit);
   const profile = join(dir, "profile");
   mkdirSync(unitDir(), { recursive: true });
-  writeFileSync(path, "unit");
   writeFileSync(profile, "modified");
   await run(writeMachine({ office, consented: "fixture", files: [
-    { kind: "file", path, sha256: sha256("unit"), package: null, service: "opencode" },
     { kind: "file", path: profile, sha256: sha256("original"), package: null },
   ] }));
   expectOfficeError(await failureOf(release(dir + "-copy").pipe(Effect.provide(manager.layer))), "refusing release");
   expect(manager.calls).toEqual([]);
-  await run(stopServer(dir).pipe(Effect.provide(manager.layer)));
-  expect(manager.calls).toContain(`stop ${unit}`);
-  expect(existsSync(path)).toBe(true);
   const state = mkdtempSync(join(tmpdir(), "release-state-"));
   const name = "office-studio-pkg-alpha.test.service";
   const receipts = join(state, "systemd");
@@ -79,7 +72,6 @@ test("foreign and modified machine claims survive; stopping the recorded server 
   await run(savePrivate(dir, "applied", applied));
   expectOfficeError(await failureOf(remove), "Unresolved machine files");
   expect(lines).toContain(`${name}: removed`);
-  expect(existsSync(path)).toBe(false);
   expect(existsSync(join(unitDir(), name))).toBe(false);
   expect(existsSync(join(receipts, name + ".json"))).toBe(false);
   rmSync(state, { recursive: true });

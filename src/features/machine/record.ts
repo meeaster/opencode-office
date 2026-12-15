@@ -28,7 +28,7 @@ const MachineFile = Schema.Union([
   // A symbolic link to a file in the office.
   Schema.Struct({ kind: Schema.Literal("link"), ...owned, target: Absolute }),
   // A real file the office wrote, starting with its marker line.
-  Schema.Struct({ kind: Schema.Literal("file"), ...owned, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)), service: Schema.optionalKey(Schema.Literal("opencode")), program: Schema.optionalKey(Absolute),
+  Schema.Struct({ kind: Schema.Literal("file"), ...owned, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
     contributions: Schema.optionalKey(Schema.mutable(Schema.Array(Contribution))),
   }),
 ]);
@@ -119,7 +119,7 @@ export const serviceEnvironment = Effect.fn("machine.serviceEnvironment")(functi
   const matches = record.files.filter(entry => entry.path === path);
   const [file] = matches;
 
-  if (matches.length === 1 && file?.kind === "file" && file.package === null && file.service === undefined) {
+  if (matches.length === 1 && file?.kind === "file" && file.package === null) {
     const bytes = yield* readLaunchFile(path);
 
     if (bytes && sha256(bytes) === file.sha256) {
@@ -217,20 +217,4 @@ export const grantConsent = Effect.fn("machine.grantConsent")(function* (office:
   yield* writeMachine({ office: { name: office.name, dir: office.dir }, consented, files: [] });
 
   return grantedMessage;
-}, holdingRecord);
-
-/** Replaces the previous receipt (all entries at this path when no receipt was selected), appending the new one. */
-export const replaceReceipt = Effect.fn("machine.replaceReceipt")(function* (record: MachineRecord, file: MachineFile, previous?: MachineFile) {
-  const files = record.files.filter((entry) => previous === undefined ? entry.path !== file.path : entry !== previous);
-
-  yield* writeMachine({ ...record, files: [...files, file] });
-}, holdingRecord);
-
-/** Removes one receipt from this snapshot and returns the snapshot for the next removal. */
-export const removeReceipt = Effect.fn("machine.removeReceipt")(function* (record: MachineRecord, file: MachineFile) {
-  const next = { ...record, files: record.files.filter((entry) => entry !== file) };
-
-  yield* writeMachine(next);
-
-  return next;
 }, holdingRecord);

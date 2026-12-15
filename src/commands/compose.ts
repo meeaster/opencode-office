@@ -18,14 +18,12 @@ import { requireResolutions } from "../resolutions.ts";
 import type { Completed } from "../typed-publication/record.ts";
 import { packageDigest } from "../typed-publication/stage.ts";
 import { runPackageHooks } from "../lifecycle-inputs.ts";
-import { OfficeError, readEnvFile, selectsPackage } from "../office.ts";
+import { OfficeError, selectsPackage } from "../office.ts";
 import type { Office } from "../office.ts";
-import { planServer, serverIncumbent, startServer } from "../features/opencode/host-server.ts";
 import { claim } from "../features/machine/record.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
 import { installSfw, miseInstallCommand } from "../features/tools/firewall.ts";
 import { applyMise } from "../features/tools/mise/pinned.ts";
-import { removeUnwantedServer, requireServerConsent, writeServerUnit } from "../features/opencode/server-units.ts";
 import { machineFiles } from "../features/mise-integration/delivery.ts";
 import { packageComposeFile, serviceFiles, serviceSettings } from "../features/compose/services.ts";
 import type { UpgradedServices } from "../features/compose/services.ts";
@@ -62,12 +60,7 @@ const environment = Effect.fnUntraced(function* (office: Office) {
     OFFICE_NAME: office.name,
     OFFICE_DIR: office.dir,
     OFFICE_STATE: office.state,
-    OFFICE_OPENCODE_URL: office.opencode?.containerUrl,
   };
-
-  if (office.opencode === undefined) {
-    delete env.OFFICE_OPENCODE_URL;
-  }
 
   return env;
 });
@@ -119,7 +112,7 @@ const composeStreamed = Effect.fnUntraced(function* (office: Office, args: Array
   }
   const env = yield* environment(office);
   if (record) {
-    yield* recordCompose(office, paths, { url: env.OFFICE_OPENCODE_URL });
+    yield* recordCompose(office, paths);
   }
   yield* streamChecked("docker", composeArguments(office, paths, args), { env });
 });
@@ -157,16 +150,6 @@ export const startCompose = Effect.fn("compose.startCompose")(function* (
   yield* progress("starting the containers");
   yield* composeStreamed(office, ["up", "-d", "--build", "--remove-orphans"], { files, record: true });
   yield* finishSweep;
-});
-
-/** Requires the OpenCode server's password, which only the user can put in the office's state. */
-const prepareState = Effect.fnUntraced(function* (office: Office) {
-  const secrets = join(office.state, "secrets.env");
-
-  if (office.opencode !== undefined && (yield* readEnvFile(secrets)).OPENCODE_PASSWORD === undefined) {
-    return yield* new OfficeError({ message: `office needs the password of the OpenCode server at ${office.opencode.url} as OPENCODE_PASSWORD in ${secrets}. For the OpenCode background service:
-  mkdir -p ${office.state} && (umask 077; echo "OPENCODE_PASSWORD=$(opencode service get password)" >> ${secrets})` });
-  }
 });
 
 /**
@@ -375,25 +358,11 @@ export type PreparedUp = Effect.Success<ReturnType<typeof prepareAppliedUp>>;
 
 export const startPreparedUp = Effect.fn("compose.startPreparedUp")(function* (source: Office, { office, packages, plan, record, upgrade }: PreparedUp) {
   yield* requireSharedPolicy(source, record, packages.packages);
-  const managed = office.opencode !== undefined;
-
-  if (managed) {
-    yield* requireServerConsent(office);
-  }
-
   yield* progress("checking secrets, state and versions");
-  yield* prepareState(office);
   // What the shared tools would refuse from this machine's files alone stops up before any service starts.
   yield* sharedToolsOutcome(yield* precheckTools(office, packages, { upgrade }));
   // A destination office doesn't own, or a unit declaration it can't use, stops up the same way.
   yield* precheckUnits(office, packages);
-
-  if (managed) {
-    yield* planServer(office);
-    yield* serverIncumbent(office, upgrade);
-  }
-
-  yield* removeUnwantedServer(office);
 
   const runtime = selectsPackage(office, "tools") ? yield* choosePins(office, upgrade) : undefined;
   const moved = runtime?.moved ?? [];
@@ -460,22 +429,12 @@ export const startPreparedUp = Effect.fn("compose.startPreparedUp")(function* (s
   }
 
   if (units.failed.length > 0) {
-    return yield* new OfficeError({ message: `packages' user units: ${units.failed.join("; ")}; office up stopped there, before ${managed ? "the managed OpenCode server and " : ""}the packages' up functions` });
-  }
-
-  if (managed) {
-    yield* progress("starting the managed OpenCode server");
-
-    // Tools installed above can change the resolved path of the office's gh or SOPS.
-    const plan = yield* planServer(office);
-    const written = yield* writeServerUnit(office, plan, { upgrade });
-
-    yield* startServer(office, plan, upgrade, written);
+    return yield* new OfficeError({ message: `packages' user units: ${units.failed.join("; ")}; office up stopped there, before the packages' up functions` });
   }
 
   yield* runUpHooks(office, packages, failedPostinstalls, record, upgrade, plan.active);
 
-  const summary = `${files.length ? "containers running" : "no containers"}; ${managed ? "OpenCode served by this machine's managed service" : "no OpenCode server"}`;
+  const summary = files.length ? "containers running" : "no containers";
   return { summary, office, packages };
 });
 

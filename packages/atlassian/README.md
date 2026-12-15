@@ -8,7 +8,7 @@ yield* Office.Atlassian();
 
 This registers [Atlassian's remote MCP server](https://developer.atlassian.com/cloud/rovo-mcp/) with the managed OpenCode server and installs the [Teamwork Graph CLI](https://github.com/atlassian/twg-cli). Each uses its own OAuth login. Neither needs a token in `office.ts`.
 
-Run `office sync` and `office up` to install the CLI. The MCP configuration takes effect when OpenCode restarts. If `office check` reports a pending restart, use `office setup` from a separate terminal to restart the managed server, or `office up --upgrade` to apply all pending upgrades.
+Run `office sync` and `office up` to install the CLI. The MCP configuration takes effect when OpenCode restarts. If `office check` reports a pending restart, run `office up --upgrade` from a separate terminal to apply pending upgrades.
 
 ## Sign in to Atlassian MCP
 

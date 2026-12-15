@@ -87,6 +87,8 @@ export const publishUnit = Effect.fn("test.publishUnit")(function* (root: string
   return changes.map(changeText);
 });
 
+export { hostEnvironment } from "../../src/features/machine/host-env.ts";
+
 export const unitMise = (root: string) => fakeMise(pinnedWorld(join(root, "office.ts"))).layer;
 export const readUnit = (root: string) => run(unitProject(root).pipe(Effect.provide(unitMise(root))));
 export const syncUnit = (root: string) => run(publishUnit(root).pipe(Effect.provide(Layer.merge(unitMise(root), fakeGitHubReleases().layer))));

@@ -56,7 +56,7 @@ async function prepare() {
     XDG_CONFIG_HOME: join(root, "home/.config"), OFFICE_SYSTEMD_USER_DIR: join(root, "units"),
   });
 
-  const office = await fixtureOffice(dir, { name: "bytes", state: "../state", opencode: { url: "http://127.0.0.1:49374" }, git: { name: "Office Bot", email: "bot@example.com" } });
+  const office = await fixtureOffice(dir, { name: "bytes", state: "../state", git: { name: "Office Bot", email: "bot@example.com" } });
   return { dir, office };
 }
 
@@ -100,7 +100,7 @@ test("a host cron job keeps the same units and Git identity across caller paths 
   const unit = "office-bytes-cron-office.digest";
   const original = units();
   const unitDir = dir.replaceAll("%", "%%");
-  const path = `${data}/sfw/bin:${root}/state/tools/current/bin:${home}/.local/share/mise/shims:${home}/.opencode/bin:${packageBin.replaceAll("%", "%%")}:${dirname(officeCommand())}:${home}/.local/bin:${home}/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
+  const path = `${data}/sfw/bin:${root}/state/tools/current/bin:${home}/.local/share/mise/shims:${packageBin.replaceAll("%", "%%")}:${dirname(officeCommand())}:${home}/.local/bin:${home}/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 
   expect(original[`${unit}.timer`]).toBe(timer("office.digest", "Mon *-*-* 06:15:00 UTC"));
   expect(original[`${unit}.service`]).toBe(`${header}

@@ -25,7 +25,7 @@ export function profileEnvironment(folders: MachineFolders, { omitDefaults = fal
 }
 
 export function hostBinDirs(folders: MachineFolders): Array<string> {
-  return [join(folders.home, ".local/bin"), folders.miseShims, folders.opencodeBin, folders.bunBin];
+  return [join(folders.home, ".local/bin"), folders.miseShims, folders.bunBin];
 }
 
 export const systemBinDirs = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];

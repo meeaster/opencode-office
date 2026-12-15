@@ -9,7 +9,7 @@ import { getJson, rootSession } from "./server-check.ts";
 import type { Report, RootAnswer } from "./server-check.ts";
 import { opencode } from "./handles.ts";
 import type { Settings } from "./settings.ts";
-import { clientLayer, connection } from "./request.ts";
+import { clientLayer, managedConnection } from "./request.ts";
 
 /** The skills in the office root's project skill folders, by ID, each labelled with its path; links included. */
 const officeSkills = Effect.fnUntraced(function* (office: OfficeInfo) {
@@ -88,10 +88,10 @@ export const runtimeChecks = Effect.fn("opencode.runtimeChecks")(function* ({ of
     problems.push({ level: ok === "warn" ? "warning" : ok ? "passed" : "failed", message: `${name}: ${detail}` });
   });
   const plugins = new Set(entries(opencode.plugins).map(row => row.owner));
-  const root = office.opencode && (yield* Effect.gen(function* () {
-    const { server, password } = yield* connection(office, settings.server?.listen_host);
+  const root = settings.server && (yield* Effect.gen(function* () {
+    const { server, password } = yield* managedConnection(office.name, settings.server);
     const auth = { authorization: `Basic ${Base64.encode(`opencode:${password}`)}` };
-    const root = yield* rootSession(office, report, plugins, { auth, opencode: server });
+    const root = yield* rootSession(office.dir, report, plugins, { auth, opencode: server });
     yield* getJson(`${server}/api/info`, Schema.Struct({ version: Schema.String }), auth).pipe(Effect.matchEffect({
       onSuccess: info => report(true, "OpenCode version", `the host's server runs ${info.version} (not pinned by office)`),
       onFailure: error => report(false, "OpenCode version", error.message),

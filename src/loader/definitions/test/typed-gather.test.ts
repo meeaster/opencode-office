@@ -55,7 +55,6 @@ test("a yielded preset projects the host config and gathers real registrations i
   })`));
   const { office, gather } = result;
   expect([...gather.selected]).toEqual(["tools", "mise-integration", "opencode", "office", "references", "seeds", "cron", "systemd", "secrets"]);
-  expect(office.opencode?.containerUrl).toBe("http://host.docker.internal:1234");
   expect(office.secrets?.server).toBe("secrets/server.enc.json");
   expect(office.socketFirewall).toBe(false);
   expect(office.tools.runtimes.sfw.version).toBe("1.2.3");
@@ -89,7 +88,6 @@ test("an empty selection needs no canonical registries or office tool floors", a
   const { office, gather } = await run(project(""));
   expect(gather.complete).toBe(true);
   expect([...gather.selected]).toEqual([]);
-  expect(office.opencode).toBeUndefined();
   expect(office.socketFirewall).toBe(false);
   expect(office.tools.minimumReleaseAge).toBe("24h");
 });
@@ -163,11 +161,11 @@ test("a private Effect in the adapter scope fails before its module loads", asyn
   expect(message).toContain("foreign Effect");
 });
 
-test("projection rejects age overrides for an omitted package and a server store without a listener", async () => {
+test("projection rejects age overrides for an omitted package", async () => {
   const age = await failureOf(project('yield* Standard({ tools: { ages: { github: "10d" } } });'));
   expect(age.message).toContain("tools.ages.github");
-  const server = await failureOf(project('yield* Standard({ secrets: { server: "secrets/server.enc.json" } });'));
-  expect(server.message).toContain("secrets.server");
+  const server = await run(project('yield* Standard({ secrets: { server: "secrets/server.enc.json" } });'));
+  expect(server.office.secrets?.server).toBe("secrets/server.enc.json");
 });
 
 test("a declaration outside the installed collections cannot contribute", async () => {

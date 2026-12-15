@@ -18,13 +18,8 @@ import type { UserSystemd } from "./features/systemd/user-systemd.ts";
 import { officeCommand } from "./tool.ts";
 
 /** The office a package's function gets: a fresh object each call, so one package can't change another's. */
-export function officeInfo(office: Pick<Office, "dir" | "name" | "opencode" | "secrets">): OfficeInfo {
-  const info: OfficeInfo = {
-    dir: office.dir, name: office.name, launcher: officeCommand(),
-    ...(office.opencode && { opencode: { url: office.opencode.url, containerUrl: office.opencode.containerUrl, directory: office.opencode.directory } }),
-  };
-
-  return office.secrets?.server === undefined ? info : { ...info, serverSecrets: office.secrets.server };
+export function officeInfo(office: Pick<Office, "dir" | "name">): OfficeInfo {
+  return { dir: office.dir, name: office.name, launcher: officeCommand() };
 }
 
 /**

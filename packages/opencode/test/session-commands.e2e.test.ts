@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { Schema } from "effect";
+import { clientManager } from "./client-manager.fixture.ts";
 import { fixture, write } from "./opencode-scope.fixture.ts";
 
 test("package commands sign in to the configured native service and measure the caller's directory", async () => {
@@ -36,13 +37,17 @@ test("package commands sign in to the configured native service and measure the 
     expect(await f.run([...probe, "--model", "typo"], 1)).toContain("typo is not a model");
     expect(await f.run([...probe, "--model", "valid/model", "."], 1)).toContain("usage: office opencode context probe --model");
     const file = join(f.env.XDG_STATE_HOME, "opencode/service.json");
-    write(file, JSON.stringify({ url: server.url.origin.replace("127.0.0.1", "localhost"), password: "fixture" }));
+    write(file, JSON.stringify({ pid: process.pid, url: server.url.origin.replace("127.0.0.1", "localhost"), password: "fixture" }));
+    f.env.PATH = f.home + ":" + f.env.PATH;
+    clientManager(f.home);
+    expect(await f.run(["opencode", "pair"], 1)).toContain("is not running; run office up");
+    clientManager(f.home, process.pid);
     expect(await f.run(["opencode", "pair", "--origin", "https://desktop.example"])).toContain("https://desktop.example/auth/connect/one-time");
     expect(await f.run(["opencode", "instructions", "--session", "ses_fixture"])).toContain("## workspace\n\nready");
     expect(await f.run(["opencode", "context", "probe", "--model=fixture/tiny"], 0, f.repo)).toContain("office adds");
     expect(folders).toHaveLength(2);
     expect(folders[1]).toBe(f.repo);
-    write(file, JSON.stringify({ url: "http://127.0.0.1:1", password: "other" }));
+    write(file, JSON.stringify({ pid: process.pid, url: "http://127.0.0.1:1", password: "other" }));
     expect(await f.run(["opencode", "pair"], 1)).toContain("not the configured server");
   } finally {
     await server.stop(true);

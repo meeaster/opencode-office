@@ -53,7 +53,7 @@ function fixture() {
     return { status: result.status, stdout: result.stdout, stderr: result.stderr, data: readFileSync(path, "utf8") };
   }
   const pin = () => writeRuntimeLock({
-    dir, name: "studio", state: join(parent, "state"), git: undefined, opencode: undefined,
+    dir, name: "studio", state: join(parent, "state"), git: undefined,
     tools: resolveTools({}), socketFirewall: true, packages: [],
   });
   return { dir, cli, pin, [Symbol.dispose]: () => rmSync(parent, { recursive: true, force: true }) };

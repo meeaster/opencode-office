@@ -8,7 +8,7 @@ In `office.ts`, add `import { Fanout } from "@office/core/fanout"` at module sco
 yield* Fanout();
 ```
 
-Run `office sync`; `office up --upgrade` or `office setup` then restarts the managed server with the flag. It has no settings.
+Run `office sync`; `office up --upgrade` from an outside terminal then restarts the managed server with the flag. It has no settings.
 
 ## What it does
 

@@ -1,9 +1,8 @@
-import { join } from "node:path";
-import { Console, Effect, FileSystem, Option } from "effect";
+import { Console, Effect, Option } from "effect";
 import { shutdownCompose } from "../../features/recovery/compose.ts";
 import { readCompose, readTimers } from "../../features/recovery/native.ts";
 import { application, problem } from "../../launcher/records.ts";
-import { removeRecordedUnits, removeTimers, stopServer } from "./units.ts";
+import { removeRecordedUnits, removeTimers } from "./units.ts";
 import { runProject } from "../../launcher/worker.ts";
 
 export const down = Effect.fn("launcher.down")(function* (dir: string) {
@@ -25,13 +24,10 @@ export const down = Effect.fn("launcher.down")(function* (dir: string) {
     yield* attempt("timers", removeTimers(dir));
   }
   if (office) {
-    const fs = yield* FileSystem.FileSystem;
     yield* attempt("package units", removeRecordedUnits(office));
-    yield* attempt("server intent", fs.remove(join(office.state, "managed-opencode.wanted"), { force: true }));
   } else {
     failures.push("no recorded office identity for native service cleanup");
   }
-  yield* attempt("managed server", stopServer(dir));
   if (compose) {
     yield* attempt("Compose", shutdownCompose(compose));
   }

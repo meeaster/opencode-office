@@ -103,7 +103,7 @@ networks:
     "services.doop-host: network_mode host would publish every port beyond 127.0.0.1",
   ]);
 
-  expect(composeProblems("opencode", "services:\n  opencode-x:\n    image: x\n")).toEqual(["opencode is one of the office's own services, so a package with that namespace can't have a compose.yaml"]);
+  expect(composeProblems("opencode", "services:\n  opencode-x:\n    image: x\n")).toEqual([]);
 });
 
 test("a package's secrets carry its namespace, its name by default, and don't take a setting's variable", () => {
@@ -307,39 +307,4 @@ test("a variable's name is the namespace and setting in capitals; a single quote
 
   // Unchanged: the check is for what a single-quoted value can't hold.
   expect(Result.getOrThrow(composeVariables(variableSource({ title: 'say "hi"\r' })))).toBe(`MY_NS_TITLE='say "hi"\r'\n`);
-});
-
-test("compose omits the server URL when the office has no server", async () => {
-  const office = join(dir, "office");
-  const bin = join(dir, "bin");
-  writeUnit(office);
-  write(join(office, "compose.yaml"), "services: {}\n");
-  write(join(bin, "docker"), '#!/bin/sh\nprintf "%s\\n" "${OFFICE_OPENCODE_URL-unset}" >> "$OFFICE_DIR/compose-env"\nprintf "%s" "${OFFICE_OPENCODE_URL-unset}"\n');
-  const { chmodSync } = await import("node:fs");
-  chmodSync(join(bin, "docker"), 0o755);
-  const path = process.env.PATH;
-  const oldUrl = process.env.OFFICE_OPENCODE_URL;
-  process.env.OFFICE_OPENCODE_URL = "http://stale.example:4096";
-  process.env.PATH = `${bin}:${path ?? ""}`;
-  try {
-    const { office: loaded } = await readUnit(office);
-
-    expect(await run(compose(loaded, ["ps"], { capture: true }))).toBe("unset");
-    await run(compose(loaded, ["ps"]));
-    expect(readFileSync(join(office, "compose-env"), "utf8")).toBe("unset\nunset\n");
-
-    writeUnit(office, { standard: { opencode: { server: { url: "http://127.0.0.1:4096" } } } });
-    expect(await run(compose((await readUnit(office)).office, ["ps"], { capture: true }))).toBe("http://host.docker.internal:4096");
-  } finally {
-    if (path === undefined) {
-      delete process.env.PATH;
-    } else {
-      process.env.PATH = path;
-    }
-    if (oldUrl === undefined) {
-      delete process.env.OFFICE_OPENCODE_URL;
-    } else {
-      process.env.OFFICE_OPENCODE_URL = oldUrl;
-    }
-  }
 });

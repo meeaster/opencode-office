@@ -3,7 +3,7 @@ import { Data, Option, Predicate, Result, Schema, SchemaGetter } from "effect";
 import type { Effect } from "effect";
 import type { CheckInputs, CommandInputs, DownInputs, EntrySchema, FullSyncInputs, JsonValue, OnboardInputs, PackageInputs, PackageServices, PrepareSyncInputs, RegistryDefinition, ResolutionInputs, SettingValue, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { decode } from "../../parse.ts";
-import { jsonValue, managedAgentEnvironment, mappingOf, mapping, Name, recordOf, Text } from "../../schema.ts";
+import { jsonValue, mappingOf, mapping, Name, recordOf, Text } from "../../schema.ts";
 
 /**
  * One of a definition's functions as the loader calls it: an Effect in a span named for its
@@ -78,7 +78,7 @@ const HostPathEntry = Schema.String.annotate({ message: "must be a folder" }).ch
 );
 
 /** Variables office's environment file sets itself, or that would change how a shell runs. */
-const reservedVariables = new Set(["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "NPM_CONFIG_MIN_RELEASE_AGE", "pnpm_config_minimum_release_age", "UV_EXCLUDE_NEWER", "PIP_UPLOADED_PRIOR_TO", "MISE_MINIMUM_RELEASE_AGE", ...Object.keys(managedAgentEnvironment)]);
+const reservedVariables = new Set(["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "NPM_CONFIG_MIN_RELEASE_AGE", "pnpm_config_minimum_release_age", "UV_EXCLUDE_NEWER", "PIP_UPLOADED_PRIOR_TO", "MISE_MINIMUM_RELEASE_AGE"]);
 
 export const HostVariable = Schema.String.check(
   Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/, { message: "must be an environment variable name" }),

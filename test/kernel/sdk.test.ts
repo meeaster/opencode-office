@@ -86,7 +86,7 @@ const definition = Package.define({
   check: ({ host, office }) => Effect.gen(function* () {
     const timers = yield* host.timers.status();
 
-    return [{ level: "warning" as const, message: \`\${timers.length} \${office.opencode?.containerUrl}\` }];
+    return [{ level: "warning" as const, message: \`\${timers.length} \${office.dir}\` }];
   }),
   up: ({ host, office, updateExcluded }) => Effect.flatMap(updateExcluded({ add: [".typed/"] }), () => host.timers.set([{ id: "tick", calendar: "daily", run: [office.name] }])),
   down: ({ host }) => host.timers.clear(),

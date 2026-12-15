@@ -30,13 +30,11 @@ export type MachineLine = { ok: boolean | "warn"; name: string; detail: string }
 export type MachineEffect<A> = Effect.Effect<A, OfficeError, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>;
 
 type ReleaseHooks = {
-  removeManagedFile: RemoveManagedFile;
   removeEmptyFolders(): MachineEffect<void>;
 };
 
 export type Reconciliation = ReleaseHooks & {
   plan(context: PlanContext): MachineEffect<WantedFiles>;
-  currentManagedFile(office: Office, file: MachineFile): MachineEffect<boolean>;
   removalReason(office: Office, file: MachineFile): MachineEffect<string>;
   syncWithoutConsent(office: Office): MachineEffect<string>;
   initialReport(): MachineEffect<Array<MachineLine>>;
@@ -77,26 +75,13 @@ export const occupied = Effect.fn("machine.occupied")(function* (path: string) {
 /** Whether a recorded file is gone, and what to say about it. */
 type Removal = { removed: boolean; line: Change | undefined };
 
-/** True if the feature handled the removal; false to remove an ordinary owned file. */
-export type RemoveManagedFile = (file: MachineFile, missing: boolean) => MachineEffect<boolean>;
-
 /** Removes a recorded file that is still as the office wrote it. A changed one stays, reported. */
-export const removeFile = Effect.fn("machine.removeFile")(function* (file: MachineFile, why: string, removeManagedFile: RemoveManagedFile) {
+export const removeFile = Effect.fn("machine.removeFile")(function* (file: MachineFile, why: string) {
   const fs = yield* FileSystem.FileSystem;
   const state = yield* fileState(file);
 
   if (state === "changed") {
     return { removed: false, line: failure(`FAILED to remove ${file.path}: it changed since office wrote it, so it stays; delete it yourself`) } satisfies Removal;
-  }
-
-  const managed = yield* Effect.result(removeManagedFile(file, state === "missing"));
-
-  if (Result.isFailure(managed)) {
-    return { removed: false, line: failure(`FAILED to remove ${file.path}: ${managed.failure.message}`) } satisfies Removal;
-  }
-
-  if (managed.success) {
-    return { removed: true, line: `removed ${file.path}, ${why}` } satisfies Removal;
   }
 
   if (state === "missing") {
@@ -115,7 +100,7 @@ const release = Effect.fnUntraced(function* (record: MachineRecord, why: string,
   const kept: Array<MachineFile> = [];
 
   for (const file of record.files) {
-    const result = yield* removeFile(file, why, hooks.removeManagedFile);
+    const result = yield* removeFile(file, why);
 
     if (result.line !== undefined) {
       lines.push(result.line);
@@ -260,17 +245,11 @@ export const syncMachine = Effect.fn("machine.syncMachine")(function* (office: O
   const files: Array<MachineFile> = [];
 
   for (const file of record.files) {
-    if (yield* hooks.currentManagedFile(office, file)) {
-      files.push(file);
-
-      continue;
-    }
-
     if (wanted.some((entry) => entry.file.path === file.path)) {
       continue;
     }
 
-    const result = yield* removeFile(file, yield* hooks.removalReason(office, file), hooks.removeManagedFile);
+    const result = yield* removeFile(file, yield* hooks.removalReason(office, file));
 
     if (result.line !== undefined) {
       lines.push(result.line);
@@ -333,10 +312,6 @@ export const machineReport = Effect.fn("machine.machineReport")(function* (offic
   // Without every package's claims, nothing says which files the office wants now.
   if (packages === undefined) {
     for (const file of record.files) {
-      if (yield* hooks.currentManagedFile(office, file)) {
-        continue;
-      }
-
       lines.push(recordedLine(file, yield* fileState(file)));
     }
 
@@ -348,10 +323,6 @@ export const machineReport = Effect.fn("machine.machineReport")(function* (offic
   lines.push(...problems.map((problem) => ({ ok: false, name: "machine", detail: problem })));
 
   for (const file of record.files) {
-    if (yield* hooks.currentManagedFile(office, file)) {
-      continue;
-    }
-
     const want = wanted.find((entry) => entry.file.path === file.path);
 
     lines.push(fileLine(file, yield* fileState(file), want));

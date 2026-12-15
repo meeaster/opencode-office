@@ -11,18 +11,10 @@ export { OfficeError };
 
 export type PackageEntry = OfficeConfig["packages"][number];
 
-/**
- * The office's OpenCode server, on this machine and managed by office. `url` is the
- * server as the host reaches it, `containerUrl` as the office's containers do,
- * and `directory` the office's path as the server sees it, where sessions start.
- */
-type OpencodeServer = { url: string; containerUrl: string; directory: string; envCommands: Record<string, string>; listenHost?: "0.0.0.0" };
-
 export type Office = {
   dir: string;
   name: string;
   state: string;
-  opencode: OpencodeServer | undefined;
   /** The commit identity and HTTPS credentials the owner sets; undefined leaves git's own config. */
   git: OfficeConfig["git"];
   secrets?: OfficeConfig["secrets"];
@@ -35,20 +27,6 @@ export type Office = {
 
 export function selectsPackage(office: Pick<Office, "packages">, name: string): boolean {
   return office.packages.some(pkg => pkg.name === name);
-}
-
-// A host server on loopback is reached from containers through Docker's name for the host.
-const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);
-
-function opencodeServer(config: NonNullable<OfficeConfig["opencode"]>, dir: string): OpencodeServer {
-  const url = new URL(config.url);
-  const containerUrl = new URL(url);
-
-  if (loopback.has(url.hostname)) {
-    containerUrl.hostname = "host.docker.internal";
-  }
-
-  return { url: url.origin, containerUrl: containerUrl.origin, directory: dir, envCommands: config.env_commands ?? {}, listenHost: config.listen_host };
 }
 
 function expandHome(path: string, home: string): string {
@@ -70,7 +48,6 @@ function officeFrom(dir: string, config: OfficeConfig, home: string): Office {
     dir,
     name: config.name,
     state: config.state === undefined ? join(home, ".local/share/office", config.name) : resolve(dir, expandHome(config.state, home)),
-    opencode: config.opencode === undefined ? undefined : opencodeServer(config.opencode, dir),
     git: config.git,
     secrets: config.secrets,
     tools,

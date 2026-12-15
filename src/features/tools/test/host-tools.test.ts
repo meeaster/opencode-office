@@ -440,7 +440,7 @@ test("setup leaves to the shared tools a tool they apply, and the CLI runs their
 
   await run(activate({ state }, { tools: new Map([["shared", { version: "9.9.9", identity: "test", names: [], bin }]]), highest: new Map([["shared", "9.9.9"]]) }));
   mkdirSync(root, { recursive: true });
-  const host = await fixtureOffice(root, { state, opencode: { url: "http://127.0.0.1:49999" } });
+  const host = await fixtureOffice(root, { state });
   await writeRuntimeLock(host);
 
   await run(onboarding(host, false, () => Effect.die(new Error("unexpected prompt")), mise));

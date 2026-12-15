@@ -18,4 +18,4 @@ From the office root, `office --office "$PWD" applied cron run <id>` runs the sa
 
 After changing a schedule, run `office sync` to publish the job and `office up` to replace the timer. Until then an old timer may fire on its old schedule. A job removed or disabled by sync fails as stale.
 
-Inside a script, quote `"$OFFICE_CRON_COMMAND"` as one executable. For example, `exec "$OFFICE_CRON_COMMAND" --office "$PWD" applied references update` uses synced references. The other maintenance commands after `applied` are `upgrade-tools --commit` and `host-opencode-upgrade`. Each requires its corresponding job to be enabled.
+Inside a script, quote `"$OFFICE_CRON_COMMAND"` as one executable. For example, `exec "$OFFICE_CRON_COMMAND" --office "$PWD" applied references update` uses synced references. The tool maintenance job uses `applied upgrade-tools --commit`. The OpenCode timer invokes `applied command opencode upgrade` to screen a native update and follow the synced server activation policy. The outer `applied cron run <id>` checks that the job is still enabled.

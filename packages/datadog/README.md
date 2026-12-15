@@ -14,7 +14,7 @@ If your organization isn't on US1, set its site:
 yield* Office.Datadog({ site: "datadoghq.eu" });
 ```
 
-Run `office sync` and `office up` to install the CLI. The MCP configuration takes effect when OpenCode restarts. If `office check` reports a pending restart, use `office setup` from a separate terminal to restart the managed server, or `office up --upgrade` to apply all pending upgrades.
+Run `office sync` and `office up` to install the CLI. The MCP configuration takes effect when OpenCode restarts. If `office check` reports a pending restart, run `office up --upgrade` from a separate terminal to apply pending upgrades.
 
 ## Sign in to Datadog MCP
 

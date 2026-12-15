@@ -5,9 +5,8 @@ import type { GatheredPackage } from "../../gather.ts";
 import { envFileVariable, machineDirVariable, machineEnvironment, sourcedEnvFile, zdotdir } from "../../lib/env.ts";
 import { sha256 } from "../../lib/hash.ts";
 import type { InstalledPackage } from "../../loader/definitions/inventory.ts";
-import { OfficeError, selectsPackage } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
-import { managedAgentEnvironment } from "../../schema.ts";
 import { projectionPath } from "../tools/applied.ts";
 import { conflictMessage, packageVariables, variableConflicts } from "./package-variables.ts";
 import { dropFromPath, hostWrappers, marker, releaseAgeVariables, shellQuote } from "../tools/sfw.ts";
@@ -39,7 +38,7 @@ export type HostEnvironment = { environment: Environment; problems: Array<string
 
 /**
  * The host's environment: the wrappers first while the firewall is on, the applied shared tools'
- * links (src/features/tools/applied.ts), mise's shims, OpenCode's bin,
+ * links (src/features/tools/applied.ts), mise's shims,
  * then the folders packages declare; the release ages, then the variables packages declare.
  * Admission refuses two packages setting one variable; one a package that can't be read still
  * sets (its recorded contribution) is left out, named in `problems`.
@@ -63,14 +62,6 @@ export const hostEnvironment = Effect.fn("machine.hostEnvironment")(function* (o
   const variables: Array<[string, string]> = releaseAgeVariables(office.tools.minimumReleaseAge);
   // The shared tools applied on this machine come before mise's shims, so a desired pin is never what runs.
   const path = [...(office.socketFirewall ? [hostWrappers(folders)] : []), projectionPath(office), folders.miseShims];
-  if (selectsPackage(office, "opencode")) {
-    path.push(folders.opencodeBin);
-  }
-
-  if (office.opencode !== undefined) {
-    variables.push(...Object.entries(managedAgentEnvironment));
-  }
-
   for (const item of declared) {
     for (const entry of item.path) {
       if (!path.includes(entry)) {

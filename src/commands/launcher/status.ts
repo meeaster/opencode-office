@@ -36,12 +36,6 @@ export const status = Effect.fn("launcher.status")(function* (dir: string, json:
   const errors: Array<string> = [];
   if (Result.isFailure(machine)) {
     errors.push(machine.failure.message);
-  } else if (machine.success?.office.dir === dir) {
-    for (const file of machine.success.files) {
-      if (file.kind === "file" && file.service) {
-        names.push(basename(file.path));
-      }
-    }
   }
   if (Result.isFailure(timers)) {
     errors.push(timers.failure.message);

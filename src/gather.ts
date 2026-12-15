@@ -25,7 +25,6 @@ import { isClaim } from "./registry-claim.ts";
 import type { NameProblem, RegisteredCommand } from "./command-table.ts";
 import type { Office } from "./office.ts";
 import { OfficeError, selectsPackage } from "./office.ts";
-import { ServerVariable } from "./schema.ts";
 import { packageDeliveryDir } from "./bound-paths.ts";
 import { problemLine } from "./loader/definitions/inventory.ts";
 import type { InstalledPackage, InstalledPackages } from "./loader/definitions/inventory.ts";
@@ -150,7 +149,7 @@ export const gatherInventory = Effect.fn("gather.gatherInventory")(function* (of
   const parsed = parseEntries(setUp, new Map(inventory.installed.map(item => [item.entry.name, item.manifest.secrets])), new Map(inventory.installed.map(item => [item.entry.name, Object.keys(settingProperties(item.manifest.settings)).map(setting => settingVariable(item.manifest.namespace, setting))])));
   const packages: Array<GatheredPackage> = [];
 
-  problems.push(...parsed.problems, ...environmentProblems(parsed.entries, setUp, office));
+  problems.push(...parsed.problems, ...environmentProblems(parsed.entries, setUp));
 
   const requirements = readEntries(parsed.entries, tools.requirements).filter(row => row.owner === "office");
   for (const [name, minimum] of Object.entries(selectsPackage(office, "office") ? floors : {})) {
@@ -436,29 +435,16 @@ function officeOwnerProblems(entries: Array<Entry>, setUp: Array<SetUp>): Array<
   }));
 }
 
-const isServerVariable = Schema.is(ServerVariable);
-
-/**
- * Environment secrets, which `env: true` declares, become the managed OpenCode server's variables
- * from one file: each name must be one the server may take and not one `opencode.env_commands`
- * sets, and only one owner may declare it. The office's own entries are the secrets package's.
- */
-function environmentProblems(entries: Array<Entry>, setUp: Array<SetUp>, office: Pick<Office, "opencode">): Array<GatherProblem> {
+function environmentProblems(entries: Array<Entry>, setUp: Array<SetUp>): Array<GatherProblem> {
   const settings = Schema.decodeUnknownResult(SecretsSettings)(setUp.find(item => item.name === secrets.id)?.settings ?? {});
   const own = Result.isSuccess(settings) ? settings.success.entries.flatMap(entry => isEnvironment(entry) ? [{ owner: "office", name: entry.name, by: secrets.id }] : []) : [];
   const declared = [...readEntries(entries, secrets).flatMap(({ owner, value }) => isEnvironment(value) ? [{ owner, name: value.name, by: owner }] : []), ...own];
-  const commands = Object.keys(office.opencode?.envCommands ?? {});
   const problems: Array<GatherProblem> = [];
   const first = new Map<string, (typeof declared)[number]>();
 
   for (const secret of declared) {
     const earlier = first.get(secret.name);
 
-    if (!isServerVariable(secret.name)) {
-      problems.push({ packages: [secret.by], message: `secrets ${secret.name}: env: true, but the managed OpenCode server reserves ${secret.name} for its startup` });
-    } else if (commands.includes(secret.name)) {
-      problems.push({ packages: [secret.by], message: `secrets ${secret.name}: env: true, but opencode.env_commands also sets ${secret.name}; remove one` });
-    }
 
     if (earlier === undefined) {
       first.set(secret.name, secret);
