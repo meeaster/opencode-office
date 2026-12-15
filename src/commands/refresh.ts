@@ -12,7 +12,7 @@ import { up } from "./compose.ts";
 import { commandProject, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 import { publishProject } from "./publication.ts";
 import { readCompleted } from "../typed-publication/record.ts";
-import { finishSync, syncClones } from "./sync.ts";
+import { finishSync } from "./sync.ts";
 
 export const resolveSelected = Effect.fn("refresh.resolveSelected")(function* (office: Office, gathered: Gathered, stage: Stage) {
   if (!gathered.complete) {
@@ -54,7 +54,7 @@ export const refreshCommand = Command.make("refresh", {}, () => Effect.gen(funct
     yield* resolveSelected(office, project.gather, yield* reporter.stage("Package resolutions", { key: "resolve" }));
     const stage = yield* reporter.stage("Repositories and packages", { key: "sync" });
     const changes = yield* publishProject(project, project.fingerprintBefore, {
-      packagesOnly: false, verbose, stage, refreshClones: syncClones(office, stage).pipe(Effect.map(result => result.changes)),
+      packagesOnly: false, verbose, stage,
     });
     yield* finishSync(stage, changes);
     yield* startAndCheck(office, project.gather, reporter, verbose);

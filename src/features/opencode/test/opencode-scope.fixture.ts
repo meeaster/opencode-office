@@ -76,9 +76,8 @@ export async function fixture() {
     expect(Bun.spawnSync(["git", "init", "-q", checkout], { env }).exitCode).toBe(0);
   }
 
-  const select = (edition?: string, remote?: string, endpoint?: string) => {
+  const select = (edition?: string, endpoint?: string) => {
     const opencode = {
-      plugins: remote ? [{ name: "imported", repo: remote }] : [],
       server: endpoint ? { url: endpoint } : undefined,
     };
     project.write("office.ts", standardProgram(
@@ -121,21 +120,4 @@ export async function fixture() {
     return stdout + stderr;
   };
   return { ...project, builder, repo, imports, select, run };
-}
-
-export type ScopeFixture = Awaited<ReturnType<typeof fixture>>;
-
-/** A Git remote holding `files` in one commit, selected as the plugins: entry `imported`. */
-export function pluginRemote(f: ScopeFixture, files: Record<string, string>) {
-  const remote = join(f.home, "remote");
-
-  for (const [name, text] of Object.entries(files)) {
-    write(join(remote, name), text);
-  }
-  gitAt(remote, f.env, "init", "-q");
-  gitAt(remote, f.env, "add", ".");
-  gitAt(remote, f.env, "commit", "-qm", "plugin");
-  f.select(undefined, remote);
-
-  return remote;
 }

@@ -217,9 +217,6 @@ export const preparePlugins = Effect.fn("opencode.preparePlugins")(function* (of
     yield* validateAssets(pkg.dir, pkg.dir, paths);
     yield* validateAssets(stagingDir, join(stagingDir, "packages", id), paths);
     if (paths.server) {
-      if (office.plugins.some(plugin => plugin.name === id)) {
-        return yield* error(`package ${id}: plugin conflicts with a configured clone`);
-      }
       items.push(yield* candidate(office, stagingDir, pkg, join(pkg.dir, paths.server), previous.records.get(id), resolution, delivery));
     }
   }

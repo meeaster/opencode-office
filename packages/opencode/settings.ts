@@ -16,12 +16,6 @@ const Server = Schema.Struct({
   env_commands: Schema.optionalKey(Schema.Record(Variable, Schema.NonEmptyString)),
 }).check(Schema.makeFilter(host => host.listen_host === undefined || new URL(host.url).hostname !== "[::1]" || { path: ["url"], issue: "an IPv4 listener needs an IPv4 loopback URL" }));
 
-const Plugin = Schema.Struct({
-  name: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/), Schema.makeFilter(name => name !== "office", { message: "is one of the tool's own plugins" })),
-  repo: Schema.NonEmptyString,
-  ref: Schema.optionalKey(Schema.NonEmptyString),
-});
-
 export const Settings = Schema.Struct({
   executor_app: Schema.Boolean.annotate({
     description: "Offer the OpenCode app to Executor to start sessions on the office's server and read their replies",
@@ -34,6 +28,4 @@ export const Settings = Schema.Struct({
   }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   server: Schema.optionalKey(Server),
   windows_desktop: Schema.optionalKey(Schema.Boolean.annotate({ description: "On WSL, office up installs OpenCode's desktop app for the Windows user when it is missing, and office check warns until it is there; the app then updates itself" })),
-  plugins: Schema.Array(Plugin).check(Schema.makeFilter(items => new Set(items.map(item => item.name)).size === items.length, { message: "lists a plugin name twice" }))
-    .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });

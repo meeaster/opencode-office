@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,16 +27,12 @@ afterEach(async () => {
   rmSync(rootDir, { recursive: true, force: true });
 });
 
-/** An office with the plugins: clone plugprobe linked into the root's plugin folder, and a fake OpenCode answering `answers` by path. */
+/** A fake OpenCode answering `answers` by path. */
 async function officeWith(answers: (folder: string) => Record<string, { readonly data: ReadonlyArray<unknown> } | { version: string }>) {
   server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => Response.json(answers(`${dir}/.opencode/plugins/`)[new URL(request.url).pathname] ?? { data: [] }) });
   writeUnit(dir, { standard: { opencode: {
     server: { url: `http://127.0.0.1:${server.port}` },
-    plugins: [{ name: "plugprobe", repo: "file:///nowhere/plug.git", ref: "main" }],
   } } });
-  mkdirSync(join(dir, ".office/plugins/plugprobe/.git"), { recursive: true });
-  mkdirSync(join(dir, ".opencode/plugins"), { recursive: true });
-  symlinkSync("../../.office/plugins/plugprobe", join(dir, ".opencode/plugins/plugprobe"));
 
   return readUnit(dir);
 }
@@ -57,8 +53,7 @@ test("a plugin that failed to load, listed without an id, is named with its erro
       data: [
         { id: "office", source: { type: "local", path: `${folder}office` }, features: { server: true }, state: { status: "active" } },
         { id: "opencode", source: { type: "local", path: `${folder}opencode` }, state: { status: "active" } },
-        { id: "references", source: { type: "local", path: `${folder}references` }, state: { status: "active" } },
-        { source: { type: "local", path: `${folder}plugprobe` }, features: { server: true }, state: { status: "failed", error: "Plugin must export a default definition with an id and an effect or setup function.", ref: "err_1" } },
+        { source: { type: "local", path: `${folder}references` }, features: { server: true }, state: { status: "failed", error: "Plugin must export a default definition with an id and an effect or setup function.", ref: "err_1" } },
         { id: "later", source: { type: "package", target: "later@1", outdated: true }, features: { server: true, gui: true }, state: { status: "active" }, added: { anything: 1 } },
       ],
     },
@@ -68,9 +63,9 @@ test("a plugin that failed to load, listed without an id, is named with its erro
 
   expect(reports).toEqual([
     "ok   root: agents: build",
-    "FAIL root: plugins: plugprobe failed: Plugin must export a default definition with an id and an effect or setup function.",
+    "FAIL root: plugins: references failed: Plugin must export a default definition with an id and an effect or setup function.",
   ]);
-  expect(root?.plugins.map((plugin) => plugin.id)).toEqual(["office", "opencode", "references", undefined, "later"]);
+  expect(root?.plugins.map((plugin) => plugin.id)).toEqual(["office", "opencode", undefined, "later"]);
 });
 
 test("an answer check can't read is one line naming where it came from", async () => {
@@ -112,7 +107,7 @@ test("with all containers stopped the host is still checked, including the MCP s
   let polls = 0;
   const project = await officeWith(folder => ({
     "/api/agent": { data: [{ id: "build" }] },
-    "/api/plugin": { data: ["office", "opencode", "references", "plugprobe"].map(name => ({ id: name, source: { type: "local", path: folder + name }, state: { status: "active" } })) },
+    "/api/plugin": { data: ["office", "opencode", "references"].map(name => ({ id: name, source: { type: "local", path: folder + name }, state: { status: "active" } })) },
     get "/api/mcp"() {
       return { data: [
         { name: "notes", status: { status: ++polls === 1 ? "pending" : "connected" } },
@@ -125,7 +120,7 @@ test("with all containers stopped the host is still checked, including the MCP s
   }));
   const { reports, root } = await runtimeReports(project, "");
   expect(polls).toBe(2);
-  expect(root?.plugins).toHaveLength(4);
+  expect(root?.plugins).toHaveLength(3);
   expect(reports).toContain("FAIL containers: none running; not running: cache, web, init; run office up");
   expect(reports).toContain("ok   root: notes MCP: connected");
   expect(reports).toContain("WARN root: search MCP: failed offline");

@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync, readlinkSync, rmSync, symlinkSync 
 import { join } from "node:path";
 import { command, fixture, repoConfig, rootConfig, write } from "./opencode-scope.fixture.ts";
 
-test("compiled offline inventory distinguishes scoped declarations, links, clone and desktop; sync withdraws only its package bundle", async () => {
+test("compiled offline inventory distinguishes scoped declarations, links and desktop; sync withdraws only its package bundle", async () => {
   let requests = 0;
 
   const trap = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
@@ -14,7 +14,7 @@ test("compiled offline inventory distinguishes scoped declarations, links, clone
 
   try {
     using f = await fixture();
-    f.select("both", undefined, trap.url.origin);
+    f.select("both", trap.url.origin);
     const path = (file: string) => join(f.dir, file);
     const link = path(".opencode/plugins/common");
     const sync = ["sync", "--packages"];
@@ -28,7 +28,6 @@ test("compiled offline inventory distinguishes scoped declarations, links, clone
       "./.opencode/plugins/common", "https://hidden-user:hidden-password@hidden-host.invalid/hidden-path?hidden-query",
       "hidden-token-shaped-npm", "./hidden-opaque-component", "hidden-company@1.0.0", "hidden-company@2.0.0",
     ], providers: { fixture: { headers: { Authorization: "hidden-header" } } } }));
-    f.select("both", "https://hidden-git@example.invalid/demo?hidden-ref", trap.url.origin);
     const edited = rootConfig.replace("owner's comment", "edited comment");
     write(path(".opencode/opencode.jsonc"), edited);
     write(join(f.env.XDG_CONFIG_HOME, "opencode/opencode.json"), '{"plugins":["hidden-global-plugin"]}');
@@ -39,7 +38,6 @@ test("compiled offline inventory distinguishes scoped declarations, links, clone
     expect(report).toContain("[folder repos/<folder-2>] configured local directory: repos/<folder-2>/.opencode/opencode.jsonc#plugins[0]");
     expect(report).toContain("[folder repos/<folder-2>/<folder-3>] native config: repos/<folder-2>/<folder-3>/opencode.json");
     expect(report).not.toMatch(/\bdesk\b|builder/);
-    expect(report).toContain("declared Git clone (no checkout observed; not linked as .opencode/plugins/imported): office.ts plugins: imported -> .office/plugins/imported");
     expect(report).toContain("Office package copy (selected package): .opencode/plugins/office");
     expect(report).toContain("convention plugin candidate (dangling)");
     const duplicates = report.split("possible duplicate source (same filesystem target; activation not checked):")[1];

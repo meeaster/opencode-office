@@ -4,9 +4,7 @@
 // straight to the console when no reporter runs (other commands, tests): nothing may write around
 // a live spinner. `stream` runs a slow subprocess and hands its lines to the stage as they come.
 import { Cause, Console, Context, Effect, Exit, Option, Result, Stream } from "effect";
-import type { Scope } from "effect";
 import { ChildProcess } from "effect/process";
-import type { ChildProcessSpawner } from "effect/process";
 
 import { OfficeError } from "../office.ts";
 import { PlainReporter } from "./plain.ts";
@@ -90,28 +88,20 @@ export type Streamed = { status: number; stdout: string; stderr: string };
 /** A subprocess line for the running stage only; dropped without one. */
 const stageOutput = (line: string) => Effect.flatMap(activeStage, stage => stage?.output(line) ?? Effect.void);
 
-/** A started process as `stream` reads it: its output, and its exit status once it ends. */
-export type Started = { stdout: Stream.Stream<Uint8Array, unknown>; stderr: Stream.Stream<Uint8Array, unknown>; exitCode: Effect.Effect<number, unknown> };
-
-const start = (command: string, args: Array<string>, cwd: string | undefined, env: NodeJS.ProcessEnv | undefined) =>
-  ChildProcess.make(command, args, { cwd, env: env === undefined ? undefined : { ...env }, detached: false, stdin: "ignore" }).pipe(Effect.map((handle): Started => ({ stdout: handle.stdout, stderr: handle.stderr, exitCode: Effect.map(handle.exitCode, Number) })));
-
 type StreamOptions = {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   timeout?: number;
   line?: (text: string) => Effect.Effect<void>;
-  /** Starts the process in `stream`'s scope instead of `command`, as git's runner does. */
-  started?: Effect.Effect<Started, unknown, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner>;
 };
 
 /**
  * Runs a command, stdin closed, giving each display line of its output to `line` as it comes (the
  * running stage's output by default, nothing without one) and returning the whole output. Not
- * detached (`started` decides for its own process), and scoped: interrupting the fiber, past
+ * detached, and scoped: interrupting the fiber, past
  * `timeout` milliseconds, stops it.
  */
-export const stream = Effect.fn("report.stream")(function* (command: string, args: Array<string>, { cwd, env, timeout, line = stageOutput, started }: StreamOptions = {}) {
+export const stream = Effect.fn("report.stream")(function* (command: string, args: Array<string>, { cwd, env, timeout, line = stageOutput }: StreamOptions = {}) {
   const collected = { stdout: "", stderr: "" };
   const pending = { stdout: "", stderr: "" };
   // A progress meter rewrites its line after each carriage return, many times a second: such an
@@ -146,10 +136,10 @@ export const stream = Effect.fn("report.stream")(function* (command: string, arg
   const read = (output: Stream.Stream<Uint8Array, unknown>, which: "stdout" | "stderr") => output.pipe(Stream.decodeText(), Stream.runForEach(take(which)));
 
   const run = Effect.scoped(Effect.gen(function* () {
-    const child = yield* (started ?? start(command, args, cwd, env));
+    const child = yield* ChildProcess.make(command, args, { cwd, env: env === undefined ? undefined : { ...env }, detached: false, stdin: "ignore" });
     const [, , status] = yield* Effect.all([read(child.stdout, "stdout"), read(child.stderr, "stderr"), child.exitCode], { concurrency: "unbounded" });
 
-    return status;
+    return Number(status);
   }));
 
   const ended = yield* Effect.result(timeout === undefined ? Effect.map(run, Option.some) : Effect.timeoutOption(run, timeout));

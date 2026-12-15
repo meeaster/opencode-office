@@ -78,14 +78,6 @@ test("a changed plugin survives withdrawal and cannot be reclaimed on reselectio
   expect(p.read(entry)).toBe("owner edit");
 });
 
-test("a configured clone cannot share a selected package plugin's destination", async () => {
-  using p = project("yield* Demo();", '{ opencode: { plugins: [{ name: "demo", repo: "https://example.org/demo.git" }] } }');
-  p.demo(plugin, 'requires: ["opencode"]');
-  p.write("packages/local/demo/plugin/index.ts", "export default () => ({});");
-  expectOfficeError(await failureOf(p.sync), "plugin conflicts with a configured clone");
-  expect(existsSync(p.path(entry))).toBe(false);
-});
-
 test("unchanged bundles stay in place and invalid skill assets cannot displace a working plugin", async () => {
   using p = project();
   p.demo(plugin, 'requires: ["opencode"]');
@@ -110,7 +102,7 @@ test("Standard publishes OpenCode defaults and explicit skill exclusions, reject
   p.write("custom", "");
   await run(p.sync);
   expect(await run(readAppliedSettings(p.root, "opencode"))).toMatchObject({ ignore_claude_synced_skills: false, ignore_skill_folders: ["~/extra"] });
-  for (const field of ['ignore_skill_folders: "not an array"', "ignored: []"]) {
+  for (const field of ['ignore_skill_folders: "not an array"', "plugins: []"]) {
     using invalid = project("", `{ opencode: { ${field} } }`);
     expectOfficeError(await failureOf(invalid.gather), field.split(":")[0]);
   }

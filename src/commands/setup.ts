@@ -34,7 +34,7 @@ import { check } from "./check/run.ts";
 import { setupServiceFiles } from "../features/compose/package-services.ts";
 import { composeFiles, prepareAppliedUp, startPreparedUp } from "./compose.ts";
 import type { PreparedUp } from "./compose.ts";
-import { finishSync, syncClones } from "./sync.ts";
+import { finishSync } from "./sync.ts";
 import { commandProject, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
 type SetupOptions = {
@@ -168,7 +168,7 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
 
   stage = yield* reporter.stage("Repositories and packages", { key: "repos" });
   const changes = yield* publishProject(project, project.fingerprintBefore, {
-    packagesOnly: false, verbose: options.verbose, stage, refreshClones: syncClones(office, stage).pipe(Effect.map(result => result.changes)),
+    packagesOnly: false, verbose: options.verbose, stage,
   });
   yield* finishSync(stage, changes);
 

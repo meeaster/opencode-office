@@ -19,7 +19,7 @@ beforeEach(async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-setup-"));
   office = {
     name: "demo", dir, state: join(dir, "state"), opencode: undefined, git: undefined,
-    tools: resolveTools({}), socketFirewall: true, plugins: [], packages: [],
+    tools: resolveTools({}), socketFirewall: true, packages: [],
     secrets: { server: "secrets/server.enc.json" },
   };
   await writeRuntimeLock(office);

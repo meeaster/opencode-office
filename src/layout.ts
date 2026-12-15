@@ -1,19 +1,9 @@
-// What an office's folders should hold: plugin clones and separate checkouts.
 import { join } from "node:path";
 
 import { Effect, FileSystem } from "effect";
 
 import { runGit } from "./git.ts";
 import { OfficeError } from "./office-error.ts";
-import type { Office } from "./office.ts";
-import { pluginClones } from "./features/opencode/delivery.ts";
-
-export type Clone = { name: string; url: string; ref?: string; kind: "plugin"; dir: string };
-
-/** Every plugin clone office.ts declares, with the folder it belongs in. */
-export function clones(office: Office): Array<Clone> {
-  return pluginClones(office);
-}
 
 /**
  * Root folders that hold checkouts and files of their own, which the office's repository must

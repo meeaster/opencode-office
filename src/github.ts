@@ -13,7 +13,6 @@ import { compareToolVersions } from "./features/tools/versions.ts";
 import { ghLink, officeTool, startingVersions } from "./features/tools/host-tools.ts";
 import { runGit } from "./git.ts";
 import type { InstalledTool } from "./features/tools/mise-bootstrap.ts";
-import { clones } from "./layout.ts";
 import type { AccessSource } from "../sdk/index.ts";
 import { OfficeError } from "./office.ts";
 import type { Office } from "./office.ts";
@@ -27,11 +26,8 @@ export type DeclaredAccess = AccessSource & { readonly owner: string };
 /** Content acquired after the project itself is installed. */
 export type Source = { what: string; url: string; pushes: boolean };
 
-export function sources(office: Office, declared: ReadonlyArray<DeclaredAccess> = []): Array<Source> {
-  return [
-    ...clones(office).map((clone) => ({ what: `${clone.kind} ${clone.name}`, url: clone.url, pushes: false })),
-    ...declared.map((source) => ({ what: `${source.owner} ${source.name}`, url: source.url, pushes: source.access === "read-write" })),
-  ];
+function sources(declared: ReadonlyArray<DeclaredAccess>): Array<Source> {
+  return declared.map((source) => ({ what: `${source.owner} ${source.name}`, url: source.url, pushes: source.access === "read-write" }));
 }
 
 /** gh's configuration folder on this host, chosen as gh chooses it. */
@@ -129,8 +125,8 @@ export type GithubPlan = {
 };
 
 /** The sources on a GitHub host: github.com, or one of `known`, the hosts the host's gh has an account for. */
-function githubSources(office: Office, declared: ReadonlyArray<DeclaredAccess>, known: ReadonlyArray<string>): Array<Source> {
-  return sources(office, declared).filter((source) => {
+function githubSources(declared: ReadonlyArray<DeclaredAccess>, known: ReadonlyArray<string>): Array<Source> {
+  return sources(declared).filter((source) => {
     const host = httpsHost(source.url);
 
     return host !== undefined && (host === "github.com" || known.includes(host));
@@ -139,7 +135,7 @@ function githubSources(office: Office, declared: ReadonlyArray<DeclaredAccess>, 
 
 /** The GitHub hosts the office uses, given `known`, the hosts the host's gh has an account for. */
 function hostsOf(office: Office, declared: ReadonlyArray<DeclaredAccess>, known: ReadonlyArray<string>): Array<string> {
-  const hosts = [...new Set(githubSources(office, declared, known).map((source) => httpsHost(source.url) ?? ""))];
+  const hosts = [...new Set(githubSources(declared, known).map((source) => httpsHost(source.url) ?? ""))];
 
   if (office.git?.credentials !== "gh" || hosts.length > 0) {
     return hosts;
@@ -158,7 +154,7 @@ export const githubHosts = Effect.fn("github.githubHosts")(function* (office: Of
 
 export const planGithub = Effect.fn("github.planGithub")(function* (office: Office, declared: ReadonlyArray<DeclaredAccess> = []) {
   const known = yield* ghHosts();
-  const onGithub = githubSources(office, declared, known);
+  const onGithub = githubSources(declared, known);
   const reads = yield* reachAll(onGithub.map((source) => source.url), { anonymous: true });
   const unreadable = onGithub.filter((_, index) => !reads[index].ok);
 
@@ -362,7 +358,7 @@ function cause(error: string, loggedIn: boolean | undefined): string {
  */
 export const unreachableSources = Effect.fn("github.unreachableSources")(function* (office: Office, declared: ReadonlyArray<DeclaredAccess>) {
   const gh = office.git?.credentials === "gh" ? yield* Effect.fromResult(credentialGh(yield* officeTool(office, "gh"))) : undefined;
-  const all = sources(office, declared);
+  const all = sources(declared);
   const reads = yield* reachAll(all.map((source) => source.url));
 
   const lines = yield* Effect.forEach(all, (source, index) => Effect.gen(function* () {

@@ -51,19 +51,19 @@ test("tools takes a version or a mapping per runtime, and refuses unknown keys a
 });
 
 test("unknown keys in the office config are refused", () => {
-  expect(errors({ name: "t", versions: { opencode: "2.3.2" } })).toEqual(["versions: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages"]);
+  expect(errors({ name: "t", versions: { opencode: "2.3.2" } })).toEqual(["versions: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools and packages"]);
   // Cron's configuration is the cron package's settings: the keys before it are unknown like any other.
-  expect(errors({ name: "t", cron: { heartbeat: { schedule: "@hourly", script: "heartbeat.sh" } } })).toEqual(["cron: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages"]);
-  expect(errors({ name: "t", executor: { notifications: "assistant" } })).toEqual(["executor: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages"]);
+  expect(errors({ name: "t", cron: { heartbeat: { schedule: "@hourly", script: "heartbeat.sh" } } })).toEqual(["cron: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools and packages"]);
+  expect(errors({ name: "t", executor: { notifications: "assistant" } })).toEqual(["executor: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools and packages"]);
   // References are the references package's settings.
-  expect(errors({ name: "t", references: [{ name: "docs", url: "https://example.com/docs.git" }] })).toEqual(["references: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages"]);
+  expect(errors({ name: "t", references: [{ name: "docs", url: "https://example.com/docs.git" }] })).toEqual(["references: must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools and packages"]);
 
   expect(errors({ name: "t", packages: [{ name: "office", cron: { "upgrade-tools": { enabled: false } } }] })).toEqual(["packages[0].cron: must be a mapping of the fields this schema knows"]);
 });
 
 test("empty lists and settings read as empty, a package from a repository carries its source, and each entry's problems are named", () => {
   const result = decode(OfficeConfig, {
-    name: "t", opencode, plugins: null,
+    name: "t", opencode,
     packages: [
       { name: "demo", settings: null },
       { name: "notes", repo: "https://example.com/acme/packages.git", path: "notes", ref: "v1", track: "v1.*", minimum_release_age: "1d" },
@@ -73,7 +73,6 @@ test("empty lists and settings read as empty, a package from a repository carrie
   expect(Result.isSuccess(result) && result.success).toEqual({
     name: "t",
     opencode: { url: "http://127.0.0.1:49374" },
-    plugins: [],
     packages: [
       { name: "demo", settings: {}, source: undefined },
       { name: "notes", settings: {}, source: { repo: "https://example.com/acme/packages.git", path: "notes", ref: "v1", track: "v1.*" }, minimumReleaseAge: "1d" },

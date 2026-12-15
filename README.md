@@ -226,7 +226,7 @@ Commit the manifests and applicable locks together. `office sync` uses the insta
 |---|---|
 | `office typecheck` | The project's pinned TypeScript compiler and primary and, when present, plugin configs. Does not evaluate `office.ts`. |
 | `office plan` | Evaluates the selection and gathers registrations. Reports launcher and core revisions, packages, preset slots, origins, and integrations. Records a desired observation without applying it. |
-| `office sync [--packages]` | Publishes packages, settings, hooks, tools and plugin and panel deliveries. `--packages` skips the full-sync phase (including plugin clones and repository refreshes). |
+| `office sync [--packages]` | Publishes packages, settings, hooks, tools and plugin and panel deliveries. `--packages` skips the full-sync phase (including repository refreshes). |
 | `office setup` | Installs frozen, checks prerequisites and access, syncs, onboards the host, starts the office, runs package onboarding and checks the result. |
 | `office check` | Evaluates current source and checks it against the installation, deliveries and running services. |
 | `office status [--json]` | Reads installation, last desired observation, sync and full-sync state, and probes recorded services. |
@@ -1275,7 +1275,7 @@ See [Applied package commands](docs/applied-commands.md) for restarting one runn
 
 Git holds what you author: `office.ts`, optional `packages.ts`, `config/`, project manifests, `pnpm-lock.yaml`, `skills.lock` when present, `office.lock`, `packages/<name>/`, `executor-apps/`, `skills/`, docs, your OpenCode config and plugins and skills you manage yourself. It also holds folders that packages declare `committed`, such as `.office/seeds/` (receipts and seed bytes).
 
-Sync keeps rebuildable plumbing out of Git with a block in `info/exclude`: `.office/` state except committed folders, `packages/node_modules/`, and the exact paths of Office's plugin and skill deliveries. The plugin receipt records copied folders; the skills receipt records copies and links. Git plugin clone links are recognized by target. Each copy is excluded before its first file. Sync leaves your `.gitignore`, other `info/exclude` lines and Git index alone.
+Sync keeps rebuildable plumbing out of Git with a block in `info/exclude`: `.office/` state except committed folders, `packages/node_modules/`, and the exact paths of Office's plugin and skill deliveries. The plugin receipt records copied folders; the skills receipt records copies and links. Each copy is excluded before its first file. Sync leaves your `.gitignore`, other `info/exclude` lines and Git index alone.
 
 The template's `.gitignore` ignores `repos/` and `scratch/`; check requires each of these folders to be ignored and untracked when it exists or its package is selected. Check warns about missing or changed seed bytes; restore them from Git or copy the original seed into `.office/seeds/<sha256>`. A fresh clone needs installation and sync to rebuild its deliveries. See [OpenCode sources](docs/opencode-sources.md#who-owns-each-source).
 

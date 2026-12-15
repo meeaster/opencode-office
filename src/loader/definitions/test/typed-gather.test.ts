@@ -50,13 +50,12 @@ function project(program: string, files: Record<string, string> = {}) {
 test("a yielded preset projects the host config and gathers real registrations in order", async () => {
   const result = await run(project(`yield* Standard({
     tools: { sfw: { pin: "1.2.3", enabled: false }, ages: { office: "7d" } },
-    opencode: { server: { url: "http://localhost:1234" }, plugins: [{ name: "lint", repo: "https://example.org/lint.git" }] },
+    opencode: { server: { url: "http://localhost:1234" } },
     secrets: { server: "secrets/server.enc.json" },
   })`));
   const { office, gather } = result;
   expect([...gather.selected]).toEqual(["tools", "mise-integration", "opencode", "office", "references", "seeds", "cron", "systemd", "secrets"]);
   expect(office.opencode?.containerUrl).toBe("http://host.docker.internal:1234");
-  expect(office.plugins[0]?.url).toBe("https://example.org/lint.git");
   expect(office.secrets?.server).toBe("secrets/server.enc.json");
   expect(office.socketFirewall).toBe(false);
   expect(office.tools.runtimes.sfw.version).toBe("1.2.3");

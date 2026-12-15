@@ -59,7 +59,7 @@ function configOf(selection: SelectedOffice, hours: number) {
     const config = {
       ...selection.identity, minimum_release_age: `${hours}h`,
       tools: { mise: runtime(tools.mise), sfw: { ...runtime(tools.sfw), enabled: settings.has("tools") && tools.sfw.enabled } },
-      plugins: opencode.plugins, secrets,
+      secrets,
       packages: selection.packages.map(({ id, input }) => {
         const entry = { name: id, settings: input };
         return Object.hasOwn(tools.ages, id) ? { ...entry, minimum_release_age: tools.ages[id] } : entry;

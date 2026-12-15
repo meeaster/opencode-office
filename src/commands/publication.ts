@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Effect, FileSystem, Schema } from "effect";
-import type { ChildProcessSpawner } from "effect/process";
 import { toolsLocationPath } from "../features/tools/applied.ts";
 import { appliedSettingsPath } from "../../sdk/applied-settings.ts";
 import type { Entries } from "../../sdk/index.ts";
@@ -14,7 +13,7 @@ import { readCompose } from "../features/recovery/native.ts";
 import { appliedServices } from "../features/compose/services.ts";
 import { fragmentOwner } from "../features/mise-integration/delivery.ts";
 import { claimAssetProblems, destinationProblems, recipeSystem } from "../features/mise-integration/projection.ts";
-import { requirePluginDestination, withdrawCloneLinks } from "../features/opencode/delivery.ts";
+import { requirePluginDestination } from "../features/opencode/delivery.ts";
 import { preparePlugins } from "../features/opencode/typed-delivery.ts";
 import { planUnmet } from "../features/tools/host.ts";
 import type { Gathered } from "../gather.ts";
@@ -164,7 +163,6 @@ type Options = {
   packagesOnly: boolean;
   stage?: Stage;
   verbose?: boolean;
-  refreshClones?: Effect.Effect<Array<Change>, OfficeError, FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>;
 };
 
 export const publishProject = Effect.fn("publication.publishProject")(function* (project: DesiredProject, fingerprintBefore: string, options: Options) {
@@ -267,15 +265,12 @@ export const publishProject = Effect.fn("publication.publishProject")(function* 
     changes.push(...yield* plugins.deliver(), ...yield* installPanels(office, panels, []));
     yield* failChanges(changes);
   }
-  changes.push(...yield* withdrawCloneLinks(office), ...yield* excludePlumbing(office, gather.committed, [...excluded]));
+  changes.push(...yield* excludePlumbing(office, gather.committed, [...excluded]));
   yield* failChanges(changes);
   yield* completeApplication(pending);
   yield* writeSynced(dir, { ...status, phase: "complete", fullSync: "skipped" });
   if (!options.packagesOnly) {
     yield* Effect.gen(function* () {
-      if (plugins && options.refreshClones) {
-        changes.push(...yield* options.refreshClones);
-      }
       changes.push(...yield* fullSyncHooks(office, delivered, options.verbose ?? false), ...yield* excludePlumbing(office, gather.committed, [...excluded]));
     }).pipe(Effect.tapError(() => writeSynced(dir, { ...status, phase: "complete", fullSync: "failed" })));
     yield* writeSynced(dir, { ...status, phase: "complete", fullSync: changes.some(isFailure) ? "failed" : "complete" });

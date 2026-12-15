@@ -37,14 +37,6 @@ test("a listener has a loopback origin and can't replace startup variables", () 
   }
 });
 
-test("plugin checkouts have unique names and leave office's plugin alone", () => {
-  const plugin = { name: "remote", repo: "https://example.org/plugin.git" };
-  const decode = Schema.decodeUnknownResult(OpenCode, strict);
-
-  expect(Result.isFailure(decode({ plugins: [plugin, plugin] }))).toBe(true);
-  expect(Result.isFailure(decode({ plugins: [{ ...plugin, name: "office" }] }))).toBe(true);
-});
-
 test("server secrets cannot expose on-demand stores", () => {
   const decode = Schema.decodeUnknownResult(Secrets, strict);
   expect(Result.isFailure(decode({ server: "./secrets/../secrets/provided/github.enc.json" }))).toBe(true);

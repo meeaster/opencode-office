@@ -1,42 +1,29 @@
-import { Effect, FileSystem, Result, Schema } from "effect";
-import { join, relative } from "node:path";
+import { Effect, Result, Schema } from "effect";
 
 import { appliedDifference, staleApplied } from "../../applied-settings.ts";
 import { serviceStatus, sharedNamespaces } from "../../features/compose/package-services.ts";
 import { packageComposeFile } from "../../features/compose/services.ts";
 import { fragmentNotes, orphanFragments, strayFragments } from "../../features/mise-integration/delivery.ts";
 import { destinationProblems } from "../../features/mise-integration/projection.ts";
-import { cloneTarget, pluginClones } from "../../features/opencode/delivery.ts";
 import { bundleChecks } from "../../features/opencode/inspect.ts";
 import { configFile, installedPanelNames, locate, panelDir, panelId, panelState, readPanelRecord, removalNote } from "../../features/opencode/desktop.ts";
-import { cloneFolder, entries as pluginEntries, entry as entryAt, pluginFolder, readCopies } from "../../features/opencode/ownership.ts";
+import { entries as pluginEntries, pluginFolder, readCopies } from "../../features/opencode/ownership.ts";
 import type { Gathered } from "../../gather.ts";
-import { clones, unignoredFolders } from "../../layout.ts";
+import { unignoredFolders } from "../../layout.ts";
 import { officeInfo, packageHost } from "../../lifecycle-inputs.ts";
 import { pulledFolders } from "../../loader/sources/selection.ts";
-import { machineData, OfficeError } from "../../office.ts";
+import { machineData } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { decode } from "../../parse.ts";
 import { anyFailure, messageOf } from "./context.ts";
 import type { Context, Report } from "./context.ts";
 import type { servicesRunning } from "./services.ts";
 
-const exists = (path: string) => Effect.gen(function* () {
-  return yield* (yield* FileSystem.FileSystem).exists(path);
-}).pipe(Effect.orElseSucceed(() => false));
-
 export const drift = Effect.fn("check.drift")(function* (office: Office, { loaded, gathered: { selected }, applied: appliedSettings }: Context) {
   const problems: Array<string> = [];
   problems.push(...yield* unignoredFolders(office.dir, selected));
 
-  for (const clone of clones(office)) {
-    if (!(yield* exists(join(clone.dir, ".git")))) {
-      problems.push(`${clone.kind} ${relative(office.dir, clone.dir)} is not cloned`);
-    }
-  }
-
   const copies = yield* readCopies(office);
-  const cloned = new Set(office.plugins.map(plugin => plugin.name));
 
   for (const name of copies) {
     if (!loaded.plugins.has(name)) {
@@ -45,18 +32,10 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
   }
 
   for (const { name, office: owned, target, copied } of yield* pluginEntries(office, copies)) {
-    if (copied || !owned || target === undefined || loaded.plugins.has(name) || (cloned.has(name) && target === cloneTarget(name))) {
+    if (copied || !owned || target === undefined || loaded.plugins.has(name)) {
       continue;
     }
-    problems.push(`${pluginFolder}/${name} links to ${target}, the plugin of no declared package or clone`);
-  }
-
-  for (const clone of pluginClones(office)) {
-    const link = yield* entryAt(office, clone.name, copies);
-
-    if ((yield* exists(join(clone.dir, ".git"))) && !(link?.office && !link.copied && link.target === cloneTarget(clone.name))) {
-      problems.push(`plugin ${clone.name} is cloned but ${pluginFolder}/${clone.name} doesn't link to it${link && !link.office ? " (an entry of the office's own is there)" : " (office sync links it)"}`);
-    }
+    problems.push(`${pluginFolder}/${name} links to ${target}, the plugin of no declared package`);
   }
 
   for (const folder of yield* pulledFolders(office)) {
@@ -70,24 +49,6 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { loade
   problems.push(...yield* orphanFragments(office, listed), ...yield* strayFragments(office), ...staleApplied(appliedSettings, selected));
 
   return problems;
-});
-
-/**
- * Clones in `.office/plugins/` that no `plugins:` entry declares, such as a withdrawn one. Sync
- * never deletes them, since a checkout may hold local work, so check says where they are.
- */
-export const withdrawnClones = Effect.fn("check.withdrawnClones")(function* (office: Office, report: Report) {
-  const folder = join(office.dir, cloneFolder);
-
-  if (!(yield* exists(folder))) {
-    return;
-  }
-  const declared = new Set(office.plugins.map((plugin) => plugin.name));
-  const names = yield* (yield* FileSystem.FileSystem).readDirectory(folder).pipe(Effect.mapError(error => new OfficeError({ message: error.message })));
-
-  for (const name of names.filter((item) => !item.startsWith(".") && !declared.has(item)).sort()) {
-    yield* report("warn", `plugin clone ${name}`, `${cloneFolder}/${name} is a checkout no plugins: entry declares, so nothing loads it; office sync keeps it, as it may hold local work. If you don't want it, remove ${cloneFolder}/${name}`);
-  }
 });
 
 export const packageChecks = Effect.fn("check.packageChecks")(function* (office: Office, report: Report, { desired, gathered, loaded, applied }: Context, running: ReturnType<typeof servicesRunning>) {

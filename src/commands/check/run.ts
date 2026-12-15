@@ -20,7 +20,7 @@ import type { Report } from "./context.ts";
 import { firewallChecks, officeToolChecks, officeToolLookup, shellCheck, toolsNotes } from "./host.ts";
 import { inOrder } from "./ordered.ts";
 import type { Emit } from "./ordered.ts";
-import { drift, packageChecks, panelChecks, withdrawnClones } from "./packages.ts";
+import { drift, packageChecks, panelChecks } from "./packages.ts";
 import { claudeNote } from "../../features/opencode/outside.ts";
 import { outsideSection, versionChecks } from "./repository.ts";
 import { runtime } from "./runtime.ts";
@@ -78,7 +78,6 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
   const machine = yield* machineUse(office, delivered);
   const steps = [
     step(output => packageChecks(office, output.report, run, asked.running)),
-    step(output => withdrawnClones(office, output.report)),
     step(output => spawnChecks(office, output.report, asked.running)),
     step(output => selectsPackage(office, "office") ? Effect.andThen(output.detail("host tools and machine settings"), officeToolChecks(office, output.report, asked.lookup)) : Effect.void),
     step(output => selectsPackage(office, "tools") ? Effect.flatMap(toolsNotes(office), notes => Effect.forEach(notes, note => output.report("warn", "tools", note), { discard: true })) : Effect.void),

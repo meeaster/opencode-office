@@ -1,9 +1,5 @@
-import { Effect, FileSystem, Result, Schedule, Schema } from "effect";
+import { Effect, Result, Schedule, Schema } from "effect";
 import { HttpClient } from "effect/http";
-import { join } from "node:path";
-
-import { cloneTarget } from "../../features/opencode/delivery.ts";
-import { cloneFolder, entry as entryAt } from "../../features/opencode/ownership.ts";
 import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { issueLines, openDecodeOptions } from "../../parse.ts";
@@ -21,7 +17,6 @@ const McpServers = Listing(Schema.Struct({ name: Schema.String, status: Schema.S
 
 /** Checks the root session and returns its skills and plugins when available. */
 export const rootSession = Effect.fn("check.rootSession")(function* (office: Office, report: Report, run: Pick<Context, "loaded">, { auth, opencode }: { auth: { authorization: string }; opencode: string }, stage?: Pick<Stage, "detail">) {
-  const fs = yield* FileSystem.FileSystem;
   if (office.opencode === undefined) {
     return undefined;
   }
@@ -41,18 +36,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
 
     // The root's plugins, which every folder of the office loads: each package's, the office package's
     // included. A folder still loading lists none of them yet.
-    // Declared clones count once they are linked; a running server only loads a link it saw appear.
-    const linkedClones: Office["plugins"] = [];
-
-    for (const plugin of office.plugins) {
-      const link = yield* entryAt(office, plugin.name);
-
-      if (link?.office === true && !link.copied && link.target === cloneTarget(plugin.name) && (yield* fs.exists(join(office.dir, cloneFolder, plugin.name, ".git")).pipe(Effect.orElseSucceed(() => false)))) {
-        linkedClones.push(plugin);
-      }
-    }
-
-    const plugins = [...run.loaded.plugins, ...linkedClones.map((plugin) => plugin.name)];
+    const plugins = [...run.loaded.plugins];
     const folder = `${base}/.opencode/plugins/`;
 
     // Each plugin OpenCode loaded from the root's .opencode/plugins/, by folder name.
@@ -71,10 +55,7 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
       return state === undefined ? [`${name} not loaded`] : state.status === "active" ? [] : [`${name} failed: ${state.error ?? "no error given"}`];
     });
 
-    const movedLinks = linkedClones.map(clone => clone.name).filter(name => !states.has(name));
-    const hint = movedLinks.length ? `; if sync just moved a link for ${movedLinks.join(", ")}, restart OpenCode to pick up its new target` : "";
-
-    yield* report(pluginProblems.length === 0, "root: plugins", pluginProblems.length === 0 ? `${plugins.join(", ")} active` : pluginProblems.join("; ") + hint);
+    yield* report(pluginProblems.length === 0, "root: plugins", pluginProblems.length === 0 ? `${plugins.join(", ")} active` : pluginProblems.join("; "));
 
     const mcp = yield* settle(
       getJson(`${opencode}/api/mcp`, McpServers, headers),

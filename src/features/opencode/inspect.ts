@@ -6,11 +6,10 @@ import type { Gathered } from "../../gather.ts";
 import { deliveredDifferences, readBundleRecords } from "./bundles.ts";
 import type { Office } from "../../office.ts";
 import { separateFolders } from "../../layout.ts";
-import { cloneTarget, pluginClones } from "./delivery.ts";
 import { configSources, conventionSources, projectDirectories } from "./native.ts";
 import type { Source } from "./native.ts";
 import { officeTarget, pluginFolder, readCopies } from "./ownership.ts";
-import { exists, typeAt } from "./files.ts";
+import { typeAt } from "./files.ts";
 
 /** Desktop registrations can outlive the declaration or the entire package. */
 const desktopSources = Effect.fnUntraced(function* (office: Office, { selected, assets }: Inspection) {
@@ -60,12 +59,6 @@ function scopePath(office: Office, dir: string) {
 
   return parts.map((part, i) => i < known ? part : `<folder-${i + 1}>`).join("/");
 }
-
-const linkTarget = Effect.fnUntraced(function* (path: string) {
-  const fs = yield* FileSystem.FileSystem;
-
-  return (yield* typeAt(path)) === "SymbolicLink" ? yield* fs.readLink(path) : undefined;
-});
 
 /** Check the recorded bytes, without compiling or executing any plugin during inspection. */
 export const bundleChecks = Effect.fn("opencode.bundleChecks")(function* (office: Office, copies: ReadonlySet<string>) {
@@ -136,12 +129,10 @@ export const inspectProject = Effect.fn("opencode.inspectProject")(function* (fo
       const target = dirname(path) === managed && (yield* fs.lstat(path)).type === "SymbolicLink" ? yield* fs.readLink(path) : undefined;
       const owned = target !== undefined && officeTarget(name, target);
       const copied = dirname(path) === managed && copies.has(name);
-      const clone = !copied && owned && target === cloneTarget(name);
-      const known = dirname(path) === managed && (selected.has(name) || office.plugins.some(item => item.name === name));
+      const known = dirname(path) === managed && selected.has(name);
       const origin = join(scopePath(office, dir), ".opencode", basename(dirname(path)), known ? name : `<entry-${index + 1}>`);
       const state = selected.has(name) ? "selected package" : "not selected";
-      const declared = office.plugins.some(item => item.name === name) ? "declared" : "not declared";
-      const kind = copied ? `Office package copy (${state})` : clone ? `Office link to a Git clone (${declared})` : owned ? `Office package link (${state})` : "convention plugin candidate";
+      const kind = copied ? `Office package copy (${state})` : owned ? `Office package link (${state})` : "convention plugin candidate";
 
       describe(dir, { origin, description: identity ? kind : `${kind} (dangling)`, identity });
     }
@@ -154,12 +145,6 @@ export const inspectProject = Effect.fn("opencode.inspectProject")(function* (fo
     if (paths?.server && (yield* verify(name))) {
       describe(office.dir, { origin, description: "declared server bundle missing or different" });
     }
-  }
-
-  for (const clone of pluginClones(office)) {
-    const status = (yield* exists(join(clone.dir, ".git"))) ? ".git present; identity not checked" : "no checkout observed";
-    const link = !copies.has(clone.name) && (yield* linkTarget(clone.link)) === cloneTarget(clone.name) ? `linked as ${pluginFolder}/${clone.name}` : `not linked as ${pluginFolder}/${clone.name}`;
-    describe(office.dir, { origin: `office.ts plugins: ${clone.name} -> ${relative(office.dir, clone.dir)}`, description: `declared Git clone (${status}; ${link})` });
   }
 
   for (const [identity, sources] of matches) {

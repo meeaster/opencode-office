@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { Effect, Result } from "effect";
 import { gitChecks } from "../../src/commands/check/repository.ts";
-import { githubStep, planGithub, sources, unreachableSources } from "../../src/github.ts";
+import { githubStep, planGithub, unreachableSources } from "../../src/github.ts";
 import { resolveTools } from "../../src/schema.ts";
 import { capturingLog, run } from "../support/effect.ts";
 
@@ -18,7 +18,7 @@ test("setup uses selected read and write declarations, leaves native credentials
     writeFileSync(join(dir, "office.ts"), source);
     const office = {
       name: "demo", dir, state: dir, git: undefined, opencode: undefined,
-      plugins: [], packages: [], socketFirewall: true, tools: resolveTools({}),
+      packages: [], socketFirewall: true, tools: resolveTools({}),
     };
     const read = "https://github.com/example/handbook.git";
     const write = "https://github.com/example/project.git";
@@ -26,7 +26,6 @@ test("setup uses selected read and write declarations, leaves native credentials
       { owner: "skills", name: "source 2", url: read, access: "read" },
       { owner: "repos", name: "project", url: write, access: "read-write" },
     ] as const;
-    expect(sources(office)).toEqual([]);
     const plan = await run(planGithub(office, access));
     expect(plan.private).toEqual([
       { what: "skills source 2", url: read, pushes: false },
@@ -56,7 +55,7 @@ test("setup uses selected read and write declarations, leaves native credentials
 test("Git credentials reject an old gh even without Workspace", async () => {
   const office = {
     name: "notes", dir: "/", state: "/", git: { credentials: "gh" as const },
-    opencode: undefined, plugins: [], packages: [], socketFirewall: false, tools: resolveTools({}),
+    opencode: undefined, packages: [], socketFirewall: false, tools: resolveTools({}),
   };
   const failures: Array<string> = [];
   await run(gitChecks(office, (ok, name, detail) => Effect.sync(() => {

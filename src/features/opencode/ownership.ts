@@ -19,20 +19,12 @@ const Receipt = Schema.Struct({
 
 const isAsset = Schema.is(Asset);
 
-/** Office's plugin clones, linked from the root's `.opencode/plugins/<name>`. */
-export const cloneFolder = ".office/plugins";
-
-/** A link to a clone or to a local package's registered server directory, even after deselection. */
+/** A link to a local package's registered server directory, even after deselection. */
 export function officeTarget(entry: string, target: string): boolean {
   if (!name.test(entry) || !target.startsWith("../../")) {
     return false;
   }
   const rest = target.slice("../../".length);
-
-  if (rest === `${cloneFolder}/${entry}`) {
-    return true;
-  }
-
   const prefix = `packages/${entry}/`;
 
   return rest.startsWith(prefix) && isAsset(rest.slice(prefix.length));
@@ -85,7 +77,7 @@ export const writeCopies = Effect.fn("opencode.writeCopies")(function* (office: 
   yield* atomicWrite(path, text, 0o644);
 }, officeFailure);
 
-export type Entry = {
+type Entry = {
   name: string;
   /** The link's target text, for a symlink. */
   target?: string;
@@ -94,8 +86,7 @@ export type Entry = {
 };
 
 /** Each entry of the root's plugin folder, read without following links. A missing folder has none. */
-export const entries = Effect.fn("opencode.entries")(function* (office: Office, known?: ReadonlySet<string>) {
-  const copies = known ?? (yield* readCopies(office));
+export const entries = Effect.fn("opencode.entries")(function* (office: Office, copies: ReadonlySet<string>) {
   const folder = join(office.dir, pluginFolder);
 
   if ((yield* typeAt(join(office.dir, ".opencode"))) !== "Directory") {
@@ -119,9 +110,7 @@ export const entries = Effect.fn("opencode.entries")(function* (office: Office, 
 }, officeFailure);
 
 /** The entry at `.opencode/plugins/<name>` as `entries` would describe it, or undefined when nothing is there. */
-export const entry = Effect.fn("opencode.entry")(function* (office: Office, entryName: string, known?: ReadonlySet<string>) {
-  const copies = known ?? (yield* readCopies(office));
-
+const entry = Effect.fn("opencode.entry")(function* (office: Office, entryName: string, copies: ReadonlySet<string>) {
   if ((yield* typeAt(join(office.dir, ".opencode"))) !== "Directory") {
     return;
   }

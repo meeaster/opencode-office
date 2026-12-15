@@ -160,7 +160,7 @@ const stopRun = Effect.fnUntraced(function* (installation: Installation, run: Ho
   }
 
   const office = yield* loadOffice(root, {
-    name: run.identity.name, state: run.state, plugins: [], packages: [], secrets: run.server ? { server: run.server } : {},
+    name: run.identity.name, state: run.state, packages: [], secrets: run.server ? { server: run.server } : {},
   });
   const problems = [...left].flatMap(([id, why]) => needed.has(id) ? [`package ${id}: left out of shutdown: ${why}`] : []);
   for (const item of items) {

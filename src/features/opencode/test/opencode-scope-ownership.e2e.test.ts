@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { join } from "node:path";
 import { command, fixture, write } from "./opencode-scope.fixture.ts";
 
-test("ownership by target: Office's plugin links are recognized and withdrawn by their text; the owner's entries, name clashes and skill folders are left alone", async () => {
+test("sync delivers and withdraws the package plugin, refuses name clashes and preserves owner entries and skills", async () => {
   using f = await fixture();
   const path = (file: string) => join(f.dir, file);
   const plugins = path(".opencode/plugins");
@@ -20,9 +20,8 @@ test("ownership by target: Office's plugin links are recognized and withdrawn by
   symlinkSync("../../skills/alpha", join(skills, "alpha"));
   mkdirSync(repoSkills, { recursive: true });
   symlinkSync("../../../../skills/alpha", join(repoSkills, "alpha"));
-  // A legacy copy-source link is the owner's now. A clone link is recognized by text.
+  // A legacy copy-source link is the owner's now.
   symlinkSync("../../.office/packages/gone/plugin", join(plugins, "gone"));
-  symlinkSync("../../.office/plugins/old-clone", join(plugins, "old-clone"));
 
   const owner = () => [readlinkSync(join(plugins, "owner-link")), readFileSync(join(plugins, "notes.txt"), "utf8"), readlinkSync(join(skills, "alpha")), readlinkSync(join(repoSkills, "alpha")), existsSync(path(".opencode/plugins/owner-plugin/index.js")), existsSync(join(skills, "owner-skill/SKILL.md"))];
   const kept = owner();
@@ -61,5 +60,4 @@ test("ownership by target: Office's plugin links are recognized and withdrawn by
   expect(readdirSync(repoSkills)).toEqual(["alpha"]);
   expect(owner()).toEqual(kept);
   expect(readFileSync(path("repos/builder/.opencode/plugins/independent.js"), "utf8")).toBe(command("native-command"));
-  expect(readdirSync(plugins)).not.toContain("old-clone");
 }, 60_000);

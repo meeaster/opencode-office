@@ -27,7 +27,6 @@ const allowed: ReadonlyArray<Allowed> = [
   { from: "src/features/tools/host-tools.ts", to: "packages/secrets", needsApi: true },
   { from: "src/features/compose/package-services.ts", to: "packages/secrets", needsApi: true },
   { from: "src/features/opencode/host-server.ts", to: "packages/secrets", needsApi: true },
-  { from: "src/layout.ts", to: "features/opencode", needsApi: true },
   { from: "src/lifecycle-inputs.ts", to: "features/systemd", needsApi: true },
   { from: "src/lib/services.ts", to: "features/systemd", needsApi: true },
   { from: "src/lib/services.ts", to: "features/tools" },

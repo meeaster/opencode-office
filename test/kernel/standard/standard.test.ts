@@ -24,7 +24,7 @@ test("Standard selects its packages in order and returns their decoded defaults"
     expect(base).toEqual({
       tools: { mise: { track: "release" }, sfw: { track: "release", enabled: true }, ages: {} },
       mise: {},
-      opencode: { executor_app: false, plugins: [], ignore_claude_synced_skills: true, ignore_skill_folders: [] },
+      opencode: { executor_app: false, ignore_claude_synced_skills: true, ignore_skill_folders: [] },
       office: {},
       references: { entries: [] },
       seeds: {},
@@ -53,7 +53,7 @@ test("slots take encoded inputs, snapshot them at construction and return frozen
   const server = { url: "http://127.0.0.1:49374", env_commands: { TOKEN: "read-token" } };
   const options = {
     tools: { mise: { pin: "1.2.3" }, sfw: { track: "release", enabled: false }, ages: { github: "7d" } },
-    opencode: { server, ignore_claude_synced_skills: false, plugins: [{ name: "sample", repo: "https://example.org/sample.git" }] },
+    opencode: { server, ignore_claude_synced_skills: false },
     references: { entries: [{ name: "sample", url: "https://example.org/sample.git" }] },
     cron: { overrides: { "package.opencode.upgrade": { enabled: false } } },
     secrets: { server: "secrets/server.enc.json" },

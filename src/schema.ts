@@ -110,15 +110,6 @@ export function looseStruct<const Fields extends Schema.Struct.Fields>(fields: F
   return Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]);
 }
 
-// The office package's plugin is linked under this name, so a cloned plugin there would fight `office sync`.
-const reservedPlugins = new Set(["office"]);
-
-const Plugin = mappingOf({
-  name: Name.check(Schema.makeFilter((value) => !reservedPlugins.has(value), { message: "is one of the tool's own plugins" })),
-  repo: Text,
-  ref: Schema.optionalKey(Text),
-});
-
 export const managedAgentEnvironment = { OPENCODE_DISABLE_AUTOUPDATE: "1" };
 
 const reservedServerVariables = new Set(["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "TMPDIR", "OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "OPENCODE_PTY_HANDOFF", ...Object.keys(managedAgentEnvironment)]);
@@ -356,10 +347,9 @@ export const OfficeConfig = mappingOf(
     // each runtime under tools without an age of its own.
     minimum_release_age: Schema.optionalKey(Age),
     tools: Schema.optionalKey(Tools),
-    plugins: namedList(Plugin),
     packages: PackageEntries,
   },
-  "must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools, plugins and packages",
+  "must be a mapping of name, state, opencode, git, secrets, minimum_release_age, tools and packages",
 ).check(
   Schema.makeFilter(({ secrets, opencode }) => secrets?.server === undefined || opencode !== undefined || { path: ["secrets", "server"], issue: "requires an OpenCode server in office.ts" }),
   // Every file there is an owner's on-demand store; the server's file would inject one into every session.

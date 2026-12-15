@@ -41,7 +41,6 @@ const Resolved = Schema.Struct({
     minimumReleaseAge: Age, pinsVersions: Schema.Boolean, socketFirewall: Schema.Boolean,
     runtimes: Schema.Struct({ mise: Runtime, sfw: Runtime }),
   }),
-  plugins: Schema.Array(Schema.Struct({ name: Name, url: Text, ref: Schema.optionalKey(Text) })),
   packages: Schema.Array(Schema.Struct({ name: Name, settings: Settings, minimumReleaseAge: Schema.optionalKey(Age) })),
 });
 
@@ -169,7 +168,7 @@ function resolveOffice({ office, root, identity }: RecordData): Office {
   const runtime = (item: typeof mise) => ({ version: item.version, minimumReleaseAge: item.minimumReleaseAge });
   return {
     dir: root, name: identity.name, git: identity.git, state: office.state, opencode: office.opencode,
-    secrets: office.secrets, plugins: [...office.plugins], socketFirewall: office.tools.socketFirewall,
+    secrets: office.secrets, socketFirewall: office.tools.socketFirewall,
     tools: { ...office.tools, runtimes: { mise: runtime(mise), sfw: runtime(sfw) } },
     packages: office.packages.map(entry => ({ ...entry, source: undefined })),
   };
@@ -275,7 +274,7 @@ export const beginApplication = Effect.fn("application.begin")(function* (candid
   const token = randomUUID();
   const text = JSON.stringify({
     format: 1, phase: "applying", token, root, graph, coreRevision, fingerprint, identity: selection.identity,
-    office: { state: office.state, opencode: office.opencode, secrets: office.secrets, tools: office.tools, plugins: office.plugins, packages: office.packages },
+    office: { state: office.state, opencode: office.opencode, secrets: office.secrets, tools: office.tools, packages: office.packages },
     packages, jobs, toolInputs: toolInputs(candidate.gather?.packages ?? []),
     deliveries: candidate.deliveries ?? Object.fromEntries([...staged.values()].map(item => [item.id, item.digest])),
   });
