@@ -58,7 +58,7 @@ test("the plain renderer writes one line per event, prefixed with the stage's ke
   expect(out.join("\n")).not.toMatch(/\u001b/);
 });
 
-test("the plain renderer keeps subprocess output back unless the stage or part fails, then shows its last lines", async () => {
+test("the plain renderer keeps subprocess output back unless the stage fails, then shows its last lines", async () => {
   const { out, reporter } = plain();
 
   await run(Effect.gen(function* () {
@@ -74,27 +74,6 @@ test("the plain renderer keeps subprocess output back unless the stage or part f
   expect(out.slice(0, 2)).toEqual(["services: | line 4", "services: | line 5"]);
   expect(out).toHaveLength(13);
   expect(out.at(-1)).toBe("services: FAILED: docker compose failed");
-
-  out.length = 0;
-
-  await run(Effect.gen(function* () {
-    const repos = yield* reporter.stage("Repositories and packages", { key: "repos" });
-    const good = yield* repos.part("references/a", "cloning");
-    const bad = yield* repos.part("references/b", "updating");
-
-    yield* good.output("hidden");
-    yield* bad.output("fatal: couldn't find remote ref dev");
-    yield* good.done("cloned");
-    yield* bad.fail("Command failed: git fetch");
-  }));
-
-  expect(out).toEqual([
-    "repos: cloning references/a",
-    "repos: updating references/b",
-    "repos: references/a: cloned",
-    "repos: references/b: FAILED: Command failed: git fetch",
-    "repos: | references/b: fatal: couldn't find remote ref dev",
-  ]);
 });
 
 test("verbose plain output prints every subprocess line as it comes", async () => {
@@ -104,10 +83,9 @@ test("verbose plain output prints every subprocess line as it comes", async () =
     const stage = yield* reporter.stage("Services", { key: "services" });
 
     yield* stage.output("Container office-t-bridge-1 Started");
-    yield* Effect.flatMap(stage.part("references/a", "cloning"), part => part.output("Receiving objects: 100%"));
   }));
 
-  expect(out).toEqual(["services: | Container office-t-bridge-1 Started", "services: cloning references/a", "services: | references/a: Receiving objects: 100%"]);
+  expect(out).toEqual(["services: | Container office-t-bridge-1 Started"]);
 });
 
 test("the plain renderer never prompts, and a stop or an interruption goes to stderr", async () => {

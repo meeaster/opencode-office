@@ -3,8 +3,8 @@
 // (its last lines), unless `verbose` prints every line as it comes.
 import { Console, Effect } from "effect";
 
-import { elapsed, partFailure } from "./reporter.ts";
-import type { Answer, NextStep, Part, Question, Reporter, Stage } from "./reporter.ts";
+import { elapsed } from "./reporter.ts";
+import type { Answer, NextStep, Question, Reporter, Stage } from "./reporter.ts";
 
 /** How many of a failed subprocess's last lines are shown. */
 const tailLength = 12;
@@ -64,37 +64,9 @@ export class PlainReporter implements Reporter {
       }
     };
 
-    const part = (name: string, doing: string): Part => {
-      const partStart = performance.now();
-      const own: Array<string> = [];
-
-      return {
-        output: (line) => Effect.suspend(() => {
-          if (this.verbose) {
-            return say(`| ${name}: ${line}`);
-          }
-          own.push(line);
-
-          if (own.length > tailLength) {
-            own.shift();
-          }
-
-          return Effect.void;
-        }),
-        done: (summary) => Effect.suspend(() => say(`${name}: ${summary ?? "done"}${took(partStart)}`)),
-        fail: (why) => Effect.suspend(() => {
-          const { reason, evidence } = partFailure(why, this.verbose ? [] : own);
-
-          return Effect.andThen(say(`${name}: FAILED: ${reason}`), Effect.forEach(evidence, line => say(`| ${name}: ${line}`), { discard: true }));
-        }),
-      };
-    };
-
     const stage: Stage = {
       detail: say,
       output: keep,
-      part: (name, doing) => Effect.suspend(() => Effect.as(say(`${doing} ${name}`), part(name, doing))),
-      expect: () => Effect.void,
       note: say,
       warn: (text) => say(`warning: ${text}`),
       error: say,

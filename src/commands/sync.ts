@@ -7,6 +7,7 @@ import { isFailure } from "../lib/change.ts";
 import type { Change } from "../lib/change.ts";
 import { commandProject, OfficeFlag, VerboseFlag, withReporter } from "./invocation.ts";
 
+/** The sync result in one line: how many changes succeeded and how many failed. */
 export function summarize(changes: Array<Change>): string {
   const failed = changes.filter(isFailure).length;
   const other = changes.length - failed;
@@ -60,7 +61,7 @@ export const syncCommand = Command.make(
 ).pipe(
   Command.validate(({ packages, releaseMachine: release }) =>
     packages && release ? Effect.fail(new CliError.ValidationError({ message: "--packages and --release-machine each choose what sync does: give one at most" })) : Effect.void),
-  Command.withDescription("install, restore and apply packages (their sync functions, such as the skills package's deliveries, and full-sync work, such as the references and repos packages' checkouts), link the office's tools into mise's global conf.d, deliver package plugins and install panels on the desktop app's machine"),
-  Command.withShortDescription("install, restore and apply packages, run their full-sync work, and deliver their plugins and panels"),
+  Command.withDescription("install, restore and apply packages, publish their prepared outputs, link the office's tools into mise's global conf.d and run full-sync work such as repository checkouts"),
+  Command.withShortDescription("install, restore and apply packages and run their full-sync work"),
   Command.withGlobalFlags([OfficeFlag, VerboseFlag]),
 );

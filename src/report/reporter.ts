@@ -42,10 +42,6 @@ export interface Stage {
   detail(text: string): Effect.Effect<void>;
   /** One line of a subprocess's output. */
   output(line: string): Effect.Effect<void>;
-  /** A named piece of work inside the stage, such as cloning one reference; several may run at once. */
-  part(name: string, doing: string): Effect.Effect<Part>;
-  /** How many parts the stage will run, for a count while they do. */
-  expect(parts: number): Effect.Effect<void>;
   /** Something said once, not a warning (for example a change sync made). */
   note(text: string): Effect.Effect<void>;
   /** Something the user should know that doesn't stop the stage. */
@@ -61,12 +57,6 @@ export interface Stage {
   fail(reason?: string): Effect.Effect<void>;
 }
 
-export interface Part {
-  output(line: string): Effect.Effect<void>;
-  done(summary?: string): Effect.Effect<void>;
-  fail(reason: string): Effect.Effect<void>;
-}
-
 /** A closing group of things only the user can do: each a label and, usually, a command or URL. */
 export type NextStep = { title: string; items: Array<{ label: string; value?: string }> };
 
@@ -80,25 +70,10 @@ export function elapsed(ms: number): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-/**
- * A failed part's reason as one line, and the evidence to show under it: the part's own last
- * output lines, then any line of the reason that output doesn't already hold (git's error is both).
- */
-export function partFailure(reason: string, own: Array<string>) {
-  const [first = "", ...rest] = reason.split("\n");
-  const extra = rest.map((line) => line.trim()).filter((line) => line !== "" && !own.some((seen) => seen.trim() === line));
-
-  return { reason: first, evidence: [...own, ...extra] };
-}
-
-const silentPart: Part = { output: () => Effect.void, done: () => Effect.void, fail: () => Effect.void };
-
 /** A stage that reports nothing, for callers without a reporter (tests, `office init`). */
 export const silentStage: Stage = {
   detail: () => Effect.void,
   output: () => Effect.void,
-  part: () => Effect.succeed(silentPart),
-  expect: () => Effect.void,
   note: () => Effect.void,
   warn: () => Effect.void,
   error: () => Effect.void,

@@ -12,7 +12,7 @@ import { displayLines } from "./reporter.ts";
 import type { Reporter } from "./reporter.ts";
 import { untilSignal } from "./signals.ts";
 
-export { type NextStep, type Part, type Reporter, type Stage, silentStage } from "./reporter.ts";
+export { type NextStep, type Reporter, type Stage, silentStage } from "./reporter.ts";
 
 /** The command's reporter while `reported` runs it; undefined outside a command's report. */
 export const CurrentReporter = Context.Reference<Reporter | undefined>("office/report/CurrentReporter", { defaultValue: () => undefined });

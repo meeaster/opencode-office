@@ -8,8 +8,8 @@ import { Effect, Fiber, Match, Option, Semaphore, Terminal } from "effect";
 import type { Context, FileSystem, Path, Scope } from "effect";
 
 import { term } from "../lib/env.ts";
-import { elapsed, partFailure } from "./reporter.ts";
-import type { Answer, NextStep, Part, Question, Reporter, Stage } from "./reporter.ts";
+import { elapsed } from "./reporter.ts";
+import type { Answer, NextStep, Question, Reporter, Stage } from "./reporter.ts";
 
 /** Lines of output the live log shows while it runs. */
 const logLimit = 3;
@@ -446,10 +446,6 @@ class StatusLine {
     this.text = text;
   }
 
-  above(line: string) {
-    return Effect.andThen(this.screen.write(`\r${line.replaceAll("\n", "\u001B[K\n")}\u001B[K\n`), this.draw());
-  }
-
   clear() {
     return Effect.andThen(this.ticker === undefined ? Effect.void : Fiber.interrupt(this.ticker), this.screen.write("\r\u001B[K\u001B[?25h"));
   }
@@ -507,14 +503,6 @@ class TerminalStage implements Stage {
   /** Notes, warnings and errors, shown when the stage ends or something pauses it. */
   private readonly pending: Array<{ kind: "note" | "warn" | "error"; text: string }> = [];
   private readonly tail: Array<string> = [];
-  private readonly running: Array<string> = [];
-  private total = 0;
-  private finishedParts = 0;
-  private readonly completedLines: Array<string> = [];
-  /** Output of parts that failed, shown on their own when the stage fails. */
-  private readonly failedParts: Array<string> = [];
-  /** Whether the stage's header line has been written above its part lines. */
-  private headed = false;
   private finished = false;
 
   constructor(private readonly screen: Screen, private readonly name: string, private readonly onEnd: () => void) {
@@ -549,27 +537,8 @@ class TerminalStage implements Stage {
     });
   }
 
-  /**
-   * The spinner's message, kept to one line: writing above a spinner relies on it erasing exactly
-   * one. While parts run, the stage's header is above them, so the spinner carries only the count
-   * and the names in flight.
-   */
   private spinnerText(): string {
-    const columns = this.screen.columns;
-
-    if (this.running.length === 0) {
-      return fit(columns, this.message, 12);
-    }
-
-    const verbs = new Set(this.running.map((entry) => entry.split(" ")[0]));
-    const names = verbs.size === 1 ? `${[...verbs][0]} ${this.running.map((entry) => entry.slice(entry.indexOf(" ") + 1)).join(", ")}` : this.running.join(", ");
-    const count = this.total > 0 ? `${this.finishedParts}/${this.total} done · ` : "";
-
-    return fit(columns, `${count}${names}`, 12);
-  }
-
-  private refresh(): void {
-    this.spin?.message(this.spinnerText());
+    return fit(this.screen.columns, this.message, 12);
   }
 
   private clearSpin() {
@@ -605,41 +574,12 @@ class TerminalStage implements Stage {
     });
   }
 
-  /** Writes a persistent line above the live spinner, which redraws itself below it. */
-  private above(line: string) {
-    return Effect.gen({ self: this }, function* () {
-      yield* this.clearLog();
-
-      if (this.spin) {
-        yield* this.spin.above(line);
-      } else {
-        yield* this.screen.write(`${line}\n`);
-      }
-    });
-  }
-
-  /** The stage's name above its part lines, once. */
-  private header() {
-    return Effect.suspend(() => {
-      if (this.headed) {
-        return Effect.void;
-      }
-      this.headed = true;
-
-      return this.above(`${gray(this.screen.symbols.bar)}\n${styleText("green", this.screen.symbols.step)}  ${this.name}`);
-    });
-  }
-
   private took(): string {
     return elapsed(performance.now() - this.started - this.paused);
   }
 
   private flush() {
     return Effect.gen({ self: this }, function* () {
-      if (this.completedLines.length > 0) {
-        yield* this.screen.write(`${this.completedLines.splice(0).join("\n")}\n`);
-      }
-
       for (const { kind, text } of this.pending.splice(0)) {
         const wrapped = wrap(this.screen.columns, text);
 
@@ -701,7 +641,7 @@ class TerminalStage implements Stage {
         yield* this.clearLog();
         yield* this.start();
       } else {
-        this.refresh();
+        this.spin?.message(this.spinnerText());
       }
 
       this.detailText = text;
@@ -720,56 +660,6 @@ class TerminalStage implements Stage {
         yield* (yield* this.logView()).message(line);
       }
     }));
-  }
-
-  expect(parts: number) {
-    return this.locked(() => Effect.sync(() => {
-      this.total = parts;
-      this.refresh();
-    }));
-  }
-
-  part(name: string, doing: string): Effect.Effect<Part> {
-    const entry = `${doing} ${name}`;
-    const own: Array<string> = [];
-    let partStarted = 0;
-
-    const end = () => {
-      this.running.splice(this.running.indexOf(entry), 1);
-      this.finishedParts++;
-      this.refresh();
-    };
-
-    const part: Part = {
-      output: (line) => Effect.sync(() => {
-        own.push(line);
-
-        if (own.length > 10) {
-          own.shift();
-        }
-      }),
-      done: (summary) => this.locked(() => Effect.sync(() => {
-        end();
-        const rest = [summary ?? "done", elapsed(performance.now() - partStarted)].filter(Boolean).join(" · ");
-
-        this.completedLines.push(`${gray(this.screen.symbols.bar)}  ${styleText("green", "✓")} ${name}  ${dim(rest)}`);
-      })),
-      fail: (why) => this.locked(() => {
-        const { reason, evidence } = partFailure(why, own);
-
-        end();
-        this.failedParts.push(`${entry}: ${reason}`, ...evidence);
-
-        return this.above(`${gray(this.screen.symbols.bar)}  ${styleText("red", "✗")} ${name}  ${styleText("red", fit(this.screen.columns, reason, name.length + 10))}`);
-      }),
-    };
-
-    return this.locked(() => Effect.gen({ self: this }, function* () {
-      partStarted = performance.now();
-      yield* this.header();
-      this.running.push(entry);
-      this.refresh();
-    })).pipe(Effect.as(part));
   }
 
   note(text: string) {
@@ -828,8 +718,7 @@ class TerminalStage implements Stage {
       // Without a reason of its own, the step it was on says where it failed.
       const why = reason ?? (this.detailText === undefined ? undefined : `while ${this.detailText}`);
       const line = `${this.name} failed${this.took() ? ` after ${this.took()}` : ""}${why ? `: ${why}` : ""}`;
-      // Only the output that explains the failure stays: a failed part's, else the stage's last lines.
-      const evidence = this.failedParts.length > 0 ? this.failedParts : this.tail.slice(-12);
+      const evidence = this.tail.slice(-12);
 
       yield* this.clearLog();
       yield* this.clearSpin();

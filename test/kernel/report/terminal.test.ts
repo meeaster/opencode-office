@@ -38,28 +38,6 @@ test("a burst paints one three-line log frame, and failure keeps output newer th
   expect(output).toContain("installer exited unexpectedly");
 });
 
-test("rapid repo replacements share a frame sized in terminal columns", async () => {
-  const output = await rendered(`
-    const stage = yield* reporter.stage("Repos", { key: "repos" });
-    yield* stage.expect(26);
-    let repo = yield* stage.part("first", "cloning");
-    yield* TestClock.adjust(300);
-    for (let i = 0; i < 25; i++) {
-      yield* repo.done("ok");
-      repo = yield* stage.part("界".repeat(24), "cloning");
-    }
-    yield* TestClock.adjust(200);
-    yield* repo.done("ok");
-    yield* stage.done();
-  `, `Object.defineProperty(process.stdout, "columns", { value: 40 });`);
-  const labels = Array.from(output.matchAll(/(\d+\/26 done[^\u001B\r\n]*)/g), (match) => match[1]);
-
-  expect(labels).toHaveLength(2);
-  expect(labels[1]).toContain("25/26");
-  expect(Bun.stringWidth(labels[1])).toBeLessThanOrEqual(28);
-  expect(output.match(/✓/g)).toHaveLength(26);
-});
-
 test("the Tools indicator animates without erasing or repeating an unchanged label", async () => {
   const output = await rendered(`
     const tools = yield* reporter.stage("Tools", { key: "tools" });
