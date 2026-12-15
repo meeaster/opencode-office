@@ -124,7 +124,7 @@ const main = Effect.fn("launcher.main")(function* (args: Array<string>) {
       yield* installProject(dir, { update: [] });
     }
   }
-  const status = yield* runProject(dir, args, office ? dir : process.cwd());
+  const status = yield* runProject(dir, args);
   if (status !== 0 && help) {
     yield* Console.log(usage);
   } else if (rootHelp) {

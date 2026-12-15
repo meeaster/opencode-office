@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync, rmSync, symlinkSync } from "node:fs";
+import { Schema } from "effect";
 import { join } from "node:path";
 import { fixture, write } from "./opencode-scope.fixture.ts";
 
@@ -24,9 +25,15 @@ test("check and inspect report desired registrations and applied drift: no delet
   const removal = "none of its packages has that panel now";
   write(join(pkg, "skills/helper/SKILL.md"), "---\nname: helper\ndescription: fixture\n---\nHelper.\n");
   await f.run(["sync", "--packages"]);
+  const receipt = ".office/opencode/copies.json";
+  const original = f.read(receipt);
+  const { copies } = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ copies: Schema.Array(Schema.String) })))(original);
+  f.write(receipt, JSON.stringify({ copies: [...copies, ".opencode/plugins/old"] }));
   let check = await f.run(["check"], 1);
   expect(check).not.toContain("helper");
   expect(check).not.toContain(removal);
+  expect(check).toContain(".opencode/plugins/old is a delivered copy with no declared package plugin (office sync removes it)");
+  f.write(receipt, original);
 
   // Still selected, but the last delivery failed: the panel is not this office's to delete.
   f.select("missing");

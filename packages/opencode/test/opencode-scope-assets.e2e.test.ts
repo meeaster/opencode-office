@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { Schema } from "effect";
+import { ConfigProvider, Effect, Schema } from "effect";
 import { standardProgram, typedProject } from "../../../test/support/typed-project.ts";
+import { recordPath } from "../../../src/typed-publication/record.ts";
+import { run } from "../../../test/support/effect.ts";
 import { toolPath } from "../../../src/tool.ts";
 import { snapshot } from "./opencode-scope.fixture.ts";
 
@@ -57,8 +59,14 @@ test("workspace bundles are reused, refreshed on imported edits and preserved on
   expect(f.read(".opencode/plugins/folio/index.js")).toContain("edition-b");
   expect(f.cli(1, "check")).toContain("plugin bundled to .opencode/plugins/folio");
   const second = snapshot(copy);
+  const applied = await run(recordPath(f.dir).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: f.env }))));
+  const record = readFileSync(applied, "utf8");
+  expect(JSON.parse(record).phase).toBe("complete");
+  const delivered = f.read(".office/packages/folio/route.ts");
   f.write("packages/local/route.ts", 'export { label } from "not-installed";');
-  expect(f.cli(1, "sync", "--packages")).toMatch(/package folio: cannot bundle plugin: .*not-installed/);
+  expect(f.cli(1, "sync", "--packages")).toMatch(/cannot bundle plugin folio: .*not-installed/);
   expect(snapshot(copy)).toEqual(second);
+  expect(f.read(".office/packages/folio/route.ts")).toBe(delivered);
+  expect(readFileSync(applied, "utf8")).toBe(record);
   expect(existsSync(join(f.home, "imported"))).toBe(false);
 }, 30_000);

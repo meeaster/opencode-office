@@ -93,7 +93,7 @@ test.each([true, false])("fresh setup verifies encrypted recovery before creatio
   expect(readFileSync(keyFile(), "utf8")).toBe("EXECUTOR_TOKEN=fixture\nEXECUTOR_ORGANIZATION=proof\n");
   expect(JSON.parse(readFileSync(join(dir, ".office/executor/connection.json"), "utf8"))).toEqual({ url: `http://localhost:${port}`, envFile: keyFile() });
   const reveal = definition.commands!["executor credentials"].result!;
-  expect(await run(reveal({ ...inputs(), selected: new Set<string>(), args: ["--password-only"] }))).toEqual({ exact: saved.password });
+  expect(await run(reveal({ ...inputs(), args: ["--password-only"] }))).toEqual({ exact: saved.password });
   const before = executor.writes();
   await run(onboard());
   expect(executor.writes()).toEqual(before);

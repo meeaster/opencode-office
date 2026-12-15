@@ -34,22 +34,22 @@ export const commands = {
       }
       const plan = yield* planWithdrawal(office, entries(opencode.plugins).map(row => row.owner));
       const removePanels = yield* planPanelWithdrawal(office, entries(opencode.panels).map(row => row.owner));
-      yield* removePanels();
+      const notes = yield* removePanels();
       yield* inputs.updateExcluded({ remove: plan.excluded });
       yield* plan.remove();
-      return "Withdrew OpenCode delivery.";
+      return [...notes, "Withdrew OpenCode delivery."].join("\n");
     }),
   },
   "opencode inspect": {
     summary: "List office-local native config and plugin sources on disk (offline)", usage: "[folder]",
-    result: ({ office, args, entries, selected }) => Effect.gen(function* () {
+    result: ({ office, args, entries }) => Effect.gen(function* () {
       const words = args[0] === "--" ? args.slice(1) : args;
       if (words.length > 1 || (args[0] !== "--" && words[0]?.startsWith("-"))) {
         return yield* usage("inspect [folder]");
       }
       const assets = contributedAssets(entries);
-      const base = yield* Config.String("OFFICE_ARGUMENT_DIR").pipe(Config.withDefault(office.dir));
-      return (yield* inspectProject(resolve(base, words[0] ?? "."), office, { selected, assets })).join("\n");
+      const base = yield* Config.String("OFFICE_CALLER_DIR").pipe(Config.withDefault(office.dir));
+      return (yield* inspectProject(resolve(base, words[0] ?? "."), office, assets)).join("\n");
     }),
   },
   "opencode pair": {
@@ -74,10 +74,10 @@ export const commands = {
         return yield* usage("context probe --model <provider/model[#variant]> ...");
       }
       const folder = yield* Config.String("OFFICE_CALLER_DIR").pipe(Config.withDefault(office.dir));
-      const report = yield* contextReport(yield* connection(office, settings.server?.listen_host), folder, models);
+      const report = yield* contextReport(connection(office, settings.server?.listen_host), folder, models);
       yield* Console.log(report.text);
       if (report.failed) {
-        return yield* new PackageError({ message: "one or more context probes failed" });
+        yield* Effect.sync(() => { process.exitCode = 1; });
       }
     }).pipe(Effect.provide(clientLayer)),
   },

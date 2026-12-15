@@ -21,7 +21,7 @@ const refuse = () => Effect.die("not in these tests");
 
 /** What `office secrets get <name> <key>` writes, with the declarations of this selection. */
 const packageSecret = ({ office, gather: { entries } }: DesiredProject, name: string, key: string) => Effect.gen(function* () {
-  const result = yield* get.result!({ office: { dir: office.dir, name: office.name, launcher: "office" }, machineData: machineData(office, "secrets"), entries, settings: { entries: [] }, selected: new Set<string>(), args: [name, key], updateExcluded: refuse });
+  const result = yield* get.result!({ office: { dir: office.dir, name: office.name, launcher: "office" }, machineData: machineData(office, "secrets"), entries, settings: { entries: [] }, args: [name, key], updateExcluded: refuse });
 
   return typeof result === "string" ? result : result.exact;
 });

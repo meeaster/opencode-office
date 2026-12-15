@@ -66,5 +66,5 @@ test("frozen repair restores the pinned plugin; an invalid update preserves its 
   f.cli(0, "sync", "--packages");
   expect(existsSync(copy)).toBe(false);
   expect(readFileSync(panel, "utf8")).toBe("// workspace");
-  expect(f.cli(0, "opencode", "inspect")).toContain("desktop: previously delivered panel");
+  expect(f.cli(0, "opencode", "inspect")).toContain("desktop: retained panel, not declared by its package");
 }, 60_000);

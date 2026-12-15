@@ -13,15 +13,12 @@ import type { CommandInputs } from "@office/core/sdk";
 import { opencode } from "./handles.ts";
 
 const panelSource = Effect.fnUntraced(function* (project: CommandInputs<unknown>, name: string) {
-  if (!project.selected.has(name)) {
-    return yield* new PackageError({ message: `the office selects no package ${name}` });
-  }
   const panel = project.entries(opencode.panels).find(row => row.owner === name);
   if (!panel) {
     return yield* new PackageError({ message: `${name} has no panel registered with opencode.panels.add` });
   }
-  if (panel.source.kind !== "workspace" || panel.source.collection === "@office/core") {
-    return yield* new PackageError({ message: "office opencode gui dev requires a workspace package" });
+  if (panel.source.kind !== "workspace" || !panel.source.dir.startsWith(join(project.office.dir, "packages") + "/")) {
+    return yield* new PackageError({ message: `${name} is a ${panel.source.kind} package; office opencode gui dev works on packages/<name>/` });
   }
   return { dir: panel.source.dir, file: panel.value.file };
 });

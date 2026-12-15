@@ -21,7 +21,7 @@ export const deliveryChecks = Effect.fn("opencode.deliveryChecks")(function* ({ 
     if (copied || !owned || target === undefined || plugins.has(name)) {
       continue;
     }
-    problems.push({ level: "failed", message: `${pluginFolder}/${name} links to ${target}, the plugin of no declared package (office sync removes it)` });
+    problems.push({ level: "failed", message: `${pluginFolder}/${name} links to ${target}, the plugin of no declared package` });
   }
 
   const verify = yield* bundleChecks(office, copies);

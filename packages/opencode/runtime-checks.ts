@@ -39,7 +39,7 @@ const officeSkills = Effect.fnUntraced(function* (office: OfficeInfo) {
  * come from the server's answer when there is one, the rest from reading the session's home. The
  * one warning is an outside skill or plugin with the name of one the office provides.
  */
-export const outsideSection = Effect.fn("check.outsideSection")(function* (office: OfficeInfo, report: Report, root: RootAnswer | undefined, info: (line: string) => Effect.Effect<void>, plugins: ReadonlySet<string>) {
+export const outsideSection = Effect.fn("check.outsideSection")(function* (office: OfficeInfo, report: Report, root: RootAnswer | undefined, plugins: ReadonlySet<string>) {
   const places = yield* sessionPlaces(office);
   const onHost = (path: string) => places.fromSession(path);
 
@@ -67,15 +67,10 @@ export const outsideSection = Effect.fn("check.outsideSection")(function* (offic
   const lines = describeOutside(items, places.home);
   const source = loaded === undefined ? "read from the folders" : "skills and plugins as the server reports loading them, the rest read from the folders";
 
-  if (lines.length === 0) {
-    yield* info(`info outside the office: nothing in ${places.label} or above the office that sessions here load`);
-  } else {
-    yield* info(`info outside the office: sessions here also load these from ${places.label} or above the office (${source}); listed for information`);
-  }
-
-  for (const line of lines) {
-    yield* info(`     - ${line}`);
-  }
+  const detail = lines.length
+    ? `sessions here also load these from ${places.label} or above the office (${source}): ${lines.join("; ")}`
+    : `nothing in ${places.label} or above the office that sessions here load`;
+  yield* report(true, "outside the office", detail);
 
   const provided: Provided = {
     skills: yield* officeSkills(office),
@@ -103,6 +98,6 @@ export const runtimeChecks = Effect.fn("opencode.runtimeChecks")(function* ({ of
     }));
     return root;
   }).pipe(Effect.catch(error => report(false, "root: OpenCode", error.message).pipe(Effect.as(undefined)))));
-  yield* outsideSection(office, report, root, line => report(true, "outside", line), plugins);
+  yield* outsideSection(office, report, root, plugins);
   return problems;
 }, Effect.provide(clientLayer));

@@ -240,7 +240,7 @@ function count(value: number): string {
  * Probes each model in an empty folder and in `folder`, and reports what the office adds. `failed`
  * is true when any model's request failed; the others are still measured.
  */
-export const contextReport = Effect.fn("context.report")(function* (office: Connection, folder: string, models: ReadonlyArray<string>) {
+export const contextReport = Effect.fn("context.report")(function* <E, R>(connect: Effect.Effect<Connection, E, R>, folder: string, models: ReadonlyArray<string>) {
   if (models.length === 0) {
     return yield* new PackageError({ message: "pass --model <provider/model#variant> to select a model to measure" });
   }
@@ -259,6 +259,7 @@ export const contextReport = Effect.fn("context.report")(function* (office: Conn
   }
 
   const lines: Array<string> = [];
+  const office = yield* connect;
   const removed = yield* removeStrayProbes(office);
 
   if (removed > 0) {

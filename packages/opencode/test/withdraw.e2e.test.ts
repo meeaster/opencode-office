@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture, write } from "./opencode-scope.fixture.ts";
 
@@ -20,13 +20,50 @@ test("withdraw refuses drift before removing delivery, then removes all generati
   expect(await f.run(withdraw, 1)).toContain("cannot withdraw changed panel");
   expect(readdirSync(retained)).toHaveLength(2);
   write(panel, original);
+  const copy = ".opencode/plugins/common/index.js";
+  const bundle = f.read(copy);
+  f.write(copy, "changed");
+  expect(await f.run(withdraw, 1)).toContain("cannot withdraw unowned or changed plugin");
+  expect(readFileSync(panel, "utf8")).toBe(original);
+  f.write(copy, bundle);
+  const target = join(f.dir, ".opencode/plugins/common");
+  const saved = join(f.dir, "saved-plugin");
+  renameSync(target, saved);
+  write(target, "owner file");
+  expect(await f.run(withdraw, 1)).toContain("cannot withdraw unowned or changed plugin");
+  expect(readFileSync(target, "utf8")).toBe("owner file");
+  rmSync(target);
+  renameSync(saved, target);
+  const unknown = join(retained, "unknown");
+  mkdirSync(unknown);
+  expect(await f.run(withdraw, 1)).toContain("inspect and delete it by hand");
+  expect(f.read(copy)).toBe(bundle);
+  expect(readFileSync(panel, "utf8")).toBe(original);
+  rmSync(unknown, { recursive: true });
   f.write(".opencode/plugins/owner.txt", "mine");
   expect(await f.run(withdraw)).toContain("Withdrew OpenCode");
-  expect(readdirSync(retained)).toEqual([]);
+  expect(existsSync(retained)).toBe(false);
+  expect(existsSync(join(f.dir, ".office/opencode"))).toBe(false);
   expect(existsSync(panel)).toBe(false);
   expect(Bun.JSONC.parse(readFileSync(config, "utf8"))).toEqual({ plugins: ["another"], share: "manual" });
   expect(readFileSync(config, "utf8")).toContain("// owner");
   expect(readdirSync(join(f.dir, ".opencode/plugins"))).toEqual(["owner.txt"]);
   expect(f.read(".git/info/exclude")).not.toContain(".opencode/plugins/common");
   await f.run(withdraw);
+});
+
+test("withdraw keeps a shared panel and its registration when another office synced last", async () => {
+  using f = await fixture();
+  f.select("both");
+  await f.run(["sync", "--packages"]);
+  const panel = join(f.env.OFFICE_APP_PANELS_DIR, "common");
+  const record = join(panel, "office-panel.json");
+  const installed = JSON.parse(readFileSync(record, "utf8"));
+  write(record, JSON.stringify({ ...installed, office: "other", dir: join(f.home, "other") }));
+  const config = join(f.env.OFFICE_APP_CONFIG_DIR, "opencode.json");
+  const registration = readFileSync(config, "utf8");
+  expect(await f.run(["opencode", "withdraw"])).toContain("Skipped panel common: last synced by office other");
+  expect(readFileSync(config, "utf8")).toBe(registration);
+  expect(existsSync(join(panel, "gui-experimental.cjs"))).toBe(true);
+  expect(existsSync(join(f.dir, ".opencode/plugins/common"))).toBe(false);
 });

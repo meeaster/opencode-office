@@ -67,10 +67,13 @@ test("check reports a package's applied settings that differ, are missing or mal
   expect(published.packages).toMatchObject({ blocked: {}, healthy: {} });
   writeFileSync(snapshot, JSON.stringify({ packages: { ...published.packages, blocked: { stale: true }, gone: {} } }));
   const edited = readFileSync(snapshot, "utf8");
+  o.write(".office/packages/gone/marker", "old");
   let checked = cli(1, "check");
 
   expect(checked).toMatch(/^FAIL\s+package blocked: .*settings valid, but \.office\/runtime\/settings\.json holds other settings for it; office sync publishes them/m);
   expect(checked).toMatch(/^ok\s+package healthy: .*settings valid and applied/m);
+  expect(checked).toContain(".office/packages/gone/ is not in the current selection (office sync removes it)");
+  rmSync(o.path(".office/packages/gone"), { recursive: true });
   expect(checked).toContain(".office/runtime/settings.json holds settings for package gone, which office.ts no longer selects (office sync removes them)");
   expect(readFileSync(snapshot, "utf8")).toBe(edited);
 

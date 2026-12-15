@@ -1,8 +1,10 @@
 # opencode
 
-Before removing OpenCode from `office.ts`, run `office opencode withdraw` while it is still selected. It removes the office’s receipted plugin bundles, retained generations, panel installations and plugin Git exclusions. A changed delivery is reported for you to resolve. Withdrawal does not manage the server process.
+Before removing OpenCode from `office.ts`, stop the server with `office down`, then run `office opencode withdraw` while it is still selected. It removes the office’s receipted plugin bundles, retained generations, panel installations and plugin Git exclusions. A changed delivery is reported for you to resolve. Panels are shared on the desktop machine: the last office to sync wins. Sync does not automatically remove panels that are no longer declared.
 
-Pairing, session instructions, measured context probes and runtime checks read the password from the native OpenCode service registration under `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`). They require its URL to match the server configured for this office.
+Pairing, session instructions, measured context probes and runtime checks read the password from the native OpenCode service registration under `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`). The registered URL must match the server configured for this office. For a custom build, set `OPENCODE_CHANNEL` to its build channel to use its channel-specific registration file.
+
+In `office check`, the outside-the-office inventory counts as one passed check; each shadowed skill or plugin gets its own warning.
 
 Its server plugin offers `opencode-plugin` for building and verifying plugins and desktop panels, and `opencode-sessions` for searching conversation history.
 

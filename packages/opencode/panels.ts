@@ -527,13 +527,23 @@ export const installPanels = Effect.fn("opencode.installPanels")(function* ({ of
     return [`not installing panels (${panels.map(row => panelId(row.owner)).join(", ")}): ${where.reason}`];
   }
   const lines: Array<string> = [];
+  const failures: Array<string> = [];
   for (const row of panels) {
-    for (const change of yield* installPanel(where.machine, office, { name: row.owner, bundle: join(row.folder, row.value.file) })) {
+    const installed = yield* Effect.result(installPanel(where.machine, office, { name: row.owner, bundle: join(row.folder, row.value.file) }));
+    if (Result.isFailure(installed)) {
+      failures.push(`panel ${row.owner}: ${installed.failure.message}`);
+      continue;
+    }
+    for (const change of installed.success) {
       if (typeof change !== "string") {
-        return yield* new PackageError({ message: change.failure });
+        failures.push(change.failure);
+        continue;
       }
       lines.push(change);
     }
+  }
+  if (failures.length) {
+    return yield* new PackageError({ message: failures.join("; ") });
   }
   return lines;
 });
@@ -575,6 +585,9 @@ function withoutPlugin(text: string, url: string) {
 export const planPanelWithdrawal = Effect.fn("opencode.planPanelWithdrawal")(function* (office: Lifecycle<unknown>["office"], declared: ReadonlyArray<string>) {
   const where = yield* locate();
   if (where.kind === "unreachable") {
+    if (!declared.length) {
+      return () => Effect.succeed([`desktop panels not inspected: ${where.reason}`]);
+    }
     return yield* new PackageError({ message: `cannot inspect desktop panels: ${where.reason}` });
   }
   const fs = yield* FileSystem.FileSystem;
@@ -583,14 +596,18 @@ export const planPanelWithdrawal = Effect.fn("opencode.planPanelWithdrawal")(fun
   let original: string | undefined;
   let edited: string | undefined;
   const remove: Array<string> = [];
+  const notes: Array<string> = [];
   for (const id of declared) {
     const dir = panelDir(machine, id);
     if (!(yield* typeAt(dir))) {
       continue;
     }
     const record = yield* readPanelRecord(machine, id);
-    if ((yield* typeAt(dir)) !== "Directory" || !record || record.dir !== office.dir || record.office !== office.name) {
+    if ((yield* typeAt(dir)) !== "Directory" || !record || record.package !== id) {
       return yield* new PackageError({ message: `cannot withdraw foreign or unrecorded panel ${dir}` });
+    }
+    if (record.dir !== office.dir || record.office !== office.name) {
+      notes.push(`Skipped panel ${id}: last synced by office ${record.office} (${record.dir})`);
     }
   }
   for (const name of yield* installedPanelNames(machine)) {
@@ -625,5 +642,6 @@ export const planPanelWithdrawal = Effect.fn("opencode.planPanelWithdrawal")(fun
     for (const dir of remove) {
       yield* fs.remove(dir, { recursive: true });
     }
+    return notes;
   });
 });

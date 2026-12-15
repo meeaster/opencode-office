@@ -1,6 +1,6 @@
 # Which OpenCode config and plugins reach a folder of the office?
 
-`office opencode inspect [folder]` gathers the installed project’s current declarations and shows **on-disk candidates**, without starting OpenCode. Without `--office`, the folder is relative to the caller and defaults to the current directory. With `--office`, it is relative to that root and defaults to the root. To inspect another project use `office --office /path/to/studio opencode inspect repos/builder`. This command evaluates the selection; use `office status` for recorded facts if the project is broken. To see what a session on the running server starts with, and which package put each part there, use [`office opencode context`](../packages/opencode/README.md#context-diagnostics).
+`office opencode inspect [folder]` gathers the installed project’s current declarations and shows **on-disk candidates**, without starting OpenCode. The folder defaults to the current directory. Even with `--office`, a relative folder is relative to where you ran the command. To inspect another project use `office --office /path/to/studio opencode inspect /path/to/studio/repos/builder`. This command evaluates the selection; use `office status` for recorded facts if the project is broken. To see what a session on the running server starts with, and which package put each part there, use [`office opencode context`](../packages/opencode/README.md#context-diagnostics).
 
 ```text
 office.ts                                    # yield* Common() inside Office.define
@@ -55,7 +55,7 @@ Ordinary project discovery inside the office only; external config, policies and
 [office] native config: .opencode/opencode.jsonc
 [folder repos/<folder-2>] native config: repos/<folder-2>/.opencode/opencode.jsonc
 [folder repos/<folder-2>] configured local directory: repos/<folder-2>/.opencode/opencode.jsonc#plugins[0]
-[office] Office package copy (selected package): .opencode/plugins/common
+[office] Office package copy (declared package): .opencode/plugins/common
 [folder repos/<folder-2>] convention plugin candidate: repos/<folder-2>/.opencode/plugins/<entry-1>
 ```
 
@@ -65,7 +65,7 @@ Ordinary project discovery inside the office only; external config, policies and
 - **Office package:** Sync bundles a [registered plugin](opencode-authoring.md) into `.opencode/plugins/<id>/`, including plugins from workspaces. It does not register server plugins in native config. Use a repository's native plugin to narrow the scope.
 - **Ownership:** `.office/opencode/copies.json` and `.office/opencode/bundles.json` record managed destinations and bundle hashes. The adjacent `generations.json` retains content hashes for previously published generations. Before deselecting OpenCode, run `office opencode withdraw` while the package command is available. It refuses to delete a changed or unrecorded generation. Sync refuses to overwrite an unowned or changed plugin. Inspect the named path before moving anything aside. The owner's root plugins, repository-level plugins and `.opencode/skills/` are independent of package delivery.
 - **Reload:** Sync after changing a package plugin, settings or assets. A bundle reads its own retained delivery. A running instance can still see an earlier delivery until OpenCode reloads it. An inspect report about disk does not prove a reload occurred.
-- **Keeping plumbing out of Git:** Sync maintains a block in the repository's `info/exclude`, preserving the owner's lines. It excludes `/.office/*` (except each folder declared `committed`), `/packages/node_modules/`, and each managed plugin and skill by its exact office-relative path. If delivery is interrupted, inspect `office status` and the named destination before retrying sync. Sync refuses an ambiguous exclude block and never changes `.gitignore` or untracks files. Worktree offices use their repository's shared exclude file. If the office is a subfolder of another repository, that repository's own rules must ignore the copy destinations; Office doesn't edit its exclude file.
+- **Keeping plumbing out of Git:** Sync maintains a block in the repository's `info/exclude`, preserving the owner's lines. It excludes `/.office/*` (except each folder declared `committed`), `/packages/node_modules/`, and each managed plugin and skill by its exact office-relative path. If you deselect OpenCode without withdrawing first, leftover bundles stay on disk and can appear as untracked files after sync. If delivery is interrupted, inspect `office status` and the named destination before retrying sync. Sync refuses an ambiguous exclude block and never changes `.gitignore` or untracks files. Worktree offices use their repository's shared exclude file. If the office is a subfolder of another repository, that repository's own rules must ignore the copy destinations; Office doesn't edit its exclude file.
 - **Desktop:** A bundle copy and a registration in the app machine's global `plugins` list are separate from server plugin delivery. Inspect looks for matching Office panel records on the local app machine and checks only their bundle presence and registration. It neither imports a bundle nor enumerates unrelated global plugins. If Windows discovery would require launching a process from WSL, that machine is not inspected. For isolated fixtures, set **both** `OFFICE_APP_CONFIG_DIR` and `OFFICE_APP_PANELS_DIR`. Even a listed bundle may not be rendered.
 
 ## Reading the report
@@ -76,7 +76,7 @@ The report uses structural names (declared Office package IDs, and the office's 
 
 For a configured local directory and a convention link resolving to it, the report repeats **both origins** under `same filesystem target`. Recognized npm names that might denote different revisions get a separate `same package name or ID; versions not resolved` note. Neither verifies activation. The CLI cannot detect equal plugin IDs implemented by unrelated source directories.
 
-`opencode inspect` is the CLI's own command. A package can't register it, an alias of it or a name under it: project admission rejects the conflicting registration.
+The opencode package registers `opencode inspect`. If a second package claims the same command, project admission rejects the duplicate.
 
 Packages [register their server plugin and panel](opencode-authoring.md) in `setup`. Inspect reports desired registrations separately from the files and app-machine evidence it finds. A declared bundle can be absent or differ from what the next sync would deliver.
 

@@ -12,7 +12,7 @@ export default Package.define({
       summary: "Print the office guidance for a folder",
       usage: "[folder]",
       result: ({ office, args }) => args.length > 1 || args[0]?.startsWith("-")
-        ? Effect.fail(new PackageError({ message: "usage: office instructions [folder]" }))
+        ? Effect.fail(new PackageError({ message: args.includes("--session") ? "usage: office opencode instructions --session <id>" : "usage: office instructions [folder]" }))
         : officeInstructions(resolve(office.dir, args[0] ?? ".")).pipe(Effect.map(text => text || { exact: "" })),
     },
   },

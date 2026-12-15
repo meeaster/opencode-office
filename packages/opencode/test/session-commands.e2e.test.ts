@@ -30,6 +30,11 @@ test("package commands sign in to the configured native service and measure the 
   try {
     expect(await f.run(["opencode", "pair"], 1)).toContain("no OpenCode server configured");
     f.select(undefined, server.url.origin);
+    expect(await f.run(["instructions", "--session", "ses_fixture"], 1)).toContain("office opencode instructions --session <id>");
+    const probe = ["opencode", "context", "probe"];
+    expect(await f.run(probe, 1)).toContain("usage: office opencode context probe --model");
+    expect(await f.run([...probe, "--model", "typo"], 1)).toContain("typo is not a model");
+    expect(await f.run([...probe, "--model", "valid/model", "."], 1)).toContain("usage: office opencode context probe --model");
     const file = join(f.env.XDG_STATE_HOME, "opencode/service.json");
     write(file, JSON.stringify({ url: server.url.origin.replace("127.0.0.1", "localhost"), password: "fixture" }));
     expect(await f.run(["opencode", "pair", "--origin", "https://desktop.example"])).toContain("https://desktop.example/auth/connect/one-time");

@@ -61,7 +61,7 @@ function inputs(list: Array<Job>, settings: Settings = {}, args: Array<string> =
   const rows = list.map(value => ({ id: cron.jobs.id, value, owner: "demo", namespace: "demo", settings: {}, source: workspaceSource(join(root, "packages/demo")), folder: join(root, "packages/demo"), root: join(root, "packages/demo") }));
   const entries: Entries = registry => readEntries(rows, registry);
 
-  return { office: { dir: root, name: "test", launcher: "/bin/false" }, machineData: join(root, "state/data/cron"), entries, settings, selected: new Set<string>(), args, exclude: refuse, updateExcluded: refuse, ...fakeHost() };
+  return { office: { dir: root, name: "test", launcher: "/bin/false" }, machineData: join(root, "state/data/cron"), entries, settings, args, exclude: refuse, updateExcluded: refuse, ...fakeHost() };
 }
 
 const digest: Job = { name: "digest", schedule: "15 6 * * *", script: "digest.sh" };

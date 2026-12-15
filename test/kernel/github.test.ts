@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { Effect, Result } from "effect";
 import { gitChecks } from "../../src/commands/check/repository.ts";
-import { githubStep, planGithub, unreachableSources } from "../../src/github.ts";
+import { credentialGh, githubStep, planGithub, unreachableSources } from "../../src/github.ts";
 import { resolveTools } from "../../src/schema.ts";
 import { capturingLog, run } from "../support/effect.ts";
 
@@ -64,4 +64,9 @@ test("Git credentials reject an old gh even without Workspace", async () => {
     }
   }), [], () => Effect.succeed(Result.succeed({ version: "2.103.0", path: "/fixture/gh", managed: false }))));
   expect(failures).toEqual([expect.stringContaining("GitHub credentials require gh >= 2.104.0; found 2.103.0")]);
+});
+
+test("missing gh with Workspace points to its installer", () => {
+  const result = credentialGh(undefined, true);
+  expect(Result.isFailure(result) && result.failure.message).toContain("Run office setup --install-deps");
 });

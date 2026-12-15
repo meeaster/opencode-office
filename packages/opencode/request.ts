@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 import { Config, Effect, FileSystem, Layer, Redacted, Schema } from "effect";
 import { Base64 } from "effect/encoding";
@@ -18,7 +18,9 @@ export const connection = Effect.fn("opencode.connection")(function* (office: Pi
   }
   const home = yield* Config.String("HOME").pipe(Config.withDefault(homedir()));
   const state = yield* Config.String("XDG_STATE_HOME").pipe(Config.withDefault(join(home, ".local/state")));
-  const file = join(state, "opencode/service.json");
+  const channel = yield* Config.String("OPENCODE_CHANNEL").pipe(Config.withDefault("latest"));
+  const name = ["latest", "dev", "beta", "next"].includes(channel) ? "service.json" : `service-${channel.replaceAll(/[^a-zA-Z0-9._-]/g, "-")}.json`;
+  const file = join(isAbsolute(state) ? state : join(home, ".local/state"), "opencode", name);
   const fs = yield* FileSystem.FileSystem;
   const service = yield* fs.readFileString(file).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Service)),

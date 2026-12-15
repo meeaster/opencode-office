@@ -236,7 +236,7 @@ Commit the manifests and applicable locks together. `office sync` uses the insta
 | `office sync --release-machine` | Releases matching managed machine files and consent. It is not a dependency reset. |
 | `office opencode inspect [folder]` | Lists [OpenCode sources](docs/opencode-sources.md) on disk for an installed project. |
 | `office opencode context [--dir <folder>] [--model <m>]` / `--session <id>` | Estimates a new session's initial context by owner, or profiles an existing session, with no model request ([details](packages/opencode/README.md#context-diagnostics)). |
-| `office instructions [folder]` / `office opencode instructions --session <id>` | Shows guidance for a folder or stored entries for a running session. |
+| `office instructions [folder]` / `office opencode instructions --session <id>` | The Workspace package shows guidance for a folder; OpenCode shows stored entries for a running session. Both commands require the office selection to load. |
 | `office opencode context probe --model <m>` | Measures first-request tokens with two real provider calls per model. |
 | `office opencode withdraw` | Removes verified delivery before deselecting OpenCode. |
 | `office opencode pair [--origin <url>]` | Creates a short-lived, one-use connection link. |
@@ -744,7 +744,6 @@ Host timers use a fixed PATH that includes the office's Socket Firewall wrappers
 
 **OpenCode address.** `office.opencode` is absent without a managed server. Otherwise it supplies `url` for the host, `containerUrl` for containers and `directory` for the server's session folder.
 
-Package commands also receive `selected`, the IDs in the evaluated selection (including packages without registry entries).
 
 **Machine folder.** Each of a package's own functions and commands gets `machineData`, the package's folder on this machine: `data/<package>/` in the office's state folder, outside the office's folder and never committed. It is for what the package keeps for this machine only, such as values it generates. Office doesn't create it, and a package never gets another package's folder or any other part of the state folder.
 

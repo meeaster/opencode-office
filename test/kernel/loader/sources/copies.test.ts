@@ -73,8 +73,11 @@ test("a changed plugin survives withdrawal and cannot be reclaimed on reselectio
   p.write("withdraw", "");
   expect(await run(p.sync)).toContain("package opencode: kept changed plugin .opencode/plugins/demo");
   expect(existsSync(p.path(".office/packages/demo"))).toBe(false);
+  const applied = await run(p.current);
   rmSync(p.path("withdraw"));
   expectOfficeError(await failureOf(p.sync), "cannot replace unowned or changed plugin");
+  expect(existsSync(p.path(".office/packages/demo"))).toBe(false);
+  expect((await run(p.current)).token).toBe(applied.token);
   expect(p.read(entry)).toBe("owner edit");
 });
 

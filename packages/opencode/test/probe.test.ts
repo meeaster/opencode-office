@@ -114,7 +114,7 @@ async function officeAt(server: { url: URL }) {
   return { dir, server: server.url.origin, password: "fixture" };
 }
 
-const measure = (...args: Parameters<typeof contextReport>) => run(contextReport(...args).pipe(Effect.provide(clientLayer)));
+const measure = (office: Awaited<ReturnType<typeof officeAt>>, folder: string, models: Array<string>) => run(contextReport(Effect.succeed(office), folder, models).pipe(Effect.provide(clientLayer)));
 
 function tokens(input: number, read: number, write: number) {
   return { finish: "stop", tokens: { input, output: 1, reasoning: 0, cache: { read, write } } };

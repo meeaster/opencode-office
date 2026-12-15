@@ -99,7 +99,7 @@ const candidate = Effect.fnUntraced(function* (office: OfficeInfo, staging: stri
   yield* fs.writeFileString(join(assets, "settings.json"), text, { flag: "wx", mode: 0o600 });
   const content = yield* retainedDigest(assets, true);
   const built = yield* bundlePackagePlugin(office.dir, id, source, prefix).pipe(
-    Effect.catchTag("PluginBundleError", failure => Effect.fail(error(`package ${id}: cannot bundle plugin: ${failure.message}`))),
+    Effect.catchTag("PluginBundleError", failure => Effect.fail(error(`cannot bundle plugin ${id}: ${failure.message}`))),
   );
   const digest = sha256(JSON.stringify([id, content, built.record.inputs, built.record.files]));
   const binding = `const __officeBinding = ${JSON.stringify({ package: id, assets: pluginAssets(id, digest) })};\n`;
@@ -132,7 +132,7 @@ const retained = Effect.fnUntraced(function* (office: OfficeInfo, item: Candidat
     return false;
   }
   if ((yield* retainedDigest(item.retained)) !== item.content) {
-    return yield* error(`package ${item.id}: retained plugin assets changed at ${item.retained}`);
+    return yield* error(`retained plugin assets changed at ${item.retained}`);
   }
   return true;
 });
@@ -296,6 +296,7 @@ export const planWithdrawal = Effect.fn("opencode.planWithdrawal")(function* (of
     }
   }
   const base = join(office.dir, ".office/runtime/plugins");
+  const generationFolders = new Set<string>();
   if (yield* typeAt(base)) {
     if ((yield* fs.realPath(base)) !== base || (yield* typeAt(base)) !== "Directory") {
       return yield* error(`cannot withdraw through redirected generation folder ${base}`);
@@ -307,13 +308,14 @@ export const planWithdrawal = Effect.fn("opencode.planWithdrawal")(function* (of
       }
       for (const digest of yield* fs.readDirectory(dir)) {
         if (!Object.hasOwn(known, `${id}/${digest}`)) {
-          return yield* error(`cannot withdraw unrecorded generation ${dir}/${digest}`);
+          return yield* error(`cannot withdraw unrecorded generation ${dir}/${digest}; inspect and delete it by hand, then rerun withdrawal`);
         }
       }
     }
   }
   for (const [key, hash] of Object.entries(known)) {
     const path = join(base, key);
+    generationFolders.add(dirname(path));
     if (!(yield* typeAt(path))) {
       continue;
     }
@@ -328,5 +330,14 @@ export const planWithdrawal = Effect.fn("opencode.planWithdrawal")(function* (of
       remove.push(path);
     }
   }
-  return { excluded, remove: () => Effect.forEach(remove, path => fs.remove(path, { recursive: true, force: true }), { discard: true }) };
+  return { excluded, remove: () => Effect.gen(function* () {
+    for (const path of remove) {
+      yield* fs.remove(path, { recursive: true, force: true });
+    }
+    for (const path of [...generationFolders, base, join(office.dir, copyFolder)]) {
+      if ((yield* typeAt(path)) === "Directory" && !(yield* fs.readDirectory(path)).length) {
+        yield* fs.remove(path);
+      }
+    }
+  }) };
 }, officeFailure);

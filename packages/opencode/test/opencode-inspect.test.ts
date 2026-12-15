@@ -33,7 +33,6 @@ test("inspect lists a desktop panel only by this office's own record, and a bund
   const office = join(root, "office");
   const bundle = join(office, "packages/common/gui/dist/gui-experimental.cjs");
   const project = { dir: office, name: "sample" };
-  const selected = new Set(["common"]);
   const assets = new Map<string, { panel: string }>();
   write(bundle, "module.exports = {}");
   const where = await run(onApp(locate()));
@@ -42,7 +41,7 @@ test("inspect lists a desktop panel only by this office's own record, and a bund
     throw new Error("the app machine variables should locate a local app machine");
   }
   await run(installPanel(where.machine, { name: "sample", dir: office }, { name: "common", bundle }));
-  const desktop = async () => (await run(onApp(inspectProject(office, project, { selected, assets })))).filter(line => line.startsWith("desktop: "));
+  const desktop = async () => (await run(onApp(inspectProject(office, project, assets)))).filter(line => line.startsWith("desktop: "));
   // A previously delivered panel need not still be declared.
   expect(await desktop()).toEqual(["desktop: retained panel, not declared by its package (bundle present; listed in app-machine opencode.json)"]);
 

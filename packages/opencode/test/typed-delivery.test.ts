@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { PackageError } from "@office/core/sdk";
 import { Result, Schema } from "effect";
 import { failureOf, run } from "../../../test/support/effect.ts";
 import type { GatheredPackage } from "../../../src/gather.ts";
@@ -100,7 +101,9 @@ test("the stable entry switches code, skill and settings together, even for loca
 
   write("packages/demo/helper.ts", 'export const code = "B";');
   write(skill, "bad\n---\ndescription: Demo\n---\ntwo");
-  expect(await failureOf(await prepare("second"))).toHaveProperty("message", expect.stringContaining("front matter"));
+  const invalidSkill = await failureOf(await prepare("second"));
+  expect(invalidSkill).toBeInstanceOf(PackageError);
+  expect(invalidSkill.message).toContain("front matter");
   expect(lstatSync(path).ino).toBe(before.ino);
   write(skill, "---\ndescription: Demo\n---\ntwo");
   const plan = await run(await prepare("second"));
@@ -161,7 +164,9 @@ test("reuse refuses altered retained assets and restores a missing generation", 
   const settings = join(retained, "settings.json");
   const original = readFileSync(settings, "utf8");
   writeFileSync(settings, "{}");
-  expect(await failureOf(await prepare("first"))).toHaveProperty("message", expect.stringContaining("retained plugin assets changed"));
+  const changedAssets = await failureOf(await prepare("first"));
+  expect(changedAssets).toBeInstanceOf(PackageError);
+  expect(changedAssets.message).toContain("retained plugin assets changed");
   expect(readFileSync(settings, "utf8")).toBe("{}");
   rmSync(retained, { recursive: true });
   await publish("first");
@@ -170,12 +175,16 @@ test("reuse refuses altered retained assets and restores a missing generation", 
 
 test("foreign destinations and edits between preparation and application retain their bytes", async () => {
   write(entry, "mine");
-  expect(await failureOf(await prepare("first"))).toHaveProperty("message", expect.stringContaining("unowned"));
+  const unowned = await failureOf(await prepare("first"));
+  expect(unowned).toBeInstanceOf(PackageError);
+  expect(unowned.message).toContain("unowned");
   rmSync(dirname(file(entry)), { recursive: true });
   await publish("first");
   const plan = await run(await prepare("next"));
   write(entry, "changed");
-  expect(await failureOf(plan.deliver())).toHaveProperty("message", expect.stringContaining("changed plugin"));
+  const changed = await failureOf(plan.deliver());
+  expect(changed).toBeInstanceOf(PackageError);
+  expect(changed.message).toContain("changed plugin");
   await publish("", false);
   expect(readFileSync(file(entry), "utf8")).toBe("changed");
 });
@@ -184,7 +193,9 @@ test("a redirected retained root cannot receive the candidate after preparation"
   const plan = await run(await prepare("first"));
   mkdirSync(file(".office/runtime"), { recursive: true });
   symlinkSync(dir, file(".office/runtime/plugins"));
-  expect(await failureOf(plan.deliver())).toHaveProperty("message", expect.stringContaining("expected a real directory"));
+  const redirected = await failureOf(plan.deliver());
+  expect(redirected).toBeInstanceOf(PackageError);
+  expect(redirected.message).toContain("expected a real directory");
   expect(existsSync(file("demo"))).toBe(false);
   expect(existsSync(file(entry))).toBe(false);
 });

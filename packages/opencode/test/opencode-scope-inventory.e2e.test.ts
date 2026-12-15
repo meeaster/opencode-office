@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { command, fixture, repoConfig, rootConfig, write } from "./opencode-scope.fixture.ts";
 
 test("compiled offline inventory distinguishes scoped declarations, links and desktop; sync withdraws only its package bundle", async () => {
@@ -20,7 +20,7 @@ test("compiled offline inventory distinguishes scoped declarations, links and de
     const sync = ["sync", "--packages"];
     const inspect = ["opencode", "inspect", "repos/builder/sample"];
 
-    expect(await f.run(inspect)).toContain("package cron");
+    expect(await f.run(inspect)).toContain("desired registration: server declared, desktop declared: package common");
     await f.run(sync);
     expect(lstatSync(link).isDirectory()).toBe(true);
     symlinkSync("common", path(".opencode/plugins/owner-alias"));
@@ -33,18 +33,18 @@ test("compiled offline inventory distinguishes scoped declarations, links and de
     write(path(".opencode/opencode.jsonc"), edited);
     write(join(f.env.XDG_CONFIG_HOME, "opencode/opencode.json"), '{"plugins":["hidden-global-plugin"]}');
     write(f.imports, "");
-    const report = await f.run(["--office", f.dir, "opencode", "inspect", f.repo], 0, f.home);
+    const report = await f.run(["--office", f.dir, "opencode", "inspect", relative(f.home, f.repo)], 0, f.home);
     expect(readFileSync(f.imports, "utf8")).toBe("setup\n");
     expect(await f.run(inspect)).toBe(report);
     expect(report).toContain("[folder repos/<folder-2>] configured local directory: repos/<folder-2>/.opencode/opencode.jsonc#plugins[0]");
     expect(report).toContain("[folder repos/<folder-2>/<folder-3>] native config: repos/<folder-2>/<folder-3>/opencode.json");
     expect(report).not.toMatch(/\bdesk\b|builder/);
-    expect(report).toContain("Office package copy (selected package): .opencode/plugins/office");
+    expect(report).toContain("Office package copy (declared package): .opencode/plugins/office");
     expect(report).toContain("convention plugin candidate (dangling)");
     const duplicates = report.split("possible duplicate source (same filesystem target; activation not checked):")[1];
 
     expect(duplicates).toContain("configured local directory: opencode.json#plugins[0]");
-    expect(duplicates).toContain("Office package copy (selected package): .opencode/plugins/common");
+    expect(duplicates).toContain("Office package copy (declared package): .opencode/plugins/common");
     expect(report).toContain("same package name or ID; versions not resolved");
     expect(report).toContain("bundle present; listed in app-machine opencode.json");
     expect(report).not.toContain("hidden-");
@@ -68,7 +68,7 @@ test("compiled offline inventory distinguishes scoped declarations, links and de
     expect(readFileSync(path("repos/builder/.opencode/opencode.jsonc"), "utf8")).toBe(repoConfig);
     expect(readFileSync(path(".opencode/opencode.jsonc"), "utf8")).toBe(edited);
     expect(requests).toBe(0);
-    // A redirected plugin folder is never followed, even for a selected package.
+    // A redirected plugin folder is never followed, even for a declared package.
     rmSync(path(".opencode/plugins"), { recursive: true });
     symlinkSync(f.env.OFFICE_APP_CONFIG_DIR, path(".opencode/plugins"));
     expect(await f.run(sync, 1)).toContain("refusing to follow or replace it");

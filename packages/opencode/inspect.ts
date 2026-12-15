@@ -11,7 +11,7 @@ import { officeTarget, pluginFolder, readCopies } from "./ownership.ts";
 import { typeAt } from "./files.ts";
 
 /** Desktop registrations can outlive the declaration or the entire package. */
-const desktopSources = Effect.fnUntraced(function* (office: Pick<Office, "dir" | "name">, { selected, assets }: Inspection) {
+const desktopSources = Effect.fnUntraced(function* (office: Pick<Office, "dir" | "name">, assets: ReadonlyMap<string, AssetPaths>) {
   const location = yield* locate(undefined, false);
 
   if (location.kind !== "app") {
@@ -34,9 +34,7 @@ const desktopSources = Effect.fnUntraced(function* (office: Pick<Office, "dir" |
 
     const present = (yield* typeAt(join(dir, "gui-experimental.cjs"))) === "File";
 
-    const label = !selected.has(name)
-      ? "previously delivered panel"
-      : assets.get(name)?.panel ? name : "retained panel, not declared by its package";
+    const label = assets.get(name)?.panel ? name : "retained panel, not declared by its package";
 
     found.push(`desktop: ${label} (${present ? "bundle present" : "bundle missing or not a regular file"}; ${registration} in app-machine ${basename(yield* configFile(machine))})`);
   }
@@ -59,12 +57,9 @@ function scopePath(office: Pick<Office, "dir" | "name">, dir: string) {
   return parts.map((part, i) => i < known ? part : `<folder-${i + 1}>`).join("/");
 }
 
-type Inspection = { selected: ReadonlySet<string>; assets: ReadonlyMap<string, AssetPaths> };
-
-export const inspectProject = Effect.fn("opencode.inspectProject")(function* (folder: string, office: Pick<Office, "dir" | "name">, gathered: Inspection) {
+export const inspectProject = Effect.fn("opencode.inspectProject")(function* (folder: string, office: Pick<Office, "dir" | "name">, assets: ReadonlyMap<string, AssetPaths>) {
   const fs = yield* FileSystem.FileSystem;
   const dirs = yield* projectDirectories(office.dir, folder);
-  const { selected, assets } = gathered;
   const managed = join(office.dir, pluginFolder);
   const matches = new Map<string, Array<string>>();
   const copies = yield* readCopies(office);
@@ -113,20 +108,19 @@ export const inspectProject = Effect.fn("opencode.inspectProject")(function* (fo
       const target = dirname(path) === managed && (yield* fs.lstat(path)).type === "SymbolicLink" ? yield* fs.readLink(path) : undefined;
       const owned = target !== undefined && officeTarget(name, target);
       const copied = dirname(path) === managed && copies.has(name);
-      const known = dirname(path) === managed && selected.has(name);
+      const known = dirname(path) === managed && assets.has(name);
       const origin = join(scopePath(office, dir), ".opencode", basename(dirname(path)), known ? name : `<entry-${index + 1}>`);
-      const state = selected.has(name) ? "selected package" : "not selected";
+      const state = assets.has(name) ? "declared package" : "not declared";
       const kind = copied ? `Office package copy (${state})` : owned ? `Office package link (${state})` : "convention plugin candidate";
 
       describe(dir, { origin, description: identity ? kind : `${kind} (dangling)`, identity });
     }
   }
 
-  for (const name of selected) {
-    const paths = assets.get(name);
+  for (const [name, paths] of assets) {
     const origin = `package ${name}`;
-    describe(office.dir, { origin, description: `desired registration: server ${paths?.server ? "declared" : "withheld"}, desktop ${paths?.panel ? "declared" : "withheld"}` });
-    if (paths?.server && (yield* verify(name))) {
+    describe(office.dir, { origin, description: `desired registration: server ${paths.server ? "declared" : "withheld"}, desktop ${paths.panel ? "declared" : "withheld"}` });
+    if (paths.server && (yield* verify(name))) {
       describe(office.dir, { origin, description: "declared server bundle missing or different" });
     }
   }
@@ -137,5 +131,5 @@ export const inspectProject = Effect.fn("opencode.inspectProject")(function* (fo
     }
   }
 
-  return [...lines, ...yield* desktopSources(office, gathered)];
+  return [...lines, ...yield* desktopSources(office, assets)];
 }, Effect.catchTag("PlatformError", () => Effect.fail(new PackageError({ message: "cannot inspect: an inventory path is unreadable" }))));

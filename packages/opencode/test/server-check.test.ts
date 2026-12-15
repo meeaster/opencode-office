@@ -1,14 +1,19 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { ConfigProvider, Effect, Schema } from "effect";
+import { officeInfo } from "../../../src/lifecycle-inputs.ts";
+import { runtimeChecks } from "../runtime-checks.ts";
+import { Settings } from "../settings.ts";
 import { rootSession } from "../server-check.ts";
 import { opencode } from "../handles.ts";
 import { collectReports } from "../../../test/support/check-report.ts";
 import { run } from "../../../test/support/effect.ts";
 import { readUnit, writeUnit } from "../../../test/support/typed-unit.ts";
 
+const authorization = `Basic ${Buffer.from("opencode:fixture").toString("base64")}`;
 let rootDir: string;
 let dir: string;
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -26,7 +31,9 @@ afterEach(async () => {
 
 /** A fake OpenCode answering `answers` by path. */
 async function officeWith(answers: (folder: string) => Record<string, { readonly data: ReadonlyArray<unknown> } | { version: string }>) {
-  server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => Response.json(answers(`${dir}/.opencode/plugins/`)[new URL(request.url).pathname] ?? { data: [] }) });
+  server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => request.headers.get("authorization") === authorization
+    ? Response.json(answers(`${dir}/.opencode/plugins/`)[new URL(request.url).pathname] ?? { data: [] })
+    : new Response(null, { status: 401 }) });
   writeUnit(dir, { standard: { opencode: {
     server: { url: `http://127.0.0.1:${server.port}` },
   } } });
@@ -38,7 +45,7 @@ async function rootReports(project: Awaited<ReturnType<typeof readUnit>>) {
   const { office, gather } = project;
   const { report, lines } = collectReports();
   const plugins = new Set(gather.entries(opencode.plugins).map(row => row.owner));
-  const root = await run(rootSession(office, report, plugins, { auth: { authorization: "Basic x" }, opencode: office.opencode?.url ?? "" }));
+  const root = await run(rootSession(office, report, plugins, { auth: { authorization }, opencode: office.opencode?.url ?? "" }));
 
   return { reports: lines(), root };
 }
@@ -103,4 +110,20 @@ test("a refused OpenCode request fails immediately", async () => {
   server = undefined;
   const { reports } = await rootReports(project);
   expect(reports.join("\n")).toContain("FAIL root: OpenCode:");
+});
+
+test("runtime checks read native credentials and report the version served at the configured address", async () => {
+  const { office } = await officeWith(() => ({
+    "/api/agent": { data: [{ id: "build" }] },
+    "/api/info": { version: "1.2.3" },
+  }));
+  const state = join(rootDir, ".local/state/opencode");
+  const service = join(state, "service-feature-x.json");
+  const check = () => run(runtimeChecks({ office: officeInfo(office), entries: () => [], settings: Schema.decodeUnknownSync(Settings)({}), machineData: rootDir }).pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { HOME: rootDir, XDG_STATE_HOME: "relative", OPENCODE_CHANNEL: "feature/x" } })),
+  ));
+  expect(await check()).toContainEqual({ level: "failed", message: `root: OpenCode: cannot read OpenCode credentials from ${service}; run office up` });
+  mkdirSync(state, { recursive: true });
+  writeFileSync(service, JSON.stringify({ url: office.opencode?.url, password: "fixture" }));
+  expect(await check()).toContainEqual({ level: "passed", message: "OpenCode version: the host's server runs 1.2.3 (not pinned by office)" });
 });
