@@ -7,7 +7,8 @@ import { hostFolders } from "../../../../test/support/machine-folders.ts";
 
 import { machineFixture, write } from "../../../../test/support/machine.fixture.ts";
 import { fakeUserSystemd } from "../../../../test/support/user-systemd.ts";
-import { down } from "../../../commands/compose.ts";
+import { down } from "../../../commands/launcher/recovery.ts";
+import { recordTimers } from "../../recovery/native.ts";
 import { failureOf as cliFailureOf, runExit as cliRunExit, run as cliRun } from "../../../../test/support/effect.ts";
 import { readUnit, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { changeText } from "../../../lib/change.ts";
@@ -129,13 +130,14 @@ test("down stops managed OpenCode and removes its wanted marker even when it ref
   await run(syncMachine(config, await run(machineReconciliation), gather));
   await run(writeServerUnit(config, plan, { upgrade: false }));
   await run(fake.service.start(plan.unit));
+  await run(recordTimers(config, "demo", []));
   write(marker, "");
   write(join(config.state, "systemd", `${native}.json`), JSON.stringify({ owner: "demo", sha256: createHash("sha256").update("[Service]\nExecStart=/bin/true\n").digest("hex") }));
   write(join(unitDir(), native), edited);
   fake.reset();
 
   try {
-    const exit = await runExit(Effect.flip(down(config)));
+    const exit = await runExit(Effect.flip(down(config.dir)));
 
     expect(Exit.isSuccess(exit) && Predicate.isTagged(exit.value, "OfficeError") ? exit.value.message : exit).toContain(`${join(unitDir(), native)} changed since office wrote it`);
     expect(readFileSync(join(unitDir(), native), "utf8")).toBe(edited);

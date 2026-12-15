@@ -36,7 +36,7 @@ export const savePrivate = Effect.fn("launcher.savePrivate")(function* (root: st
   yield* atomicWrite(file, JSON.stringify(data));
 }, Effect.catchTag("PlatformError", filesystemError));
 
-export function reader<A>(kind: string, schema: Schema.Decoder<A>) {
+export function reader<A>(kind: string, schema: Schema.Decoder<A>, invalid?: (file: string) => string) {
   return Effect.fn(`launcher.read.${kind}`)(function* (root: string) {
     const file = yield* location(root, kind);
     const text = yield* regularText(file);
@@ -48,7 +48,7 @@ export function reader<A>(kind: string, schema: Schema.Decoder<A>) {
       return yield* problem(`Unsafe private ${kind} record: ${file}`);
     }
     return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(text).pipe(
-      Effect.mapError(() => problem(`Invalid ${kind} record: ${file}`)),
+      Effect.mapError(() => problem(invalid?.(file) ?? `Invalid ${kind} record: ${file}`)),
     );
   }, Effect.catchTag("PlatformError", filesystemError));
 }

@@ -16,7 +16,7 @@ export const runAppliedUp = Effect.fn("application.up")(function* (dir: string, 
   const { office, gather, record } = yield* replayProject(dir, "up");
   yield* withReporter("up", office, reporter => Effect.gen(function* () {
     const stage = yield* reporter.stage("Services", { key: "services" });
-    yield* stage.done(yield* up(office, { upgrade: args.includes("--upgrade"), gathered: gather, appliedRecord: record }));
+    yield* stage.done((yield* up(office, { upgrade: args.includes("--upgrade"), gathered: gather, appliedRecord: record })).summary);
     yield* reporter.finish([]);
   }), { verbose: args.includes("--verbose") });
 });

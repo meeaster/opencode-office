@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { cloneTarget } from "../../features/opencode/delivery.ts";
 import { cloneFolder, entry as entryAt } from "../../features/opencode/ownership.ts";
-import { executorEnvFile, OfficeError } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import { issueLines, openDecodeOptions } from "../../parse.ts";
 import type { Stage } from "../../report/index.ts";
@@ -19,12 +19,8 @@ const Skills = Listing(LoadedSkill);
 const Plugins = Listing(LoadedPlugin);
 const McpServers = Listing(Schema.Struct({ name: Schema.String, status: Schema.Struct({ status: Schema.String, error: Schema.optionalKey(Schema.String) }) }));
 
-/**
- * What the OpenCode server loads at the office root: agents, plugins and, with the executor package's
- * plugin, the office-executor MCP.
- * Succeeds with the root's skills and plugins once the server listed them.
- */
-export const rootSession = Effect.fn("check.rootSession")(function* (office: Office, report: Report, run: Pick<Context, "loaded">, { auth, opencode, hasToken }: { auth: { authorization: string }; opencode: string; hasToken: boolean }, stage?: Pick<Stage, "detail">) {
+/** Checks the root session and returns its skills and plugins when available. */
+export const rootSession = Effect.fn("check.rootSession")(function* (office: Office, report: Report, run: Pick<Context, "loaded">, { auth, opencode }: { auth: { authorization: string }; opencode: string }, stage?: Pick<Stage, "detail">) {
   const fs = yield* FileSystem.FileSystem;
   if (office.opencode === undefined) {
     return undefined;
@@ -80,24 +76,13 @@ export const rootSession = Effect.fn("check.rootSession")(function* (office: Off
 
     yield* report(pluginProblems.length === 0, "root: plugins", pluginProblems.length === 0 ? `${plugins.join(", ")} active` : pluginProblems.join("; ") + hint);
 
-    // The executor package's plugin serves office-executor: an office without it has no server to wait for.
-    if (!run.loaded.plugins.has("executor")) {
-      return;
-    }
-
     const mcp = yield* settle(
       getJson(`${opencode}/api/mcp`, McpServers, headers),
-      (answer) => !hasToken || answer.data.some((entry) => entry.name === "office-executor" && entry.status.status === "connected"),
+      answer => answer.data.every(entry => entry.status.status !== "pending"),
     );
-
-    const executor = mcp.data.find((entry) => entry.name === "office-executor");
-    const status = executor?.status.status ?? "missing";
-
-    yield* report(
-      status === "connected" || !hasToken,
-      "root: office-executor MCP",
-      hasToken ? `${status}${executor?.status.error === undefined ? "" : ` ${executor.status.error}`}` : `no token yet: office setup saves one in ${executorEnvFile(office)}`,
-    );
+    for (const { name, status } of mcp.data) {
+      yield* report(status.status === "disabled" || status.status === "connected" ? true : "warn", `root: ${name} MCP`, status.error ? `${status.status} ${status.error}` : status.status);
+    }
   }).pipe(anyFailure, Effect.catch(error => report(false, "root: OpenCode", messageOf(error))));
 
   return root;
@@ -122,12 +107,7 @@ export function getJson<S extends Schema.Codec<unknown, unknown>>(url: string, s
   });
 }
 
-// Right after `office up`, OpenCode refuses connections, then lists no agents until the folder
-// has loaded. Ask every 2 seconds until `ready` holds or 30 answers came, and succeed with the last
-// answer, or fail with the last failure when the last try failed.
-export function settle<A, E, R>(read: Effect.Effect<A, E, R>, ready: (value: A) => boolean) {
-  return Effect.result(read).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("2 seconds"), times: 29, until: (result) => Result.isSuccess(result) && ready(result.success) }),
-    Effect.flatMap((result) => Result.isSuccess(result) ? Effect.succeed(result.success) : Effect.fail(result.failure)),
-  );
+// A live server may still be loading the folder. Report a failed request immediately.
+function settle<A, E, R>(read: Effect.Effect<A, E, R>, ready: (value: A) => boolean) {
+  return read.pipe(Effect.repeat({ schedule: Schedule.spaced("2 seconds"), times: 29, until: ready }));
 }

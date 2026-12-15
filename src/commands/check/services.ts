@@ -7,10 +7,17 @@ import { compose } from "../compose.ts";
 import { anyFailure } from "./context.ts";
 import type { Report } from "./context.ts";
 
-/** The office's services that are running. */
-export const servicesRunning = Effect.fn("check.servicesRunning")(function* (office: Office) {
-  return (yield* compose(office, ["ps", "--status", "running", "--format", "{{.Service}}"], { capture: true })).split("\n").filter(Boolean);
+export const serviceStates = Effect.fn("check.serviceStates")(function* (office: Office) {
+  const rows = yield* compose(office, ["ps", "--all", "--format", "{{.Service}}\t{{.State}}\t{{.ExitCode}}\t{{.Image}}"], { capture: true });
+  return rows.split("\n").filter(Boolean).map(row => {
+    const [name, state, exit, image] = row.split("\t");
+    return { name, state, exit, image };
+  });
 });
+
+export function servicesRunning(states: ReturnType<typeof serviceStates>) {
+  return Effect.map(states, rows => rows.filter(row => row.state === "running").map(row => row.name));
+}
 
 /**
  * One warning per package whose services are stopped while containers or networks carrying its

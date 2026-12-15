@@ -32,3 +32,18 @@ case "$1" in ps) echo fixture-container;; esac
   expect(calls).toContain("rm --force -- fixture-container");
   expect(calls).toContain(`${f.state}/packages/notes/include.yaml down`);
 }, 30_000);
+
+test("down after deselection routes to the recorded project and the next up uses the new selection", async () => {
+  using f = await lifecycleProject();
+  f.pkg("notes", "{}");
+  f.write("packages/local/notes/compose.yaml", "services: {notes: {image: example/notes}}\n");
+  f.select(["notes"]);
+  f.sync();
+  f.cli(0, "up");
+  f.select([]);
+  f.cli(0, "down");
+  expect(f.take().join("\n")).toContain(`${f.state}/packages/notes/include.yaml down`);
+  f.sync();
+  f.cli(0, "up");
+  expect(f.take().join("\n")).not.toContain("packages/notes/include.yaml");
+}, 30_000);

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Effect } from "effect";
+import { serviceStates } from "../../../../src/commands/check/services.ts";
 import { runtime } from "../../../../src/commands/check/runtime.ts";
 import { context } from "../../../../src/commands/check/context.ts";
 import { officeToolLookup } from "../../../../src/commands/check/host.ts";
@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 /** An office with the plugins: clone plugprobe linked into the root's plugin folder, and a fake OpenCode answering `answers` by path. */
-async function officeWith(answers: (folder: string) => Record<string, { readonly data: ReadonlyArray<unknown> }>) {
+async function officeWith(answers: (folder: string) => Record<string, { readonly data: ReadonlyArray<unknown> } | { version: string }>) {
   server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => Response.json(answers(`${dir}/.opencode/plugins/`)[new URL(request.url).pathname] ?? { data: [] }) });
   writeUnit(dir, { standard: { opencode: {
     server: { url: `http://127.0.0.1:${server.port}` },
@@ -45,7 +45,7 @@ async function rootReports(project: Awaited<ReturnType<typeof readUnit>>) {
   const { office, gather } = project;
   const { report, lines } = collectReports();
   const { loaded } = await run(context(office, gather, project));
-  const root = await run(rootSession(office, report, { loaded }, { auth: { authorization: "Basic x" }, opencode: office.opencode?.url ?? "", hasToken: false }));
+  const root = await run(rootSession(office, report, { loaded }, { auth: { authorization: "Basic x" }, opencode: office.opencode?.url ?? "" }));
 
   return { reports: lines(), root };
 }
@@ -73,34 +73,6 @@ test("a plugin that failed to load, listed without an id, is named with its erro
   expect(root?.plugins.map((plugin) => plugin.id)).toEqual(["office", "opencode", "references", undefined, "later"]);
 });
 
-/** The root's reports with a saved Executor token, when the applied selection does or doesn't deliver the executor package's plugin. */
-async function withToken(plugins: ReadonlyArray<string>, mcp: ReadonlyArray<unknown>) {
-  const project = await officeWith((folder) => ({
-    "/api/agent": { data: [{ id: "build" }] },
-    "/api/plugin": { data: [...plugins, "plugprobe"].map(name => ({ id: name, source: { type: "local", path: `${folder}${name}` }, state: { status: "active" } })) },
-    "/api/mcp": { data: mcp },
-  }));
-  const { report, lines } = collectReports();
-
-  await run(rootSession(project.office, report, { loaded: { plugins: new Set(plugins), panels: new Map() } }, { auth: { authorization: "Basic x" }, opencode: project.office.opencode?.url ?? "", hasToken: true }));
-
-  return lines();
-}
-
-test("with a token, an office whose selection has no executor plugin isn't checked or kept waiting for office-executor", async () => {
-  const started = Date.now();
-
-  expect(await withToken(["office"], [])).toEqual(["ok   root: agents: build", "ok   root: plugins: office, plugprobe active"]);
-  expect(Date.now() - started).toBeLessThan(1500);
-});
-
-test("with a token and the executor plugin selected, check reports the office-executor server's state", async () => {
-  expect(await withToken(["office", "executor"], [{ name: "office-executor", status: { status: "connected" } }])).toEqual([
-    "ok   root: agents: build",
-    "ok   root: plugins: office, executor, plugprobe active",
-    "ok   root: office-executor MCP: connected",
-  ]);
-});
 test("an answer check can't read is one line naming where it came from", async () => {
   const project = await officeWith(() => ({ "/api/agent": { data: [{ id: "build" }] }, "/api/skill": { data: [{ id: "a-skill" }] } }));
   const { reports, root } = await rootReports(project);
@@ -109,35 +81,77 @@ test("an answer check can't read is one line naming where it came from", async (
   expect(root).toBeUndefined();
 });
 
-test("without a server, check still reports containers and Executor without probing OpenCode", async () => {
-  server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => new URL(request.url).pathname === "/health" ? new Response("ok") : new Response("unexpected", { status: 404 }) });
-  writeUnit(dir);
+async function runtimeReports(project: Awaited<ReturnType<typeof readUnit>>, rows: string) {
+  const { office, gather } = project;
+  const { report, lines } = collectReports();
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  writeFileSync(join(bin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(bin, "docker"), `#!/bin/sh
+case "$*" in
+  *"config --format json"*) echo '{"services":{"cache":{"image":"cache@sha256:new"},"web":{},"init":{},"debug":{"profiles":["debug"]}}}' ;;
+  *"ps --all"*) printf '%s' '${rows}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
   const path = process.env.PATH;
-  const port = process.env.EXECUTOR_PORT;
   process.env.PATH = `${bin}:${path ?? ""}`;
-  process.env.EXECUTOR_PORT = String(server.port);
   try {
-    const project = await readUnit(dir);
-    const { office, gather } = project;
-    const { report, reports } = collectReports();
-    const result = await run(runtime(office, report, await run(context(office, gather, project)), { running: Effect.succeed(["executor"]), lookup: await run(officeToolLookup(office)) }));
-    expect(result).toBeUndefined();
-    expect(reports.find(([, name]) => name === "containers")?.[2]).toBe("running: executor");
-    expect(reports.find(([, name]) => name === "Executor")?.[0]).toBe(true);
-    expect(reports.some(([, name]) => name === "OpenCode version")).toBe(false);
+    const root = await run(runtime(office, report, await run(context(office, gather, project)), { states: serviceStates(office), lookup: await run(officeToolLookup(office)) }));
+    return { root, reports: lines() };
   } finally {
     if (path === undefined) {
       delete process.env.PATH;
     } else {
       process.env.PATH = path;
     }
-    if (port === undefined) {
-      delete process.env.EXECUTOR_PORT;
-    } else {
-      process.env.EXECUTOR_PORT = port;
-    }
   }
+}
+
+test("with all containers stopped the host is still checked, including the MCP servers it reports", async () => {
+  let polls = 0;
+  const project = await officeWith(folder => ({
+    "/api/agent": { data: [{ id: "build" }] },
+    "/api/plugin": { data: ["office", "opencode", "references", "plugprobe"].map(name => ({ id: name, source: { type: "local", path: folder + name }, state: { status: "active" } })) },
+    get "/api/mcp"() {
+      return { data: [
+        { name: "notes", status: { status: ++polls === 1 ? "pending" : "connected" } },
+        { name: "search", status: { status: "failed", error: "offline" } },
+        { name: "calendar", status: { status: "needs_auth", error: "sign in" } },
+        { name: "archive", status: { status: "disabled" } },
+      ] };
+    },
+    "/api/info": { version: "1.2.3" },
+  }));
+  const { reports, root } = await runtimeReports(project, "");
+  expect(polls).toBe(2);
+  expect(root?.plugins).toHaveLength(4);
+  expect(reports).toContain("FAIL containers: none running; not running: cache, web, init; run office up");
+  expect(reports).toContain("ok   root: notes MCP: connected");
+  expect(reports).toContain("WARN root: search MCP: failed offline");
+  expect(reports).toContain("WARN root: calendar MCP: needs_auth sign in");
+  expect(reports).toContain("ok   root: archive MCP: disabled");
+  expect(reports).toContain("ok   OpenCode version: the host's server runs 1.2.3 (not pinned by office)");
+});
+
+test("without a host server, check compares running services and pinned images with Compose", async () => {
+  writeUnit(dir);
+  const { reports, root } = await runtimeReports(await readUnit(dir), "cache\trunning\t0\tsha256:old\ninit\texited\t0\tbusybox");
+  expect(root).toBeUndefined();
+  expect(reports).toContain("FAIL containers: running: cache; not running: web; run office up");
+  expect(reports).toContain("FAIL running versions: cache runs an older build of cache; run office up");
+  expect(reports.some(line => line.includes("OpenCode"))).toBe(false);
+});
+
+test("check fails a nonzero init exit while ignoring inactive profiles", async () => {
+  writeUnit(dir);
+  const { reports } = await runtimeReports(await readUnit(dir), "cache\trunning\t0\tcache@sha256:new\nweb\trunning\t0\tweb\ninit\texited\t1\tbusybox");
+  expect(reports).toContain("FAIL containers: running: cache, web; not running: init; run office up");
+});
+
+test("a refused OpenCode request fails immediately", async () => {
+  const project = await officeWith(() => ({}));
+  await server?.stop(true);
+  server = undefined;
+  const { reports } = await rootReports(project);
+  expect(reports.join("\n")).toContain("FAIL root: OpenCode:");
 });

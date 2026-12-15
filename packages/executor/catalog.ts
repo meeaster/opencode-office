@@ -56,7 +56,7 @@ const getApp = requestAs(ExecutorApp);
 
 const getRelease = requestAs(Schema.Struct({ version: Schema.String }));
 
-const getContext = requestAs(Schema.Struct({ organization: Schema.String }));
+const getContext = requestAs(Schema.Struct({ organization: Schema.NonEmptyString }));
 
 const getCatalog = requestAs(Schema.Array(Schema.Struct({ id: Schema.String, package: Schema.String })));
 

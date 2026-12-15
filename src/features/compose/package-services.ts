@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { Effect, FileSystem } from "effect";
 
-import { packageComposeFile, prepareServices, servicesOff, serviceStatus as composeStatus, sharedNamespaces as composeNamespaces } from "./services.ts";
+import { packageComposeFile, plannedServices, prepareServices, servicesOff, serviceStatus as composeStatus, sharedNamespaces as composeNamespaces } from "./services.ts";
 import type { ComposeSource } from "./services.ts";
 import { ensureGenerated, generatedFile } from "../../../packages/secrets/generated.ts";
 import type { Secret } from "../../../packages/secrets/generated.ts";
@@ -76,6 +76,10 @@ const serviceValues = Effect.fn("packageServices.serviceValues")(function* (offi
   return values;
 });
 
+export const setupServiceFiles = Effect.fn("packageServices.setupServiceFiles")(function* (office: Office, gathered: Gathered) {
+  return (yield* plannedServices(office, gathered.packages.map(source), gathered.selected, false)).files;
+});
+
 /** Use the same selection for service definitions, generated secrets and service secrets. */
 export const preparePackageServices = Effect.fn("packageServices.preparePackageServices")(function* (office: Office, upgrade: boolean, gathered: Gathered) {
   const { packages: installed, selected, entries } = gathered;
@@ -137,5 +141,5 @@ export const preparePackageServices = Effect.fn("packageServices.preparePackageS
     return dropped;
   });
 
-  return { upgraded: plan.upgraded, apply };
+  return { upgraded: plan.upgraded, files: plan.files, apply };
 });

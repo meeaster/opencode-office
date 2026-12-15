@@ -282,6 +282,20 @@ export type UpInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecy
   toolPostinstallFailed?(packageName: string): boolean;
 } & ExclusionUpdate;
 
+export type OnboardQuestion =
+  | { kind: "text"; message: string; validate?: (value: string) => string | undefined }
+  | { kind: "confirm"; message: string; initial?: boolean };
+
+/** During office setup, after services start. Check interactive before asking; cancellation stops setup. */
+export type OnboardInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & {
+  readonly interactive: boolean;
+  ask<Q extends OnboardQuestion>(question: Q): Effect.Effect<Q extends { kind: "confirm" } ? boolean : string, PackageError>;
+  progress(text: string): Effect.Effect<void>;
+};
+
+/** Actions for the owner, printed once setup's checks pass. */
+export type OnboardResult = { readonly nextSteps?: ReadonlyArray<string> };
+
 /** What a package's `down` gets: no registries, since `office down` runs no `setup`. */
 export type DownInputs<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly office: OfficeInfo;
@@ -393,6 +407,8 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
    * in the order packages load. Succeeds with the lines to print. A failure stops the later ones.
    */
   up?(inputs: UpInputs<S["Type"]>): Run<ReadonlyArray<string> | void>;
+  /** Runs on every office setup, providers first, after up and before check. */
+  onboard?(inputs: OnboardInputs<S["Type"]>): Run<OnboardResult | void>;
   /**
    * Runs at the start of `office down`, in a shutdown process of its own, with no `setup` run and no
    * registry to read: it undoes what the package itself installed. Succeeds with the lines to print.

@@ -5,18 +5,17 @@ import { dirname, join } from "node:path";
 
 import { parse } from "yaml";
 
-import { compose, composeArguments, deliveredPackages } from "../../../commands/compose.ts";
+import { compose, composeFiles, deliveredPackages } from "../../../commands/compose.ts";
 import type { DesiredProject } from "../../../desired.ts";
-import { composeProblems, planServices, settingsEnv as composeVariables } from "../services.ts";
+import { serviceFiles, composeProblems, planServices, settingsEnv as composeVariables } from "../services.ts";
 import { generatedPath, preparePackageServices } from "../package-services.ts";
 import { get } from "../../../../packages/secrets/commands.ts";
 import { replayProject } from "../../../typed-publication/replay.ts";
 import { machineData } from "../../../office.ts";
 import { EffectSettings, parseManifest } from "../../../loader/sources/manifest-schema.ts";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { failureOf, run } from "../../../../test/support/effect.ts";
-import { fakeGitHubReleases } from "../../../../test/support/github-releases.ts";
-import { publishUnit, readUnit, syncUnit, unitMise, unitPackage, unitProject, writeUnit } from "../../../../test/support/typed-unit.ts";
+import { readUnit, syncUnit, unitMise, unitPackage, unitProject, writeUnit } from "../../../../test/support/typed-unit.ts";
 
 const refuse = () => Effect.die("not in these tests");
 
@@ -161,13 +160,14 @@ test("a package without services gets declared secrets on up, and get reveals on
   expect((await failureOf(packageSecret(await readUnit(root), "notes", "NOTES_KEY"))).message).toContain("declares");
 });
 
-test.skipIf(Bun.which("docker") === null)("Compose uses applied package settings despite conflicting shell and project env values", async () => {
+test.skipIf(Bun.which("docker") === null)("Compose resolves owner and package paths separately and uses applied settings despite conflicting env values", async () => {
   const office = join(dir, "office");
   const before = process.env.CANVAS_PORT;
 
   writeUnit(office, { packages: [{ name: "canvas", settings: { port: 43_219, title: "Cost = lunch" } }] });
   unitPackage(office, "canvas", "{ settings: Schema.Struct({ port: Schema.Int, title: Schema.String }) }");
-  write(join(office, "packages/canvas/compose.yaml"), 'services:\n  canvas:\n    image: busybox\n    environment:\n      TITLE: ${CANVAS_TITLE}\n    ports: ["127.0.0.1:${CANVAS_PORT}:${CANVAS_PORT}"]\n');
+  write(join(office, "packages/canvas/compose.yaml"), 'services:\n  canvas:\n    image: busybox\n    build: ./app\n    environment:\n      TITLE: ${CANVAS_TITLE}\n    ports: ["127.0.0.1:${CANVAS_PORT}:${CANVAS_PORT}"]\n');
+  write(join(office, "compose.yaml"), "services: {local: {build: ./app}}\n");
   write(join(office, "packages/canvas/.env"), "CANVAS_PORT=11111\n");
 
   const project = await readUnit(office);
@@ -177,6 +177,8 @@ test.skipIf(Bun.which("docker") === null)("Compose uses applied package settings
   try {
     const config = JSON.parse(await run(compose(project.office, ["config", "--format", "json"], { capture: true })));
 
+    expect(config.services.local.build.context).toBe(join(office, "app"));
+    expect(config.services.canvas.build.context).toBe(join(office, "packages/canvas/app"));
     expect(config.services.canvas.ports).toEqual([{ mode: "ingress", host_ip: "127.0.0.1", target: 43_219, published: "43219", protocol: "tcp" }]);
     expect(config.services.canvas.environment.TITLE).toBe("Cost = lunch");
   } finally {
@@ -245,7 +247,7 @@ test("office up runs the applied copy through an include in the package's folder
   expect(readFileSync(join(state, "demo/settings.env"), "utf8")).toBe("DEMO_URL='https://example.com'\n");
   expect(statSync(state).mode & 0o777).toBe(0o700);
 
-  const files = (await run(composeArguments(loaded, []))).filter((_, index, args) => args[index - 1] === "-f");
+  const files = await run(composeFiles(loaded, await run(serviceFiles(loaded))));
 
   expect(files.slice(-3)).toEqual([join(state, "demo/include.yaml"), join(state, "zeta/include.yaml"), join(office, "compose.yaml")]);
 
@@ -268,12 +270,6 @@ test("office up runs the applied copy through an include in the package's folder
   expect(readFileSync(join(state, "demo/compose.yaml"), "utf8")).toBe(`${services}# changed\n`);
   expect(readFileSync(join(state, "demo/settings.env"), "utf8")).toBe("DEMO_URL='https://example.com'\n");
 
-  // Publication cannot withdraw a delivery still used by an applied include.
-  writeUnit(office, { packages: ["zeta"] });
-  const refusal = await failureOf(publishUnit(office).pipe(Effect.provide(Layer.merge(unitMise(office), fakeGitHubReleases().layer))));
-  expect(refusal.message).toContain("Package demo still has applied services");
-  expect((await run(composeArguments(loaded, []))).filter(arg => arg.includes("include.yaml"))).toEqual([join(state, "demo/include.yaml"), join(state, "zeta/include.yaml")]);
-  expect(existsSync(join(office, ".office/packages/demo/compose.yaml"))).toBe(true);
   expect(readFileSync(generatedPath(loaded, "demo"), "utf8")).toMatch(/^DEMO_KEY=[0-9a-f]{32}\n$/);
 });
 

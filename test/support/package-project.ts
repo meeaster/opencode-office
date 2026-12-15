@@ -13,7 +13,7 @@ export async function packageProject(options?: { withInstaller?: boolean }) {
   const path = (file: string) => join(dir, file);
   const has = (file: string) => existsSync(path(file));
   const shim = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  shim("docker", 'case "$*" in *" ps "*|*" ps") exit 0;; *) exit 1;; esac');
+  shim("docker", 'case "$*" in *" ps "*|*" ps"|*" config --format json --no-env-resolution") exit 0;; *) exit 1;; esac');
   shim("systemctl", "exit 1");
   shim("gh", "exit 1");
   const record = office.env.OFFICE_MACHINE_RECORD;

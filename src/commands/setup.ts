@@ -19,13 +19,14 @@ import { planServer, queueStaleRestart, restartStaleServer, serverUnit, staleSer
 import type { ServerPlan } from "../features/opencode/host-server.ts";
 import { hostIdentity, hostTool, onboardHostTools, requireOfficeTool, secretsTools } from "../features/tools/host-tools.ts";
 import type { Completed } from "../typed-publication/record.ts";
+import { onboardPackages } from "../lifecycle-inputs.ts";
 import type { Gathered } from "../gather.ts";
 import { claim, consentCommand, grantConsent, ownedElsewhere } from "../features/machine/record.ts";
 import { requireServerConsent, writeServerUnit } from "../features/opencode/server-units.ts";
 import { executorEnvFile, OfficeError, readEnvFile } from "../office.ts";
 import type { Office } from "../office.ts";
 import { say, terminalAsk } from "../report/index.ts";
-import type { Ask, NextStep, Reporter } from "../report/index.ts";
+import type { Ask, NextStep, Reporter, Stage } from "../report/index.ts";
 import { encrypt, initializeIdentity } from "../../packages/secrets/store.ts";
 import { prepareSecrets } from "../../packages/secrets/owner.ts";
 import { emailPattern } from "../schema.ts";
@@ -33,7 +34,8 @@ import { fromPackage } from "../office-error.ts";
 import { configureStartup, interactiveShell, startupLine } from "../features/machine/shell-startup.ts";
 import { offerRestart, systemStep, verifySystems } from "../features/mise-integration/system-setup.ts";
 import { check } from "./check/run.ts";
-import { prepareAppliedUp, startExecutor, up } from "./compose.ts";
+import { setupServiceFiles } from "../features/compose/package-services.ts";
+import { composeFiles, prepareAppliedUp, startExecutor, up } from "./compose.ts";
 import { executorPort } from "../lib/env.ts";
 import { bootstrapExecutor } from "./executor.ts";
 import { finishSync, syncClones } from "./sync.ts";
@@ -62,6 +64,14 @@ const requireTool = Effect.fnUntraced(function* (tool: string, args: ReadonlyArr
 
   if (status !== 0) {
     return yield* new OfficeError({ message: `install/enable ${tool} on the host first; see README.md prerequisites. No Node/npm runtime is needed` });
+  }
+});
+
+export const requireDocker = Effect.fn("setup.requireDocker")(function* (files: ReadonlyArray<string>) {
+  if (files.length) {
+    yield* requireTool("docker", ["info"]);
+    yield* requireTool("docker", ["compose", "version"]);
+    yield* requireTool("docker", ["buildx", "version"]);
   }
 });
 
@@ -116,10 +126,9 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
 
   yield* stage.detail("checking package resolutions");
   yield* requireResolutions(office, project.gather, "sync");
-  yield* stage.detail("checking docker, docker compose, docker buildx and git");
-  yield* requireTool("docker", ["info"]);
-  yield* requireTool("docker", ["compose", "version"]);
-  yield* requireTool("docker", ["buildx", "version"]);
+  const files = yield* composeFiles(office, yield* setupServiceFiles(office, project.gather));
+  yield* stage.detail(files.length ? "checking docker, docker compose, docker buildx and git" : "checking git");
+  yield* requireDocker(files);
   yield* requireTool("git");
 
   yield* stage.detail("checking which sources read without a login");
@@ -149,7 +158,7 @@ export const setup = Effect.fn("setup.setup")(function* (project: DesiredProject
   }
 
   yield* onboardHostTools(secured, options.installDeps === true, ask);
-  yield* stage.done("docker, git and the office's tools");
+  yield* stage.done(files.length ? "docker, git and the office's tools" : "git and the office's tools");
 
   // Git and GitHub: the commit identity, then a GitHub login only when explicitly configured.
   stage = yield* reporter.stage("Git and GitHub", { key: "git" });
@@ -215,7 +224,7 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, ga
   const ask = yield* terminalAsk;
 
   // System packages: before office up installs tools, some of which build against them.
-  let stage = yield* reporter.stage("System packages", { key: "system" });
+  const stage = yield* reporter.stage("System packages", { key: "system" });
 
   const mise = yield* hostTool("mise");
   let instructions = shell === "manual" ? "manual" : "";
@@ -230,52 +239,64 @@ const finishSetup = Effect.fn("setup.finishSetup")(function* (office: Office, ga
 
   yield* stage.done(outcome === "applied" ? "applied" : outcome === "deferred" ? "not applied" : undefined);
 
-  // Services: Executor, then the managed OpenCode server, if any.
-  stage = yield* reporter.stage("Services", { key: "services" });
-
-  yield* startExecutor(office);
-  yield* bootstrapExecutor(office, ownerEmail);
-  yield* stage.done(yield* up(record.office, { gathered, appliedRecord: record }));
-
-  // Checks: package system checks, the OpenCode restart offer, then office check.
-  stage = yield* reporter.stage("Checks", { key: "checks" });
-  yield* stage.detail("running the packages' system checks");
-
-  const verified = yield* verifySystems(office, gathered.packages);
-
-  for (const line of verified.lines) {
-    yield* stage.note(`System check: ${line}`);
-  }
-
-  const managed = office.opencode !== undefined;
-  const plan = managed ? yield* planServer(office) : undefined;
-  // An accepted restart applies the unit definition plain up held first, as office up --upgrade would.
-  const restart = plan === undefined ? undefined : yield* offerRestart(ask, {
-    stale: () => staleServer(office, plan),
-    restart: stale => writeServerUnit(office, plan, { upgrade: true }).pipe(Effect.andThen(restartStaleServer(office, plan, stale))),
+  const start = Effect.gen(function* () {
+    yield* startExecutor(office);
+    yield* bootstrapExecutor(office, ownerEmail);
+    return yield* up(record.office, { gathered, appliedRecord: record });
   });
+  const verify = (stage: Stage) => Effect.gen(function* () {
+    yield* stage.detail("running the packages' system checks");
 
-  if (restart === "queue" && plan !== undefined) {
-    yield* Ref.set(queued, plan);
-  }
+    const verified = yield* verifySystems(office, gathered.packages);
 
-  // office check prints its own report; it gets the terminal as it is.
-  const checked = yield* stage.inherit("office check", check(record.office, undefined, false, gathered));
+    for (const line of verified.lines) {
+      yield* stage.note(`System check: ${line}`);
+    }
 
-  if (!verified.ok) {
-    yield* stage.fail("a package's system check failed");
+    const managed = office.opencode !== undefined;
+    const plan = managed ? yield* planServer(office) : undefined;
+    // An accepted restart applies the unit definition plain up held first, as office up --upgrade would.
+    const restart = plan === undefined ? undefined : yield* offerRestart(ask, {
+      stale: () => staleServer(office, plan),
+      restart: stale => writeServerUnit(office, plan, { upgrade: true }).pipe(Effect.andThen(restartStaleServer(office, plan, stale))),
+    });
 
-    return yield* new OfficeError({ message: "a package's system check failed (above); fix it and rerun office setup" });
-  }
+    if (restart === "queue" && plan !== undefined) {
+      yield* Ref.set(queued, plan);
+    }
 
-  if (!checked) {
-    yield* stage.fail("office check found problems");
+    // office check prints its own report; it gets the terminal as it is.
+    const checked = yield* stage.inherit("office check", check(record.office, undefined, false, gathered));
 
-    return yield* new OfficeError({ message: "setup checks need attention; fix the reported issues and rerun office setup" });
-  }
+    if (!verified.ok) {
+      yield* stage.fail("a package's system check failed");
 
+      return yield* new OfficeError({ message: "a package's system check failed (above); fix it and rerun office setup" });
+    }
+
+    if (!checked) {
+      yield* stage.fail("office check found problems");
+
+      return yield* new OfficeError({ message: "setup checks need attention; fix the reported issues and rerun office setup" });
+    }
+  });
+  yield* setupServices(reporter, record.packages, instructions, start, verify);
+});
+
+export const setupServices = Effect.fn("setup.services")(function* <E, R, E2, R2>(
+  reporter: Reporter, bindings: Completed["packages"], instructions: string,
+  start: Effect.Effect<Effect.Success<ReturnType<typeof up>>, E, R>,
+  verify: (stage: Stage) => Effect.Effect<void, E2, R2>,
+) {
+  const services = yield* reporter.stage("Services", { key: "services" });
+  const { office, packages, summary } = yield* start;
+  const packageSteps = yield* onboardPackages(office, packages, bindings, reporter);
+  yield* services.done(summary);
+
+  const stage = yield* reporter.stage("Checks", { key: "checks" });
+  yield* verify(stage);
   yield* stage.done("office check passed");
-  yield* reporter.finish(yield* nextSteps(office, instructions));
+  yield* reporter.finish(yield* setupNextSteps(office, instructions, packageSteps));
 });
 
 /** Applies the held unit definition and queues the restart in a job of its own, which closes a terminal inside the server. */
@@ -286,12 +307,13 @@ const queuedRestart = Effect.fnUntraced(function* (office: Office, plan: ServerP
 });
 
 /** What setup says when everything checked out: what only the user can do next. */
-const nextSteps = Effect.fnUntraced(function* (office: Office, shell: string) {
+const setupNextSteps = Effect.fnUntraced(function* (office: Office, shell: string, packageSteps: ReadonlyArray<string>) {
   const steps: Array<NextStep> = [
     {
       title: "Next steps",
       items: [
         ...(office.opencode === undefined ? [] : [{ label: "Pair your browser or the OpenCode app with Executor", value: "office pair" }]),
+        ...packageSteps.map(label => ({ label })),
         { label: "Executor dashboard", value: `http://localhost:${yield* executorPort}` },
         ...(office.opencode === undefined ? [] : [{ label: "Connect a model provider in OpenCode (provider logins are yours)", value: "/connect, then /models" }]),
       ],

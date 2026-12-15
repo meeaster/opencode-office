@@ -425,7 +425,7 @@ export const upgradeToolsCommand = Command.make(
       if (apply) {
         const stage = yield* reporter.stage("Services", { key: "services" });
         const { office: applied, gather, record } = yield* replayProject(project.installation, "up");
-        yield* stage.done(yield* up(applied, { upgrade: true, gathered: gather, appliedRecord: record }));
+        yield* stage.done((yield* up(applied, { upgrade: true, gathered: gather, appliedRecord: record })).summary);
       }
 
       yield* reporter.finish([]);

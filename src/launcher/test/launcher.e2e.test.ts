@@ -141,18 +141,18 @@ test("refresh updates first; applied routes use synced identity and passive read
   const runPassive = (...words: Array<string>) => runIn(binary, ["--office", dir, ...words]);
   expect(runPassive("executor", "token")).toEqual({ status: 0, stdout: "synthetic=key", stderr: "" });
   expect(JSON.parse(runPassive("settings", "get", "example").stdout)).toEqual({ count: 7 });
-  const status = runPassive("status", "--json");
-  expect(status.stdout).not.toContain("synthetic");
-  expect(JSON.parse(status.stdout).synced).toContain("complete");
-  const file = join(state, "base.yaml");
-  writeFileSync(file, "services: {}\n");
   const log = join(parent, "docker.log");
   writeFileSync(join(parent, "bin/docker"), `#!/bin/sh
 echo "$*" >> "${log}"
 case "$1" in ps) echo child;; network) [ "$2" != ls ] || echo spawned;; volume) echo persistent;; esac
 exit 0\n`, { mode: 0o755 });
-  await run(recordCompose(office, ["compose", "-p", "office-passive", "-f", file, "up", "-d"],
-    { OFFICE_EXECUTOR_IMAGE: "executor@sha256:fixture" }, ["owner=office-passive-test"]));
+  const status = runPassive("status", "--json");
+  expect(status.stdout).not.toContain("synthetic");
+  expect(JSON.parse(status.stdout).synced).toContain("complete");
+  expect(existsSync(log)).toBe(false);
+  const file = join(dir, "compose.yaml");
+  writeFileSync(file, "services: {}\n");
+  await run(recordCompose(office, [file], { labels: ["owner=office-passive-test"] }));
   const saved = join(state, "compose", sha256(readFileSync(file)), "compose.yaml");
   rmSync(file);
   writeFileSync(join(state, "managed-opencode.wanted"), "yes");
@@ -161,6 +161,6 @@ exit 0\n`, { mode: 0o755 });
   expect(down.stderr).toContain("package down hooks failed or skipped");
   expect(existsSync(join(state, "managed-opencode.wanted"))).toBe(false);
   const calls = readFileSync(log, "utf8");
-  expect(calls).toContain(`rm --force -- child\ncompose -p office-passive -f ${saved} down\nnetwork rm -- spawned`);
+  expect(calls).toContain(`rm --force -- child\ncompose -p office-passive --project-directory ${dir} -f ${saved} down\nnetwork rm -- spawned`);
   expect(calls).not.toContain("volume rm");
 });

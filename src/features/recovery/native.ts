@@ -10,13 +10,14 @@ import type { Identity } from "../../launcher/records.ts";
 
 const File = Schema.Struct({ path: absolute, sha256: digest });
 const Compose = Schema.Struct({
-  format: Schema.Literal(1), ...identity, project: Name,
+  format: Schema.Literal(2), ...identity, project: Name,
   files: Schema.NonEmptyArray(File), inputs: Schema.Array(File),
   labels: Schema.Array(Schema.String.check(Schema.isPattern(/^[\w.-]+=[\w.-]+$/))),
-  image: Schema.NonEmptyString, port: Schema.optionalKey(Schema.String), url: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
 });
 export type Compose = typeof Compose.Type;
-const compose = reader("compose", Compose);
+const compose = reader("compose", Compose, file =>
+  `Invalid compose record: stop the old containers with docker compose -p office-<name> down, then delete ${file} (or run office down with the previous release before upgrading)`);
 const Timers = Schema.Struct({
   format: Schema.Literal(1), ...identity, folder: absolute,
   owners: Schema.Record(Name, Schema.Array(File)),
@@ -32,7 +33,7 @@ const file = Effect.fnUntraced(function* (path: string) {
 });
 
 function binding({ dir, name, state }: Identity) {
-  return { dir, name, state, format: 1 } as const;
+  return { dir, name, state };
 }
 
 export const readCompose = Effect.fn("launcher.readCompose")(function* (dir: string) {
@@ -46,35 +47,29 @@ export const readCompose = Effect.fn("launcher.readCompose")(function* (dir: str
 
 /** Capture only Office's non-secret interpolation values. Package includes retain the env file references. */
 export const recordCompose = Effect.fn("launcher.recordCompose")(function* (
-  office: Identity, argv: ReadonlyArray<string>, env: Readonly<Record<string, string | undefined>>, labels?: ReadonlyArray<string>,
+  office: Identity, paths: ReadonlyArray<string>, { url, labels }: { url?: string; labels?: ReadonlyArray<string> } = {},
 ) {
   const project = `office-${office.name}`;
-  const paths: Array<string> = [];
-  let i = 3;
-  for (; argv[i] === "-f"; i += 2) {
-    paths.push(argv[i + 1]);
-  }
-  if (argv[0] !== "compose" || argv[1] !== "-p" || argv[2] !== project || argv[i] !== "up" || !paths.length) {
-    return yield* problem("Expected Compose project and explicit file inputs before up");
-  }
   const prior = yield* readCompose(office.dir);
   if (prior && (prior.name !== office.name || prior.state !== office.state)) {
     return yield* problem(`Run office down for ${prior.project} before changing the running identity`);
   }
   const includes = paths.filter(path => path.startsWith(join(office.state, "packages") + "/") && path.endsWith("/include.yaml"));
   const inputs = includes.flatMap(path => ["compose.yaml", "settings.env"].map(name => join(dirname(path), name)));
-  // unpackedCompose evicts earlier versions from the shared cache.
-  const files = yield* Effect.forEach(paths, file);
-  const base = files[0];
-  const copy = join(office.state, "compose", base.sha256, "compose.yaml");
-  yield* atomicWrite(copy, yield* (yield* FileSystem.FileSystem).readFile(base.path));
-  files[0] = { path: copy, sha256: base.sha256 };
+  const owner = join(office.dir, "compose.yaml");
+  // Removing the owner's last compose.yaml must still leave a project to shut down.
+  const files = yield* Effect.forEach(paths, path => Effect.gen(function* () {
+    const input = yield* file(path);
+    if (path !== owner) {
+      return input;
+    }
+    const copy = join(office.state, "compose", input.sha256, "compose.yaml");
+    yield* atomicWrite(copy, yield* (yield* FileSystem.FileSystem).readFile(path));
+    return { ...input, path: copy };
+  }));
   const data = {
-    ...binding(office), project, labels: labels ?? [...(yield* appliedSpawns(office)).values()],
-    files, inputs: yield* Effect.forEach(inputs, file),
-    image: env.OFFICE_EXECUTOR_IMAGE,
-    ...env.OFFICE_OPENCODE_URL && { url: env.OFFICE_OPENCODE_URL },
-    ...env.EXECUTOR_PORT && { port: env.EXECUTOR_PORT },
+    ...binding(office), format: 2, project, labels: labels ?? [...(yield* appliedSpawns(office)).values()],
+    files, inputs: yield* Effect.forEach(inputs, file), ...url && { url },
   };
   const record = yield* Schema.decodeUnknownEffect(Compose)(data).pipe(Effect.mapError(() => problem("Invalid Compose launch inputs")));
   yield* savePrivate(office.dir, "compose", record);
@@ -117,5 +112,5 @@ export const recordTimers = Effect.fn("launcher.recordTimers")(function* (office
   const paths = units.flatMap(unit => [join(folder, unit + ".timer"), join(folder, unit + ".service")]);
   const files = yield* Effect.forEach(paths, file);
   const owners = { ...prior?.owners, [owner]: files };
-  yield* savePrivate(office.dir, "timers", { ...binding(office), folder, owners });
+  yield* savePrivate(office.dir, "timers", { ...binding(office), format: 1, folder, owners });
 }, Effect.catchTag("PlatformError", filesystemError));

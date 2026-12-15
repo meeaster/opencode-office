@@ -6,7 +6,7 @@
 // `office up` runs the versions it last applied (the state folder's applied.json) and says what
 // office.lock has moved to since; `office up --upgrade` applies those, after backing up what the
 // upgrade migrates. Neither ever runs an older Executor than the office has run.
-import { Clock, Effect, Exit, FileSystem, Option, Schedule, Schema, Stream } from "effect";
+import { Clock, Effect, FileSystem, Option, Schedule, Schema, Stream } from "effect";
 import type { PlatformError } from "effect";
 import { HttpClient } from "effect/http";
 import { ChildProcess } from "effect/process";
@@ -22,33 +22,35 @@ import { displayLines } from "../report/reporter.ts";
 import { publishedView } from "../gather.ts";
 import type { Gathered } from "../gather.ts";
 import { requireSharedPolicy, runtimeOffice } from "../runtime-policy.ts";
-import { recordCompose } from "../features/recovery/native.ts";
+import { atomicWrite } from "../lib/atomic-write.ts";
+import { sha256 } from "../lib/hash.ts";
+import { shutdownCompose } from "../features/recovery/compose.ts";
+import { readCompose, recordCompose } from "../features/recovery/native.ts";
 import { pendingHook } from "../loader/lifecycle/shutdown.ts";
 import { requireResolutions } from "../resolutions.ts";
 import type { Completed } from "../typed-publication/record.ts";
 import { packageDigest } from "../typed-publication/stage.ts";
 import { runPackageHooks } from "../lifecycle-inputs.ts";
-import { machineData, OfficeError, readEnvFile } from "../office.ts";
-import { removeServiceFiles } from "../../packages/secrets/service.ts";
+import { OfficeError, readEnvFile } from "../office.ts";
 import type { Office } from "../office.ts";
-import { markServerStopped, planServer, serverIncumbent, startServer } from "../features/opencode/host-server.ts";
+import { planServer, serverIncumbent, startServer } from "../features/opencode/host-server.ts";
 import { claim } from "../features/machine/record.ts";
 import { globalConfD } from "../features/mise-integration/machine-files.ts";
 import { installSfw, miseInstallCommand } from "../features/tools/firewall.ts";
 import { applyMise } from "../features/tools/mise/pinned.ts";
-import { removeUnwantedServer, requireServerConsent, stopRecordedServer, writeServerUnit } from "../features/opencode/server-units.ts";
+import { removeUnwantedServer, requireServerConsent, writeServerUnit } from "../features/opencode/server-units.ts";
 import { machineFiles } from "../features/mise-integration/delivery.ts";
-import { appliedSpawns, packageComposeFile, serviceFiles, serviceSettings } from "../features/compose/services.ts";
+import { packageComposeFile, serviceFiles, serviceSettings } from "../features/compose/services.ts";
 import type { UpgradedServices } from "../features/compose/services.ts";
 import { preparePackageServices } from "../features/compose/package-services.ts";
 import { sweepSpawned } from "../features/compose/package-spawns.ts";
-import { precheckUnits, reconcileUnits, removeUnits } from "../features/systemd/units.ts";
+import { precheckUnits, reconcileUnits } from "../features/systemd/units.ts";
 import type { Lock } from "../lock-schema.ts";
 import { prepareSecrets } from "../../packages/secrets/owner.ts";
 import { unpackedCompose } from "../tool.ts";
 import { changes, describeMove, executorImage, readApplied, wantedPins, writeApplied } from "../features/tools/runtime-pins.ts";
 import { compareVersions, defaultPins } from "../versions.ts";
-import { connection, executorAddressFile, writeExecutorAddress } from "../features/executor/executor.ts";
+import { connection, writeExecutorAddress } from "../features/executor/executor.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
 import { Mise, MiseFailed } from "../features/tools/mise/mise.ts";
 import type { ToolOutcome } from "../features/tools/selection.ts";
@@ -108,8 +110,12 @@ type ComposeOptions = { capture?: boolean; pins?: Lock };
  * then what it printed on stderr.
  */
 export const compose = Effect.fn("compose.compose")(function* (office: Office, args: Array<string>, { capture = false, pins }: ComposeOptions = {}) {
+  const files = yield* composeFiles(office, yield* serviceFiles(office));
+  if (!files.length) {
+    return "";
+  }
   const env = yield* environment(office, pins ?? (yield* runningPins(office)));
-  const argv = yield* composeArguments(office, args);
+  const argv = composeArguments(office, files, args);
 
   const result = yield* Effect.scoped(Effect.gen(function* () {
     if (!capture) {
@@ -135,32 +141,65 @@ export const compose = Effect.fn("compose.compose")(function* (office: Office, a
  * `docker compose` for the office without blocking, its output to the running stage (Compose's
  * progress goes to a taskLog on a terminal, and is kept back without one unless it fails).
  */
-const composeStreamed = Effect.fnUntraced(function* (office: Office, args: Array<string>, { pins, record }: { pins?: Lock; record?: boolean } = {}) {
-  const env = yield* environment(office, pins ?? (yield* runningPins(office)));
-  const argv = yield* composeArguments(office, args);
-
-  if (record) {
-    yield* recordCompose(office, argv, env);
+const composeStreamed = Effect.fnUntraced(function* (office: Office, args: Array<string>, { pins, files, record }: { record?: boolean; pins?: Lock; files?: ReadonlyArray<string> } = {}) {
+  const paths = files ?? (yield* composeFiles(office, yield* serviceFiles(office)));
+  if (!paths.length) {
+    return;
   }
-  yield* streamChecked("docker", argv, { env });
+  const env = yield* environment(office, pins ?? (yield* runningPins(office)));
+  if (record) {
+    yield* recordCompose(office, paths, { url: env.OFFICE_OPENCODE_URL });
+  }
+  yield* streamChecked("docker", composeArguments(office, paths, args), { env });
 });
 
-/** The `docker compose` arguments for the office: its project and files, in the order Compose merges them, then `args`. */
-export const composeArguments = Effect.fn("compose.composeArguments")(function* (office: Office, args: Array<string>) {
-  const fs = yield* FileSystem.FileSystem;
-  const files = ["-f", yield* unpackedCompose()];
-
-  // After the tool's file, so they can't change executor, and before the office's own, which can
-  // override a package's service.
-  for (const file of yield* serviceFiles(office)) {
-    files.push("-f", file);
+// The cache evicts old releases. Give shutdown a durable file with no launch-time variables.
+const executorCompose = Effect.fnUntraced(function* (office: Office, pins?: Lock) {
+  const base = yield* unpackedCompose();
+  if (!pins) {
+    return base;
   }
+  const text = (yield* (yield* FileSystem.FileSystem).readFileString(base))
+    .replace("${OFFICE_EXECUTOR_IMAGE:?run this through office up}", executorImage(pins.executor))
+    .replaceAll("${EXECUTOR_PORT:-41440}", yield* executorPort);
+  const path = join(office.state, "compose", sha256(text), "compose.yaml");
+  yield* atomicWrite(path, text);
+  return path;
+});
 
-  if (yield* fs.exists(join(office.dir, "compose.yaml")).pipe(Effect.orElseSucceed(() => false))) {
-    files.push("-f", join(office.dir, "compose.yaml"));
+export const composeFiles = Effect.fn("compose.composeFiles")(function* (office: Office, packages: ReadonlyArray<string>, pins?: Lock) {
+  const owner = join(office.dir, "compose.yaml");
+  const files = [yield* executorCompose(office, pins), ...packages];
+  if (yield* (yield* FileSystem.FileSystem).exists(owner)) {
+    files.push(owner);
   }
+  return files;
+}, Effect.catchTag("PlatformError", error => Effect.fail(platformFailure(error))));
 
-  return ["compose", "-p", `office-${office.name}`, ...files, ...args];
+function composeArguments(office: Office, files: ReadonlyArray<string>, args: ReadonlyArray<string>) {
+  return ["compose", "-p", `office-${office.name}`, "--project-directory", office.dir, ...files.flatMap(file => ["-f", file]), ...args];
+}
+
+const stopRecordedCompose = Effect.fnUntraced(function* (office: Office) {
+  const record = yield* readCompose(office.dir);
+  if (record) {
+    yield* shutdownCompose(record);
+  }
+});
+
+export const startCompose = Effect.fn("compose.startCompose")(function* (
+  office: Office, files: ReadonlyArray<string>, pins: Lock, apply: Effect.Success<ReturnType<typeof preparePackageServices>>["apply"],
+) {
+  if (!files.length) {
+    yield* stopRecordedCompose(office);
+    yield* apply;
+    return;
+  }
+  const spawns = yield* apply;
+  const finishSweep = yield* sweepSpawned(spawns, "removing what stopped packages' services created");
+  yield* progress("starting the containers");
+  yield* composeStreamed(office, ["up", "-d", "--build", "--remove-orphans"], { pins, files, record: true });
+  yield* finishSweep;
 });
 
 /** Requires the OpenCode server's password, which only the user can put in the office's state. */
@@ -182,12 +221,6 @@ const offerExecutorAddress = Effect.fnUntraced(function* (office: Office) {
   }
 
   yield* writeExecutorAddress(office);
-});
-
-const removeExecutorAddress = Effect.fnUntraced(function* (office: Office) {
-  const fs = yield* FileSystem.FileSystem;
-
-  yield* fs.remove(join(office.dir, executorAddressFile), { force: true }).pipe(Effect.mapError(platformFailure));
 });
 
 /**
@@ -486,14 +519,11 @@ export const up = Effect.fn("compose.up")(function* (source: Office, { upgrade =
     }
   }
 
-  // What the services of a package that stops created themselves goes with them, as on office down.
-  const spawns = yield* services.apply;
-  const finishSweep = yield* sweepSpawned(spawns, "removing what stopped packages' services created");
-
-  yield* progress("starting the containers");
-  yield* composeStreamed(office, ["up", "-d", "--build", "--remove-orphans"], { pins, record: true });
-  yield* finishSweep;
-  yield* offerExecutorAddress(office);
+  const files = yield* composeFiles(office, services.files, pins);
+  yield* startCompose(office, files, pins, services.apply);
+  if (files.length) {
+    yield* offerExecutorAddress(office);
+  }
 
   // Before the tools, so their installs go through it.
   yield* progress("installing Socket Firewall");
@@ -546,10 +576,11 @@ export const up = Effect.fn("compose.up")(function* (source: Office, { upgrade =
 
   yield* runUpHooks(office, packages, failedPostinstalls, record, upgrade);
 
-  const packaged = (yield* serviceFiles(office)).length;
+  const packaged = services.files.length;
   const executor = `Executor${packaged > 0 ? ` and the services of ${packaged} ${packaged === 1 ? "package" : "packages"}` : ""}`;
 
-  return `${executor} running; ${managed ? "OpenCode served by this machine's managed service" : "no OpenCode server"}`;
+  const summary = `${files.length ? executor + " running" : "no containers"}; ${managed ? "OpenCode served by this machine's managed service" : "no OpenCode server"}`;
+  return { summary, office, packages };
 });
 
 /** Setup starts only Executor until its local token exists; OpenCode then starts once. */
@@ -561,8 +592,12 @@ export const startExecutor = Effect.fn("compose.startExecutor")(function* (sourc
   const { pins } = yield* choosePins(office, false);
 
   yield* guardDowngrade(office, pins);
+  const files = yield* composeFiles(office, yield* serviceFiles(office), pins);
+  if (!files.length) {
+    return yield* stopRecordedCompose(office);
+  }
   yield* progress("starting Executor");
-  yield* composeStreamed(office, ["up", "-d", "executor"], { pins, record: true });
+  yield* composeStreamed(office, ["up", "-d", "executor"], { pins, files, record: true });
   yield* progress("waiting for Executor to answer");
 
   if (!(yield* waitForExecutor)) {
@@ -573,40 +608,4 @@ export const startExecutor = Effect.fn("compose.startExecutor")(function* (sourc
 /** Removes every file the office wrote on this machine, and its consent; succeeds with what changed. */
 export const releaseMachine = Effect.fn("compose.releaseMachine")(function* (office: Office) {
   return yield* releaseOwnedMachine(office, yield* machineReconciliation);
-});
-
-/**
- * Stops the office's containers; packages' `down` functions, such as cron's removing its timers,
- * ran before. What packages'
- * services created themselves (their spawns labels) goes too: its containers first, since one
- * attached to the office's network keeps Compose from removing it, then its networks.
- */
-export const down = Effect.fn("compose.down")(function* (office: Office) {
-  // Whatever stops removing the units, the managed server still stops.
-  const removed = yield* Effect.exit(Effect.gen(function* () {
-    for (const line of yield* removeUnits(office)) {
-      yield* say(line, "office: ");
-    }
-  }));
-
-  yield* markServerStopped(office);
-
-  // A unit office refuses to remove fails down, after the managed server it was asked to stop stops.
-  if (Exit.isFailure(removed)) {
-    yield* stopRecordedServer(office);
-
-    return yield* removed;
-  }
-
-  yield* stopRecordedServer(office);
-
-  const spawns = [...(yield* appliedSpawns(office)).values()];
-  const finishSweep = yield* sweepSpawned(spawns, "removing what packages' services created");
-  const stopped = yield* Effect.exit(compose(office, ["down"]));
-
-  yield* finishSweep;
-  yield* stopped;
-  // The service secrets' plaintext exists only while the office is up; office up writes it again.
-  yield* fromPackage(removeServiceFiles(machineData(office, "secrets")));
-  yield* removeExecutorAddress(office);
 });

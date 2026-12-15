@@ -1,10 +1,10 @@
-import { Console, Effect } from "effect";
+import { Console, Effect, Result } from "effect";
 import { opencode } from "@office/core/opencode/handles";
 import { Package, PackageError } from "@office/core/sdk";
 import type { Entries, ExecutorAccess, Problem } from "@office/core/sdk";
 
 import { executor } from "./handles.ts";
-import { adoptCatalog } from "./catalog.ts";
+import { adoptCatalog, organizationPath } from "./catalog.ts";
 import { deploy, frameworkProblems } from "./deploy.ts";
 import type { Reporting } from "./deploy.ts";
 import { appFolders } from "./inventory.ts";
@@ -76,16 +76,31 @@ export default Package.define({
     return lines;
   }),
   check: inputs => Effect.gen(function* () {
-    // Without a token there is nothing to compare: office check reports the missing token itself.
-    if (inputs.executor === undefined) {
-      return [];
-    }
     const access = inputs.executor;
+    if (!access) {
+      return [{ level: "failed", message: "Executor key missing; run office setup" }];
+    }
 
-    return yield* inventory(inputs).pipe(
-      Effect.flatMap(folders => frameworkProblems(access, folders, inputs.settings.catalog_apps)),
-      Effect.map(({ version, problems }): Array<Problem> => problems.length === 0 ? [] : [{ level: "failed", message: `Executor serves apps@${version}: ${problems.join("; ")}; run office apps deploy` }]),
-      Effect.catch(error => Effect.succeed<Array<Problem>>([{ level: "failed", message: `Executor apps: ${error.message}` }])),
-    );
+    const health = yield* Effect.result(access.request("GET", "/health", undefined, { timeout: 5000 }));
+    if (Result.isFailure(health)) {
+      return [{ level: "failed", message: `Executor not ready: ${health.failure.message}` }];
+    }
+    const reports: Array<Problem> = [{ level: "passed", message: "Executor ready" }];
+    const base = yield* Effect.result(organizationPath(access));
+    if (Result.isFailure(base)) {
+      reports.push({ level: "failed", message: `Executor key: ${base.failure.message}; run office setup` });
+      return reports;
+    }
+    reports.push({ level: "passed", message: "Executor key works" });
+
+    const apps = yield* Effect.result(inventory(inputs).pipe(
+      Effect.flatMap(folders => frameworkProblems(access, folders, inputs.settings.catalog_apps, base.success)),
+    ));
+    if (Result.isFailure(apps)) {
+      reports.push({ level: "failed", message: `Executor apps: ${apps.failure.message}` });
+    } else if (apps.success.problems.length) {
+      reports.push({ level: "failed", message: `Executor serves apps@${apps.success.version}: ${apps.success.problems.join("; ")}; run office apps deploy` });
+    }
+    return reports;
   }),
 });

@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { ConfigProvider, Effect, Predicate } from "effect";
-import type { Failure, PackageServices } from "@office/core/sdk";
+import { ExecutorRequestError } from "@office/core/sdk";
+import type { Failure, PackageServices, Problem } from "@office/core/sdk";
 import { run as runEffect } from "../../../test/support/effect.ts";
 import { adoptCatalog, catalogPlan, installMissing } from "../catalog.ts";
 import type { ExecutorApp } from "../catalog.ts";
@@ -264,16 +265,23 @@ test("the catalog plan refuses an app of another origin and an inexact ID; adopt
   expect(() => readFileSync(join(dir, "executor-apps/github/package.json"))).toThrow();
 });
 
-test("check reports only problems: none when deployed, a missing catalog app or undeployed app as one failure, nothing without Executor", async () => {
+test("check reports readiness, the key, and missing or undeployed apps", async () => {
   const { default: definition } = await import("../office.ts");
   const host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
   const check = (catalog: Array<string>, withExecutor = true) => runEffect(definition.check!({ office: { dir, name: "proof", launcher: "office" }, machineData: join(dir, "state/data/executor"), entries: () => [], settings: { catalog_apps: catalog }, host, executor: withExecutor ? executor.access : undefined }));
 
   rootApp("demo");
-  expect(await check([], false)).toEqual([]);
-  expect(await check(["github"])).toEqual([{ level: "failed", message: "Executor serves apps@1.0.0: catalog app github is missing; demo isn't deployed; run office apps deploy" }]);
+  const ready: Array<Problem> = [{ level: "passed", message: "Executor ready" }, { level: "passed", message: "Executor key works" }];
+  expect(await check([], false)).toEqual([{ level: "failed", message: "Executor key missing; run office setup" }]);
+  expect(await check(["github"])).toEqual([...ready, { level: "failed", message: "Executor serves apps@1.0.0: catalog app github is missing; demo isn't deployed; run office apps deploy" }]);
   await run(appFolders(dir, ["github"], []), ["github"]).done;
-  expect(await check(["github"])).toEqual([]);
+  expect(await check(["github"])).toEqual(ready);
+
+  const request = executor.access.request;
+  executor.access.request = (method, path) => path === "/api/context"
+    ? Effect.fail(new ExecutorRequestError({ message: "unauthorized", status: 401 }))
+    : request(method, path);
+  expect(await check([])).toEqual([ready[0], { level: "failed", message: "Executor key: unauthorized; run office setup" }]);
   expect(executor.writes().filter(line => line.startsWith("POST")).length).toBe(3);
 });
 

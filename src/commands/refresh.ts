@@ -40,7 +40,7 @@ export const resolveSelected = Effect.fn("refresh.resolveSelected")(function* (o
 
 const startAndCheck = Effect.fnUntraced(function* (office: Office, gathered: Gathered, reporter: Reporter, verbose: boolean) {
   const services = yield* reporter.stage("Services", { key: "services" });
-  yield* services.done(yield* up(office, { gathered, appliedRecord: yield* readCompleted(office.dir) }));
+  yield* services.done((yield* up(office, { gathered, appliedRecord: yield* readCompleted(office.dir) })).summary);
   yield* checkStage(office, reporter, verbose, gathered);
   yield* reporter.finish([]);
 });

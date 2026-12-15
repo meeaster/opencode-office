@@ -23,7 +23,7 @@ import type { Emit } from "./ordered.ts";
 import { drift, packageChecks, panelChecks, withdrawnClones } from "./packages.ts";
 import { outsideSection, versionChecks } from "./repository.ts";
 import { runtime } from "./runtime.ts";
-import { servicesRunning, spawnChecks } from "./services.ts";
+import { servicesRunning, serviceStates, spawnChecks } from "./services.ts";
 
 // How many of the check's steps run at once; most of their time is spent waiting on other programs.
 const concurrency = 4;
@@ -51,7 +51,8 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
     show(ok === "warn" ? "warn" : ok ? "note" : "error", checkLine(ok, name, detail)),
   );
 
-  const asked = { running: yield* Effect.cached(servicesRunning(office)), lookup: yield* officeToolLookup(office) };
+  const states = yield* Effect.cached(serviceStates(office));
+  const asked = { states, running: servicesRunning(states), lookup: yield* officeToolLookup(office) };
 
   yield* Effect.forkScoped(Effect.all([Effect.ignore(asked.running), ...officeCommands.map(asked.lookup)], { concurrency: officeCommands.length + 1, discard: true }));
 

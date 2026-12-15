@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { recordCompose } from "../../../../src/features/recovery/native.ts";
 import { readAppliedSettings } from "../../../../sdk/applied-settings.ts";
 import { expectOfficeError, failureOf, run } from "../../../support/effect.ts";
 import { project } from "../publication/project.fixture.ts";
@@ -30,17 +31,28 @@ test("withdrawal needs an intact delivery; after repair it removes the copy and 
   expect(p.read(".office/packages/unknown/.source.json")).toBe('{"office":"old","files":{}}');
 });
 
-test("an applied service prevents withdrawal even when the package files are pristine", async () => {
+test("withdrawal blocks only while the project records this package’s include", async () => {
   using p = project(optional);
   await run(p.sync);
   const first = await run(p.current);
   const services = join(first.office.state, "packages/demo");
   mkdirSync(services, { recursive: true });
   writeFileSync(join(services, "compose.yaml"), "services: {}\n");
+  const include = join(services, "include.yaml");
+  writeFileSync(include, "include: [compose.yaml]\n");
+  writeFileSync(join(services, "settings.env"), "");
+  await run(p.isolated(recordCompose(first.office, [include])));
   p.write("withdraw", "");
-  expectOfficeError(await failureOf(p.sync), "demo still has applied services");
+  expectOfficeError(await failureOf(p.sync), "run office down, then office sync");
   expect((await run(p.current)).token).toBe(first.token);
   expect(existsSync(p.path(".office/packages/demo/index.ts"))).toBe(true);
+
+  // Another recorded project file does not keep this package's stale service copy alive.
+  p.write("compose.yaml", "services: {cache: {image: redis}}\n");
+  await run(p.isolated(recordCompose(first.office, [p.path("compose.yaml")])));
+  await run(p.sync);
+  expect(existsSync(services)).toBe(false);
+  expect(existsSync(p.path(".office/packages/demo"))).toBe(false);
 });
 
 test("an unrecorded directory cannot be adopted merely because the package is selected", async () => {

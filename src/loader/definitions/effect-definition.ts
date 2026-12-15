@@ -7,7 +7,7 @@
 import { Console, Context, Effect, FileSystem, Path, Predicate, Schema, Tracer } from "effect";
 import type { Duration } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import type { CheckInputs, Command, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, PackageInputs, PackageServices, ResolutionInputs, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
+import type { CheckInputs, Command, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, OnboardInputs, PackageInputs, PackageServices, ResolutionInputs, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { EffectSettings, MalformedSettings } from "../sources/manifest-schema.ts";
 import type { Called } from "../sources/manifest-schema.ts";
 import { ActiveTrace } from "../../lib/trace.ts";
@@ -172,7 +172,7 @@ function wrapCommands(name: string, commands: Definition<SettingsSchema>["comman
 }
 
 /** A definition's fields as read once: each function a value, as a package may give anything. */
-type DefinitionFields = Omit<Definition<SettingsSchema>, "setup" | "resolve" | "requireResolved" | "sync" | "fullSync" | "check" | "up" | "down"> & {
+type DefinitionFields = Omit<Definition<SettingsSchema>, "setup" | "resolve" | "requireResolved" | "sync" | "fullSync" | "check" | "up" | "onboard" | "down"> & {
   readonly setup?: unknown;
   readonly resolve?: unknown;
   readonly requireResolved?: unknown;
@@ -180,6 +180,7 @@ type DefinitionFields = Omit<Definition<SettingsSchema>, "setup" | "resolve" | "
   readonly fullSync?: unknown;
   readonly check?: unknown;
   readonly up?: unknown;
+  readonly onboard?: unknown;
   readonly down?: unknown;
 };
 
@@ -191,7 +192,7 @@ type DefinitionFields = Omit<Definition<SettingsSchema>, "setup" | "resolve" | "
  */
 export function effectDefinition(name: string, definition: Definition<SettingsSchema>) {
   const fields: DefinitionFields = definition;
-  const { settings, commands, setup, resolve, requireResolved, sync, fullSync, check, up, down, ...rest } = fields;
+  const { settings, commands, setup, resolve, requireResolved, sync, fullSync, check, up, onboard, down, ...rest } = fields;
   const span = (what: string) => Effect.withSpan(`package.${name}.${what}`);
   const lifecycle = <I>(what: string, value: unknown) => whenFunction(value, (fn: PackageFunction<I>) => (inputs: I) => ran(fn, definition, () => inputs).pipe(span(what)));
 
@@ -206,6 +207,7 @@ export function effectDefinition(name: string, definition: Definition<SettingsSc
     fullSync: whenFunction(fullSync, (fn: PackageFunction<FullSyncInputs<Settings>>) => (inputs: FullSyncInputs<Settings>) => ran(fn, definition, () => inputs).pipe(Effect.map(items => calledItems(items, name)), span("fullSync"))),
     check: lifecycle<CheckInputs<Settings>>("check", check),
     up: lifecycle<UpInputs<Settings>>("up", up),
+    onboard: lifecycle<OnboardInputs<Settings>>("onboard", onboard),
     down: lifecycle<DownInputs<Settings>>("down", down),
   };
 }

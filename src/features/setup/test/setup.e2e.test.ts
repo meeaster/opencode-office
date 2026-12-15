@@ -48,7 +48,7 @@ beforeAll(async () => {
     symlinkSync(toolPath(`node_modules/${name}/dist`), join(peer, "dist"));
   }
   symlinkSync(toolPath("node_modules/yaml"), join(root, "node_modules/yaml"));
-  for (const name of ["src", "sdk", "packages"]) {
+  for (const name of ["src", "sdk", "packages", "compose.yaml"]) {
     cpSync(toolPath(name), join(core, name), { recursive: true });
   }
   writeFileSync(join(core, "package.json"), JSON.stringify({

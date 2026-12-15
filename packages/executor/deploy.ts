@@ -358,12 +358,11 @@ const accountsToConnect = Effect.fnUntraced(function* (executor: ExecutorAccess,
 });
 
 /** What deploy and check start from: the organization path, the served `apps` version, the installed apps and the catalog plan. */
-const served = Effect.fnUntraced(function* (executor: ExecutorAccess, folders: ReadonlyArray<AppFolder>, catalogApps: ReadonlyArray<string>) {
-  const base = yield* organizationPath(executor);
+const served = Effect.fnUntraced(function* (executor: ExecutorAccess, folders: ReadonlyArray<AppFolder>, catalogApps: ReadonlyArray<string>, base: string) {
   const version = yield* frameworkVersion(executor, base);
   const existing = yield* installedApps(executor, base);
 
-  return { base, version, existing, plan: yield* catalogPlan(executor, base, catalogApps, existing, folders) };
+  return { version, existing, plan: yield* catalogPlan(executor, base, catalogApps, existing, folders) };
 });
 
 const createApp = requestAs(ExecutorApp);
@@ -376,7 +375,8 @@ const deployApp = requestAs(Schema.Struct({ app: ExecutorApp }));
  */
 export const deploy = Effect.fn("executor.deploy")(function* (executor: ExecutorAccess, folders: ReadonlyArray<AppFolder>, catalogApps: ReadonlyArray<string>, reporting: Reporting) {
   yield* reporting.progress("connecting to Executor");
-  const { base, version, existing, plan } = yield* served(executor, folders, catalogApps);
+  const base = yield* organizationPath(executor);
+  const { version, existing, plan } = yield* served(executor, folders, catalogApps, base);
   const authored = folders.filter(folder => !folder.adopted);
 
   for (const folder of authored) {
@@ -476,8 +476,8 @@ const getSource = requestAs(Schema.Struct({ files: Schema.Array(SourceFile) }));
  * office app whose package.json names another `apps` version than Executor serves, and an authored
  * app that isn't deployed or whose deployed source names another version.
  */
-export const frameworkProblems = Effect.fn("executor.frameworkProblems")(function* (executor: ExecutorAccess, folders: ReadonlyArray<AppFolder>, catalogApps: ReadonlyArray<string>) {
-  const { base, version, existing, plan } = yield* served(executor, folders, catalogApps);
+export const frameworkProblems = Effect.fn("executor.frameworkProblems")(function* (executor: ExecutorAccess, folders: ReadonlyArray<AppFolder>, catalogApps: ReadonlyArray<string>, base: string) {
+  const { version, existing, plan } = yield* served(executor, folders, catalogApps, base);
   const authored = folders.filter(folder => !folder.adopted);
   const deployed: Array<{ slug: string; apps: string | undefined }> = [];
 

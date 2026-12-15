@@ -65,6 +65,10 @@ export function fakeExecutor() {
 
       requests.push(`${request.method} ${path}`);
 
+      if (path === "/health") {
+        return Response.json({ status: "ok" });
+      }
+
       if (path === "/api/context") {
         return Response.json({ organization: "proof" });
       }

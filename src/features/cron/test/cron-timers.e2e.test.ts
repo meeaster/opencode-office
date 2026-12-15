@@ -36,8 +36,8 @@ function cronUnits(f: LifecycleProject) {
   return Object.fromEntries(f.files().filter(file => file.includes("-cron-")).map(file => [file, read(join(f.units, file))]));
 }
 
-/** Calls `office check` may make: systemd's reads and Compose's list of running services. */
-const readCall = /^(systemctl --user show |docker compose -p \S+ -f \S+ ps --status running )/;
+/** Calls `office check` may make: systemd's reads and Compose's configured and running services. */
+const readCall = /^(systemctl --user show |docker compose -p \S+ --project-directory \S+ -f \S+ (?:ps --all |config --format json --no-env-resolution$))/;
 
 /**
  * `office check` in a host office: its cron package lines. Every failure is cron's, and check exits

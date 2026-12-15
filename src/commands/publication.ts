@@ -11,6 +11,7 @@ import { desiredObservation } from "../desired.ts";
 import type { DesiredProject } from "../desired.ts";
 import { excludeAppliedSettings, excludePlumbing, gitMarkerAbove, updateExcluded } from "../exclude-plumbing.ts";
 import { checkAppManifests } from "../features/executor/manifests.ts";
+import { readCompose } from "../features/recovery/native.ts";
 import { appliedServices } from "../features/compose/services.ts";
 import { fragmentOwner } from "../features/mise-integration/delivery.ts";
 import { claimAssetProblems, destinationProblems, recipeSystem } from "../features/mise-integration/projection.ts";
@@ -102,7 +103,7 @@ const replacements = Effect.fnUntraced(function* (office: Office, staged: Readon
   const selected = new Map(staged.map(item => [item.id, item]));
   const old = new Map(Object.entries(previous?.deliveries ?? {}));
   const services = yield* appliedServices(office);
-  const changes: Array<{ id: string; root: string; present: boolean; incoming?: string }> = [];
+  const changes: Array<{ id: string; root: string; present: boolean; incoming?: string; withdrawServices: boolean }> = [];
   for (const id of new Set([...old.keys(), ...selected.keys()])) {
     const root = join(office.dir, pulledFolder, id);
     const incoming = selected.get(id);
@@ -112,11 +113,12 @@ const replacements = Effect.fnUntraced(function* (office: Office, staged: Readon
     if (present && (!receipt || (yield* packageDigest(root)) !== receipt)) {
       return yield* problem(`Package ${id}: ${root} is unowned or changed since sync; move it aside before replacing or withdrawing it`);
     }
-    if (!incoming && services.has(id)) {
-      return yield* problem(`Package ${id} still has applied services; stop them before withdrawing it`);
+    const withdrawServices = !incoming && services.has(id);
+    if (withdrawServices && (yield* readCompose(office.dir))?.files.some(file => file.path === join(office.state, "packages", id, "include.yaml"))) {
+      return yield* problem(`Package ${id} still has applied services; run office down, then office sync`);
     }
-    if (present ? incoming?.digest !== receipt : incoming !== undefined) {
-      changes.push({ id, root, present, incoming: incoming?.folder });
+    if (withdrawServices || (present ? incoming?.digest !== receipt : incoming !== undefined)) {
+      changes.push({ id, root, present, incoming: incoming?.folder, withdrawServices });
     }
   }
   return changes;
@@ -237,7 +239,10 @@ export const publishProject = Effect.fn("publication.publishProject")(function* 
   yield* fs.makeDirectory(join(dir, pulledFolder), { recursive: true });
   yield* fs.makeDirectory(join(temporary, "retired"));
   yield* Effect.uninterruptible(Effect.gen(function* () {
-    for (const { id, root, present, incoming } of plan) {
+    for (const { id, root, present, incoming, withdrawServices } of plan) {
+      if (withdrawServices) {
+        yield* fs.remove(join(office.state, "packages", id), { recursive: true });
+      }
       if (present) {
         yield* fs.rename(root, join(temporary, "retired", id));
       }

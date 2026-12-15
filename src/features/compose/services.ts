@@ -315,6 +315,28 @@ export function sharedNamespaces(installed: ReadonlyArray<ComposeSource>): Map<s
 /** What an upgrade replaces: the package and the services and volumes its applied file declares. */
 export type UpgradedServices = { name: string; services: Array<string>; volumes: Array<string> };
 
+export const plannedServices = Effect.fn("composeServices.plannedServices")(function* (office: Project, installed: ReadonlyArray<ComposeSource>, listed: ReadonlySet<string>, upgrade: boolean) {
+  const current = new Map<string, string | undefined>();
+
+  for (const item of installed) {
+    current.set(item.name, yield* currentFile(item));
+  }
+  const applied = yield* appliedServices(office);
+  const off = new Set(installed.flatMap((item) => (servicesOff(item) ? [item.name] : [])));
+  const plan = planServices(current, applied, listed, upgrade, off);
+  // Know whether to stop the last project before removing its include and env files.
+  const active = new Set(applied.keys());
+  for (const change of plan.apply) {
+    if (change.to === undefined) {
+      active.delete(change.name);
+    } else {
+      active.add(change.name);
+    }
+  }
+  const files = [...active].sort().map(name => join(appliedDir(office, name), "include.yaml"));
+  return { current, off, plan, files };
+}, Effect.catchTag("PlatformError", error => Effect.fail(new OfficeError({ message: error.message }))));
+
 /**
  * Decides which package compose files `office up` runs, refusing an invalid one it would apply,
  * and says which wait for `--upgrade`. `upgraded` lists the applied files an upgrade replaces, for
@@ -323,11 +345,6 @@ export type UpgradedServices = { name: string; services: Array<string>; volumes:
  */
 export const prepareServices = Effect.fn("composeServices.prepareServices")(function* (office: Project, installed: ReadonlyArray<ComposeSource>, listed: ReadonlySet<string>, upgrade: boolean) {
   const fs = yield* FileSystem.FileSystem;
-  const current = new Map<string, string | undefined>();
-
-  for (const item of installed) {
-    current.set(item.name, yield* currentFile(item));
-  }
   const namespaces = new Map(installed.map((item) => [item.name, item.namespace]));
   const namespaceOf = (name: string) => namespaces.get(name) ?? name;
   const shared = sharedNamespaces(installed);
@@ -340,10 +357,8 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     return yield* new OfficeError({ message: `refusing to start package services: ${claims.join("; ")}; give one of them another namespace in its package definition` });
   }
 
-  const applied = yield* appliedServices(office);
-  const off = new Set(installed.flatMap((item) => (servicesOff(item) ? [item.name] : [])));
+  const { current, off, plan, files } = yield* plannedServices(office, installed, listed, upgrade);
   const settingOf = new Map(installed.map((item) => [item.name, item.servicesSetting]));
-  const plan = planServices(current, applied, listed, upgrade, off);
   const problems = plan.apply.flatMap((change) => (change.to === undefined ? [] : composeProblems(namespaceOf(change.name), change.to).map((problem) => `package ${change.name}: ${packageComposeFile}: ${problem}`)));
 
   if (problems.length > 0) {
@@ -441,5 +456,5 @@ export const prepareServices = Effect.fn("composeServices.prepareServices")(func
     return { dropped, includes };
   }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
 
-  return { upgraded, applyDefinitions };
-}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
+  return { upgraded, applyDefinitions, files };
+});

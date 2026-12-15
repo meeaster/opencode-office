@@ -6,7 +6,7 @@ import { loadSelection, Office as Project, replayDeclaration } from "../../../sd
 import { Identity } from "../../../sdk/selection-data.ts";
 import { absolute, digest, reader, savePrivate } from "../../launcher/records.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { officeInfo, packageHost, packageLines } from "../../lifecycle-inputs.ts";
+import { dependencies, loadingOrder, officeInfo, packageHost, packageLines } from "../../lifecycle-inputs.ts";
 import { loadOffice, machineData, OfficeError } from "../../office.ts";
 import type { Installation } from "../../project/receipt.ts";
 import { Name } from "../../schema.ts";
@@ -33,36 +33,6 @@ function dependents(left: Map<string, string>, declared: ReadonlyMap<string, Rea
       grew = true;
     }
   }
-}
-
-/** `packages` providers first where their declarations allow; a cycle keeps selection order. */
-function loadingOrder<T>(packages: ReadonlyArray<T>, declared: ReadonlyMap<string, ReadonlyArray<string>>, name: (item: T) => string): Array<T> {
-  const byName = new Map(packages.map(item => [name(item), item]));
-  const ordered: Array<T> = [];
-  const seen = new Set<string>();
-
-  const visit = (item: T) => {
-    if (seen.has(name(item))) {
-      return;
-    }
-    seen.add(name(item));
-
-    for (const dependency of declared.get(name(item)) ?? []) {
-      const provider = byName.get(dependency);
-
-      if (provider) {
-        visit(provider);
-      }
-    }
-
-    ordered.push(item);
-  };
-
-  for (const item of packages) {
-    visit(item);
-  }
-
-  return ordered;
 }
 
 const HookRun = Schema.Struct({
@@ -145,7 +115,7 @@ const restoreOne = Effect.fnUntraced(function* (root: string, run: HookRun, item
 const stopRun = Effect.fnUntraced(function* (installation: Installation, run: HookRun, paths: ReadonlySet<string> | undefined, fallback?: Completed) {
   const { root } = installation;
   const ids = new Set(run.packages.map(item => item.id));
-  const declared = new Map(run.packages.map(item => [item.id, [...item.requires, ...item.active.map(edge => edge.provider)]]));
+  const declared = dependencies(run.packages);
   const needed = new Set(run.owners);
   for (const owner of needed) {
     for (const dependency of declared.get(owner) ?? []) {

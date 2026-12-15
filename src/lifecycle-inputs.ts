@@ -1,6 +1,6 @@
 // What the kernel gives a package's lifecycle functions and commands besides its settings and
 // registries: the office as the SDK describes it, and the host helpers scoped to the package; and
-// how it reads what `sync`, `up` and `down` return.
+// how it reads what the hooks return.
 import { Effect, Result, Schema, Stream } from "effect";
 import type { HttpClient } from "effect/http";
 
@@ -10,8 +10,10 @@ import type { Called } from "./loader/sources/manifest-schema.ts";
 import { executorAccess } from "./features/executor/executor.ts";
 import { updateExcluded } from "./exclude-plumbing.ts";
 import type { Gathered } from "./gather.ts";
-import type { OfficeError } from "./office.ts";
-import { machineData } from "./office.ts";
+import { decode } from "./parse.ts";
+import type { Reporter } from "./report/index.ts";
+import type { Completed } from "./typed-publication/record.ts";
+import { machineData, OfficeError } from "./office.ts";
 import type { Office } from "./office.ts";
 import { hostTimers } from "./features/systemd/timers.ts";
 import type { UserSystemd } from "./features/systemd/user-systemd.ts";
@@ -62,8 +64,8 @@ export type PackageLines = { ok: true; lines: Array<string> } | { ok: false; pro
 
 type Phase = "sync" | "up" | "down";
 
-function failed(name: string, phase: Phase, error: unknown): PackageLines {
-  return { ok: false, problem: `package ${name}: its ${phase} failed: ${error instanceof Error ? error.message : String(error)}` };
+function failed(name: string, phase: Phase | "onboard", error: unknown) {
+  return { ok: false, problem: `package ${name}: its ${phase} failed: ${error instanceof Error ? error.message : String(error)}` } satisfies PackageLines;
 }
 
 /**
@@ -124,3 +126,69 @@ export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entrie
 export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices | HttpClient.HttpClient | UserSystemd> {
   return Stream.fromIterable(gathered.packages.filter(({ manifest }) => manifest[run.phase] !== undefined)).pipe(Stream.mapEffect(item => runHook(office, gathered, run, item)));
 }
+
+export function dependencies(packages: Completed["packages"]) {
+  return new Map(packages.map(item => [item.id, [...item.requires, ...item.active.map(edge => edge.provider)]]));
+}
+
+/** `packages` providers first where their declarations allow; visit each package only once even in a cycle. */
+export function loadingOrder<T>(packages: ReadonlyArray<T>, declared: ReadonlyMap<string, ReadonlyArray<string>>, name: (item: T) => string): Array<T> {
+  const byName = new Map(packages.map(item => [name(item), item]));
+  const ordered: Array<T> = [];
+  const seen = new Set<string>();
+
+  const visit = (item: T) => {
+    if (seen.has(name(item))) {
+      return;
+    }
+    seen.add(name(item));
+
+    for (const dependency of declared.get(name(item)) ?? []) {
+      const provider = byName.get(dependency);
+
+      if (provider) {
+        visit(provider);
+      }
+    }
+
+    ordered.push(item);
+  };
+
+  for (const item of packages) {
+    visit(item);
+  }
+
+  return ordered;
+}
+
+const OnboardResult = Schema.UndefinedOr(Schema.Struct({ nextSteps: Schema.optionalKey(Schema.Array(Schema.String)) }));
+
+/** Setup uses the applied dependency graph, including providers of active integrations. */
+export const onboardPackages = Effect.fn("lifecycleInputs.onboardPackages")(function* (office: Office, gathered: Gathered, bindings: Completed["packages"], reporter: Reporter) {
+  const steps: Array<string> = [];
+  for (const { entry: { name }, manifest: { onboard }, settings } of loadingOrder(gathered.packages, dependencies(bindings), item => item.entry.name)) {
+    if (!onboard) {
+      continue;
+    }
+
+    const progress = (text: string) => reporter.active?.detail(`package ${name}: ${text}`) ?? Effect.void;
+    yield* progress("onboarding");
+    const returned = yield* Effect.result(Effect.gen(function* () {
+      return yield* onboard({
+        office: officeInfo(office), machineData: machineData(office, name), entries: gathered.entries,
+        settings: structuredClone(settings), interactive: reporter.interactive, progress,
+        ask: question => reporter.interactive ? reporter.ask(question) : Effect.fail(new PackageError({ message: `${question.message}: cannot prompt during non-interactive setup; rerun office setup interactively` })),
+      });
+    }).pipe(Effect.catchDefect(defect => Effect.fail(defect))));
+
+    if (Result.isFailure(returned)) {
+      return yield* new OfficeError({ message: failed(name, "onboard", returned.failure).problem });
+    }
+    const result = decode(OnboardResult, returned.success);
+    if (Result.isFailure(result)) {
+      return yield* new OfficeError({ message: `package ${name}: its onboard must return nothing or an object with optional nextSteps (a list of strings)` });
+    }
+    steps.push(...result.success?.nextSteps ?? []);
+  }
+  return steps;
+});
