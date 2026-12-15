@@ -60,17 +60,17 @@ test("a reserved or duplicate command fails admission before a handler can run, 
   pkg("beta", "beta run");
   cli(0, "sync", "--packages");
 
-  pkg("beta", "gui extra");
-  expect(cli(1, "gui", "extra")).toContain("package beta: command gui extra is reserved");
-  expect(cli(1, "--help")).toContain("package beta: command gui extra is reserved");
+  pkg("beta", "pin extra");
+  expect(cli(1, "pin", "extra")).toContain("package beta: command pin extra is reserved");
+  expect(cli(1, "--help")).toContain("package beta: command pin extra is reserved");
   pkg("beta", "demo run");
   expect(cli(1, "demo", "run")).toContain("command demo run claimed by both package alpha and package beta");
   expect(existsSync(probe)).toBe(false);
 
   pkg("beta", "opencode inspect");
   write(".office/data/references/resolved.json", "not json");
-  expect(cli(1, "opencode", "inspect")).toContain("package beta: command opencode inspect is reserved");
-  expect(cli(1, "--help")).toContain("package beta: command opencode inspect is reserved");
+  expect(cli(1, "opencode", "inspect")).toContain("command opencode inspect claimed by both");
+  expect(cli(1, "--help")).toContain("command opencode inspect claimed by both");
   pkg("beta", "beta run");
   expect(cli(0, "opencode", "inspect", f.dir)).toContain("OpenCode sources for");
   expect(existsSync(probe)).toBe(false);

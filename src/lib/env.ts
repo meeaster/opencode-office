@@ -15,9 +15,6 @@ const optional = (name: string): Effect.Effect<string | undefined> => Config.opt
 
 const text = (name: string): Effect.Effect<string> => Effect.map(optional(name), value => value ?? "");
 
-/** The invocation folder before the launcher starts its worker in /. */
-export const callerDirectory = optional("OFFICE_CALLER_DIR");
-
 /** `name` as the environment holds it now, set-but-empty included, whatever provider the program has. */
 const preservingEmpty = (name: string): Effect.Effect<Option.Option<string>> =>
   Effect.suspend(() => Config.option(Config.String(name)).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ preserveEmptyStrings: true })), Effect.orDie));
@@ -145,13 +142,6 @@ export const sopsAgeKeyFile = optional("SOPS_AGE_KEY_FILE");
 
 /** What selects SOPS's age identity: SOPS_AGE_KEY_FILE, else keys.txt under XDG_CONFIG_HOME or the home folder. */
 export const sopsIdentityEnvironment = Effect.all({ explicit: sopsAgeKeyFile, xdgConfigHome, home });
-
-/** OpenCode's own config folder, when set. */
-export const opencodeConfigDir = optional("OPENCODE_CONFIG_DIR");
-
-/** Windows' ProgramData folder, where OpenCode looks for managed config there. */
-export const programData = optional("ProgramData");
-
 
 /** Replaces the desktop app's config folder, for tests and scratch offices. */
 export const appConfigDirVariable = "OFFICE_APP_CONFIG_DIR";

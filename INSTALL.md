@@ -128,7 +128,7 @@ If they'd rather set it globally, they can run `git config --global ...` themsel
 **Finish by telling the user:**
 - Where the office is, its working repositories, and that `office check` passed.
 - **Back up the age key** `~/.config/sops/age/keys.txt` somewhere safe and private. Without it, the office's encrypted secrets can't be recovered. Never commit it.
-- **Connect the app:** run `office pair` in the office folder, which prints a one-time link for the OpenCode app or a browser. The link grants access, so the user runs it.
+- **Connect the app:** run `office opencode pair` in the office folder, which prints a one-time link for the OpenCode app or a browser. The link grants access, so the user runs it.
 - **Model sign-in is theirs.** A new office can already use OpenCode's free hosted models with no login. Prompts then go to OpenCode's service. For another provider, they use `/connect` in OpenCode.
 - With `Office.Executor()` selected, the Executor dashboard is at `http://localhost:41440`. They get its login by running `office executor credentials` themselves.
 - Anything you stopped on or skipped, with its exact output.

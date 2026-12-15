@@ -1,16 +1,16 @@
 // What OpenCode sessions in an office load from outside it: the global config folder, the
 // compatibility skill folders in the home, the system config folder and the folders above the office,
 // as OpenCode discovers them. `office check` lists these for information only.
+import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 
-import { Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
+import { Config, Effect, FileSystem, Result, Schema, SchemaGetter } from "effect";
 
-import type { Office } from "../../office.ts";
-import { home as homeFolder, opencodeConfigDir, path as searchPath, programData, xdgConfigHome } from "../../lib/env.ts";
-import { decode, parseJson } from "../../parse.ts";
-import { looseStruct } from "../../schema.ts";
-import { exists } from "../../lib/files.ts";
-import { PluginSource } from "../../../packages/opencode/plugin-source.ts";
+import type { OfficeInfo as Office } from "@office/core/sdk";
+import { decode, parseJson } from "./decode.ts";
+import { looseStruct } from "./plugin-source.ts";
+import { exists } from "./files.ts";
+import { PluginSource } from "./plugin-source.ts";
 
 type OutsideKind = "config" | "instructions" | "skill" | "plugin" | "agent" | "command" | "MCP server";
 
@@ -82,9 +82,11 @@ function systemDirectory(env: Environment): string {
 /** The variables that choose a session's folders. */
 export type Environment = { OPENCODE_CONFIG_DIR?: string; XDG_CONFIG_HOME?: string; ProgramData?: string };
 
+const variable = (name: string) => Config.String(name).pipe(Config.withDefault(""));
+
 const sessionVariables = Effect.all({
-  env: Effect.all({ OPENCODE_CONFIG_DIR: opencodeConfigDir, XDG_CONFIG_HOME: xdgConfigHome, ProgramData: programData }),
-  home: homeFolder,
+  env: Effect.all({ OPENCODE_CONFIG_DIR: variable("OPENCODE_CONFIG_DIR"), XDG_CONFIG_HOME: variable("XDG_CONFIG_HOME"), ProgramData: variable("ProgramData") }),
+  home: Config.String("HOME").pipe(Config.withDefault(homedir())),
 });
 
 /**
@@ -107,31 +109,6 @@ export const sessionPlaces = Effect.fn("opencode.sessionPlaces")(function* (offi
     ancestors: above(office.dir).map((dir) => ({ dir, instructions: inHome && contains(home, dir) })),
     fromSession: (path) => path,
   } satisfies Places;
-});
-
-/**
- * A line for an office whose `packages` don't select the `claude` package while a `claude` is on `path`
- * (this process's `PATH` unless given): its Claude Code sessions get none of the office's
- * instructions. Nothing otherwise.
- */
-export const claudeNote = Effect.fn("opencode.claudeNote")(function* (packages: ReadonlyArray<{ readonly name: string }>, given?: string) {
-  if (packages.some((entry) => entry.name === "claude")) {
-    return undefined;
-  }
-
-  const fs = yield* FileSystem.FileSystem;
-  const path = given ?? (yield* searchPath);
-
-  for (const dir of path.split(":")) {
-    const candidate = join(dir || ".", "claude");
-    const info = yield* fs.stat(candidate).pipe(Effect.orElseSucceed(() => undefined));
-
-    if (info?.type === "File" && (info.mode & 0o111) !== 0) {
-      return `Claude Code is on PATH (${candidate}), and Claude Code sessions here get none of the office's instructions; \`yield* Claude()\` in office.ts brings them`;
-    }
-  }
-
-  return undefined;
 });
 
 // Backup, trash and editor leftovers: not meant to load, so not listed.

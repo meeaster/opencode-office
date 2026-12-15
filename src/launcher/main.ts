@@ -1,5 +1,5 @@
 #!/usr/bin/env -S -u BUN_OPTIONS -u NODE_OPTIONS -u NODE_PATH bun --no-install --no-env-file --config=/dev/null
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import { Console, Effect, FileSystem, Result } from "effect";
 
 import { commandWords } from "../command-table.ts";
@@ -100,11 +100,7 @@ const main = Effect.fn("launcher.main")(function* (args: Array<string>) {
     return yield* runProject(yield* recordedRoot(office), command);
   }
   const setup = action === "setup" && !help;
-  // Inspection may name a project from outside it. Resolve the caller's folder before the worker starts in /.
-  const inspect = first === "opencode" && second === "inspect" && office === undefined;
-  const index = words[2] === "--" ? 3 : 2;
-  const folder = inspect && (index === 3 || !words[index]?.startsWith("-")) ? resolve(words[index] ?? ".") : undefined;
-  const search = setup ? installationRoot(office) : discoverProject(office ?? folder ?? process.cwd(), office !== undefined);
+  const search = setup ? installationRoot(office) : discoverProject(office ?? process.cwd(), office !== undefined);
   const found = yield* Effect.result(search);
   if (Result.isFailure(found)) {
     if (help) {
@@ -112,9 +108,6 @@ const main = Effect.fn("launcher.main")(function* (args: Array<string>) {
     }
     if (rootHelp && office === undefined) {
       return 0;
-    }
-    if (folder !== undefined) {
-      return yield* problem("inspect requires an existing folder inside an Office project");
     }
     return yield* found.failure;
   }
@@ -131,7 +124,7 @@ const main = Effect.fn("launcher.main")(function* (args: Array<string>) {
       yield* installProject(dir, { update: [] });
     }
   }
-  const status = yield* runProject(dir, folder ? [...words.slice(0, index), folder, ...words.slice(index + 1)] : args);
+  const status = yield* runProject(dir, args, office ? dir : process.cwd());
   if (status !== 0 && help) {
     yield* Console.log(usage);
   } else if (rootHelp) {

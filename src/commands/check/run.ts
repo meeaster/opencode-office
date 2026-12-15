@@ -21,8 +21,8 @@ import { firewallChecks, officeToolChecks, officeToolLookup, shellCheck, toolsNo
 import { inOrder } from "./ordered.ts";
 import type { Emit } from "./ordered.ts";
 import { drift, packageChecks } from "./packages.ts";
-import { claudeNote } from "../../features/opencode/outside.ts";
-import { outsideSection, versionChecks } from "./repository.ts";
+import { claudeNote } from "./claude.ts";
+import { versionChecks } from "./repository.ts";
 import { runtime } from "./runtime.ts";
 import { servicesRunning, serviceStates, spawnChecks } from "./services.ts";
 
@@ -106,17 +106,12 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
     step(output => selectsPackage(office, "tools") ? versionChecks(office, output.report) : Effect.void),
     step(output => output.report(true, "effect", "using the verified project peer")),
     step(output => Effect.gen(function* () {
-      const root = yield* runtime(office, output.report, run, asked, output.stage);
+      yield* runtime(office, output.report, run, asked, output.stage);
 
       const claude = yield* claudeNote(office.packages);
       if (claude !== undefined) {
         yield* output.show("note", `info outside the office: ${claude}`);
       }
-      if (!selectsPackage(office, "opencode")) {
-        return;
-      }
-      yield* output.detail("outside skills and plugins");
-      yield* outsideSection(office, output.report, root, line => output.show("note", line), run);
     })),
   ] as const;
   // The run's errors and services are every step's, which an array of differently typed steps doesn't infer by itself.

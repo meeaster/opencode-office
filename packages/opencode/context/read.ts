@@ -14,7 +14,7 @@ import type { FirstTurn, StoredMessage } from "./first-turn.ts";
 import { account, pluginPackage, skillOwner, totals } from "./report.ts";
 import type { Accounting, Contribution, Evidence, Inventory, Origins, Scope, Section } from "./report.ts";
 
-/** Every probe session's title, distinct from `office context`'s measured probes. */
+/** Every probe session's title, distinct from `office opencode context probe`'s measured probes. */
 export const probeTitle = "office opencode context estimate";
 
 // Fixed, inert text: the prompt is admitted with resume false, so no model ever reads it.
@@ -118,7 +118,7 @@ const usagePath = (id: string, text: boolean) => `/api/experimental/session/${id
 const realPath = (fs: FileSystem.FileSystem, path: string) => (path.startsWith("/") ? fs.realPath(path).pipe(Effect.orElseSucceed(() => path)) : Effect.succeed(path));
 
 const commonLimitations = [
-  "Token counts are OpenCode's estimates, not provider counts; only office context --model measures with real requests.",
+  "Token counts are OpenCode's estimates, not provider counts; only office opencode context probe --model measures with real requests.",
   "Ownership is confirmed by delivered paths or config entries; a name or plugin-code match alone is inferred.",
   "Contributions appear only when observed; hooks that run only on a real request are not enumerated.",
 ];

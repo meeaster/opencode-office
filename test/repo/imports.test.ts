@@ -14,7 +14,6 @@ type Location = "kernel" | "kernel/commands" | Feature | Package | undefined;
 type Allowed = { from: string; to: Feature | Package | "kernel/commands"; needsApi?: true };
 
 const allowed: ReadonlyArray<Allowed> = [
-  { from: "src/commands/instructions.ts", to: "packages/office", needsApi: true },
   { from: "src/commands/setup.ts", to: "packages/secrets", needsApi: true },
   { from: "src/gather.ts", to: "features/mise-integration", needsApi: true },
   { from: "src/gather.ts", to: "features/tools", needsApi: true },
@@ -38,10 +37,6 @@ const allowed: ReadonlyArray<Allowed> = [
 
 // The distribution wires the host contracts and applied records to these specific modules.
 const distributionImports = [
-  ["src/commands/check/context.ts", "packages/opencode/handles.ts"],
-  ["src/commands/gui.ts", "packages/opencode/panels.ts"],
-  ["src/commands/gui.ts", "packages/opencode/assets.ts"],
-  ["src/commands/opencode.ts", "packages/opencode/assets.ts"],
   ["src/desired.ts", "packages/cron/effective.ts"],
   ["src/desired.ts", "packages/cron/handles.ts"],
   ["src/gather.ts", "packages/cron/handles.ts"],

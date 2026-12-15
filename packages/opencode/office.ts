@@ -7,10 +7,12 @@ import { cron } from "@office/core/cron/handles";
 import { mise } from "@office/core/mise-integration/handles";
 import { tools } from "@office/core/tools/handles";
 import { mergedConfig, writeConfig, writtenConfig } from "./config.ts";
+import { commands } from "./commands.ts";
 import { contextCommand, summary, usage } from "./context/command.ts";
 import { opencode } from "./handles.ts";
 import { describeIgnoredSkills, ignoredFolders, ignoredSkills } from "./plugin/ignored-skills.ts";
 import { preparePlugins } from "./typed-delivery.ts";
+import { runtimeChecks } from "./runtime-checks.ts";
 import { deliveryChecks } from "./delivery-checks.ts";
 import { officeEntries } from "./ownership.ts";
 import { installPanels } from "./panels.ts";
@@ -24,6 +26,7 @@ const failure = (error: unknown) => new PackageError({ message: error instanceof
 export default Package.define({
   settings: Settings,
   commands: {
+    ...commands,
     "opencode context": { summary, usage, result: contextCommand },
   },
   setup: ctx => Effect.gen(function* () {
@@ -62,7 +65,7 @@ export default Package.define({
     const configured = inputs.entries(opencode.config);
     const problems: Array<Problem> = inputs.settings.windows_desktop === true ? yield* windowsDesktopProblems(inputs.office.dir) : [];
 
-    problems.push(...yield* deliveryChecks(inputs));
+    problems.push(...yield* deliveryChecks(inputs), ...yield* runtimeChecks(inputs));
     const applied = yield* readAppliedSettings(inputs.office.dir, "opencode").pipe(
       Effect.catchIf(error => error.problem === "missing-snapshot", () => Effect.succeed(undefined)),
       Effect.mapError(error => new PackageError({ message: error.message })),

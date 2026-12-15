@@ -133,13 +133,6 @@ test("a failed plan replaces the previous observation without disclosing the err
   expect(observation()).not.toContain("private detail");
 });
 
-test("kernel handlers use the evaluated office", () => {
-  using f = fixture();
-  const pair = f.cli("--office", f.dir, "pair");
-  expect(pair.status).toBe(1);
-  expect(pair.stderr).toContain("no OpenCode server configured");
-});
-
 test("launcher-only operations are rejected before evaluation", () => {
   using f = fixture();
   const update = f.cli("packages", "update");
@@ -206,21 +199,4 @@ test("typecheck reaches the project compiler without evaluating a broken office 
   const result = f.cli("--office", f.dir, "typecheck");
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout.trim()).toBe(f.dir + " --noEmit -p tsconfig.json");
-});
-
-test("inspect honors the explicit root and inspects nested config", () => {
-  using f = fixture();
-  const nested = join(f.dir, "repos/child");
-  mkdirSync(nested, { recursive: true });
-  writeFileSync(join(nested, "opencode.json"), "{}");
-  const result = f.cli("opencode", "inspect", "repos/child", "--office", f.dir);
-  expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout).toContain("desired registration");
-  expect(result.stdout).toContain("package note");
-  expect(result.stdout).toContain("native config: repos/<folder-2>/opencode.json");
-});
-
-test("inspect rejects paths escaping the explicit root", () => {
-  using f = fixture();
-  expect(f.cli("opencode", "inspect", "..", "--office", f.dir).stderr).toContain("inside the selected office");
 });

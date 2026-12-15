@@ -236,9 +236,11 @@ Commit the manifests and applicable locks together. `office sync` uses the insta
 | `office sync --release-machine` | Releases matching managed machine files and consent. It is not a dependency reset. |
 | `office opencode inspect [folder]` | Lists [OpenCode sources](docs/opencode-sources.md) on disk for an installed project. |
 | `office opencode context [--dir <folder>] [--model <m>]` / `--session <id>` | Estimates a new session's initial context by owner, or profiles an existing session, with no model request ([details](packages/opencode/README.md#context-diagnostics)). |
-| `office instructions [folder]` / `office instructions --session <id>` | Shows guidance for a folder or stored entries for a running session. |
-| `office pair [--origin <url>]` | Creates a short-lived, one-use connection link. |
-| `office gui dev <package>` | Watches a local panel build. |
+| `office instructions [folder]` / `office opencode instructions --session <id>` | Shows guidance for a folder or stored entries for a running session. |
+| `office opencode context probe --model <m>` | Measures first-request tokens with two real provider calls per model. |
+| `office opencode withdraw` | Removes verified delivery before deselecting OpenCode. |
+| `office opencode pair [--origin <url>]` | Creates a short-lived, one-use connection link. |
+| `office opencode gui dev <package>` | Watches a local panel build. |
 | `office tools postinstall [<package>] [--force]` | Runs pending tool scripts or reruns them explicitly. |
 
 ### Recover an applied office
@@ -256,12 +258,12 @@ Timer services use recorded `applied` routes with an explicit office root. They 
 
 ### Measuring what the office adds
 
-Three commands answer different questions. `office opencode inspect` lists the config and plugin files on disk. `office opencode context` asks the running server what a new session in a folder would start with, and which package put each part there, or profiles an existing session; it sends no model request and reports estimates ([details](packages/opencode/README.md#context-diagnostics)). `office context --model …` measures the office's overhead with two real provider requests per model, described below.
+Three commands answer different questions. `office opencode inspect` lists the config and plugin files on disk. `office opencode context` asks the running server what a new session in a folder would start with, and which package put each part there, or profiles an existing session; it sends no model request and reports estimates ([details](packages/opencode/README.md#context-diagnostics)). `office opencode context probe --model …` measures the office's overhead with two real provider requests per model, described below.
 
-Run `office context` in the folder you want to measure. Pass at least one model in OpenCode's `provider/model` notation, optionally followed by `#variant`:
+Run `office opencode context probe` in the folder you want to measure. Pass at least one model in OpenCode's `provider/model` notation, optionally followed by `#variant`:
 
 ```sh
-office context --model 'openai/gpt-6-luna#low' --model claude-agent/haiku
+office opencode context probe --model 'openai/gpt-6-luna#low' --model claude-agent/haiku
 ```
 
 For each model, the command sends two real requests: one from a fresh empty folder outside the office and one from the current folder. It prompts each session with `Reply with exactly: OK`, counts input tokens including cache reads and writes, and deletes the session. It prints both totals and the difference, followed by each plugin instruction entry and its size in characters.
@@ -293,7 +295,7 @@ An office that doesn't select the package gets none of this: among what it repor
 
 `office setup`, `office sync` and `office up` show what runs now, in stages. Setup's are, in order: Tools, Git and GitHub, Secrets (when creating an identity or SOPS configuration), This machine, Repositories and packages, System packages, Services (including package onboarding) and Checks; `office sync` is the Repositories and packages stage alone and `office up` the Services stage alone. Each stage ends in one line with a short summary and its time.
 
-- **In a terminal** (stdin and stdout both one), a running stage shows a spinner with its elapsed time. A slow command (a mise install, Compose) shows its last three lines under a stationary heading, refreshed at most ten times per second. Success clears the live lines; failure prints the recent output. Questions are prompts. A few steps take the terminal for themselves and pause the display: the `gh auth login` browser login, the system packages step, where mise asks for your sudo password, and `office check` at the end of setup. Setup's closing next steps (`office pair`, the Executor dashboard, provider logins, the shell line) come in a box.
+- **In a terminal** (stdin and stdout both one), a running stage shows a spinner with its elapsed time. A slow command (a mise install, Compose) shows its last three lines under a stationary heading, refreshed at most ten times per second. Success clears the live lines; failure prints the recent output. Questions are prompts. A few steps take the terminal for themselves and pause the display: the `gh auth login` browser login, the system packages step, where mise asks for your sudo password, and `office check` at the end of setup. Setup's closing next steps (`office opencode pair`, the Executor dashboard, provider logins, the shell line) come in a box.
 - **Without a terminal** (agents, cron, a pipe), it prints one plain line per event, `<stage>: <message>`, with no escape codes: `tools`, `git`, `secrets`, `machine`, `repos`, `system`, `services`, `checks`. A command's output appears only when it fails (its last lines, prefixed `| `), or every line with `--verbose`, which also asks git for its progress. Nothing ever prompts: the flags answer, or the command stops naming the flag, as before. The closing steps are `next:` lines. A stop goes to stderr as `office <command>: stopped: <reason>`.
 
 A failure stops the command with exit code 1; Ctrl+C stops it with 130 and stops the commands it started. Rerunning continues: setup skips what is already in place. `office sync` never lets git prompt for a login (it fails that source instead, naming git's error); `office setup` reads every source with your credentials before it syncs.
@@ -742,6 +744,8 @@ Host timers use a fixed PATH that includes the office's Socket Firewall wrappers
 
 **OpenCode address.** `office.opencode` is absent without a managed server. Otherwise it supplies `url` for the host, `containerUrl` for containers and `directory` for the server's session folder.
 
+Package commands also receive `selected`, the IDs in the evaluated selection (including packages without registry entries).
+
 **Machine folder.** Each of a package's own functions and commands gets `machineData`, the package's folder on this machine: `data/<package>/` in the office's state folder, outside the office's folder and never committed. It is for what the package keeps for this machine only, such as values it generates. Office doesn't create it, and a package never gets another package's folder or any other part of the state folder.
 
 **References.** `Standard({ references: { entries: [...] } })` configures the owner's read-only checkouts. A package can contribute its own through `references.add` as above.
@@ -845,6 +849,8 @@ export default Package.define({
 - **Delivered.** Sync publishes the resolved settings, booleans included, in the office's applied settings snapshot (see "Applied settings"). Each top-level setting whose value is text, a number or true/false reaches the package's compose file as `<NAMESPACE>_<NAME>` (here `FLOCI_PORT`), in capitals with other characters as `_`; lists, objects and null don't. A value holding a single quote or a line feed fails, naming the package and the setting.
 - **System setup opt-in.** A system recipe's setting must be a `Schema.Boolean` field whose default is `false`. Only `true` set in `office.ts` turns the recipe on.
 - A secret can't have the variable of a setting the schema declares, whether `office.ts` sets it or not.
+
+Before removing OpenCode from `office.ts`, run `office opencode withdraw` to remove its delivered plugins, retained generations, desktop panels and Git exclusions.
 
 To withdraw a package with running services, run `office down` first. Remove the selection, run `office sync`, then `office up` to restart the remaining services. If you also remove a dependency, update the workspace and root manifests together and run `office install --resolve` first. Keep owner data and service state separate from managed package copies.
 
@@ -1159,7 +1165,7 @@ The app loads a panel only from its own sidecar server, which reads the config o
 
 `office check` reports each panel: installed, registered and this office's build. The install is per machine, so offices that share a panel replace each other's copy and the last sync wins; check names the office that installed a different build. When a package leaves `office.ts`, its panel stays installed, since other offices may use it: inspect the app’s `plugins` list before removing a shared bundle.
 
-While building a local package's panel, `office gui dev <name>` watches the bundle the last sync applied for it and installs each new build, beside the package's own watch build; it runs no package code. `OFFICE_APP_CONFIG_DIR` and `OFFICE_APP_PANELS_DIR` together replace the app machine's config and panels folders, for tests and scratch offices.
+While building a local package's panel, `office opencode gui dev <name>` watches the bundle the last sync applied for it and installs each new build, beside the package's own watch build; it runs no package code. `OFFICE_APP_CONFIG_DIR` and `OFFICE_APP_PANELS_DIR` together replace the app machine's config and panels folders, for tests and scratch offices.
 
 ### Services
 
@@ -1321,7 +1327,7 @@ curl -u "opencode:$P" -X POST -H 'content-type: application/json' \
 
 Use the address in `Standard`'s `opencode.server.url` and your actual state and office directories.
 
-`office setup` deploys apps (through `office up`, with the `executor` package) and runs checks. It makes no model request and does not verify a provider's billing or model access. `office pair` prints the next-step link for the desktop app or a browser.
+`office setup` deploys apps (through `office up`, with the `executor` package) and runs checks. It makes no model request and does not verify a provider's billing or model access. `office opencode pair` prints the next-step link for the desktop app or a browser.
 
 OpenCode's API picks a session's folder from the `x-opencode-directory` header or the `location[directory]` query parameter; it ignores `?directory=` and falls back to its start folder.
 

@@ -35,7 +35,7 @@ Done when `office-<name>` is listed with `features.gui` and `state.status` `acti
 
    It listens on WSL's loopback only and starts one Windows process per connection; avoid `netsh portproxy`, which listens on a network address. With mirrored networking, skip it. Done when `curl http://127.0.0.1:<port>/json/list` lists the app's page.
 3. `agent-browser --session <name> connect <port>`, then as in the headless recipe: a session in the office (Home, then the session, or a new one in the office's project), **Toggle review**, the panel's tab, `snapshot`. Check `agent-browser get url` first: a stray `about:blank` tab gives empty snapshots; `tab list` and switch to the app's page.
-4. Rebuild, let `office gui dev <name>` (or `office sync`) install it, and snapshot again. Done when the change shows.
+4. Rebuild, let `office opencode gui dev <name>` (or `office sync`) install it, and snapshot again. Done when the change shows.
 
 ## Afterwards
 

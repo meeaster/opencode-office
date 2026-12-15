@@ -1,18 +1,17 @@
 import { basename, dirname, join, relative, sep } from "node:path";
 import { Effect, FileSystem } from "effect";
-import { configFile, installedPanelNames, isRegistered, locate, panelDir, readPanelRecord } from "../../../packages/opencode/panels.ts";
-import { OfficeError } from "../../office.ts";
-import type { AssetPaths } from "../../../packages/opencode/assets.ts";
-import { bundleChecks } from "../../../packages/opencode/bundles.ts";
-import type { Office } from "../../office.ts";
-import { separateFolders } from "../../layout.ts";
+import { configFile, installedPanelNames, isRegistered, locate, panelDir, readPanelRecord } from "./panels.ts";
+import { PackageError } from "@office/core/sdk";
+import type { AssetPaths } from "./assets.ts";
+import { bundleChecks } from "./bundles.ts";
+import type { OfficeInfo as Office } from "@office/core/sdk";
 import { configSources, conventionSources, projectDirectories } from "./native.ts";
 import type { Source } from "./native.ts";
-import { officeTarget, pluginFolder, readCopies } from "../../../packages/opencode/ownership.ts";
-import { typeAt } from "../../lib/files.ts";
+import { officeTarget, pluginFolder, readCopies } from "./ownership.ts";
+import { typeAt } from "./files.ts";
 
 /** Desktop registrations can outlive the declaration or the entire package. */
-const desktopSources = Effect.fnUntraced(function* (office: Office, { selected, assets }: Inspection) {
+const desktopSources = Effect.fnUntraced(function* (office: Pick<Office, "dir" | "name">, { selected, assets }: Inspection) {
   const location = yield* locate(undefined, false);
 
   if (location.kind !== "app") {
@@ -45,11 +44,11 @@ const desktopSources = Effect.fnUntraced(function* (office: Office, { selected, 
   return found.length ? found : ["desktop: no panel installation recorded here for this office"];
 });
 
-const layoutFolders = new Set(["references", ...separateFolders]);
+const layoutFolders = new Set(["references", "repos", "scratch"]);
 
 // Echo structural Office names only. An arbitrary directory, even one with ordinary filename
 // syntax, may carry a credential. Ordinals refer to the single ancestor chain being inspected.
-function scopePath(office: Office, dir: string) {
+function scopePath(office: Pick<Office, "dir" | "name">, dir: string) {
   if (dir === office.dir) {
     return "";
   }
@@ -62,7 +61,7 @@ function scopePath(office: Office, dir: string) {
 
 type Inspection = { selected: ReadonlySet<string>; assets: ReadonlyMap<string, AssetPaths> };
 
-export const inspectProject = Effect.fn("opencode.inspectProject")(function* (folder: string, office: Office, gathered: Inspection) {
+export const inspectProject = Effect.fn("opencode.inspectProject")(function* (folder: string, office: Pick<Office, "dir" | "name">, gathered: Inspection) {
   const fs = yield* FileSystem.FileSystem;
   const dirs = yield* projectDirectories(office.dir, folder);
   const { selected, assets } = gathered;
@@ -139,4 +138,4 @@ export const inspectProject = Effect.fn("opencode.inspectProject")(function* (fo
   }
 
   return [...lines, ...yield* desktopSources(office, gathered)];
-}, Effect.catchTag("PlatformError", () => Effect.fail(new OfficeError({ message: "cannot inspect: an inventory path is unreadable" }))));
+}, Effect.catchTag("PlatformError", () => Effect.fail(new PackageError({ message: "cannot inspect: an inventory path is unreadable" }))));

@@ -1,0 +1,32 @@
+import { expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fixture, write } from "./opencode-scope.fixture.ts";
+
+test("withdraw refuses drift before removing delivery, then removes all generations and only this office's panel registration", async () => {
+  using f = await fixture();
+  f.select("both");
+  const config = join(f.env.OFFICE_APP_CONFIG_DIR, "opencode.jsonc");
+  write(config, '{ // owner\n "plugins": ["another"], "share": "manual" }');
+  await f.run(["sync", "--packages"]);
+  f.write("packages/local/extensions/server/index.js", f.read("packages/local/extensions/server/index.js") + "\n// second generation");
+  await f.run(["sync", "--packages"]);
+  const retained = join(f.dir, ".office/runtime/plugins/common");
+  expect(readdirSync(retained)).toHaveLength(2);
+  const panel = join(f.env.OFFICE_APP_PANELS_DIR, "common/gui-experimental.cjs");
+  const original = readFileSync(panel, "utf8");
+  write(panel, "foreign");
+  const withdraw = ["opencode", "withdraw"];
+  expect(await f.run(withdraw, 1)).toContain("cannot withdraw changed panel");
+  expect(readdirSync(retained)).toHaveLength(2);
+  write(panel, original);
+  f.write(".opencode/plugins/owner.txt", "mine");
+  expect(await f.run(withdraw)).toContain("Withdrew OpenCode");
+  expect(readdirSync(retained)).toEqual([]);
+  expect(existsSync(panel)).toBe(false);
+  expect(Bun.JSONC.parse(readFileSync(config, "utf8"))).toEqual({ plugins: ["another"], share: "manual" });
+  expect(readFileSync(config, "utf8")).toContain("// owner");
+  expect(readdirSync(join(f.dir, ".opencode/plugins"))).toEqual(["owner.txt"]);
+  expect(f.read(".git/info/exclude")).not.toContain(".opencode/plugins/common");
+  await f.run(withdraw);
+});

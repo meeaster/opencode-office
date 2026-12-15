@@ -132,7 +132,7 @@ export const dispatchGathered = Effect.fn("directCommands.dispatchGathered")(fun
     return yield* new OfficeError({ message: `${match.name}: ${problems.join("; ")}` });
   }
   const [{ owner, command, settings = {} }] = match.matches;
-  const inputs: CommandInputs = { ...(applied && { applied: applied(owner) }), office: officeInfo(office), machineData: machineData(office, owner), entries: load.entries, settings: structuredClone(settings), args: match.args, updateExcluded: yield* exclusionUpdate(office) };
+  const inputs: CommandInputs = { selected: new Set(load.selected), ...(applied && { applied: applied(owner) }), office: officeInfo(office), machineData: machineData(office, owner), entries: load.entries, settings: structuredClone(settings), args: match.args, updateExcluded: yield* exclusionUpdate(office) };
 
   if (command.run) {
     yield* restore;

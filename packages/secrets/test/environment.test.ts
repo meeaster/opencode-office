@@ -39,7 +39,7 @@ const refuse = () => Effect.die("not in these tests");
 const host = { timers: { set: refuse, clear: refuse, status: refuse } };
 
 function inputs(args: Array<string>, overrides: Partial<Settings> = {}): CommandInputs<Settings> {
-  return { office: { ...managed, dir: office.dir }, machineData: office.machineData, entries, settings: { ...settings, ...overrides }, args, updateExcluded: refuse };
+  return { office: { ...managed, dir: office.dir }, machineData: office.machineData, entries, settings: { ...settings, ...overrides }, selected: new Set<string>(), args, updateExcluded: refuse };
 }
 
 const command = (name: string, args: Array<string>, overrides: Partial<Settings> = {}) => {

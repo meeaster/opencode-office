@@ -44,6 +44,6 @@ test("explicit registrations: staged failures preserve the previous server bundl
   expect(existsSync(link)).toBe(false);
   expect(readFileSync(appConfig, "utf8")).toBe(registration);
   expect(readFileSync(panel, "utf8")).toBe("// a later office's copy");
-  expect(await f.run(["gui", "dev", "common"], 1)).toContain("common has no panel registered with opencode.panels.add");
+  expect(await f.run(["opencode", "gui", "dev", "common"], 1)).toContain("common has no panel registered with opencode.panels.add");
   expect(existsSync(join(f.builder, ".opencode/plugins/independent.js"))).toBe(true);
 }, 60_000);

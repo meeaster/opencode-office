@@ -3,14 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { ConfigProvider, Effect, Schema } from "effect";
+import { ConfigProvider, Effect } from "effect";
 
-import { appConfigDirVariable as configDirVariable, appPanelsDirVariable as panelsDirVariable } from "../../../lib/env.ts";
-import { installPanel, locate } from "../../../../packages/opencode/panels.ts";
-import { loadOffice } from "../../../office.ts";
-import { OfficeConfig } from "../../../schema.ts";
+import { installPanel, locate } from "../panels.ts";
 import { inspectProject } from "../inspect.ts";
-import { run } from "../../../../test/support/effect.ts";
+import { run } from "../../../test/support/effect.ts";
 
 let root: string;
 
@@ -24,7 +21,7 @@ afterEach(() => {
 
 /** `effect` on an app machine in this test's folder. */
 function onApp<A, E, R>(effect: Effect.Effect<A, E, R>) {
-  return Effect.provideService(effect, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { [configDirVariable]: join(root, "app"), [panelsDirVariable]: join(root, "panels") } }));
+  return Effect.provideService(effect, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { OFFICE_APP_CONFIG_DIR: join(root, "app"), OFFICE_APP_PANELS_DIR: join(root, "panels") } }));
 }
 
 function write(path: string, text: string) {
@@ -35,7 +32,7 @@ function write(path: string, text: string) {
 test("inspect lists a desktop panel only by this office's own record, and a bundle that isn't a regular file as missing", async () => {
   const office = join(root, "office");
   const bundle = join(office, "packages/common/gui/dist/gui-experimental.cjs");
-  const project = await run(loadOffice(office, Schema.decodeUnknownSync(OfficeConfig)({ name: "sample" })));
+  const project = { dir: office, name: "sample" };
   const selected = new Set(["common"]);
   const assets = new Map<string, { panel: string }>();
   write(bundle, "module.exports = {}");

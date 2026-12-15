@@ -35,7 +35,7 @@ test("the plain renderer writes one line per event, prefixed with the stage's ke
     yield* stage.done("3 tools");
     expect(reporter.active).toBeUndefined();
     yield* reporter.note("between stages");
-    yield* reporter.finish([{ title: "Next steps", items: [{ label: "Pair", value: "office pair" }, { label: "Add this line:" }, { label: "", value: "source ~/env.sh" }] }]);
+    yield* reporter.finish([{ title: "Next steps", items: [{ label: "Pair", value: "office opencode pair" }, { label: "Add this line:" }, { label: "", value: "source ~/env.sh" }] }]);
   }));
 
   expect(out).toEqual([
@@ -49,7 +49,7 @@ test("the plain renderer writes one line per event, prefixed with the stage's ke
     "tools: done: 3 tools",
     "office setup: between stages",
     "office setup: done (0s)",
-    "next: Pair: office pair",
+    "next: Pair: office opencode pair",
     "next: Add this line",
     "next: source ~/env.sh",
   ]);

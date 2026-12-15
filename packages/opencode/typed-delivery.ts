@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Effect, FileSystem, Schema } from "effect";
 import { canonicalJson } from "@office/core/sdk/applied-settings";
+import { atomicWrite } from "./atomic-write.ts";
 import { sha256 } from "./hash.ts";
 import { renameNoReplace } from "./no-replace.ts";
 import type { Entry, OfficeInfo, PrepareSyncInputs } from "@office/core/sdk";
@@ -13,7 +14,7 @@ import { bundlePackagePlugin, deliveredDifferences, readBundleRecords, recordCur
 import type { BundleRecord } from "./bundles.ts";
 import { requirePluginDestination } from "./delivery.ts";
 import { officeFailure, readText, typeAt } from "./files.ts";
-import { copyFolder, pluginFolder, readCopies, writeCopies } from "./ownership.ts";
+import { copyFolder, officeEntries, pluginFolder, readCopies, writeCopies } from "./ownership.ts";
 
 const pluginAssets = (id: string, digest: string) => join(".office/runtime/plugins", id, digest);
 const error = (message: string) => new PackageError({ message });
@@ -58,6 +59,23 @@ const retainedDigest = Effect.fnUntraced(function* (path: string, validate: bool
     return [file.path, file.mode, sha256(yield* fs.readFile(join(path, file.path)))];
   }), { concurrency: 8 });
   return sha256(JSON.stringify(rows));
+});
+
+// Active bundle receipts change with each sync; keep the content hashes of older generations too.
+const generationPath = (office: OfficeInfo) => join(office.dir, copyFolder, "generations.json");
+const Generations = Schema.fromJsonString(Schema.Record(Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*\/[a-f0-9]{64}$/)), Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))));
+const generations = Effect.fnUntraced(function* (office: OfficeInfo) {
+  const path = generationPath(office);
+  const type = yield* typeAt(path);
+  if (!type) {
+    return {};
+  }
+  if (type !== "File") {
+    return yield* error(`${path} is not a regular file`);
+  }
+  return yield* Schema.decodeUnknownEffect(Generations, { onExcessProperty: "error" })(yield* readText(path)).pipe(
+    Effect.mapError(() => error(`invalid generation receipts at ${path}`)),
+  );
 });
 
 const candidate = Effect.fnUntraced(function* (office: OfficeInfo, staging: string, pkg: Entry<ServerPlugin>, previous: BundleRecord | undefined, resolution: string) {
@@ -126,7 +144,7 @@ const unchanged = Effect.fnUntraced(function* (target: string, record?: BundleRe
   return (yield* typeAt(target)) === "Directory" && !(yield* deliveredDifferences(target, record.files)).length;
 });
 
-const receipts = Effect.fnUntraced(function* (office: OfficeInfo) {
+const receipts = Effect.fnUntraced(function* (office: OfficeInfo, strict = false) {
   yield* requirePluginDestination(office);
   const copies = yield* readCopies(office);
   const path = join(office.dir, copyFolder, "bundles.json");
@@ -134,7 +152,7 @@ const receipts = Effect.fnUntraced(function* (office: OfficeInfo) {
   if (type && type !== "File") {
     return yield* error(`${path} is not a regular file`);
   }
-  return { copies, records: yield* readBundleRecords(office) };
+  return { copies, records: yield* readBundleRecords(office, strict), generations: yield* generations(office) };
 });
 
 type Receipts = Effect.Success<ReturnType<typeof receipts>>;
@@ -211,6 +229,15 @@ const deliver = Effect.fn("opencode.deliverPreparedPlugins")(function* (office: 
     yield* fs.remove(target, { recursive: true });
     changes.push(`removed plugin ${pluginFolder}/${id}`);
   }
+  const kept = { ...previous.generations };
+  for (const [id, record] of [...previous.records, ...records]) {
+    if (record.binding) {
+      kept[`${id}/${record.binding.digest}`] = record.binding.content;
+    }
+  }
+  if (!isDeepStrictEqual(kept, previous.generations)) {
+    yield* atomicWrite(generationPath(office), JSON.stringify(kept, null, 2) + "\n");
+  }
   if (!isDeepStrictEqual(records, previous.records)) {
     yield* writeBundleRecords(office, records);
   }
@@ -237,4 +264,69 @@ export const preparePlugins = Effect.fn("opencode.preparePlugins")(function* ({ 
   }
   yield* inspect(office, items, previous);
   return { paths: items.map(item => `${pluginFolder}/${item.id}`), deliver: () => deliver(office, items, previous) };
+}, officeFailure);
+
+/** Check every owned target before removing any; never traverse a redirected parent. */
+export const planWithdrawal = Effect.fn("opencode.planWithdrawal")(function* (office: OfficeInfo, plugins: ReadonlyArray<string>) {
+  const previous = yield* receipts(office, true);
+  const fs = yield* FileSystem.FileSystem;
+  const excluded = yield* officeEntries(office);
+  const remove: Array<string> = [];
+  for (const id of new Set([...plugins, ...previous.records.keys()])) {
+    const path = join(pluginFolder, id);
+    if (!excluded.includes(path) && (yield* typeAt(join(office.dir, path)))) {
+      return yield* error(`cannot withdraw unowned or changed plugin ${path}`);
+    }
+  }
+  for (const relative of excluded) {
+    const path = join(office.dir, relative);
+    if (!(yield* typeAt(path))) {
+      continue;
+    }
+    const id = relative.slice(pluginFolder.length + 1);
+    if (previous.copies.has(id) && !(yield* unchanged(path, previous.records.get(id)))) {
+      return yield* error(`cannot withdraw unowned or changed plugin ${relative}`);
+    }
+    remove.push(path);
+  }
+  const known = { ...previous.generations };
+  for (const [id, record] of previous.records) {
+    if (record.binding) {
+      known[`${id}/${record.binding.digest}`] = record.binding.content;
+    }
+  }
+  const base = join(office.dir, ".office/runtime/plugins");
+  if (yield* typeAt(base)) {
+    if ((yield* fs.realPath(base)) !== base || (yield* typeAt(base)) !== "Directory") {
+      return yield* error(`cannot withdraw through redirected generation folder ${base}`);
+    }
+    for (const id of yield* fs.readDirectory(base)) {
+      const dir = join(base, id);
+      if ((yield* typeAt(dir)) !== "Directory") {
+        return yield* error(`cannot withdraw foreign generation folder ${dir}`);
+      }
+      for (const digest of yield* fs.readDirectory(dir)) {
+        if (!Object.hasOwn(known, `${id}/${digest}`)) {
+          return yield* error(`cannot withdraw unrecorded generation ${dir}/${digest}`);
+        }
+      }
+    }
+  }
+  for (const [key, hash] of Object.entries(known)) {
+    const path = join(base, key);
+    if (!(yield* typeAt(path))) {
+      continue;
+    }
+    if ((yield* retainedDigest(path)) !== hash) {
+      return yield* error(`cannot withdraw changed retained generation ${path}`);
+    }
+    remove.push(path);
+  }
+  for (const file of ["copies.json", "bundles.json", "generations.json"]) {
+    const path = join(office.dir, copyFolder, file);
+    if (yield* typeAt(path)) {
+      remove.push(path);
+    }
+  }
+  return { excluded, remove: () => Effect.forEach(remove, path => fs.remove(path, { recursive: true, force: true }), { discard: true }) };
 }, officeFailure);

@@ -2,12 +2,12 @@
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect, FileSystem, Result, Schema } from "effect";
-import { OfficeError } from "../../office.ts";
-import { decode, openDecodeOptions } from "../../parse.ts";
-import { exists, typeAt } from "../../lib/files.ts";
+import { PackageError } from "@office/core/sdk";
+import { decode, openDecodeOptions } from "./decode.ts";
+import { exists, typeAt } from "./files.ts";
 
 /** A plugin entry as its source: the source itself, `{ package, options }`, or V1's `[source, options]`. */
-import { PluginSource } from "../../../packages/opencode/plugin-source.ts";
+import { PluginSource } from "./plugin-source.ts";
 const Plugins = Schema.Array(PluginSource.pipe(Schema.catchDecoding(() => Effect.succeedSome("")))).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([])));
 const Declaration = Schema.Struct({ plugin: Plugins, plugins: Plugins });
 
@@ -105,13 +105,13 @@ export const projectDirectories = Effect.fn("opencode.projectDirectories")(funct
   const fs = yield* FileSystem.FileSystem;
 
   if ((yield* statOption(folder))?.type !== "Directory") {
-    return yield* new OfficeError({ message: "inspect requires an existing folder" });
+    return yield* new PackageError({ message: "inspect requires an existing folder" });
   }
 
   const current = yield* fs.realPath(folder);
 
   if (!within(root, current)) {
-    return yield* new OfficeError({ message: "inspect folder must be inside the selected office" });
+    return yield* new PackageError({ message: "inspect folder must be inside the selected office" });
   }
 
   const dirs = [current];

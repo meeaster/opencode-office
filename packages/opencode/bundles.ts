@@ -174,7 +174,7 @@ const recordPath = Effect.fnUntraced(function* (office: Pick<OfficeInfo, "dir">)
 });
 
 /** What each delivered bundle was made from. A record that can't be read is none: sync bundles again. */
-export const readBundleRecords = Effect.fn("opencode.readBundleRecords")(function* (office: Pick<OfficeInfo, "dir">) {
+export const readBundleRecords = Effect.fn("opencode.readBundleRecords")(function* (office: Pick<OfficeInfo, "dir">, strict = false) {
   const path = yield* recordPath(office);
 
   if ((yield* typeAt(path)) !== "File") {
@@ -183,6 +183,9 @@ export const readBundleRecords = Effect.fn("opencode.readBundleRecords")(functio
   const parsed = parseJson(yield* readText(path));
   const read = Result.isSuccess(parsed) ? decode(BundleRecords, parsed.success) : undefined;
 
+  if (strict && (!read || Result.isFailure(read))) {
+    return yield* new PackageError({ message: `invalid bundle receipts at ${path}` });
+  }
   return new Map(read && Result.isSuccess(read) ? Object.entries(read.success) : []);
 }, officeFailure);
 

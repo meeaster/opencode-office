@@ -110,7 +110,7 @@ function command(name: string, settings: Given, offered: Array<Offered> = []) {
   if (found === undefined) {
     throw new Error(`no command ${name}`);
   }
-  const inputs: CommandInputs<Given> = { office: office_(), machineData: join(office, "state/data/skills"), entries: entriesOf(offered), settings, args: [], updateExcluded };
+  const inputs: CommandInputs<Given> = { office: office_(), machineData: join(office, "state/data/skills"), entries: entriesOf(offered), settings, selected: new Set<string>(), args: [], updateExcluded };
 
   return { found, inputs };
 }

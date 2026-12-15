@@ -1,16 +1,15 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Effect } from "effect";
-import { OfficeError } from "../../../src/office.ts";
+import { ConfigProvider, Effect } from "effect";
+import { PackageError } from "@office/core/sdk";
 
-import { requestOpenCode } from "../../../src/features/opencode/opencode-request.ts";
-import { sessionInstructions } from "../../../src/commands/session-instructions.ts";
-import { httpClient } from "../../../src/lib/http.ts";
-import { failureOf, run } from "../../support/effect.ts";
-import { fixtureOffice } from "../../support/office.ts";
+import { connection, clientLayer } from "../request.ts";
+import { sessionInstructions } from "../session-instructions.ts";
+import { failureOf, run } from "../../../test/support/effect.ts";
+import { fixtureOffice } from "../../../test/support/office.ts";
 
 test("reads only the requested session's stored entries, preserving custom keys and multiline text", async () => {
   const dir = mkdtempSync(join(tmpdir(), "office-session-instructions-"));
@@ -41,14 +40,16 @@ test("reads only the requested session's stored entries, preserving custom keys 
   });
 
   try {
-    writeFileSync(join(dir, "secrets.env"), "OPENCODE_PASSWORD=fixture\n");
+    mkdirSync(join(dir, "opencode"));
+    writeFileSync(join(dir, "opencode/service.json"), JSON.stringify({ url: server.url.origin, password: "fixture" }));
     const office = await fixtureOffice(dir, { name: "proof", state: ".", opencode: { url: server.url.origin } });
-    const read = (id: string) => sessionInstructions(office, id).pipe(Effect.provide(httpClient));
+    const read = (id: string) => connection(office).pipe(Effect.flatMap(auth => sessionInstructions(auth, id)),
+      Effect.provide(clientLayer), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { XDG_STATE_HOME: dir } })));
 
     expect(await run(read("ses_full"))).toBe("## custom\n\nFirst line\n\n  indented\n\n\n## extra\n\nLast");
     expect(await run(read("ses_empty"))).toBe("No stored instruction entries for ses_empty.");
-    expect(await failureOf(read("ses_missing"))).toEqual(new OfficeError({ message: `no instruction-entry endpoint or session ses_missing at ${server.url.origin}; check the session ID and server version` }));
-    expect(await failureOf(read("ses_invalid"))).toEqual(new OfficeError({ message: `OpenCode at ${server.url.origin} did not return session instruction entries` }));
+    expect(await failureOf(read("ses_missing"))).toEqual(new PackageError({ message: `no instruction-entry endpoint or session ses_missing at ${server.url.origin}; check the session ID and server version` }));
+    expect(await failureOf(read("ses_invalid"))).toEqual(new PackageError({ message: `OpenCode at ${server.url.origin} did not return session instruction entries` }));
   } finally {
     await server.stop(true);
     rmSync(dir, { recursive: true, force: true });
@@ -59,7 +60,7 @@ test("requests without an opencode block name the missing configuration", async 
   const dir = mkdtempSync(join(tmpdir(), "office-no-server-"));
   try {
     const office = await fixtureOffice(dir, { name: "proof" });
-    expect(await failureOf(requestOpenCode(office, "GET", "/api/info"))).toEqual(new OfficeError({ message: "no OpenCode server configured; set opencode.server in Standard() in office.ts" }));
+    expect(await failureOf(connection(office))).toEqual(new PackageError({ message: "no OpenCode server configured; set opencode.server in Standard() in office.ts" }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -20,6 +20,7 @@ test("compiled offline inventory distinguishes scoped declarations, links and de
     const sync = ["sync", "--packages"];
     const inspect = ["opencode", "inspect", "repos/builder/sample"];
 
+    expect(await f.run(inspect)).toContain("package cron");
     await f.run(sync);
     expect(lstatSync(link).isDirectory()).toBe(true);
     symlinkSync("common", path(".opencode/plugins/owner-alias"));
@@ -32,7 +33,7 @@ test("compiled offline inventory distinguishes scoped declarations, links and de
     write(path(".opencode/opencode.jsonc"), edited);
     write(join(f.env.XDG_CONFIG_HOME, "opencode/opencode.json"), '{"plugins":["hidden-global-plugin"]}');
     write(f.imports, "");
-    const report = await f.run(["opencode", "inspect", f.repo], 0, f.home);
+    const report = await f.run(["--office", f.dir, "opencode", "inspect", f.repo], 0, f.home);
     expect(readFileSync(f.imports, "utf8")).toBe("setup\n");
     expect(await f.run(inspect)).toBe(report);
     expect(report).toContain("[folder repos/<folder-2>] configured local directory: repos/<folder-2>/.opencode/opencode.jsonc#plugins[0]");
@@ -79,11 +80,13 @@ test("compiled offline inventory distinguishes scoped declarations, links and de
 
 test("hostile inspect arguments cannot inject lines or disclose paths", async () => {
   using f = await fixture();
+  expect(await f.run(["opencode", "inspect", ".."], 1)).toContain("inside the selected office");
   const flag = await f.run(["opencode", "inspect", "--hidden-flag\nINJECTED"], 1);
   const folder = join(f.home, "hidden-lookup\nINJECTED");
   const failed = await f.run(["opencode", "inspect", folder], 1);
   const explicit = await f.run(["--office", f.dir, "opencode", "inspect", folder], 1);
-  expect(flag).toContain(String.raw`--hidden-flag\x0aINJECTED`);
+  expect(flag).toContain("usage: office opencode inspect [folder]");
+  expect(flag).not.toContain("INJECTED");
   expect(explicit).toContain("inspect requires an existing folder");
   expect(explicit).not.toMatch(/hidden-lookup|INJECTED/);
   expect(failed).not.toMatch(/hidden-lookup|INJECTED/);

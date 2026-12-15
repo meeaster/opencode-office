@@ -295,6 +295,8 @@ export type AppliedCommand = {
  * What a command's handler gets: the office, registries, current decoded settings and arguments.
  */
 export type CommandInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & {
+  /** IDs in the evaluated selection, including packages without registry entries. */
+  readonly selected: ReadonlySet<string>;
   readonly applied?: AppliedCommand;
   readonly args: ReadonlyArray<string>;
 } & ExclusionUpdate;

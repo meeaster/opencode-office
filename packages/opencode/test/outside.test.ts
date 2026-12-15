@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { claudeNote, describeOutside, scanOutside, sessionPlaces, shadowing, withLoaded } from "../outside.ts";
-import { run } from "../../../../test/support/effect.ts";
+import { describeOutside, scanOutside, sessionPlaces, shadowing, withLoaded } from "../outside.ts";
+import { run } from "../../../test/support/effect.ts";
 
 let dir: string;
 let home: string;
@@ -245,22 +245,4 @@ test("warns about an outside skill or plugin with the name of one the office pro
     "skill office at ~/.claude/skills/office has the name of package office's skill; the server reports no skill folder of that name loaded",
     "skill writing at ~/.claude/skills/writing has the name of the office's skill .agents/skills/writing; the server loads another one outside the office, at ~/.agents/skills/writing",
   ]);
-});
-
-const claudeNoteFor = (names: Array<string>, path: string) => run(claudeNote(names.map(name => ({ name })), path));
-
-test("a claude on PATH in an office that doesn't select the claude package gets a note naming the entry that brings the instructions", async () => {
-  const empty = join(dir, "empty bin");
-  const tools = join(dir, "tool bin");
-  const claude = join(tools, "claude");
-
-  mkdirSync(empty);
-  mkdirSync(tools);
-  writeFileSync(claude, "not executable\n");
-  expect(await claudeNoteFor([], `${empty}:${tools}`)).toBeUndefined();
-
-  chmodSync(claude, 0o755);
-  expect(await claudeNoteFor([], `${empty}:${tools}`)).toBe(`Claude Code is on PATH (${claude}), and Claude Code sessions here get none of the office's instructions; \`yield* Claude()\` in office.ts brings them`);
-  expect(await claudeNoteFor(["claude"], `${empty}:${tools}`)).toBeUndefined();
-  expect(await claudeNoteFor([], empty)).toBeUndefined();
 });

@@ -12,7 +12,7 @@ test("gui dev evaluates once and watches the declared panel, refusing redirected
   f.select("both");
   await f.run(sync);
   const settled = setups();
-  const dev = Bun.spawn([f.exe, "gui", "dev", "common"], { cwd: f.dir, env: f.env, stdout: "pipe", stderr: "pipe" });
+  const dev = Bun.spawn([f.exe, "opencode", "gui", "dev", "common"], { cwd: f.dir, env: f.env, stdout: "pipe", stderr: "pipe" });
   const timeout = setTimeout(() => dev.kill("SIGKILL"), 10_000);
 
   try {
@@ -56,11 +56,11 @@ test("gui dev evaluates once and watches the declared panel, refusing redirected
   write(join(f.dir, "builds/desktop/built.cjs"), "// built elsewhere");
   rmSync(join(pkg, "desktop"), { recursive: true });
   symlinkSync("../../builds/desktop", join(pkg, "desktop"));
-  expect(await f.run(["gui", "dev", "common"], 1)).toContain(`without redirects: ${pkg}/desktop`);
+  expect(await f.run(["opencode", "gui", "dev", "common"], 1)).toContain("panel's folder leads outside the package");
   rmSync(join(pkg, "desktop"));
   mkdirSync(join(pkg, "desktop"));
   write(join(pkg, "other.cjs"), "// another file");
   symlinkSync("../other.cjs", join(pkg, "desktop/built.cjs"));
-  expect(await f.run(["gui", "dev", "common"], 1)).toContain(`without redirects: ${pkg}/desktop/built.cjs`);
+  expect(await f.run(["opencode", "gui", "dev", "common"], 1)).toContain("without redirected paths: desktop/built.cjs");
   expect(readFileSync(panel, "utf8")).toBe(synced);
 }, 60_000);

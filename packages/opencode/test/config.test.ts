@@ -43,12 +43,13 @@ const check = (entries: Entries) => run(definition.check!({ ...syncInputs(entrie
 test("the package check uses defaults before sync and the published folders thereafter, regardless of desired settings", async () => {
   const inputs = syncInputs(entriesOf());
   inputs.settings.ignore_claude_synced_skills = false;
-  expect(await run(definition.check!({ ...inputs, host }))).toEqual([
+  const ignored = () => run(definition.check!({ ...inputs, host }).pipe(Effect.map(results => results.filter(row => row.message.startsWith("ignored skill folders:")))));
+  expect(await ignored()).toEqual([
     { level: "passed", message: expect.stringContaining("ignored skill folders: ~/.claude/skills/synced:") },
   ]);
 
   await run(writeAppliedSnapshot(inputs.office.dir, { opencode: { ignore_claude_synced_skills: false, ignore_skill_folders: ["published"] } }));
-  expect(await run(definition.check!({ ...inputs, host }))).toEqual([
+  expect(await ignored()).toEqual([
     { level: "passed", message: expect.stringContaining("published:") },
   ]);
 });

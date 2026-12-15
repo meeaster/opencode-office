@@ -12,7 +12,7 @@ import { json, text } from "./render.ts";
 
 export { usage };
 
-export const summary = "Estimate what fills a new session's context before you type and which package put it there, or profile an existing session (--session); sends no model request. For config and plugin files on disk use office opencode inspect; to measure with two real provider requests use office context --model";
+export const summary = "Estimate what fills a new session's context before you type and which package put it there, or profile an existing session (--session); sends no model request. For config and plugin files on disk use office opencode inspect; to measure with two real provider requests use office opencode context probe --model";
 
 const failure = (message: string) => new PackageError({ message: `${message}; usage: office opencode context ${usage}` });
 

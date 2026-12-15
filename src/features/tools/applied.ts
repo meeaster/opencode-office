@@ -114,7 +114,7 @@ export const activate = Effect.fn("applied.activate")(function* (office: Pick<Of
  * undefined when none is applied. Fails, naming the drift, when that executable isn't the file
  * activation measured, so no other copy is used in its place.
  */
-export const appliedExecutable = Effect.fn("applied.appliedExecutable")(function* (office: Pick<Office, "state" | "opencode">, bin: string) {
+export const appliedExecutable = Effect.fn("applied.appliedExecutable")(function* (office: Pick<Office, "state">, bin: string) {
   const tools = toolsState(office);
 
   for (const [name, tool] of (yield* readApplied(office)).tools) {
@@ -136,7 +136,7 @@ export const appliedExecutable = Effect.fn("applied.appliedExecutable")(function
 }, Effect.catchTag("AppliedToolsError", error => Effect.fail(new OfficeError({ message: error.message }))));
 
 /** Tells the office's scripts where its tools are (`@office/tools/applied`); writes only when that changes. */
-export const publishToolsLocation = Effect.fn("applied.publishToolsLocation")(function* (office: Pick<Office, "dir" | "state" | "opencode">) {
+export const publishToolsLocation = Effect.fn("applied.publishToolsLocation")(function* (office: Pick<Office, "dir" | "state">) {
   const fs = yield* FileSystem.FileSystem;
   const location: ToolsLocation = { mode: "host", tools: toolsState(office) };
   const text = `${JSON.stringify(location)}\n`;

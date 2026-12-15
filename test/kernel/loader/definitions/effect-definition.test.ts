@@ -324,7 +324,7 @@ test("each function, a command's handler and a full-sync item's run are read onc
   const { manifest: definition } = await notes(p);
   const inputs = { office: { ...office, dir: p.dir }, machineData, entries, settings: {}, updateExcluded: () => Effect.succeed([]) };
   const sync = () => run(definition.sync?.({ ...inputs, exclude: () => Effect.void }) ?? Effect.void);
-  const result = () => run(definition.commands["notes go"].result?.({ ...inputs, args: [] }) ?? Effect.void);
+  const result = () => run(definition.commands["notes go"].result?.({ ...inputs, selected: new Set<string>(), args: [] }) ?? Effect.void);
 
   expect([await sync(), await sync()]).toEqual([["sync 1 of 1", "this true"], ["sync 1 of 1", "this true"]]);
   expect([await result(), await result()]).toEqual(["result 1 of 1, this true", "result 1 of 1, this true"]);
@@ -425,5 +425,5 @@ test("a command's result and run are Effects: a typed failure, or any failure wi
   p.select({ name: "notes", settings: { sources: ["a", "b"] } });
   const { manifest: definition, settings: decoded } = await notes(p);
 
-  expect(await run(definition.commands["notes list"].result?.({ office: { ...office, dir: p.dir }, machineData, entries, settings: decoded, args: [], updateExcluded: () => Effect.succeed([]) }) ?? Effect.void)).toBe("a\nb");
+  expect(await run(definition.commands["notes list"].result?.({ office: { ...office, dir: p.dir }, machineData, entries, settings: decoded, selected: new Set<string>(), args: [], updateExcluded: () => Effect.succeed([]) }) ?? Effect.void)).toBe("a\nb");
 });

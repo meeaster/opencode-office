@@ -68,13 +68,13 @@ test("each name or alias has one owner, across packages and within one", () => {
   expect(messages(owned("press", "issue read"), owned("ink", "draft show", ["draft read"]))).toEqual([]);
 });
 
-test("a package can't take a first word of the CLI's own commands, nor opencode inspect", () => {
-  for (const name of ["sync", "sync extra", "gui extra", "check list", "packages show"]) {
+test("a package can't take a first word of the CLI's own commands, including tools postinstall", () => {
+  for (const name of ["sync", "sync extra", "pin extra", "check list", "packages show"]) {
     expect(nameProblems([owned("ink", "draft show", [name])])).toEqual([{ name, owners: ["ink"], message: `package ink: command ${name} is reserved` }]);
   }
 
-  expect(messages(owned("ink", "opencode inspect"), owned("press", "opencode inspect deep"))).toEqual([
-    "package ink: command opencode inspect is reserved", "package press: command opencode inspect deep is reserved",
+  expect(messages(owned("ink", "tools postinstall"), owned("press", "tools postinstall deep"))).toEqual([
+    "package ink: command tools postinstall is reserved", "package press: command tools postinstall deep is reserved",
   ]);
   // Only the CLI's own first words: other packages may name references list, seeds, apps or opencode commands.
   expect(messages(owned("ink", "references list"), owned("press", "opencode tidy"), owned("quill", "seeds list"), owned("pages", "apps deploy"))).toEqual([]);
@@ -82,13 +82,13 @@ test("a package can't take a first word of the CLI's own commands, nor opencode 
 
 const packageRoute = (args: Array<string>) => routeOf(Result.getOrThrow(commandWords(args)));
 
-test("a package command's words are the tokens as given, without --office, flags such as --help too; the CLI's own commands and opencode inspect stay the CLI's", () => {
+test("a package command's words are the tokens as given, without --office, flags such as --help too; the CLI's own commands and tools postinstall stay the CLI's", () => {
   expect(packageRoute(["notes", "show", "my notes/a b.md", "--force", "-x"])).toEqual({ office: undefined, words: ["notes", "show", "my notes/a b.md", "--force", "-x"] });
   expect(packageRoute(["--office", "/o", "notes", "show", "x"])).toEqual({ office: "/o", words: ["notes", "show", "x"] });
   expect(packageRoute(["notes", "show", "x", "--office=/o"])).toEqual({ office: "/o", words: ["notes", "show", "x"] });
   expect(packageRoute(["notes", "--help", "-h", "--version"])).toEqual({ office: undefined, words: ["notes", "--help", "-h", "--version"] });
 
-  for (const args of [[], ["sync", "--force"], ["gui", "extra"], ["opencode", "inspect"], ["--verbose", "notes"], ["--help", "notes"]]) {
+  for (const args of [[], ["sync", "--force"], ["pin", "extra"], ["tools", "postinstall"], ["--verbose", "notes"], ["--help", "notes"]]) {
     expect(packageRoute(args)).toBeUndefined();
   }
 
@@ -129,7 +129,7 @@ test("admission rejects command claims before setup and duplicate registry keys 
   try {
     unitPackage(office, "notes", '{ commands: { "sync extra": { summary: "Extra", run: () => Effect.void }, "shared show": { summary: "Show", run: () => Effect.void } } }');
     unitPackage(office, "pages", '{ commands: { "shared show": { summary: "Show", run: () => Effect.void } } }');
-    unitPackage(office, "quill", '{ setup: () => Effect.fail(new PackageError({ message: "setup failed" })), commands: { "gui extra": { summary: "Extra", run: () => Effect.void } } }');
+    unitPackage(office, "quill", '{ setup: () => Effect.fail(new PackageError({ message: "setup failed" })), commands: { "pin extra": { summary: "Extra", run: () => Effect.void } } }');
     unitPackage(office, "alpha", '{ setup: c => Effect.all([c.registry(shared), shared.add(c, { name: "docs" })], { discard: true }) }', `
       import { Registry } from "@office/core/sdk";
       const shared = Registry.define({ id: "alpha.shared", key: e => e.name, schema: Schema.Struct({ name: Schema.String }) });
@@ -140,7 +140,7 @@ test("admission rejects command claims before setup and duplicate registry keys 
     const error = await failureOf(sync);
     expectOfficeError(error, "package notes: command sync extra is reserved");
     expect(error.message).toContain("command shared show claimed by both package notes and package pages");
-    expect(error.message).toContain("package quill: command gui extra is reserved");
+    expect(error.message).toContain("package quill: command pin extra is reserved");
     expect(error.message).not.toContain("setup failed");
     writeUnit(office, { packages: ["alpha", "beta"] });
     expectOfficeError(await failureOf(sync), "alpha.shared docs claimed by both package alpha and package beta");

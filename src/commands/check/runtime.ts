@@ -1,8 +1,6 @@
 import { Effect, Schema } from "effect";
-import { Base64 } from "effect/encoding";
-import { join } from "node:path";
 
-import { OfficeError, readEnvFile } from "../../office.ts";
+import { OfficeError } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import type { Stage } from "../../report/index.ts";
 import { compose } from "../compose.ts";
@@ -10,29 +8,13 @@ import { anyFailure, messageOf } from "./context.ts";
 import type { Context, Report } from "./context.ts";
 import type { OfficeToolLookup } from "./host.ts";
 import { gitChecks } from "./repository.ts";
-import { getJson, rootSession } from "./server.ts";
 import type { serviceStates } from "./services.ts";
 
-const Info = Schema.Struct({ version: Schema.String });
-
-/** The runtime checks; succeeds with the root session's skills and plugins when the server listed them. */
+/** Container and Git checks. */
 export const runtime = Effect.fn("check.runtime")(function* (office: Office, report: Report, run: Context, asked: { states: ReturnType<typeof serviceStates>; lookup: OfficeToolLookup }, stage?: Pick<Stage, "detail">) {
   yield* stage?.detail("containers") ?? Effect.void;
   yield* anyFailure(containers(office, report, asked.states)).pipe(Effect.catch(error => report(false, "containers", messageOf(error))));
   yield* gitChecks(office, report, office.git?.credentials === "gh" ? run.desired.access : [], asked.lookup);
-
-  if (office.opencode === undefined) {
-    return undefined;
-  }
-
-  const password = (yield* readEnvFile(join(office.state, "secrets.env"))).OPENCODE_PASSWORD;
-  const auth = { authorization: `Basic ${Base64.encode(`opencode:${password}`)}` };
-  const opencode = office.opencode.url;
-  const root = yield* rootSession(office, report, run, { auth, opencode }, stage);
-
-  yield* opencodeVersion(report, auth, opencode);
-
-  return root;
 });
 
 const Project = Schema.fromJsonString(Schema.Struct({
@@ -71,12 +53,4 @@ const containers = Effect.fnUntraced(function* (office: Office, report: Report, 
     return [actual.startsWith("sha256:") ? `${name} runs an older build of ${image.split("@")[0]}` : `${name} runs ${actual}, not ${image}`];
   });
   yield* report(!behind.length, "running versions", behind.length ? `${behind.join("; ")}; run office up` : "running containers match the applied image pins");
-});
-
-/** Reports the OpenCode server's version. */
-const opencodeVersion = Effect.fnUntraced(function* (report: Report, auth: Record<string, string>, url: string) {
-  yield* getJson(`${url}/api/info`, Info, auth).pipe(Effect.matchEffect({
-    onSuccess: (info) => report(true, "OpenCode version", `the host's server runs ${info.version} (not pinned by office)`),
-    onFailure: (error) => report(false, "OpenCode version", messageOf(error)),
-  }));
 });

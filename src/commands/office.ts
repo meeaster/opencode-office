@@ -4,13 +4,8 @@ import { CliConfig, CliError, CliOutput, Command, GlobalFlag } from "effect/cli"
 import { presenter, usageErrorText } from "../help.ts";
 import { bumpCommand } from "./bump.ts";
 import { checkCommand } from "./check/run.ts";
-import { contextCommand } from "./context.ts";
 import { envCommand } from "./env.ts";
-import { guiCommand } from "./gui.ts";
-import { instructionsCommand } from "./instructions.ts";
 import { exitStatus, Invocation } from "./invocation.ts";
-import { opencodeCommand } from "./opencode.ts";
-import { pairCommand } from "./pair.ts";
 import { planCommand } from "./plan.ts";
 import { pinCommand } from "./pin.ts";
 import { refreshCommand } from "./refresh.ts";
@@ -22,8 +17,7 @@ import { upgradeToolsCommand } from "./upgrade.ts";
 
 const projectCommands = [
   typecheckCommand, planCommand, setupCommand, syncCommand, checkCommand, refreshCommand,
-  instructionsCommand, opencodeCommand, contextCommand,
-  pinCommand, pairCommand, guiCommand, bumpCommand, toolsCommand, upgradeToolsCommand, envCommand,
+  pinCommand, bumpCommand, toolsCommand, upgradeToolsCommand, envCommand,
 ] as const;
 export const office = Command.make("office").pipe(
   Command.withDescription("Commands for this installed office. Use office <command> --help for details."),

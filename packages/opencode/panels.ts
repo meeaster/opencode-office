@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { Clock, Config, Effect, FileSystem, Result, Schema, SchemaGetter, Stream } from "effect";
+import { Clock, Config, Effect, FileSystem, Option, Result, Schema, SchemaGetter, Stream } from "effect";
 import { Digest } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -413,6 +413,7 @@ const panelRecordFile = "office-panel.json";
 
 /** The bundle's name in a panel's folder, which its package.json exports. */
 const installedBundle = "gui-experimental.cjs";
+const panelManifest = (name: string) => `${JSON.stringify({ name: panelId(name), exports: { "./gui-experimental": `./${installedBundle}` } }, null, 2)}\n`;
 
 /** A package's panel, as an office has it. */
 export type Panel = { name: string; bundle: string };
@@ -493,7 +494,7 @@ export const installPanel = Effect.fn("opencode.installPanel")(function* (machin
   const changes: Array<string> = [];
 
   if (!state.current || !recorded) {
-    const manifest = `${JSON.stringify({ name: panelId(panel.name), exports: { "./gui-experimental": `./${installedBundle}` } }, null, 2)}\n`;
+    const manifest = panelManifest(panel.name);
     const record: PanelRecord = { office: office.name, dir: office.dir, package: panel.name, sha256: hash, installed: new Date(yield* Clock.currentTimeMillis).toISOString() };
 
     yield* fs.makeDirectory(dir, { recursive: true });
@@ -535,4 +536,94 @@ export const installPanels = Effect.fn("opencode.installPanels")(function* ({ of
     }
   }
   return lines;
+});
+
+/** Remove just an unmodified, plain URL entry, preserving JSONC comments and unrelated options. */
+function withoutPlugin(text: string, url: string) {
+  const parsed = Result.try(() => Bun.JSONC.parse(text));
+  const document = Result.isSuccess(parsed) ? decode(ConfigDocument, parsed.success) : undefined;
+  if (!document || Result.isFailure(document)) {
+    return undefined;
+  }
+  if (!document.success.plugins?.includes(url)) {
+    return text;
+  }
+  const raw = Schema.decodeUnknownOption(Schema.Struct({ plugins: Schema.Array(Schema.Unknown) }))(Result.getOrUndefined(parsed));
+  if (Option.isNone(raw)) {
+    return undefined;
+  }
+  const expected = { ...document.success, plugins: raw.value.plugins.filter(item => item !== url) };
+  if (expected.plugins.length === raw.value.plugins.length) {
+    return undefined;
+  }
+  const list = tokens(text) ?? [];
+  for (const [index, item] of list.entries()) {
+    if (item.kind !== "string" || item.text !== JSON.stringify(url)) {
+      continue;
+    }
+    const comma = list[index + 1]?.kind === "," ? list[index + 1] : list[index - 1]?.kind === "," ? list[index - 1] : undefined;
+    const edited = [item, ...(comma ? [comma] : [])].sort((a, b) => b.start - a.start)
+      .reduce((source, token) => source.slice(0, token.start) + source.slice(token.end), text);
+    const after = Result.try(() => Bun.JSONC.parse(edited));
+    if (Result.isSuccess(after) && Bun.deepEquals(after.success, expected)) {
+      return edited;
+    }
+  }
+  return undefined;
+}
+
+export const planPanelWithdrawal = Effect.fn("opencode.planPanelWithdrawal")(function* (office: Lifecycle<unknown>["office"], declared: ReadonlyArray<string>) {
+  const where = yield* locate();
+  if (where.kind === "unreachable") {
+    return yield* new PackageError({ message: `cannot inspect desktop panels: ${where.reason}` });
+  }
+  const fs = yield* FileSystem.FileSystem;
+  const { machine } = where;
+  const config = yield* configFile(machine);
+  let original: string | undefined;
+  let edited: string | undefined;
+  const remove: Array<string> = [];
+  for (const id of declared) {
+    const dir = panelDir(machine, id);
+    if (!(yield* typeAt(dir))) {
+      continue;
+    }
+    const record = yield* readPanelRecord(machine, id);
+    if ((yield* typeAt(dir)) !== "Directory" || !record || record.dir !== office.dir || record.office !== office.name) {
+      return yield* new PackageError({ message: `cannot withdraw foreign or unrecorded panel ${dir}` });
+    }
+  }
+  for (const name of yield* installedPanelNames(machine)) {
+    const record = yield* readPanelRecord(machine, name);
+    if (record?.dir !== office.dir || record.office !== office.name) {
+      continue;
+    }
+    const dir = panelDir(machine, name);
+    const manifest = panelManifest(name);
+    const files = yield* fs.readDirectory(dir);
+    if (record.package !== name || files.length !== 3 || (yield* typeAt(join(dir, "package.json"))) !== "File" ||
+        (yield* typeAt(join(dir, installedBundle))) !== "File" || (yield* readText(join(dir, "package.json"))) !== manifest ||
+        (yield* sha256(yield* fs.readFile(join(dir, installedBundle)))) !== record.sha256) {
+      return yield* new PackageError({ message: `cannot withdraw changed panel ${dir}` });
+    }
+    if (yield* typeAt(config)) {
+      if ((yield* typeAt(config)) !== "File") {
+        return yield* new PackageError({ message: `cannot edit redirected panel config ${config}` });
+      }
+      original ??= yield* readText(config);
+      edited = withoutPlugin(edited ?? original, machine.url(name));
+      if (edited === undefined) {
+        return yield* new PackageError({ message: `cannot remove modified panel registration for ${name} in ${config}` });
+      }
+    }
+    remove.push(dir);
+  }
+  return () => Effect.gen(function* () {
+    if (edited !== undefined && edited !== original) {
+      yield* fs.writeFileString(config, edited);
+    }
+    for (const dir of remove) {
+      yield* fs.remove(dir, { recursive: true });
+    }
+  });
 });

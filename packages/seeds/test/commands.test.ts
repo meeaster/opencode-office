@@ -268,7 +268,7 @@ function inputs(args: Array<string>, list: Array<Entry<Seed>>) {
   const rows = list.map(item => ({ ...item, id: seeds.id }));
   const entries: Entries = registry => readEntries(rows, registry);
 
-  return { office: { dir, name: "test", mode: "host" as const, launcher: "office" }, machineData: join(dir, "state/data/seeds"), entries, settings: {}, args, updateExcluded: () => Effect.die("not in these tests") };
+  return { office: { dir, name: "test", mode: "host" as const, launcher: "office" }, machineData: join(dir, "state/data/seeds"), entries, settings: {}, selected: new Set<string>(), args, updateExcluded: () => Effect.die("not in these tests") };
 }
 
 test("the commands print their output or fail with the expected error message, changing nothing on failure", async () => {

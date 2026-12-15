@@ -381,6 +381,7 @@ const command = () => {
 const inputs = (office: string, entries: Entries, args: ReadonlyArray<string>) => ({
   office: { dir: office, name: "test", launcher: "office" },
   entries,
+  selected: new Set<string>(),
   args,
   settings: { executor_app: false, ignore_claude_synced_skills: true, ignore_skill_folders: [] },
   machineData: join(office, "../state"),

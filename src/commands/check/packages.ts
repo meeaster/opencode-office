@@ -22,7 +22,7 @@ export const drift = Effect.fn("check.drift")(function* (office: Office, { gathe
 
   for (const folder of yield* pulledFolders(office)) {
     if (!selected.has(folder)) {
-      problems.push(`.office/packages/${folder}/ is not in the current selection`);
+      problems.push(`.office/packages/${folder}/ is not in the current selection (office sync removes it)`);
     }
   }
 

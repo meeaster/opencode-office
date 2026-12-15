@@ -1,32 +1,29 @@
-// `office gui dev <package>`: while a local package's panel is being built, installs its bundle on
+// `office opencode gui dev <package>`: while a local package's panel is being built, installs its bundle on
 // the desktop app's machine each time the build writes it, so the app reloads the panel within
 // seconds. Building is the package's own script (such as a `vite build --watch` in its gui/).
-import { changeText } from "../lib/change.ts";
 import { Clock, Console, Deferred, Effect, Exit, FileSystem, Stream } from "effect";
-import { Argument, Command } from "effect/cli";
 import { Digest } from "effect/crypto";
-import { commandProject, OfficeFlag } from "./invocation.ts";
 import { basename, dirname, join, relative } from "node:path";
 
-import type { DesiredProject } from "../desired.ts";
-import { installPanel, locate } from "../../packages/opencode/panels.ts";
-import { OfficeError } from "../office.ts";
-import { contributedAssets, validateAssets } from "../../packages/opencode/assets.ts";
+import { installPanel, locate } from "./panels.ts";
+import { PackageError } from "@office/core/sdk";
+import { validateAssets } from "./assets.ts";
 
-const panelSource = Effect.fnUntraced(function* (project: DesiredProject, name: string) {
-  const resolved = project.gather.inventory.installed.find(item => item.entry.name === name);
-  if (resolved === undefined) {
-    return yield* new OfficeError({ message: `the office selects no package ${name}` });
-  }
+import type { CommandInputs } from "@office/core/sdk";
+import { opencode } from "./handles.ts";
 
-  if (resolved.kind !== "local") {
-    return yield* new OfficeError({ message: `${name} is a ${resolved.kind} package; office gui dev works on the office's own packages, in packages/<name>/` });
+const panelSource = Effect.fnUntraced(function* (project: CommandInputs<unknown>, name: string) {
+  if (!project.selected.has(name)) {
+    return yield* new PackageError({ message: `the office selects no package ${name}` });
   }
-  const panel = contributedAssets(project.gather.entries).get(name)?.panel;
+  const panel = project.entries(opencode.panels).find(row => row.owner === name);
   if (!panel) {
-    return yield* new OfficeError({ message: `${name} has no panel registered with opencode.panels.add` });
+    return yield* new PackageError({ message: `${name} has no panel registered with opencode.panels.add` });
   }
-  return { dir: resolved.dir, file: panel };
+  if (panel.source.kind !== "workspace" || panel.source.collection === "@office/core") {
+    return yield* new PackageError({ message: "office opencode gui dev requires a workspace package" });
+  }
+  return { dir: panel.source.dir, file: panel.value.file };
 });
 
 /** Whether `path`, inside the package folder `dir`, is where it says: no folder on the way is a link elsewhere. */
@@ -53,12 +50,12 @@ const watchedFolder = Effect.fnUntraced(function* (dir: string, file: string) {
   }
 
   if (!(yield* direct(dir, existing))) {
-    return yield* new OfficeError({ message: `${relative(dir, folder) || "."}: the panel's folder leads outside the package through a link; build it inside the package` });
+    return yield* new PackageError({ message: `${relative(dir, folder) || "."}: the panel's folder leads outside the package through a link; build it inside the package` });
   }
   yield* fs.makeDirectory(folder, { recursive: true });
 
   if (!(yield* direct(dir, folder))) {
-    return yield* new OfficeError({ message: `${relative(dir, folder)}: the panel's folder leads outside the package through a link; build it inside the package` });
+    return yield* new PackageError({ message: `${relative(dir, folder)}: the panel's folder leads outside the package through a link; build it inside the package` });
   }
 
   return folder;
@@ -81,7 +78,7 @@ const interrupted = Effect.gen(function* () {
   return Deferred.await(signal);
 });
 
-export const guiDev = Effect.fn("gui.dev")(function* (project: DesiredProject, name: string) {
+export const guiDev = Effect.fn("gui.dev")(function* (project: CommandInputs<unknown>, name: string) {
   const { office } = project;
   const fs = yield* FileSystem.FileSystem;
   const source = yield* panelSource(project, name);
@@ -90,7 +87,7 @@ export const guiDev = Effect.fn("gui.dev")(function* (project: DesiredProject, n
   const where = yield* locate();
 
   if (where.kind === "unreachable") {
-    return yield* new OfficeError({ message: `can't install panels: ${where.reason}` });
+    return yield* new PackageError({ message: `can't install panels: ${where.reason}` });
   }
 
   const panel = { name, bundle };
@@ -116,7 +113,7 @@ export const guiDev = Effect.fn("gui.dev")(function* (project: DesiredProject, n
     installed = hash;
 
     for (const line of yield* installPanel(where.machine, office, panel)) {
-      yield* Console.log(`${new Date(yield* Clock.currentTimeMillis).toLocaleTimeString()} ${changeText(line)}`);
+      yield* Console.log(`${new Date(yield* Clock.currentTimeMillis).toLocaleTimeString()} ${typeof line === "string" ? line : line.failure}`);
     }
   });
 
@@ -140,14 +137,4 @@ export const guiDev = Effect.fn("gui.dev")(function* (project: DesiredProject, n
 
     yield* Effect.all([watch, announce], { concurrency: "unbounded", discard: true }).pipe(Effect.raceFirst(stop));
   }));
-}, Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
-
-const devCommand = Command.make("dev", { name: Argument.String("package") }, ({ name }) => Effect.gen(function* () {
-  yield* guiDev(yield* commandProject, name);
-})).pipe(Command.withDescription("install a local package's panel on the desktop app's machine each time its build writes the bundle"));
-
-export const guiCommand = Command.make("gui").pipe(
-  Command.withDescription("package panels in the OpenCode desktop app"),
-  Command.withSubcommands([devCommand]),
-  Command.withGlobalFlags([OfficeFlag]),
-);
+}, Effect.catchTag("PlatformError", (error) => Effect.fail(new PackageError({ message: error.message }))));

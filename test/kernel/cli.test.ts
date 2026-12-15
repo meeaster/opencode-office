@@ -26,16 +26,16 @@ test("outside an office the launcher offers bootstrap help and its version", () 
   expect(cli("--version").stdout).toMatch(/^office \S+ \(commit [0-9a-f]{12}.* · Bun \S+ · launcher protocols: /);
 });
 
-test("inspect discovers the project by folder from elsewhere, without authorizing an uninstalled project", () => {
+test("a package command uses ordinary project discovery, without authorizing an uninstalled project", () => {
   const dir = join(outside, "studio");
   mkdirSync(join(dir, "repos/child"), { recursive: true });
   writeFileSync(join(dir, "package.json"), JSON.stringify({ office: { format: 1 } }));
   writeFileSync(join(dir, "office.ts"), 'throw Error("must not run")');
-  const result = cli("opencode", "inspect", "studio/repos/child");
+  const result = cli("notes", "list", "studio/repos/child");
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain("office install --office " + dir);
+  expect(result.stderr).toContain("no package.json marked");
   expect(result.stderr).not.toContain("must not run");
-  expect(cli("opencode", "inspect", "--office", "studio/repos/child").stderr).toContain("no package.json marked");
+  expect(cli("notes", "list", "--office", "studio/repos/child").stderr).toContain("no package.json marked");
 });
 
 type Declared = (typeof office.subcommands)[number]["commands"][number];
@@ -90,7 +90,7 @@ test("bootstrap argument errors identify the command on stderr without loading a
 
 test("installed parser errors have a help hint, exit 2 for unknown commands and 1 for invalid flags", () => {
   for (const [args, status, message] of [
-    [["opencode", "bogus"], 2, 'office: Unknown subcommand "bogus" for "office opencode"\nsee office opencode --help'],
+    [["tools", "bogus"], 2, 'office: Unknown subcommand "bogus" for "office tools"\nsee office tools --help'],
     [["check", "--nope"], 1, "office: Unrecognized flag: --nope in command office check\nsee office check --help"],
   ] as const) {
     const script = `

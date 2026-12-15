@@ -1,18 +1,15 @@
-// `office context`: how many tokens the office adds to the first request of a session started in a
+// `office opencode context probe`: how many tokens the office adds to the first request of a session started in a
 // folder, measured with real requests on the office's running OpenCode server. Each model gets a
 // baseline probe in an empty folder outside the office and a probe in the folder; the difference is
 // what the office adds.
-import { Console, Effect, FileSystem, Result, Schedule, Schema } from "effect";
-import { Command, Flag } from "effect/cli";
+import { Effect, FileSystem, Result, Schedule, Schema } from "effect";
 
-import { OfficeError } from "../office.ts";
-import type { Office } from "../office.ts";
-import { requestOpenCode } from "../features/opencode/opencode-request.ts";
-import type { OpenCodeAnswer } from "../features/opencode/opencode-request.ts";
-import { openDecodeOptions } from "../parse.ts";
-import { callerDirectory } from "../lib/env.ts";
-import { looseStruct } from "../schema.ts";
-import { commandOffice, exitStatus, Invocation, OfficeFlag } from "./invocation.ts";
+import { PackageError } from "@office/core/sdk";
+import type { Connection } from "./request.ts";
+import { requestOpenCode } from "./request.ts";
+import type { OpenCodeAnswer } from "./request.ts";
+import { openDecodeOptions } from "./decode.ts";
+import { looseStruct } from "./plugin-source.ts";
 
 /** Every probe session's title. A run first deletes sessions with exactly this title, left by a crashed run. */
 export const probeTitle = "office context probe";
@@ -34,9 +31,9 @@ const ModelReference = Schema.String.annotate({ message: "must be a model such a
 const isModelReference = Schema.is(ModelReference);
 
 /** `provider/model#variant`, as OpenCode writes a model, split into what its API takes. */
-export function parseModel(text: string): Result.Result<Model, OfficeError> {
+export function parseModel(text: string): Result.Result<Model, PackageError> {
   if (!isModelReference(text)) {
-    return Result.fail(new OfficeError({ message: `${text} is not a model such as openai/gpt-6-luna#low: provider/model, with an optional #variant` }));
+    return Result.fail(new PackageError({ message: `${text} is not a model such as openai/gpt-6-luna#low: provider/model, with an optional #variant` }));
   }
 
   const slash = text.indexOf("/");
@@ -86,7 +83,7 @@ function failure(what: string, answer: OpenCodeAnswer): string {
 }
 
 /** Deletes sessions titled exactly `probeTitle`, which a crashed earlier run left. Returns how many. */
-export const removeStrayProbes = Effect.fn("context.removeStrayProbes")(function* (office: Office) {
+export const removeStrayProbes = Effect.fn("context.removeStrayProbes")(function* (office: Connection) {
   const strays: Array<string> = [];
   let cursor: string | undefined;
 
@@ -96,11 +93,11 @@ export const removeStrayProbes = Effect.fn("context.removeStrayProbes")(function
     const answer = yield* requestOpenCode(office, "GET", `/api/session?${query}`);
 
     if (!answer.ok) {
-      return yield* new OfficeError({ message: `${failure(`OpenCode at ${answer.server}`, answer)} when listing sessions` });
+      return yield* new PackageError({ message: `${failure(`OpenCode at ${answer.server}`, answer)} when listing sessions` });
     }
 
     const list = yield* Schema.decodeUnknownEffect(SessionList)(answer.body, openDecodeOptions).pipe(
-      Effect.mapError(() => new OfficeError({ message: `OpenCode at ${answer.server} did not return a session list` })),
+      Effect.mapError(() => new PackageError({ message: `OpenCode at ${answer.server} did not return a session list` })),
     );
 
     strays.push(...list.data.filter((session) => session.title === probeTitle).map((session) => session.id));
@@ -118,11 +115,11 @@ export const removeStrayProbes = Effect.fn("context.removeStrayProbes")(function
   return new Set(strays).size;
 });
 
-const deleteSession = Effect.fn("context.deleteSession")(function* (office: Office, id: string) {
+const deleteSession = Effect.fn("context.deleteSession")(function* (office: Connection, id: string) {
   const answer = yield* requestOpenCode(office, "DELETE", `/api/session/${encodeURIComponent(id)}`);
 
   if (!answer.ok && answer.status !== 404) {
-    return yield* new OfficeError({ message: `${failure(`OpenCode at ${answer.server}`, answer)} when deleting probe session ${id}` });
+    return yield* new PackageError({ message: `${failure(`OpenCode at ${answer.server}`, answer)} when deleting probe session ${id}` });
   }
 });
 
@@ -133,7 +130,7 @@ type Answer = { message: Message; error?: undefined } | { message?: undefined; e
 type Look = { done: true; answer: Answer } | { done: false; first: Message | undefined };
 
 /** One look at the session's messages: its first assistant message, and whether the server has recorded how its request ended. */
-const lookForAnswer = Effect.fn("context.lookForAnswer")(function* (office: Office, id: string) {
+const lookForAnswer = Effect.fn("context.lookForAnswer")(function* (office: Connection, id: string) {
   const answer = yield* requestOpenCode(office, "GET", `/api/session/${encodeURIComponent(id)}/message`);
 
   if (!answer.ok) {
@@ -157,14 +154,14 @@ const lookForAnswer = Effect.fn("context.lookForAnswer")(function* (office: Offi
 });
 
 /** The first assistant message, once the server has recorded how its request ended. */
-const firstAnswer = Effect.fn("context.firstAnswer")(function* (office: Office, id: string) {
+const firstAnswer = Effect.fn("context.firstAnswer")(function* (office: Connection, id: string) {
   const last: Look = yield* lookForAnswer(office, id).pipe(Effect.repeat({ schedule: recorded, until: (look: Look) => look.done }));
 
   return last.done ? last.answer : { error: last.first === undefined ? "the session has no answer" : "the answer never finished" } satisfies Answer;
 });
 
 /** The probe's first request, from its finished first answer. */
-const measured = Effect.fn("context.measured")(function* (office: Office, id: string, withEntries: boolean) {
+const measured = Effect.fn("context.measured")(function* (office: Connection, id: string, withEntries: boolean) {
   const prompted = yield* requestOpenCode(office, "POST", `/api/session/${encodeURIComponent(id)}/prompt`, { body: { text: prompt }, timeoutMs: answerTimeoutMs });
 
   if (!prompted.ok) {
@@ -213,7 +210,7 @@ const measured = Effect.fn("context.measured")(function* (office: Office, id: st
 });
 
 /** One session in `directory` with `model`: one prompt, its first request's tokens, then the session deleted. */
-const probe = Effect.fn("context.probe")(function* (office: Office, directory: string, model: Model, withEntries: boolean) {
+const probe = Effect.fn("context.probe")(function* (office: Connection, directory: string, model: Model, withEntries: boolean) {
   const created = yield* requestOpenCode(office, "POST", "/api/session", { body: { title: probeTitle, location: { directory }, model } });
 
   if (!created.ok) {
@@ -243,9 +240,9 @@ function count(value: number): string {
  * Probes each model in an empty folder and in `folder`, and reports what the office adds. `failed`
  * is true when any model's request failed; the others are still measured.
  */
-export const contextReport = Effect.fn("context.report")(function* (office: Office, folder: string, models: ReadonlyArray<string>) {
+export const contextReport = Effect.fn("context.report")(function* (office: Connection, folder: string, models: ReadonlyArray<string>) {
   if (models.length === 0) {
-    return yield* new OfficeError({ message: "pass --model <provider/model#variant> to select a model to measure" });
+    return yield* new PackageError({ message: "pass --model <provider/model#variant> to select a model to measure" });
   }
 
   const parsed: Array<{ text: string; model: Model }> = [];
@@ -258,7 +255,7 @@ export const contextReport = Effect.fn("context.report")(function* (office: Offi
   const info = yield* fs.stat(folder).pipe(Effect.orElseSucceed(() => undefined));
 
   if (info?.type !== "Directory") {
-    return yield* new OfficeError({ message: `${folder} is not a folder` });
+    return yield* new PackageError({ message: `${folder} is not a folder` });
   }
 
   const lines: Array<string> = [];
@@ -289,7 +286,7 @@ export const contextReport = Effect.fn("context.report")(function* (office: Offi
       listed ??= here.entries;
       rows.push(`${text.padEnd(width)}  baseline ${count(empty.total).padStart(7)}  folder ${count(here.total).padStart(7)}  office adds ${`${here.total >= empty.total ? "+" : ""}${count(here.total - empty.total)}`.padStart(7)}`);
     }
-  })).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new OfficeError({ message: error.message }))));
+  })).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new PackageError({ message: error.message }))));
 
   lines.push(`Tokens in the first request of a session in ${folder}, against an empty folder:`, ...rows.map((row) => `  ${row}`));
 
@@ -306,29 +303,3 @@ export const contextReport = Effect.fn("context.report")(function* (office: Offi
 
   return { text: lines.join("\n"), failed };
 });
-
-export const contextCommand = Command.make(
-  "context",
-  {
-    models: Flag.String("model").pipe(
-      Flag.withMetavar("provider/model#variant"),
-      Flag.withSchema(ModelReference),
-      Flag.withDescription("a model to measure with; repeat it to compare models"),
-      Flag.atLeast(1),
-    ),
-  },
-  ({ models }) => Effect.gen(function* () {
-    const office = yield* commandOffice;
-    const report = yield* contextReport(office, (yield* callerDirectory) ?? (yield* Invocation).projectDir, models);
-
-    yield* Console.log(report.text);
-
-    if (report.failed) {
-      yield* exitStatus(1);
-    }
-  }),
-).pipe(
-  Command.withDescription("measure the tokens the office adds to the first request of a session in the current folder, against an empty folder, on the running OpenCode server. Repeat --model to compare models"),
-  Command.withShortDescription("measure the tokens the office adds to the first request of a session in the current folder"),
-  Command.withGlobalFlags([OfficeFlag]),
-);

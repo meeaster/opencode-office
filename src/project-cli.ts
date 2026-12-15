@@ -77,7 +77,7 @@ const dispatch = Effect.fnUntraced(function* ({ dir, args, launcherRevision }: I
 
   const options = words.includes("--") ? words.slice(0, words.indexOf("--")) : words;
   const help = options.some(word => word === "--help" || word === "-h");
-  if (!route && (action === "instructions" || action === "env" || action === "typecheck" || (help && (action === "setup" || action === "pin")))) {
+  if (!route && (action === "env" || action === "typecheck" || (help && (action === "setup" || action === "pin")))) {
     yield* (yield* commands).runProjectCommand(args, dir, launcherRevision);
     return Number(process.exitCode ?? 0);
   }

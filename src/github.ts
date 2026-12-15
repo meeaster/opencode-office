@@ -14,7 +14,7 @@ import { ghLink, officeTool, startingVersions } from "./features/tools/host-tool
 import { runGit } from "./git.ts";
 import type { InstalledTool } from "./features/tools/mise-bootstrap.ts";
 import type { AccessSource } from "../sdk/index.ts";
-import { OfficeError } from "./office.ts";
+import { OfficeError, selectsPackage } from "./office.ts";
 import type { Office } from "./office.ts";
 import { decode, openDecodeOptions } from "./parse.ts";
 import { looseStruct } from "./schema.ts";
@@ -254,11 +254,11 @@ const interactiveLogin = Effect.fnUntraced(function* (gh: InstalledTool, host: s
   })).pipe(Effect.catchTag("PlatformError", () => Effect.succeed(1)));
 });
 
-export function credentialGh(found: InstalledTool | undefined) {
+export function credentialGh(found: InstalledTool | undefined, workspaceSelected: boolean) {
   const minimum = startingVersions().gh;
   if (found === undefined || (compareToolVersions(found.version, minimum) ?? -1) < 0) {
     const actual = found ? `found ${found.version} at ${found.path}` : "gh is missing";
-    return Result.fail(new OfficeError({ message: `GitHub credentials require gh >= ${minimum}; ${actual}. Install a supported gh on PATH` }));
+    return Result.fail(new OfficeError({ message: `GitHub credentials require gh >= ${minimum}; ${actual}. ${workspaceSelected ? "Run office setup --install-deps" : "Install a supported gh on PATH"}` }));
   }
   return Result.succeed(found);
 }
@@ -277,7 +277,7 @@ export const githubStep = Effect.fn("github.githubStep")(function* (office: Offi
     return;
   }
 
-  const gh = yield* Effect.fromResult(credentialGh(yield* officeTool(office, "gh")));
+  const gh = yield* Effect.fromResult(credentialGh(yield* officeTool(office, "gh"), selectsPackage(office, "office")));
 
   for (const host of plan.hosts) {
     const login = yield* ghLogin(gh, host);
@@ -357,7 +357,7 @@ function cause(error: string, loggedIn: boolean | undefined): string {
  * per source that doesn't read, with the likely cause.
  */
 export const unreachableSources = Effect.fn("github.unreachableSources")(function* (office: Office, declared: ReadonlyArray<DeclaredAccess>) {
-  const gh = office.git?.credentials === "gh" ? yield* Effect.fromResult(credentialGh(yield* officeTool(office, "gh"))) : undefined;
+  const gh = office.git?.credentials === "gh" ? yield* Effect.fromResult(credentialGh(yield* officeTool(office, "gh"), selectsPackage(office, "office"))) : undefined;
   const all = sources(declared);
   const reads = yield* reachAll(all.map((source) => source.url));
 

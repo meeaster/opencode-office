@@ -30,10 +30,11 @@ function forward(pid: number) {
 const platformFailure = (error: { message: string }) => Effect.fail(new OfficeError({ message: error.message }));
 
 /** Keep terminal descriptors intact. Only fd 4 is buffered until the worker succeeds. */
-export const runProject = Effect.fn("launcher.runProject")(function* (dir: string, args: ReadonlyArray<string>) {
+export const runProject = Effect.fn("launcher.runProject")(function* (dir: string, args: ReadonlyArray<string>, argumentDirectory: string = process.cwd()) {
   const prefix = Bun.isStandaloneExecutable ? [] : ["--no-install", "--no-env-file", "--config=/dev/null", toolPath("src/launcher/main.ts")];
   const env = { ...process.env };
   env.OFFICE_CALLER_DIR = process.cwd();
+  env.OFFICE_ARGUMENT_DIR = argumentDirectory;
   for (const key of ["BUN_OPTIONS", "NODE_OPTIONS", "NODE_PATH", "BUN_INSTALL_CACHE_DIR", "BUN_CONFIG_PREFER", "BUN_CONFIG_REGISTRY"]) {
     delete env[key];
   }

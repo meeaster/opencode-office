@@ -1,5 +1,4 @@
-import { opencode } from "../../../packages/opencode/handles.ts";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 
 import { appliedState } from "../../applied-settings.ts";
 import type { AppliedState } from "../../applied-settings.ts";
@@ -22,33 +21,12 @@ export type Report = (ok: boolean | "warn", name: string, detail: string) => Eff
 export const checkLine = (ok: boolean | "warn", name: string, detail: string) => `${ok === "warn" ? "WARN" : ok ? "ok  " : "FAIL"} ${name}: ${detail}`;
 
 type Selection = Pick<DesiredProject, "access" | "origins">;
-export type Context = { desired: Selection; gathered: Gathered; loaded: ReturnType<typeof typedPlan>; applied: AppliedState };
-
-function typedPlan(gathered: Gathered) {
-  return { plugins: new Set(gathered.entries(opencode.plugins).map(row => row.owner)) };
-}
+export type Context = { desired: Selection; gathered: Gathered; applied: AppliedState };
 
 export const context = Effect.fn("check.context")(function* (office: Office, gathered: Gathered, desired: Selection) {
   return {
-    gathered, desired, loaded: typedPlan(gathered),
+    gathered, desired,
     // Read once, for every report about what sessions get; check never writes it.
     applied: yield* appliedState(office),
   } satisfies Context;
 });
-
-/** A plugin as OpenCode's server lists it, with only the fields the check reads; one that failed to load can have no `id`. */
-export const LoadedPlugin = Schema.Struct({
-  id: Schema.optionalKey(Schema.String),
-  source: Schema.Struct({ type: Schema.String, path: Schema.optionalKey(Schema.String) }),
-  state: Schema.Struct({ status: Schema.String, error: Schema.optionalKey(Schema.String) }),
-});
-
-export type LoadedPlugin = Schema.Schema.Type<typeof LoadedPlugin>;
-
-/** A skill as OpenCode's server lists it. */
-export const LoadedSkill = Schema.Struct({ id: Schema.String, path: Schema.String });
-
-export type LoadedSkill = Schema.Schema.Type<typeof LoadedSkill>;
-
-/** The root session's skills and plugins as the server listed them. */
-export type RootAnswer = { skills: ReadonlyArray<LoadedSkill>; plugins: ReadonlyArray<LoadedPlugin> };

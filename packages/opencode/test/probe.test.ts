@@ -1,22 +1,14 @@
-import { officeCommand } from "../../support/cli.ts";
-import { fixtureSfw, installedTree } from "../../../src/launcher/test/project.fixture.ts";
-import { init } from "../../../src/launcher/init.ts";
-import { installProject } from "../../../src/project/install.ts";
-import { toolPath } from "../../../src/tool.ts";
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Console, Effect, Result, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 
-import { contextReport, parseModel, probeTitle, removeStrayProbes } from "../../../src/commands/context.ts";
-import { httpClient } from "../../../src/lib/http.ts";
-import { capturingLog, expectOfficeError, run } from "../../support/effect.ts";
+import { contextReport, parseModel, probeTitle, removeStrayProbes } from "../probe.ts";
+import { clientLayer } from "../request.ts";
+import { run } from "../../../test/support/effect.ts";
 import { Office } from "../../../sdk/selection.ts";
-import { runProjectCommand } from "../../../src/commands/office.ts";
-import { loadOffice } from "../../../src/office.ts";
-import { OfficeConfig } from "../../../src/schema.ts";
 
 const auth = `Basic ${Buffer.from("opencode:fixture").toString("base64")}`;
 
@@ -117,13 +109,12 @@ async function officeAt(server: { url: URL }) {
   const dir = mkdtempSync(join(tmpdir(), "office-ctx-test-"));
 
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, "secrets.env"), "OPENCODE_PASSWORD=fixture\n");
   mkdirSync(join(dir, "repos/notes"), { recursive: true });
 
-  return run(loadOffice(dir, Schema.decodeUnknownSync(OfficeConfig)({ name: "proof", state: dir, opencode: { url: server.url.origin } })));
+  return { dir, server: server.url.origin, password: "fixture" };
 }
 
-const measure = (...args: Parameters<typeof contextReport>) => run(contextReport(...args).pipe(Effect.provide(httpClient)));
+const measure = (...args: Parameters<typeof contextReport>) => run(contextReport(...args).pipe(Effect.provide(clientLayer)));
 
 function tokens(input: number, read: number, write: number) {
   return { finish: "stop", tokens: { input, output: 1, reasoning: 0, cache: { read, write } } };
@@ -137,7 +128,7 @@ test("parses OpenCode's provider/model#variant notation", () => {
   for (const bad of ["haiku", "openai/", "/haiku", "openai/gpt#", "openai/gpt#a#b", "openai/gpt 6"]) {
     const parsed = parseModel(bad);
 
-    expectOfficeError(Result.isFailure(parsed) && parsed.failure, "provider/model");
+    expect(Result.isFailure(parsed) && parsed.failure.message).toContain("provider/model");
   }
 });
 
@@ -206,64 +197,6 @@ test("removes only leftover sessions titled exactly as probes", async () => {
 
   cleanups.push(() => server.stop(true));
 
-  expect(await run(removeStrayProbes(await officeAt(server)).pipe(Effect.provide(httpClient)))).toBe(2);
+  expect(await run(removeStrayProbes(await officeAt(server)).pipe(Effect.provide(clientLayer)))).toBe(2);
   expect([...sessions.keys()].sort()).toEqual(["ses_mine", "ses_other"]);
-});
-
-test("context requires --model, rejects a folder argument and measures the caller's working directory", async () => {
-  const measured: Array<string> = [];
-
-  const { server, requests } = fakeServer((session, baseline) => {
-    if (!baseline) {
-      measured.push(`${session.model?.id} in ${session.directory}`);
-    }
-
-    return tokens(1, 0, 0);
-  });
-
-  cleanups.push(() => server.stop(true));
-
-  const parent = mkdtempSync(join(tmpdir(), "context-cli-"));
-  cleanups.push(() => rmSync(parent, { recursive: true, force: true }));
-  const { dir } = await run(init(join(parent, "studio")));
-  const core = await installedTree(parent, dir, join(parent, "data"));
-  const cwd = join(dir, "repos/notes");
-  mkdirSync(cwd, { recursive: true });
-  writeFileSync(join(parent, "secrets.env"), "OPENCODE_PASSWORD=fixture\n");
-  const env = { ...process.env, OFFICE_CALLER_DIR: parent };
-  // Exercise the real launcher and installed parser with the probe server as the admitted office.
-  writeFileSync(join(core, "cli.ts"), `
-    import { Effect } from "${Bun.resolveSync("effect", import.meta.dir)}";
-    import { Desired } from "${toolPath("src/desired.ts")}";
-    import { runProjectCommand } from "${toolPath("src/commands/office.ts")}";
-    import { run } from "${toolPath("test/support/effect.ts")}";
-    export async function main({ dir, args }) {
-      const office = { dir, state: ${JSON.stringify(parent)}, opencode: { url: ${JSON.stringify(server.url.origin)} } };
-      await run(runProjectCommand(args, dir).pipe(Effect.provideService(Desired, { office })));
-      return Number(process.exitCode ?? 0);
-    }
-  `);
-  await run(installProject(dir, { tools: { sfw: fixtureSfw(join(parent, "data")), pnpm: join(parent, "bin/pnpm") } }));
-
-  const previous = process.exitCode;
-  try {
-    for (const [args, message] of [[[], "Missing required flag: --model"], [[dir, "--model", "provider/one"], "Unexpected positional argument"], [["--model", "one"], "must be a model such as openai/gpt-6-luna#low"]] as const) {
-      const errors: Array<string> = [];
-      process.exitCode = 0;
-      await run(capturingLog(Console.consoleWith(capture => {
-        capture.error = capture.log;
-        return runProjectCommand(["context", ...args], dir);
-      }), errors));
-      expect(process.exitCode).toBe(1);
-      expect(errors.join("\n")).toContain(message);
-    }
-  } finally {
-    process.exitCode = previous ?? 0;
-  }
-  expect(requests).toHaveLength(0);
-
-  const child = Bun.spawn([...officeCommand(), "--office", dir, "context", "--model", "provider/one", "--model", "provider/two"], { cwd, env, stdout: "pipe" });
-
-  expect(await child.exited).toBe(0);
-  expect(measured).toEqual([`one in ${cwd}`, `two in ${cwd}`]);
 });

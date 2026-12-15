@@ -205,7 +205,7 @@ describe("arguments and failures before any request", () => {
 
     expect(`usage: office opencode context ${declared?.usage}`).toBe(usageLine);
     expect(declared?.summary).toContain("office opencode inspect");
-    expect(declared?.summary).toContain("office context --model");
+    expect(declared?.summary).toContain("office opencode context probe --model");
   });
 });
 

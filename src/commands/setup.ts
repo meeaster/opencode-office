@@ -276,7 +276,7 @@ const setupNextSteps = Effect.fnUntraced(function* (office: Office, shell: strin
     {
       title: "Next steps",
       items: [
-        ...(office.opencode === undefined ? [] : [{ label: "Pair your browser or the OpenCode app", value: "office pair" }]),
+        ...(office.opencode === undefined ? [] : [{ label: "Pair your browser or the OpenCode app", value: "office opencode pair" }]),
         ...packageSteps.map(label => ({ label })),
         ...(office.opencode === undefined ? [] : [{ label: "Connect a model provider in OpenCode (provider logins are yours)", value: "/connect, then /models" }]),
       ],
