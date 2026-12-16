@@ -1,5 +1,6 @@
 #!/bin/bash
 set -eu
+takeover="$PWD/takeover.ts"
 cd -- "$OFFICE_SERVER_DIR"
 export OPENCODE_DISABLE_AUTOUPDATE=1
 if [[ -f "$OFFICE_SERVER_CONFIG" ]]; then
@@ -18,6 +19,7 @@ set_from_command() {
 }
 eval "$OFFICE_SERVER_COMMANDS"
 unset OFFICE_SERVER_COMMANDS
+"$OFFICE_SERVER_BUN" "$takeover"
 if [[ -n "$OFFICE_SERVER_STORE" && -f "$OFFICE_SERVER_STORE" ]]; then
   exec sops exec-env --same-process "$OFFICE_SERVER_STORE" 'exec "$HOME/.opencode/bin/opencode" serve --service --hostname "$OFFICE_SERVER_HOST" --port "$OFFICE_SERVER_PORT"'
 fi

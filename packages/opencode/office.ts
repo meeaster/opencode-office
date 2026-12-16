@@ -4,7 +4,7 @@ import { Package, PackageError } from "@office/core/sdk";
 import type { Lifecycle, Problem, SyncInputs } from "@office/core/sdk";
 import { readAppliedSettings } from "@office/core/sdk/applied-settings";
 import { systemd } from "@office/core/systemd/handles";
-import { serverUnit, validateServer } from "./server.ts";
+import { serverBun, serverUnit, validateServer } from "./server.ts";
 import { cron } from "@office/core/cron/handles";
 import { mise } from "@office/core/mise-integration/handles";
 import { tools } from "@office/core/tools/handles";
@@ -48,7 +48,7 @@ export default Package.define({
     yield* ctx.registry(opencode.panels);
     yield* ctx.registry(opencode.config);
     yield* opencode.plugins.add(ctx, { directory: "plugin" });
-    yield* tools.require(ctx, { name: "bun", minimum: "1.4.4", bin: "bun" });
+    yield* tools.require(ctx, serverBun);
     yield* mise.installs.add(ctx, {
       name: "install",
       destination: "~/.opencode/bin/opencode",

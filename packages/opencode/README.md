@@ -8,9 +8,17 @@ Pairing, session instructions, measured context probes and runtime checks read t
 
 Even without a server, selecting OpenCode contributes `~/.opencode/bin` and `OPENCODE_DISABLE_AUTOUPDATE=1` to the host environment. Applying these to terminals through `env.sh` requires machine consent.
 
-With a configured server this package requires Cron and Systemd and registers `office-<name>-pkg-opencode.server.service`. After machine consent, up starts it and verifies its PID and configured origin against the registration and authenticated API. Stop any other listener yourself. Down stops and removes the unit; apply pending launch changes from an outside terminal with `office up --upgrade`.
+With a configured server this package requires Cron and Systemd and registers `office-<name>-pkg-opencode.server.service`. After machine consent, up starts it and verifies its PID and configured origin against the registration and authenticated API. Down stops and removes the unit; apply pending launch changes from an outside terminal with `office up --upgrade`.
 
 For an encrypted server environment, both `office up` and the unit use `~/.config/sops/age/keys.txt`. If your shell selects another identity, `up` refuses before starting the server. Commands in `server.env_commands` run in the unit’s environment and do not inherit the caller’s `GH_CONFIG_DIR` or `TMPDIR`.
+
+### Automatic takeover
+
+If the TUI or Desktop started a native service while the unit was down, `office up` checks its registration, configured address and authenticated `/api/info` PID. It also checks the process’s Linux cgroup. An unknown listener, an unverifiable registration or a process owned by another systemd service blocks startup. Stop that listener through its supervisor before trying again.
+
+The unit repeats these checks at startup, including on a direct `systemctl --user start`. It runs `opencode service stop` for the verified unmanaged PID just before launching the managed server. This interrupts clients and does not preserve terminals. If a reconnecting client starts another service first, systemd retries even when OpenCode exits successfully, with a limit of three starts in 30 seconds. If the limit is reached, close the reconnecting client and retry `office up` after 30 seconds.
+
+### Runtime checks
 
 In `office check`, the outside-the-office inventory counts as one passed check; each shadowed skill or plugin gets its own warning.
 

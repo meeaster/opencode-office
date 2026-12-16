@@ -14,14 +14,20 @@ export const clientLayer = Layer.merge(FetchHttpClient.layer, Layer.succeed(Http
 
 const host = (name: string) => name === "localhost" ? "127.0.0.1" : name;
 
-export const connection = Effect.fn("opencode.connection")(function* (server: Pick<NonNullable<typeof Settings.Type.server>, "url" | "listen_host"> | undefined, pid?: number) {
+export type ServerAddress = Pick<NonNullable<typeof Settings.Type.server>, "url" | "listen_host">;
+export const serviceChannel = Config.String("OPENCODE_CHANNEL").pipe(
+  Config.withDefault("latest"),
+  Config.map(channel => ["latest", "dev", "beta", "next"].includes(channel) ? "latest" : channel.replaceAll(/[^a-zA-Z0-9._-]/g, "-")),
+);
+
+const registration = Effect.fn("opencode.registration")(function* (server: ServerAddress | undefined, pid?: number) {
   if (!server) {
     return yield* new PackageError({ message: "no OpenCode server configured; set opencode.server in Standard() in office.ts" });
   }
   const home = yield* Config.String("HOME").pipe(Config.withDefault(homedir()));
   const state = yield* Config.String("XDG_STATE_HOME").pipe(Config.withDefault(join(home, ".local/state")));
-  const channel = yield* Config.String("OPENCODE_CHANNEL").pipe(Config.withDefault("latest"));
-  const name = ["latest", "dev", "beta", "next"].includes(channel) ? "service.json" : `service-${channel.replaceAll(/[^a-zA-Z0-9._-]/g, "-")}.json`;
+  const channel = yield* serviceChannel;
+  const name = channel === "latest" ? "service.json" : `service-${channel}.json`;
   const file = join(isAbsolute(state) ? state : join(home, ".local/state"), "opencode", name);
   const fs = yield* FileSystem.FileSystem;
   const service = yield* fs.readFileString(file).pipe(
@@ -34,7 +40,12 @@ export const connection = Effect.fn("opencode.connection")(function* (server: Pi
       (host(registered.hostname) !== host(configured.hostname) && registered.hostname !== server.listen_host)) {
     return yield* new PackageError({ message: `OpenCode in ${file} is not the configured server at ${server.url}` });
   }
-  return { server: configured.origin, password: service.password };
+  return { name, pid: service.pid, server: configured.origin, password: service.password };
+});
+
+export const connection = Effect.fn("opencode.connection")(function* (address: ServerAddress | undefined, pid?: number) {
+  const { server, password } = yield* registration(address, pid);
+  return { server, password };
 });
 
 /** Commands and checks can compare the registration to the user manager's main process. */
@@ -79,14 +90,14 @@ export const requestOpenCode = Effect.fn("opencode.request")(function* ({ server
   return answer satisfies OpenCodeAnswer;
 });
 
-export const verifiedInfo = Effect.fn("opencode.verifiedInfo")(function* (server: NonNullable<typeof Settings.Type.server>, pid: number) {
-  const peer = yield* connection(server, pid);
+export const verifiedInfo = Effect.fn("opencode.verifiedInfo")(function* (server: ServerAddress, expectedPid?: number) {
+  const peer = yield* registration(server, expectedPid);
   const info = yield* requestOpenCode(peer, "GET", "/api/info", { timeoutMs: 1000 });
   const parsed = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, version: Schema.optionalKey(Schema.String) })))(info.body).pipe(
     Effect.mapError(() => new PackageError({ message: `OpenCode at ${server.url} returned invalid service information` })),
   );
-  if (!info.ok || parsed.pid !== pid) {
-    return yield* new PackageError({ message: `cannot verify OpenCode at ${server.url} as systemd PID ${pid}` });
+  if (!info.ok || parsed.pid !== peer.pid) {
+    return yield* new PackageError({ message: `cannot verify OpenCode at ${server.url} as PID ${peer.pid}` });
   }
-  return parsed;
+  return { ...parsed, name: peer.name };
 }, Effect.provide(clientLayer));

@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { Config, Effect, FileSystem, Option, Schema } from "effect";
 import { PackageError } from "@office/core/sdk";
@@ -9,7 +8,8 @@ import { decrypt, parsed, source, toolsOf } from "@office/core/secrets/sops";
 import type { UserUnitOptions } from "@office/core/systemd/handles";
 import { serverConfigFile } from "./config.ts";
 import { serverUnitName, unitState } from "./unit-state.ts";
-import { verifiedInfo } from "./request.ts";
+import { host, occupied, unmanaged } from "./takeover.ts";
+import { serviceChannel, verifiedInfo } from "./request.ts";
 import type { Settings } from "./settings.ts";
 import { Variable } from "./settings.ts";
 
@@ -18,7 +18,7 @@ const serverHome = Config.String("HOME").pipe(Config.withDefault(homedir()));
 const serverIdentity = (home: string) => join(home, ".config/sops/age/keys.txt");
 const probe = (server: Server, pid: number) => Effect.isSuccess(verifiedInfo(server, pid));
 
-const host = (hostname: string) => hostname === "localhost" ? "127.0.0.1" : hostname.replaceAll(/^\[|\]$/g, "");
+export const serverBun = { name: "bun", minimum: "1.4.4", bin: ["bun"] };
 
 const NativeSettings = Schema.fromJsonString(Schema.Struct({
   disabled: Schema.optionalKey(Schema.Boolean),
@@ -50,15 +50,6 @@ const verifyNativeSettings = Effect.fnUntraced(function* (server: Server) {
     return yield* new PackageError({ message: `${file}: correct the native service address to match ${url.origin} before running office up` });
   }
 });
-
-function occupied(url: URL) {
-  return Effect.callback<boolean>(resume => {
-    const socket = createConnection({ host: host(url.hostname), port: Number(url.port || 80), timeout: 1500 });
-    const done = (taken: boolean) => { socket.destroy(); resume(Effect.succeed(taken)); };
-    socket.on("connect", () => done(true)).on("timeout", () => done(true)).on("error", (error: NodeJS.ErrnoException) => done(error.code !== "ECONNREFUSED"));
-    return Effect.sync(() => socket.destroy());
-  });
-}
 
 export const validateServer = Effect.fnUntraced(function* ({ phase, settings: { server }, office, machineData, entries }: ResolutionInputs<typeof Settings.Type>) {
   if (phase === "check" || !server) {
@@ -92,7 +83,8 @@ export const validateServer = Effect.fnUntraced(function* ({ phase, settings: { 
     const name = serverUnitName(office.name);
     const unit = yield* unitState(name);
     if (unit.state !== "active") {
-      return yield* new PackageError({ message: `cannot verify the listener at ${server.url} as this office's OpenCode service; stop its supervisor and listener before running office up` });
+      yield* unmanaged(server);
+      return;
     }
     if (!unit.pid || !(yield* probe(server, unit.pid))) {
       return yield* new PackageError({ message: `${name} is running but not answering as this office's server; see journalctl --user -u ${name}; run office down, then office up` });
@@ -105,12 +97,13 @@ const quote = (text: string) => "'" + text.replaceAll("'", String.raw`'\''`) + "
 
 export const serverUnit = Effect.fn("opencode.serverUnit")(function* (server: Server) {
   const home = yield* serverHome.pipe(Effect.orDie);
+  const channel = yield* serviceChannel.pipe(Effect.orDie);
   const binary = join(home, ".opencode/bin/opencode");
   const runProbe = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem>());
 
   return {
     id: "server",
-    restartWhenChanged: ["scripts/serve.sh"],
+    restartWhenChanged: [serverBun, "scripts/serve.sh", "takeover.ts", "request.ts"],
     render: (facts, entries) => Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const stat = yield* fs.stat(binary).pipe(Effect.catchReason("PlatformError", "NotFound", () =>
@@ -131,13 +124,17 @@ export const serverUnit = Effect.fn("opencode.serverUnit")(function* (server: Se
       const commands = Object.entries(server.env_commands ?? {}).map(([key, command]) => `set_from_command ${key} ${quote(command)}`).join("\n");
       return [
         "[Unit]", `Description=Managed OpenCode server for ${facts.office.name}`, "# LaunchInputs: " + digest.digest("hex"),
+        "StartLimitIntervalSec=30s", "StartLimitBurst=3",
         "[Service]", "Type=exec", facts.launch("scripts/serve.sh"),
+        env("OPENCODE_CHANNEL", channel),
+        env("OFFICE_SERVER_BUN", facts.executable(serverBun)), env("OFFICE_SERVER_URL", server.url),
         env("OFFICE_SERVER_DIR", facts.office.dir), env("OFFICE_SERVER_HOST", server.listen_host ?? host(url.hostname)),
         env("OFFICE_SERVER_PORT", url.port || "80"), env("OFFICE_SERVER_CONFIG", config),
         env("SOPS_AGE_KEY_FILE", serverIdentity(home)),
         env("OFFICE_SERVER_STORE", encrypted ?? ""), env("OFFICE_SERVER_COMMANDS", commands),
         "UMask=0077", "KillMode=mixed", "TimeoutStopSec=10s", "Restart=on-failure", "RestartSec=2s",
-        "SuccessExitStatus=143", "[Install]", "WantedBy=default.target", "",
+        // serve --service exits successfully if a reconnecting client won the bind race.
+        "RestartForceExitStatus=0", "SuccessExitStatus=143", "[Install]", "WantedBy=default.target", "",
       ].join("\n");
     }),
     ready: ({ pid }) => runProbe(probe(server, pid)),

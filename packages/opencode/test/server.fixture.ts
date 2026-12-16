@@ -13,6 +13,11 @@ export async function serverOrigin() {
 
 export function installServer(f: LifecycleProject, origin: string, upgrade = false) {
   const program = join(f.home, ".opencode/bin/opencode");
+  writeServer(program, origin, upgrade);
+  return { program, ...launchUnit(f, unit) };
+}
+
+export function writeServer(program: string, origin: string, upgrade: boolean) {
   writeFileSync(program, `#!/usr/bin/python3
 import json, os, sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -38,9 +43,15 @@ if sys.argv[1:] == ["upgrade"]:
         os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
         tmp.replace(binary)
     sys.exit()
+state = Path(os.environ["XDG_STATE_HOME"]) / "opencode/service.json"
+if sys.argv[1:] == ["service", "stop"]:
+    pid = json.loads(state.read_text())["pid"]
+    assert pid == int(os.environ["FIXTURE_INCUMBENT"])
+    assert state != home / "opencode/service.json"
+    os.kill(pid, 15)
+    sys.exit()
 assert sys.argv[1:4] == ["serve", "--service", "--hostname"]
 ${upgrade ? "" : 'assert os.environ["CHECK_TOKEN"] == "verified"\nassert os.environ["CHECK_SECRET"] == "fixture-value"'}
-state = Path(os.environ["XDG_STATE_HOME"]) / "opencode/service.json"
 state.parent.mkdir(exist_ok=True, parents=True)
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -57,7 +68,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(data).encode())
 server = HTTPServer((sys.argv[4], int(sys.argv[6])), Handler)
 state.write_text(json.dumps({"url": "${origin}", "password": "fixture", "pid": os.getpid()}))
+print("ready", flush=True)
 server.serve_forever()
-`);
-  return { program, ...launchUnit(f, unit) };
+`, { mode: 0o755 });
 }

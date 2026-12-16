@@ -69,7 +69,7 @@ export const builtinTools = [
 
 /**
  * The applied record of `state` with the office package's tools, and `more`, active at their floors, as stand-in executables in `state` with their SHA-256.
- * With `real`, SOPS and age are the host's, which `bin/test` puts on PATH: each stand-in runs it.
+ * With `real`, Bun runs test scripts, and SOPS and age are the host's, which `bin/test` puts on PATH: each stand-in runs it.
  */
 export async function applyOfficeTools(state: string, more: ReadonlyArray<(typeof officeTools)[number]> = [], { real = false }: { real?: boolean } = {}): Promise<void> {
   const folder = join(state, "tools/fixture");
@@ -98,7 +98,7 @@ export async function applyOfficeTools(state: string, more: ReadonlyArray<(typeo
 
   for (const { short, tool, version, bin } of [...officeTools, ...more]) {
     const executables = bin.map((name): [string, AppliedExecutable] => {
-      const host = real && ["sops", "age"].includes(short) ? Bun.which(name) : null;
+      const host = real && short === "bun" ? process.execPath : real && ["sops", "age"].includes(short) ? Bun.which(name) : null;
 
       if (real && ["sops", "age"].includes(short) && host === null) {
         throw new Error(`${name} isn't on the tests' PATH: bin/test exposes the host's`);

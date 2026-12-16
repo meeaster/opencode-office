@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigProvider, Effect, Schema } from "effect";
+import { ConfigProvider, Effect, FileSystem, Schema } from "effect";
 import { cron } from "@office/core/cron/handles";
 import { systemd } from "@office/core/systemd/handles";
 import type { UnitFacts } from "@office/core/systemd/handles";
@@ -11,6 +11,7 @@ import { failureOf, run } from "../../../test/support/effect.ts";
 import { applyHostSops } from "../../secrets/test/sops.fixture.ts";
 import { clientManager, withClientManager } from "./client-manager.fixture.ts";
 import { serverUnit, validateServer } from "../server.ts";
+import { serverOrigin, writeServer } from "./server.fixture.ts";
 import { Settings } from "../settings.ts";
 
 let root: string;
@@ -22,7 +23,7 @@ beforeEach(() => {
   facts = {
     office: { dir: root, name: "test", launcher: "office" }, dir: root, machineData: root,
     launch: script => "ExecStart=" + script,
-    executable: () => { throw Error("unexpected tool"); },
+    executable: () => process.execPath,
   };
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -81,6 +82,7 @@ test("render needs only files: binary replacement, merged config and ciphertext 
   expect(expected).toContain(`Environment="SOPS_AGE_KEY_FILE=${root}/.config/sops/age/keys.txt"`);
   expect(expected).not.toContain("encrypted contents");
   expect(await run(rendered("restart"))).toBe(expected);
+  expect(await run(rendered("hold", { OPENCODE_CHANNEL: "custom" }))).toContain('Environment="OPENCODE_CHANNEL=custom"');
   expect(await run(rendered("hold", { GH_CONFIG_DIR: "/elsewhere", TMPDIR: "/other", SOPS_AGE_KEY_FILE: "/another", OPENCODE_CHANNEL: "beta" }))).toBe(expected);
 });
 
@@ -120,6 +122,36 @@ test("up distinguishes a foreign listener from its own unresponsive unit", async
   }
 });
 
+test("up admits a registered native listener only outside a systemd service", async () => {
+  clientManager(root);
+  let pid = process.pid;
+  const listener = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ pid }) });
+  try {
+    const url = listener.url.origin;
+    const settings = Schema.decodeUnknownSync(Settings)({ server: { url } });
+    mkdirSync(join(root, "opencode"));
+    writeFileSync(join(root, "opencode/service-custom.json"), JSON.stringify({ url, pid, password: "fixture" }));
+    let group = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/terminal.scope";
+    const validate = validateServer({ ...facts, entries: () => [], phase: "up", settings }).pipe(
+      withClientManager(root),
+      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { HOME: root, XDG_STATE_HOME: root, OPENCODE_CHANNEL: "custom" } })),
+      Effect.updateService(FileSystem.FileSystem, fs => ({
+        ...fs, readFileString: path => path === `/proc/${process.pid}/cgroup` ? Effect.succeed(group) : fs.readFileString(path),
+      })),
+    );
+    await run(validate);
+    pid++;
+    expect((await failureOf(validate)).message).toContain("cannot verify OpenCode");
+    pid--;
+    group = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/office-other-pkg-opencode.server.service/child";
+    expect((await failureOf(validate)).message).toContain("belongs to office-other-pkg-opencode.server.service");
+    group = "";
+    expect((await failureOf(validate)).message).toContain("cannot determine systemd ownership");
+  } finally {
+    await listener.stop(true);
+  }
+});
+
 test("ready requires a readable native registration, its origin and PID, and the authenticated API's matching PID", async () => {
   let reported = 110;
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req =>
@@ -144,5 +176,43 @@ test("ready requires a readable native registration, its origin and PID, and the
     expect(await ready({ facts, pid: 110 })).toBe(false);
   } finally {
     await server.stop(true);
+  }
+});
+
+test("unit start stops a verified native service and execs its replacement as the ready PID", async () => {
+  const url = await serverOrigin();
+  const { hostname, port } = new URL(url);
+  const program = join(root, ".opencode/bin/opencode");
+  mkdirSync(join(root, ".opencode/bin"), { recursive: true });
+  writeServer(program, url, true);
+  writeFileSync(join(root, "takeover.ts"), `import ${JSON.stringify(join(import.meta.dir, "takeover.fixture.ts"))};`);
+  const env = { HOME: root, XDG_STATE_HOME: root, PATH: "/usr/bin:/bin" };
+  const config = Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }));
+  const unit = await run(serverUnit({ url, after_upgrade: "hold" }).pipe(config));
+  const text = await run(unit.render(facts, () => []).pipe(config));
+  const variables = Object.fromEntries(text.split("\n").filter(line => line.startsWith("Environment=")).map(line => {
+    const pair: string = JSON.parse(line.slice("Environment=".length).replaceAll("%%", "%"));
+    return [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)];
+  }));
+  expect(text).toContain("RestartForceExitStatus=0");
+  expect(text).toContain("StartLimitBurst=3");
+  const incumbent = Bun.spawn([program, "serve", "--service", "--hostname", hostname, "--port", port], { env, stdout: "pipe" });
+  try {
+    expect((await incumbent.stdout.getReader().read()).done).toBe(false);
+    const managed = Bun.spawn(["/bin/bash", join(import.meta.dir, "../scripts/serve.sh")], {
+      cwd: root, env: { ...env, ...variables, FIXTURE_INCUMBENT: String(incumbent.pid) }, stdout: "pipe",
+    });
+    try {
+      expect((await managed.stdout.getReader().read()).done).toBe(false);
+      await incumbent.exited;
+      expect(incumbent.signalCode).toBe("SIGTERM");
+      expect(await unit.ready({ facts, pid: managed.pid })).toBe(true);
+    } finally {
+      managed.kill();
+      await managed.exited;
+    }
+  } finally {
+    incumbent.kill();
+    await incumbent.exited;
   }
 });
