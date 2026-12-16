@@ -8,10 +8,11 @@ import { cron } from "../../../../packages/cron/handles.ts";
 import { secrets } from "../../../../packages/secrets/handles.ts";
 import { failureOf, run } from "../../../../test/support/effect.ts";
 import { fakeMise, pinnedWorld } from "../../../../test/support/mise.ts";
+import { officeCron, officeCronIds } from "../../../../test/support/typed-unit.ts";
 import { gatherProject } from "../../../typed-gather.ts";
 
 const core = resolve(import.meta.dir, "../../../..");
-const explicit = "yield* Tools(); yield* MiseIntegration(); yield* Workspace(); yield* Cron();";
+const explicit = `yield* Tools(); yield* MiseIntegration(); yield* Workspace(); ${officeCron}`;
 
 function project(program: string, files: Record<string, string> = {}) {
   return Effect.gen(function* () {
@@ -69,7 +70,7 @@ test("smaller selection: generated secrets retain ownership, inactive adapters s
       }, Package.define({ secrets: { CUSTOM_KEY: { generate: "hex", bytes: 32 } } }));`,
     "custom/bad.ts": 'throw new Error("dormant")',
   }));
-  expect([...result.gather.selected]).toEqual(["custom", "tools", "mise-integration", "office", "cron", "secrets"]);
+  expect([...result.gather.selected]).toEqual(["custom", "tools", "mise-integration", "office", ...officeCronIds, "secrets"]);
   expect(result.gather.entries(secrets).map(row => [row.owner, row.value.name])).toContainEqual(["custom", "CUSTOM_KEY"]);
 });
 
@@ -190,7 +191,7 @@ test("command aliases conflict before setup", async () => {
 });
 
 test("an office replacement must supply the CLI tool floors", async () => {
-  const { message } = await failureOf(project("yield* Tools(); yield* MiseIntegration(); yield* Custom(); yield* Cron(); yield* Secrets();", {
+  const { message } = await failureOf(project(`yield* Tools(); yield* MiseIntegration(); yield* Custom(); ${officeCron} yield* Secrets();`, {
     "custom/index.ts": `import { Package } from "@office/core/sdk";
       export const Custom = Package.declare(import.meta.url, { id: "office", description: "local" }, Package.define({}));`,
   }));

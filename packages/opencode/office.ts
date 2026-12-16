@@ -3,8 +3,7 @@ import { Config, Effect, Result } from "effect";
 import { Package, PackageError } from "@office/core/sdk";
 import type { Lifecycle, Problem, SyncInputs } from "@office/core/sdk";
 import { readAppliedSettings } from "@office/core/sdk/applied-settings";
-import { systemd } from "@office/core/systemd/handles";
-import { serverBun, serverUnit, validateServer } from "./server.ts";
+import { serverBun, validateServer } from "./server.ts";
 import { cron } from "@office/core/cron/handles";
 import { mise } from "@office/core/mise-integration/handles";
 import { tools } from "@office/core/tools/handles";
@@ -39,7 +38,6 @@ export default Package.define({
       yield* ctx.providers.require("systemd", "server");
       yield* ctx.providers.require("cron", "server");
       yield* cron.jobs.add(ctx, { name: "upgrade", schedule: "30 7 * * *", script: "scripts/upgrade.sh" });
-      yield* systemd.userUnits.add(ctx, yield* serverUnit(ctx.settings.server));
     }
     if (ctx.settings.executor_app) {
       yield* ctx.providers.require("executor", "executor_app");

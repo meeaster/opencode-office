@@ -1,8 +1,6 @@
 import { Effect, Predicate } from "effect";
 import { PackageError } from "../../sdk/index.ts";
 import type { AppliedCapability, AppliedCommand, AppliedInputs, PackageServices, Run } from "../../sdk/index.ts";
-import { runningUnit } from "../features/systemd/units.ts";
-import { UserSystemd } from "../features/systemd/user-systemd.ts";
 import { verifiedAppliedSfw } from "../features/tools/firewall.ts";
 import type { Gathered } from "../gather.ts";
 import { hostMachine, officeInfo } from "../lifecycle-inputs.ts";
@@ -47,11 +45,9 @@ export const appliedCapabilities = Effect.fn("commands.appliedCapabilities")(fun
 });
 
 export const appliedCommands = Effect.fn("commands.appliedCommands")(function* (office: Office, packages: Gathered) {
-  const manager = yield* UserSystemd;
   const use = yield* appliedCapabilities(office, packages);
 
   return (owner: string): AppliedCommand => ({
-    runningUnit: id => runningUnit(office, packages, owner, id).pipe(Effect.provideService(UserSystemd, manager)),
     installedSfw: () => verifiedAppliedSfw(office),
     use: use(owner),
   });

@@ -6,7 +6,7 @@ import { loadSelection, Office as Project, replayDeclaration } from "../../../sd
 import { Identity } from "../../../sdk/selection-data.ts";
 import { absolute, digest, reader, savePrivate } from "../../launcher/records.ts";
 import { sha256 } from "../../lib/hash.ts";
-import { dependencies, loadingOrder, officeInfo, packageHost, packageLines } from "../../lifecycle-inputs.ts";
+import { dependencies, loadingOrder, officeInfo, packageLines } from "../../lifecycle-inputs.ts";
 import { loadOffice, machineData, OfficeError } from "../../office.ts";
 import type { Installation } from "../../project/receipt.ts";
 import { Name } from "../../schema.ts";
@@ -84,6 +84,11 @@ export const pendingHook = Effect.fn("shutdown.pendingHook")(function* (record: 
   const current = runs.find(run => run.token === record.token);
   const owners = [...(current?.owners ?? []), owner];
   yield* save(record.root, [...runs.filter(run => run !== current), snapshot(record, owners)]);
+});
+
+/** The packages whose down hook a recorded up left pending, from a validated record. */
+export const pendingOwners = Effect.fn("shutdown.pendingOwners")(function* (root: string) {
+  return (yield* pending(root)).flatMap(run => run.owners);
 });
 
 export const checkRetirement = Effect.fn("shutdown.checkRetirement")(function* (dir: string, selected: ReadonlySet<string>) {
@@ -176,9 +181,8 @@ const stopRun = Effect.fnUntraced(function* (installation: Installation, run: Ho
       }
       continue;
     }
-    const host = yield* packageHost(office, name);
     const result = yield* packageLines(name, "down", () => down({
-      office: officeInfo(office), machineData: machineData(office, name), settings: structuredClone(item.settings), host,
+      office: officeInfo(office), machineData: machineData(office, name), settings: structuredClone(item.settings),
     }));
     if (!result.ok) {
       if (fallback) {

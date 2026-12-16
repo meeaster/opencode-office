@@ -115,7 +115,7 @@ export const checkJobScript = Effect.fn("cron.checkJobScript")(function* (folder
   }
 });
 
-/** The unit name, without its suffix, of the host timer `host.timers` writes for the job: the cron package's timer `id`. */
+/** The unit name, without its suffix, of the user timer the systemd package writes for the job: the cron package's timer `id`. */
 export function timerUnit(office: Pick<JobOffice, "name">, id: string): string {
   return `office-${office.name}-cron-${id}`;
 }

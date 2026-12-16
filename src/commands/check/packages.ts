@@ -7,7 +7,7 @@ import { fragmentNotes, orphanFragments, strayFragments } from "../../features/m
 import { destinationProblems } from "../../features/mise-integration/projection.ts";
 import type { Gathered } from "../../gather.ts";
 import { unignoredFolders } from "../../layout.ts";
-import { hostMachine, officeInfo, packageHost } from "../../lifecycle-inputs.ts";
+import { hostMachine, officeInfo } from "../../lifecycle-inputs.ts";
 import { pulledFolders } from "../../loader/sources/selection.ts";
 import { machineData } from "../../office.ts";
 import type { Office } from "../../office.ts";
@@ -108,7 +108,6 @@ const packageCheckFunctions = Effect.fnUntraced(function* (office: Office, repor
         machineData: machineData(office, item.entry.name),
         entries: gathered.entries,
         settings: structuredClone(item.settings),
-        host: yield* packageHost(office, item.entry.name, { readOnly: true }),
         machine: yield* hostMachine(office),
       };
 

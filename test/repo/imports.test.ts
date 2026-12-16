@@ -28,15 +28,12 @@ const allowed: ReadonlyArray<Allowed> = [
   { from: "src/features/tools/host-tools.ts", to: "packages/secrets", needsApi: true },
   { from: "src/features/compose/package-services.ts", to: "packages/secrets", needsApi: true },
   { from: "src/lifecycle-inputs.ts", to: "features/machine", needsApi: true },
-  { from: "src/lifecycle-inputs.ts", to: "features/systemd", needsApi: true },
-  { from: "src/lib/services.ts", to: "features/systemd", needsApi: true },
   { from: "src/lib/services.ts", to: "features/tools" },
   { from: "src/loader/publication/application.ts", to: "features/machine", needsApi: true },
   { from: "src/loader/publication/application.ts", to: "features/mise-integration", needsApi: true },
   { from: "src/loader/publication/application.ts", to: "features/tools", needsApi: true },
   { from: "src/loader/definitions/inventory.ts", to: "features/compose", needsApi: true },
   { from: "src/features/mise-integration/projection.ts", to: "packages/tools" },
-  { from: "src/features/systemd/units.ts", to: "packages/tools" },
 ];
 
 // The distribution wires the host contracts and applied records to these specific modules.
@@ -388,6 +385,21 @@ test("the kernel and SDK have no OpenCode references", () => {
     if (!stat?.isFile()) {
       problems.push(`${stat ? "not a regular file" : "missing tracked file"}: ${path}`);
     } else if (/opencode/i.test(readFileSync(file, "utf8"))) {
+      problems.push(`content match: ${path}`);
+    }
+  }
+  expect(problems).toEqual([]);
+});
+
+test("the kernel and SDK name neither systemd nor its timers, tests included", () => {
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", "src", "sdk"], { cwd: root, encoding: "utf8" });
+  const forbidden = /systemd|systemctl|host\.timers/i;
+  const problems: Array<string> = [];
+  for (const path of tracked.split("\0").filter(Boolean)) {
+    const file = join(root, path);
+    if (forbidden.test(path)) {
+      problems.push(`path match: ${path}`);
+    } else if (lstatSync(file, { throwIfNoEntry: false })?.isFile() && forbidden.test(readFileSync(file, "utf8"))) {
       problems.push(`content match: ${path}`);
     }
   }

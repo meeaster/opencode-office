@@ -2,7 +2,7 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import { Effect, Schema } from "effect";
 
-import { machineDirVariable, machineEnvironment, machineRecordVariable, unitDirVariable } from "../../lib/env.ts";
+import { machineDirVariable, machineEnvironment, machineRecordVariable } from "../../lib/env.ts";
 import type { MachineEnvironment } from "../../lib/env.ts";
 
 const xdgDefaults = { CONFIG: ".config", DATA: ".local/share", STATE: ".local/state", CACHE: ".cache" };
@@ -28,8 +28,6 @@ export const MachineFolders = Schema.Struct({
   miseShims: Schema.String,
   /** Where Bun's installer puts `bun`. */
   bunBin: Schema.String,
-  /** The systemd user unit folder office writes: `$OFFICE_SYSTEMD_USER_DIR`, else `$XDG_CONFIG_HOME/systemd/user`. */
-  systemdUser: Schema.String,
 });
 
 export type MachineFolders = Schema.Schema.Type<typeof MachineFolders>;
@@ -58,7 +56,6 @@ export function foldersOf(env: MachineEnvironment): MachineFolders {
     envFile: join(machineDir, "env.sh"),
     miseShims: join(mise.DATA, "shims"),
     bunBin: resolve(env.BUN_INSTALL || join(home, ".bun"), "bin"),
-    systemdUser: env[unitDirVariable] || join(xdg.CONFIG, "systemd/user"),
   };
 }
 

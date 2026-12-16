@@ -15,9 +15,9 @@ export const launcherHelp = `Launcher commands:
                                     Restore the lock or resolve reviewed changes
   packages update [collection…]     Update Git resolutions in the project lock
   settings get <package>            Read the last applied settings
-  status [--json]                   Inspect installation, sync and running services
+  status [--json]                   Inspect installation, sync, tools and containers
   up [--upgrade] [--verbose]        Start synced services, optionally applying upgrades
-  down                              Stop hooks and recorded native services
+  down                              Run package down hooks, then stop Compose
   sync --release-machine            Remove matching machine files and consent
   update [--check]                  Check or replace the launcher
   --version                         Show launcher revision, Bun and protocols`;

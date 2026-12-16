@@ -37,8 +37,6 @@ const settings: Settings = { server, entries: [{ name: "ROUTER_PASSWORD", label:
 const managed: OfficeInfo = { dir: "", name: "test", launcher: "office" };
 
 const refuse = () => Effect.die("not in these tests");
-const host = { timers: { set: refuse, clear: refuse, status: refuse } };
-
 function inputs(args: Array<string>, overrides: Partial<Settings> = {}): CommandInputs<Settings> {
   return { office: { ...managed, dir: office.dir }, machineData: office.machineData, entries, settings: { ...settings, ...overrides }, args, updateExcluded: refuse };
 }
@@ -51,7 +49,7 @@ const command = (name: string, args: Array<string>, overrides: Partial<Settings>
 
 const store = (file: string, name: string, value: string) => run(storeValue(office.dir, file, name, Redacted.make(value), { sops: "sops", identity: identity() }));
 
-const check = (overrides: Partial<Settings> = {}) => definition.check!({ office: inputs([]).office, entries, settings: { ...settings, ...overrides }, machineData: office.machineData, host, machine: fakeMachine() } satisfies CheckInputs<Settings>);
+const check = (overrides: Partial<Settings> = {}) => definition.check!({ office: inputs([]).office, entries, settings: { ...settings, ...overrides }, machineData: office.machineData, machine: fakeMachine() } satisfies CheckInputs<Settings>);
 
 const marker = "envq8w2-never-shown";
 

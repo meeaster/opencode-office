@@ -13,6 +13,7 @@ test.each([false, true])("office gathers its upgrade-tools job independently of 
     export default Office.define({ name: "studio" }, Effect.gen(function* () {
       yield* Office.Tools();
       yield* Office.Cron();
+      yield* Office.Systemd();
       yield* Office.Workspace();
       ${selected ? "yield* Office.MiseIntegration(); yield* Office.OpenCode();" : ""}
     }));

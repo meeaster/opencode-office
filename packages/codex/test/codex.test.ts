@@ -143,7 +143,6 @@ test("check fails only a launcher that is there but isn't the standalone one", a
     machineData: join(office, "state/data/codex"),
     settings: {},
     entries: () => [],
-    host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
     machine: fakeMachine(),
   };
   const previous = { HOME: process.env.HOME };

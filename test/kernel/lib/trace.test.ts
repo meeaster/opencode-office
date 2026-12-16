@@ -11,7 +11,6 @@ import { sharedToolsLock } from "../../support/test-package.ts";
 import { writeUnit } from "../../support/typed-unit.ts";
 import { failureOf, run } from "../../support/effect.ts";
 import { ActiveTrace, flushTrace, signalDeath } from "../../../src/lib/trace.ts";
-import { UserSystemd } from "../../../src/features/systemd/user-systemd.ts";
 import { GitHubReleases } from "../../../src/features/tools/github-releases.ts";
 import { Mise } from "../../../src/features/tools/mise/mise.ts";
 import { traceTarget } from "../../../src/lib/env.ts";
@@ -210,7 +209,7 @@ test("typed sync admission and publication share the worker trace under its pare
   }
 });
 
-test("the CLI's services built on the platform run in the trace: UserSystemd's systemctl, Mise's runs and GitHubReleases' requests", async () => {
+test("the CLI's services built on the platform run in the trace: Mise's runs and GitHubReleases' requests", async () => {
   const dir = folder();
   const file = join(dir, "trace.jsonl");
   const savedPath = process.env.PATH;
@@ -218,15 +217,13 @@ test("the CLI's services built on the platform run in the trace: UserSystemd's s
   const { port } = server;
 
   mkdirSync(join(dir, "bin"));
-  writeFileSync(join(dir, "bin/systemctl"), "#!/bin/sh\nexit 3\n");
-  chmodSync(join(dir, "bin/systemctl"), 0o755);
   writeFileSync(join(dir, "bin/mise"), "#!/bin/sh\necho 2026.11.7\n");
   chmodSync(join(dir, "bin/mise"), 0o755);
   process.env.PATH = `${join(dir, "bin")}:/usr/bin:/bin`;
   process.env.OFFICE_GITHUB_API_URL = `http://127.0.0.1:${port}`;
 
   try {
-    await run(withTracing({ kind: "file", path: file }, Effect.all([UserSystemd.use(systemd => systemd.isActive("x.service")), Mise.use(mise => mise.version(join(dir, "bin/mise"))), GitHubReleases.use(github => Effect.exit(github.release("o/r", "v1")))])));
+    await run(withTracing({ kind: "file", path: file }, Effect.all([Mise.use(mise => mise.version(join(dir, "bin/mise"))), GitHubReleases.use(github => Effect.exit(github.release("o/r", "v1")))])));
   } finally {
     process.env.PATH = savedPath;
     delete process.env.OFFICE_GITHUB_API_URL;
@@ -239,7 +236,6 @@ test("the CLI's services built on the platform run in the trace: UserSystemd's s
   const runs = written.filter(span => span.name === "process.run");
   const miseRun = runs.find(span => span.attributes["process.command"] === "mise");
 
-  expect(runs.find(span => span.attributes["process.command"] === "systemctl")).toMatchObject({ traceId: root?.traceId, attributes: { "process.args": "--user is-active" } });
   // Mise's run is a child of its operation's span, in the caller's trace: the live layer replaces neither the spawner nor the parent span.
   expect(miseRun).toMatchObject({ traceId: root?.traceId, attributes: { "process.args": "--version" } });
   expect(written.find(span => span.spanId === miseRun?.parentSpanId)?.name).toBe("Mise.version");

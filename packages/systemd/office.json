@@ -1,6 +1,6 @@
 {
   "name": "@office/systemd",
-  "description": "Native systemd user units: packages ship or render their own unit text with systemd.userUnits.add, naming the tools and files whose change restarts the process; office up installs, holds, upgrades and removes them as the units' one hash-backed owner.",
+  "description": "Native systemd user units and timers: packages ship or render their own unit text with systemd.userUnits.add, naming the tools and files whose change restarts the process, and add their timers with systemd.timers.add; office up installs, holds, upgrades and removes them as their one hash-backed owner, and office down removes them.",
   "private": true,
   "exports": {
     ".": "./handles.ts"

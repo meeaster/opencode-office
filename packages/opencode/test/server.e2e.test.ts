@@ -29,7 +29,6 @@ test("up launches the native server, verifies its registration and holds a chang
       return output;
     };
     expect(check()).toMatch(/pkg-opencode\.server\.service.*active and ready as PID/);
-    expect(JSON.parse(f.cli(0, "status", "--json")).running).toContain(unit);
     const pid = readFileSync(marker, "utf8").trim();
     select("printf verified");
     f.sync();

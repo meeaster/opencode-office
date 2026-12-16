@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { lifecycleProject } from "../../../../test/e2e/lifecycle-project.fixture.ts";
+import { lifecycleProject } from "../../../test/e2e/lifecycle-project.fixture.ts";
 
 const shipped = "[Unit]\nDescription=Greeter\nAfter=network-online.target\n\n[Service]\nExecStart=/usr/bin/env sleep infinity\nRestart=always\n\n[Install]\nWantedBy=default.target\n";
 
@@ -65,7 +65,7 @@ test("office up installs a package's native unit, holds it unchanged, check sees
   const broken = o.invoke("up", "--upgrade");
 
   expect(broken.status).toBe(1);
-  expect(broken.stderr).toContain("office up stopped there, before the packages' up functions");
+  expect(broken.stderr).toContain("package systemd: its up failed");
   rmSync(join(home, "manager/broken"));
   calls();
   const retried = cli("up");

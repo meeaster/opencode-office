@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { readlinkSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { lifecycleProject } from "../../../../test/e2e/lifecycle-project.fixture.ts";
+import { lifecycleProject } from "../../../test/e2e/lifecycle-project.fixture.ts";
 
-test("down names a changed report without a temp folder; missing core still permits native timer and Compose cleanup", async () => {
+test("down names a changed report without a temp folder and still removes the timers; missing core stops Compose only, naming the way back", async () => {
   using o = await lifecycleProject();
   o.write("compose.yaml", "services: {cache: {image: redis}}\n");
   o.pkg("report", "{}");
@@ -23,8 +23,13 @@ test("down names a changed report without a temp folder; missing core still perm
   o.write(module, original);
   o.cli(0, "up");
   expect(o.files()).toContain("office-studio-cron-package.references.update.timer");
-  rmSync(join(o.dir, "node_modules/@office/core"));
-  expect(o.cli(1, "down")).toContain("package down hooks failed");
-  expect(o.files()).toEqual([]);
+  const core = join(o.dir, "node_modules/@office/core");
+  const target = readlinkSync(core);
+  rmSync(core);
+  expect(o.cli(1, "down")).toContain("restore the synced installation with office sync and office up, then run office down again");
+  expect(o.files()).toContain("office-studio-cron-package.references.update.timer");
   expect(o.take().join("\n")).toMatch(/docker compose -p office-studio .* down/);
+  symlinkSync(target, core);
+  o.cli(0, "down");
+  expect(o.files()).toEqual([]);
 }, 30_000);

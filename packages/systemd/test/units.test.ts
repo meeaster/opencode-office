@@ -6,23 +6,53 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { Effect, FileSystem } from "effect";
-import type { AddContext, Entries } from "@office/core/sdk";
+import { PackageError } from "@office/core/sdk";
+import type { AddContext, Entries, Problem } from "@office/core/sdk";
+import { tools } from "@office/core/tools/handles";
 
 import type { Office } from "../../../src/office.ts";
+import { machineData } from "../../../src/office.ts";
 import { parseEntries, problemLines, readEntries } from "../../../src/gather.ts";
 import type { SetUp } from "../../../src/gather.ts";
+import { hostMachine, officeInfo } from "../../../src/lifecycle-inputs.ts";
 import { registryProblem, registryProviders } from "../../../test/support/registries.fixture.ts";
 import { collectReports } from "../../../test/support/check-report.ts";
 import { grantConsent, writeMachine } from "../../../src/features/machine/record.ts";
 import { hostFolders, unitDir } from "../../../test/support/machine-folders.ts";
-import { fakeUserSystemd } from "../../../test/support/user-systemd.ts";
 import { failureOf as cliFailureOf, run as cliRun } from "../../../test/support/effect.ts";
-import type { UnitState } from "../../../src/features/systemd/user-systemd.ts";
-import { precheckUnits, readReceipts, reconcileUnits, removeUnits, runningUnit, unitStatus } from "../../../src/features/systemd/units.ts";
-import type { UnitInputs, UnitPackage } from "../../../src/features/systemd/units.ts";
-import { systemd } from "../handles.ts";
-import type { UnitFacts, UserUnitOptions } from "../handles.ts";
 import { fixtureOffice } from "../../../test/support/office.ts";
+import * as units from "../units.ts";
+import type { UnitsRun } from "../units.ts";
+import { systemd } from "../handles.ts";
+import type { UnitFacts, UnitToolClaim, UserUnitOptions } from "../handles.ts";
+import type { UnitState } from "../user-systemd.ts";
+import { fakeUserSystemd } from "./user-systemd.fixture.ts";
+
+/** What a test declares: the registries' entries. */
+type Declared = { readonly entries: Entries };
+
+/** The package's inputs for `office`, with the kernel's machine facts read now. */
+const unitInputs = (office: Office, declared: Declared) => Effect.map(hostMachine(office), machine => ({
+  office: officeInfo(office), entries: declared.entries, machineData: machineData(office, "systemd"), machine,
+}));
+
+const reconcileUnits = (office: Office, declared: Declared, options: UnitsRun & { upgrade: boolean }) => Effect.flatMap(unitInputs(office, declared), inputs => units.reconcileUnits(inputs, options));
+
+const precheckUnits = (office: Office, declared: Declared) => Effect.flatMap(unitInputs(office, declared), units.precheckUnits);
+
+const runningUnit = (office: Office, declared: Declared, caller: string, id: string, options?: UnitsRun) => Effect.flatMap(unitInputs(office, declared), inputs => units.runningUnit({ ...inputs, settings: {}, caller }, id, options));
+
+const readReceipts = (office: Office) => units.readReceipts(office, units.receiptsDir(machineData(office, "systemd")));
+
+/** `down`'s part, failing with what it couldn't remove after removing the rest. */
+const removeUnits = (office: Office) => Effect.flatMap(units.removeUnits(office, machineData(office, "systemd")), ({ lines, failed }) => failed.length ? Effect.fail(new PackageError({ message: failed.join("; ") })) : Effect.succeed(lines));
+
+/** What check reports, each result told to `report` as `office check` used to show it: by unit. */
+const unitStatus = (office: Office, declared: Declared, report: (ok: boolean | "warn", name: string, detail: string) => Effect.Effect<void>) => Effect.flatMap(Effect.flatMap(unitInputs(office, declared), units.unitStatus), (results: ReadonlyArray<Problem>) => Effect.forEach(results, ({ level, message }) => {
+  const at = message.indexOf(": ");
+
+  return report(level === "passed" ? true : level === "warning" ? "warn" : false, message.slice(0, at), message.slice(at + 2));
+}, { discard: true }));
 
 const quick = { attempts: 3, interval: 1 };
 
@@ -32,8 +62,8 @@ function manager() {
 
   return {
     fake,
-    run: <A, E>(effect: Parameters<typeof cliRun<A, E>>[0]) => cliRun(Effect.provide(effect, fake.layer)),
-    failureOf: <A, E>(effect: Parameters<typeof cliFailureOf<A, E>>[0]) => cliFailureOf(Effect.provide(effect, fake.layer)),
+    run: <A, E>(effect: Parameters<typeof cliRun<A, E>>[0]) => cliRun(fake.provide(effect)),
+    failureOf: <A, E>(effect: Parameters<typeof cliFailureOf<A, E>>[0]) => cliFailureOf(fake.provide(effect)),
   };
 }
 
@@ -63,11 +93,13 @@ async function scratchOffice() {
   };
 
   const office = await fixtureOffice(root, { name: "test", state: join(root, "state"), tools: { sfw: { enabled: false } } });
+  // Where sync says the office's tools are, as the package reads it.
+  write(join(root, ".office/runtime/tools.json"), `${JSON.stringify({ mode: "host", tools: join(office.state, "tools") })}\n`);
   return { root, office, done };
 }
 
-/** Gather package declarations without loading separate fixture modules. */
-function inputs(root: string, declared: Record<string, Array<UserUnitOptions>>, packages: Partial<Record<string, Partial<UnitPackage>>> = {}): UnitInputs {
+/** Gather package declarations without loading separate fixture modules; `required` are the tools each package requires. */
+function inputs(root: string, declared: Record<string, Array<UserUnitOptions>>, required: Partial<Record<string, ReadonlyArray<UnitToolClaim>>> = {}): Declared {
   const setUp: Array<SetUp> = Object.entries(declared).map(([name, units]) => {
     const folder = join(root, "packages", name);
     const registered: SetUp["registered"] = { additions: [], registries: new Map() };
@@ -77,12 +109,16 @@ function inputs(root: string, declared: Record<string, Array<UserUnitOptions>>, 
       Effect.runSync(systemd.userUnits.add(ctx, unit));
     }
 
+    for (const tool of required[name] ?? []) {
+      registered.additions.push({ id: tools.requirements.id, value: { name: tool.name, minimum: tool.minimum, bin: [...tool.bin] } });
+    }
+
     return { name, namespace: name, settings: {}, source: workspaceSource(folder), folder, root: folder, registered };
   });
 
   setUp.push({
     name: "systemd", namespace: "systemd", settings: {}, source: workspaceSource(root), folder: root, root,
-    registered: { additions: [], registries: registryProviders(systemd.userUnits) },
+    registered: { additions: [], registries: registryProviders(systemd.userUnits, tools.requirements, tools.providers) },
   });
   const gathered = parseEntries(setUp);
 
@@ -90,10 +126,7 @@ function inputs(root: string, declared: Record<string, Array<UserUnitOptions>>, 
     throw new Error(problemLines(gathered.problems).join("; "));
   }
 
-  const entries: Entries = registry => readEntries(gathered.entries, registry);
-  const names = new Set([...Object.keys(declared), ...Object.keys(packages)]);
-
-  return { entries, packages: [...names].map(name => ({ entry: { name }, dir: join(root, "packages", name), claims: { required: [], provided: [] }, ...packages[name] })) };
+  return { entries: registry => readEntries(gathered.entries, registry) };
 }
 
 const greeter = { name: "npm:greeter", minimum: "1.0.0", bin: ["greeter"] } as const;
@@ -306,7 +339,7 @@ test("a tool change restarts only the dependent unit, without rewriting or reloa
     write(join(root, "packages/demo/start.sh"), "exec greeter\n");
     activate(office, "1.0.0");
     const render = (facts: UnitFacts) => `[Unit]\nDescription=Worker\n\n[Service]\nType=exec\nExecStart=${facts.executable(greeter)} --serve\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n`;
-    const declared = inputs(root, { demo: [{ id: "worker", render, restartWhenChanged: greeter }, { id: "other", file: "units/other.service" }] }, { demo: { claims: { required: [{ ...greeter, bin: [...greeter.bin] }], provided: [] } } });
+    const declared = inputs(root, { demo: [{ id: "worker", render, restartWhenChanged: greeter }, { id: "other", file: "units/other.service" }] }, { demo: [greeter] });
 
     await run(reconcileUnits(office, declared, { upgrade: false, patience: quick }));
     const bytes = readFileSync(join(unitDir(), worker), "utf8");
@@ -581,10 +614,10 @@ test("units go when no package wants them and on down", async () => {
   }
 });
 
-test("a receipt outside the office's package namespace, or not a regular file, stops up and down before any unit is touched", async () => {
+test("a receipt outside the office's package namespace, or not a regular file, stops up before any unit is touched; down removes the rest and names it", async () => {
   const { root, office, done } = await scratchOffice();
   const { fake, run, failureOf } = manager();
-  const receipts = join(office.state, "systemd");
+  const receipts = join(office.state, "data/systemd/units");
 
   try {
     write(join(root, "packages/demo/units/greeter.service"), shipped);
@@ -603,12 +636,35 @@ test("a receipt outside the office's package namespace, or not a regular file, s
       fake.reset();
       expect((await failureOf(precheckUnits(office, declared))).message).toContain(join(receipts, file));
       expect((await failureOf(reconcileUnits(office, declared, { upgrade: true }))).message).toContain(join(receipts, file));
-      expect((await failureOf(removeUnits(office))).message).toContain(join(receipts, file));
       expect(fake.calls).toEqual([]);
       rmSync(join(receipts, file));
     }
 
     expect(fake.units.get("office-test-pkg-demo.greeter.service")?.pid).toBe(101);
+    write(join(receipts, "office-test-opencode.service.json"), valid);
+    expect((await failureOf(removeUnits(office))).message).toContain(join(receipts, "office-test-opencode.service.json"));
+    expect(fake.units.get("office-test-pkg-demo.greeter.service")?.pid).toBe(0);
+    expect(existsSync(join(receipts, "office-test-pkg-demo.greeter.service.json"))).toBe(false);
+    expect(existsSync(join(receipts, "office-test-opencode.service.json"))).toBe(true);
+  } finally {
+    done();
+  }
+});
+
+test("on down, a modified unit keeps its receipt without preventing an independent one's removal", async () => {
+  const { root, office, done } = await scratchOffice();
+  const { fake, run, failureOf } = manager();
+  const receipts = join(office.state, "data/systemd/units");
+
+  try {
+    const declared = inputs(root, { alpha: [{ id: "test", render: () => shipped }], beta: [{ id: "test", render: () => shipped }] });
+    await run(reconcileUnits(office, declared, { upgrade: false, patience: quick }));
+    writeFileSync(join(unitDir(), "office-test-pkg-alpha.test.service"), "changed");
+    expect((await failureOf(removeUnits(office))).message).toContain("changed since office wrote it");
+    expect(existsSync(join(receipts, "office-test-pkg-alpha.test.service.json"))).toBe(true);
+    expect(existsSync(join(receipts, "office-test-pkg-beta.test.service.json"))).toBe(false);
+    expect(existsSync(join(unitDir(), "office-test-pkg-beta.test.service"))).toBe(false);
+    expect(fake.units.get("office-test-pkg-beta.test.service")?.pid).toBe(0);
   } finally {
     done();
   }

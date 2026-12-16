@@ -118,31 +118,6 @@ export type OfficeInfo = {
   readonly git?: { readonly name?: string; readonly email?: string };
 };
 
-/** A timer a package wants: `run` is the words after `office --office <dir>` its service runs. */
-export type Timer = { id: string; calendar: string; run: ReadonlyArray<string> };
-
-/**
- * One of a package's installed timers: which of its two unit files are there, what the timer file
- * says and what systemd reports. With only the service there is no timer: never active, no calendar.
- */
-export type TimerState = { id: string; files: "pair" | "timer" | "service"; active: boolean; calendar: string; persistent: boolean; next?: string; last?: string };
-
-/** What a package may do on the host. */
-export type Host = {
-  /**
-   * Its own systemd user timers, each named office-<office>-<package>-<id>, persistent, and run in
-   * the environment an unattended run needs. Another package's, and any other unit, are out of reach.
-   */
-  timers: {
-    /** Makes its timers equal the list: removes the others, writes and starts these. Succeeds with the lines to print. */
-    set(timers: ReadonlyArray<Timer>): Effect.Effect<ReadonlyArray<string>, PackageError>;
-    /** Removes all of its timers. Succeeds with the lines to print. */
-    clear(): Effect.Effect<ReadonlyArray<string>, PackageError>;
-    /** What is installed for it, wanted or not, including a service left without its timer. Fails when systemd loaded one of its units from another file. */
-    status(): Effect.Effect<ReadonlyArray<TimerState>, PackageError>;
-  };
-};
-
 /**
  * This machine as the office sees it, for a package that starts processes outside a login shell.
  * Office keeps the machine record, PATH and firewall policy; a package reads only what they come to.
@@ -265,18 +240,17 @@ export type AccessSource = {
  */
 export type Access = (settings: Readonly<Record<string, SettingValue>>) => ReadonlyArray<AccessSource>;
 
-/** What a package's `check` gets: also the host helpers, to read its timers. */
-export type CheckInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & { readonly host: Host } & MachineFacts;
+/** What a package's `check` gets: also this machine's facts. */
+export type CheckInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & MachineFacts;
 
 /**
- * What a package's `up` gets: the office, the registries to read, its settings, the host helpers,
+ * What a package's `up` gets: the office, the registries to read, its settings, this machine's facts,
  * and a way to change its own exclusions at once, which fails when the exclude block
  * can't be changed, so an up stops before placing what it would exclude.
  */
 export type UpInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & {
   /** This run's package compose.yaml during up, including a held definition awaiting --upgrade. */
   readonly compose?: string;
-  readonly host: Host;
   /** True when this run applies upgrades with office up --upgrade. */
   readonly upgrade?: boolean;
   /** Whether a package's tool postinstall failed in this up. */
@@ -301,16 +275,10 @@ export type OnboardResult = { readonly nextSteps?: ReadonlyArray<string> };
 export type DownInputs<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly office: OfficeInfo;
   readonly settings: Settings;
-  readonly host: Host;
 } & MachineData;
 
 /** A result a package's `check` reports: a warning leaves `office check`'s exit status alone; a failure makes it 1. */
 export type Problem = { level: "passed" | "warning" | "failed"; message: string };
-
-export type RunningUnit = {
-  readonly pid: number;
-  applyUpgrade(): Run<{ readonly pid: number }>;
-};
 
 /**
  * What an applied capability's implementation gets: its own package's office, registries, settings
@@ -332,7 +300,6 @@ export type AppliedCapability<Arg, Out> = {
 };
 
 export type AppliedCommand = {
-  runningUnit(id: string): Run<RunningUnit | undefined>;
   installedSfw(): Run<string>;
   /** Runs `capability` of the selected package that provides it, as that package, for this command's package. Fails when no selected package provides it. */
   use<Arg, Out>(capability: AppliedCapability<Arg, Out>, arg: Arg): Run<Out>;

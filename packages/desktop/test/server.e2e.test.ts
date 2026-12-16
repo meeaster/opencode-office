@@ -35,7 +35,7 @@ test("compiled desktop serve authenticates package APIs with Office services and
   f.write("packages/local/demo/index.ts", declaration("demo", `{
     commands: {
       "demo context": { summary: "Command context", result: inputs => Effect.succeed("applied" in inputs ? "applied" : "ordinary") },
-      "demo lookup": { summary: "Look up a unit", result: ({ applied }) => Effect.as(applied.runningUnit("api"), "found") },
+      "demo lookup": { summary: "Look up a unit", result: ({ applied }) => Effect.as(applied.use(runningUnit, "api"), "found") },
     },
     setup: ctx => desktop.apis.add(ctx, {
       handle: ({ office, request, path }) => Effect.gen(function* () {
@@ -45,7 +45,7 @@ test("compiled desktop serve authenticates package APIs with Office services and
         return Response.json({ config, path, query: new URL(request.url).search });
       }),
     }),
-  }`, 'import { FileSystem } from "effect"; import { desktop } from "@office/core/desktop/handles";', ["desktop"]));
+  }`, 'import { FileSystem } from "effect"; import { desktop } from "@office/core/desktop/handles"; import { runningUnit } from "@office/core/systemd/handles";', ["desktop"]));
   f.write("office.ts", standardProgram(`
     import { Desktop } from "./packages/local/desktop/declaration.ts";
     import { Workflows } from "@office/core/workflows";

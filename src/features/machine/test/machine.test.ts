@@ -16,14 +16,13 @@ import { failureOf, run } from "../../../../test/support/effect.ts";
 const fixture = machineFixture();
 const links = () => (existsSync(fixture.confD) ? readdirSync(fixture.confD).sort() : []);
 
-test("registry providers alone do not need a machine; projecting a machine mise file does", async () => {
+test("a registry provider alone does not need a machine; projecting a machine mise file does", async () => {
   const { office: root } = fixture;
   writeUnit(root);
   write(join(root, "office.ts"), `
     import { Effect } from "effect";
     import { Office } from "@office/core";
     export default Office.define({ name: "notes" }, Effect.gen(function* () {
-      yield* Office.Systemd();
       yield* Office.MiseIntegration();
     }));
   `);

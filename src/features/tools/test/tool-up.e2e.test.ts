@@ -27,7 +27,7 @@ case "$1" in --version) echo ${defaultPins.mise.version} ;; *) echo "mise $*" >>
   f.sync();
   f.take();
   expect(f.cli(1, "up")).toContain("tool widget 1.0.0 isn't among the releases its provider lists");
-  expect(f.take().filter(line => /^(docker|systemctl) /.test(line))).toEqual([]);
+  expect(f.take().filter(line => /^docker /.test(line))).toEqual([]);
   expect(existsSync(join(f.home, "up-ran"))).toBe(false);
 
   f.select(["needsbat"]);
@@ -38,7 +38,7 @@ case "$1" in --version) echo ${defaultPins.mise.version} ;; *) echo "mise $*" >>
   expect(failed).toContain("Socket Firewall is off");
   expect(failed).toContain("no shared tool was selected, installed or switched");
   expect(calls.some(line => / up -d /.test(line))).toBe(true);
-  expect(calls.filter(line => /^mise (install|upgrade|use) |^systemctl .*\benable\b/.test(line))).toEqual([]);
+  expect(calls.filter(line => /^mise (install|upgrade|use) /.test(line))).toEqual([]);
   expect(existsSync(join(f.home, "up-ran"))).toBe(false);
   expect(JSON.parse(readFileSync(join(f.state, "applied.json"), "utf8")).pins.mise.version).toBe(defaultPins.mise.version);
 }, 30_000);

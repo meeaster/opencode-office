@@ -22,7 +22,7 @@ const url = "http://127.0.0.1:49374";
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "managed-server-"));
   facts = {
-    office: { dir: root, name: "test", launcher: "office" }, dir: root, machineData: root,
+    office: { dir: root, name: "test", launcher: "office" }, dir: root,
     launch: script => "ExecStart=" + script,
     executable: () => process.execPath,
   };
@@ -43,12 +43,12 @@ test("cron and systemd are required only with a configured server", async () => 
   const host = await run(hostEnvironment(project.office, project.gather.packages));
   expect(Object.fromEntries(host.environment.variables)).toMatchObject({ OPENCODE_DISABLE_AUTOUPDATE: "1" });
   const managed = base.replace("OPTIONS", JSON.stringify({ server: { url } }));
-  for (const [provider, missing] of [["Cron", "systemd"], ["Systemd", "cron"]]) {
+  // Cron alone is refused by its own requirement before OpenCode's setup runs.
+  for (const [provider, missing] of [["Cron", "cron requires systemd"], ["Systemd", "server needs package cron"]]) {
     writeFileSync(office, managed.replace("PROVIDERS", `yield* Office.${provider}();`));
     delete require.cache[office];
     const error = await failureOf(unitProject(root).pipe(Effect.provide(unitMise(root))));
     expect(error.message).toContain(missing);
-    expect(error.message).toContain("server");
   }
 });
 
@@ -60,7 +60,7 @@ test("render needs only files: binary replacement, merged config and ciphertext 
   const binary = join(bin, "opencode");
   const fixed = new Date("1985-10-26T00:00:00Z");
   function rendered(policy: "hold" | "restart" = "hold", caller: Record<string, string> = {}) {
-    return serverUnit({ url, after_upgrade: policy }).pipe(
+    return serverUnit({ url, after_upgrade: policy }, root).pipe(
       Effect.flatMap(unit => unit.render(facts, gather.entries)),
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { HOME: root, ...caller } })),
     );
@@ -114,7 +114,7 @@ test("up distinguishes a foreign listener from its own unresponsive unit", async
   try {
     clientManager(root);
     const settings = Schema.decodeUnknownSync(Settings)({ server: { url: server.url.origin } });
-    const validate = validateServer({ ...facts, entries: () => [], phase: "up", settings, machine: fakeMachine() }).pipe(withClientManager(root));
+    const validate = validateServer({ ...facts, machineData: root, entries: () => [], phase: "up", settings, machine: fakeMachine() }).pipe(withClientManager(root));
     expect((await failureOf(validate)).message).toContain("stop its supervisor and listener");
     clientManager(root, process.pid);
     expect((await failureOf(validate)).message).toContain("see journalctl --user -u office-test-pkg-opencode.server.service");
@@ -133,7 +133,7 @@ test("up admits a registered native listener only outside a systemd service", as
     mkdirSync(join(root, "opencode"));
     writeFileSync(join(root, "opencode/service-custom.json"), JSON.stringify({ url, pid, password: "fixture" }));
     let group = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/terminal.scope";
-    const validate = validateServer({ ...facts, entries: () => [], phase: "up", settings, machine: fakeMachine() }).pipe(
+    const validate = validateServer({ ...facts, machineData: root, entries: () => [], phase: "up", settings, machine: fakeMachine() }).pipe(
       withClientManager(root),
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { HOME: root, XDG_STATE_HOME: root, OPENCODE_CHANNEL: "custom" } })),
       Effect.updateService(FileSystem.FileSystem, fs => ({
@@ -161,7 +161,7 @@ test("ready requires a readable native registration, its origin and PID, and the
   mkdirSync(join(root, "opencode"));
   const register = (pid = 110, url = server.url.origin, password = "secret") =>
     writeFileSync(join(root, "opencode/service.json"), JSON.stringify({ pid, url, password }));
-  const { ready } = await run(serverUnit({ url: server.url.origin, after_upgrade: "hold" }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { XDG_STATE_HOME: root } }))));
+  const { ready } = await run(serverUnit({ url: server.url.origin, after_upgrade: "hold" }, root).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { XDG_STATE_HOME: root } }))));
   try {
     expect(await ready({ facts, pid: 110 })).toBe(false);
     register();
@@ -189,7 +189,7 @@ test("unit start stops a verified native service and execs its replacement as th
   writeFileSync(join(root, "takeover.ts"), `import ${JSON.stringify(join(import.meta.dir, "takeover.fixture.ts"))};`);
   const env = { HOME: root, XDG_STATE_HOME: root, PATH: "/usr/bin:/bin" };
   const config = Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }));
-  const unit = await run(serverUnit({ url, after_upgrade: "hold" }).pipe(config));
+  const unit = await run(serverUnit({ url, after_upgrade: "hold" }, root).pipe(config));
   const text = await run(unit.render(facts, () => []).pipe(config));
   const variables = Object.fromEntries(text.split("\n").filter(line => line.startsWith("Environment=")).map(line => {
     const pair: string = JSON.parse(line.slice("Environment=".length).replaceAll("%%", "%"));

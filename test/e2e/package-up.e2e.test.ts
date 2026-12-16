@@ -3,25 +3,25 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { lifecycleProject } from "./lifecycle-project.fixture.ts";
 
-test("up replays setup once after sync, starts Compose before hooks, and reconciles isolated timers only after resync", async () => {
+test("up replays setup once after sync, starts Compose before hooks, and reconciles packages' timers only after resync", async () => {
   using o = await lifecycleProject();
+  const timers = 'import { systemd } from "@office/core/systemd/handles";';
   o.write("compose.yaml", "services: {cache: {image: redis}}\n");
   o.pkg("notes", `{
     settings: Schema.Struct({ two: Schema.Boolean, at: Schema.String }),
-    setup: () => Effect.sync(() => appendFileSync(join(process.env.HOME, "counter"), "setup\\n")),
-    up: ({office, settings, host}) => Effect.gen(function* () {
+    setup: ctx => Effect.andThen(Effect.sync(() => appendFileSync(join(process.env.HOME, "counter"), "setup\\n")),
+      systemd.timers.add(ctx, () => [{id:"a", calendar:ctx.settings.at, run:["notes","say","100%","$HOME"]}, ...(ctx.settings.two ? [{id:"b", calendar:"daily", run:["notes"]}] : [])])),
+    up: ({office}) => Effect.sync(() => {
       writeFileSync(join(office.dir, "notes-up"), office.name);
-      return ["up as " + office.name, ...yield* host.timers.set([{id:"a", calendar:settings.at, run:["notes","say","100%","$HOME"]},
-        ...(settings.two ? [{id:"b", calendar:"daily", run:["notes"]}] : [])])];
+      return ["up as " + office.name];
     }),
-    down: ({office, host}) => Effect.gen(function* () {
+    down: ({office}) => Effect.sync(() => {
       rmSync(join(office.dir, "notes-up"), {force:true});
-      return ["marker removed", ...yield* host.timers.clear()];
+      return ["marker removed"];
     }),
-    check: ({host}) => host.timers.status().pipe(Effect.map(timers => timers.flatMap(t => t.active ? [] : [{level:"warning",message:t.id+" inactive at "+t.calendar}]))),
     commands: {"notes name": {summary:"Print the office name", result: ({office}) => Effect.succeed(office.name)}},
-  }`);
-  o.pkg("other", '{up: ({host}) => host.timers.set([{id:"x",calendar:"daily",run:["other"]}])}');
+  }`, timers, 'requires:["systemd"]');
+  o.pkg("other", '{setup: ctx => systemd.timers.add(ctx, () => [{id:"x",calendar:"daily",run:["other"]}])}', timers, 'requires:["systemd"]');
   const configure = (two: boolean) => o.select(["other"], {
     imports: 'import Notes from "./packages/local/notes/index.ts";',
     before: `yield* Notes({two:${two}, at:"${two ? "*-*-* 06:00:00 UTC" : "Tue *-*-* 08:00:00 UTC"}"});`,
@@ -50,12 +50,13 @@ test("up replays setup once after sync, starts Compose before hooks, and reconci
   expect(o.files()).toHaveLength(4);
   expect(unit("notes-a.timer")).toContain("\nOnCalendar=Tue *-*-* 08:00:00 UTC\nPersistent=true\n");
   rmSync(join(o.home, "manager/office-studio-notes-a.timer"));
-  expect(o.cli(0, "check")).toContain("WARN package notes: a inactive at Tue *-*-* 08:00:00 UTC");
+  expect(o.cli(1, "check")).toContain("FAIL package systemd: office-studio-notes-a.timer is inactive (run office up)");
   expect(o.cli(0, "notes", "name")).toBe("studio\n");
-  const other = unit("other-x.timer");
-  expect(o.cli(0, "applied", "down")).toContain("package notes: marker removed");
+  // Dependents' down hooks run before their provider's, which removes every timer.
+  const down = o.cli(0, "applied", "down");
+  expect(down.indexOf("package notes: marker removed")).toBeLessThan(down.indexOf("package systemd: removed"));
   expect(existsSync(join(o.dir, "notes-up"))).toBe(false);
-  expect(unit("other-x.timer")).toBe(other);
+  expect(o.files()).toEqual([]);
   o.cli(0, "down");
   expect(o.files()).toEqual([]);
 }, 30_000);

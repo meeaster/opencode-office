@@ -5,7 +5,6 @@ import { requireResolutions } from "../../resolutions.ts";
 import { checkApplication } from "./project.ts";
 import { machineReport } from "../../features/machine/owned-files.ts";
 import { machineUse, machineReconciliation } from "../../features/machine/plan.ts";
-import { unitStatus } from "../../features/systemd/units.ts";
 import { officeCommands } from "../../features/tools/host-tools.ts";
 import type { Gathered } from "../../gather.ts";
 import { OfficeError, selectsPackage } from "../../office.ts";
@@ -88,7 +87,6 @@ export const check = Effect.fn("check.check")(function* (office: Office, stage?:
         yield* output.report(line.ok, line.name, line.detail);
       }
     })),
-    step(output => unitStatus(office, run.gathered, output.report)),
     step(output => machine === "wanted" ? shellCheck(output.report) : Effect.void),
     step(output => selectsPackage(office, "tools") ? versionChecks(office, output.report) : Effect.void),
     step(output => output.report(true, "effect", "using the verified project peer")),

@@ -31,9 +31,6 @@ export const machineRecordVariable = "OFFICE_MACHINE_RECORD";
 /** Replaces the office tool's data folder on this machine, for tests and scratch offices. */
 export const machineDirVariable = "OFFICE_MACHINE_DIR";
 
-/** Replaces the systemd user unit folder office writes, for tests and scratch offices. */
-export const unitDirVariable = "OFFICE_SYSTEMD_USER_DIR";
-
 const kinds = ["CONFIG", "DATA", "STATE", "CACHE"] as const;
 
 /** HOME; the XDG base folders; mise's own folders; the office overrides above; where Bun's installer puts Bun. */
@@ -43,7 +40,6 @@ const machineVariables = [
   ...kinds.map(kind => `MISE_${kind}_DIR` as const),
   machineDirVariable,
   machineRecordVariable,
-  unitDirVariable,
   "BUN_INSTALL",
 ] as const;
 
@@ -133,9 +129,6 @@ export const ghConfigOverride = optional("GH_CONFIG_DIR");
 
 /** The global git config file git reads instead of its two usual places, when set. */
 export const gitConfigGlobal = optional("GIT_CONFIG_GLOBAL");
-
-/** Codex's folder, empty for ~/.codex. */
-export const codexHome = text("CODEX_HOME");
 
 /** The age identity SOPS decrypts with, when set. */
 export const sopsAgeKeyFile = optional("SOPS_AGE_KEY_FILE");

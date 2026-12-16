@@ -67,7 +67,6 @@ function inputs() {
     settings: Schema.decodeUnknownSync(settingsSchema)({ port, owner_store: file }),
     machineData: join(state, "data/executor"),
     entries: () => [], updateExcluded: () => Effect.succeed([]),
-    host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
     machine: fakeMachine(),
   };
 }

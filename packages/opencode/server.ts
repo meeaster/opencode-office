@@ -95,7 +95,8 @@ export const validateServer = Effect.fnUntraced(function* ({ phase, settings: { 
 const env = (key: string, value: string) => "Environment=" + JSON.stringify(key + "=" + value).replaceAll("%", "%%");
 const quote = (text: string) => "'" + text.replaceAll("'", String.raw`'\''`) + "'";
 
-export const serverUnit = Effect.fn("opencode.serverUnit")(function* (server: Server) {
+/** The server's unit; `machineData` is this package's machine folder, which holds the server's config. */
+export const serverUnit = Effect.fn("opencode.serverUnit")(function* (server: Server, machineData: string) {
   const home = yield* serverHome.pipe(Effect.orDie);
   const channel = yield* serviceChannel.pipe(Effect.orDie);
   const binary = join(home, ".opencode/bin/opencode");
@@ -111,7 +112,7 @@ export const serverUnit = Effect.fn("opencode.serverUnit")(function* (server: Se
       ));
       const digest = new Bun.CryptoHasher("sha256");
       digest.update([stat.dev, Option.getOrUndefined(stat.ino), stat.size, Option.getOrUndefined(stat.birthtime)?.getTime(), Option.getOrUndefined(stat.mtime)?.getTime()].join(":"));
-      const config = serverConfigFile(facts.machineData);
+      const config = serverConfigFile(machineData);
       const file = environment(entries).file;
       const encrypted = file && (yield* source(facts.office.dir, file));
       for (const path of [config, encrypted]) {

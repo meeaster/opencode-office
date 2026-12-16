@@ -17,6 +17,12 @@ import { fakeMise, pinnedWorld } from "./mise.ts";
 
 const core = resolve(import.meta.dir, "../..");
 export type UnitPackage = string | { name: string; settings: object };
+
+/** Cron and the package that runs its timers, which it requires, in a selection program that imports `Office` from @office/core. */
+export const officeCron = "yield* Office.Cron(); yield* Office.Systemd();";
+
+/** The packages `officeCron` selects, in its order. */
+export const officeCronIds = ["cron", "systemd"];
 type Options = {
   identity?: OfficeIdentity;
   minimal?: boolean;
@@ -62,7 +68,7 @@ export function writeUnit(root: string, { identity = { name: "t", state: join(di
     export default Office.define(${JSON.stringify(identity)}, Effect.gen(function* () {
       ${minimal ? `yield* Office.Tools(${JSON.stringify(standard.tools ?? {})});
       yield* Office.MiseIntegration(); yield* Office.Workspace();
-      yield* Office.Seeds(); yield* Office.Cron(); yield* Office.Secrets();` : `yield* Standard(${JSON.stringify(standard)});`}
+      yield* Office.Seeds(); ${officeCron} yield* Office.Secrets();` : `yield* Standard(${JSON.stringify(standard)});`}
       ${locals.map(({ settings }, i) => `yield* Local${i}(${JSON.stringify(settings) ?? ""});`).join("\n")}
       ${program}
     }));

@@ -1,15 +1,12 @@
-import { basename } from "node:path";
 import { Console, Effect, Option, Result, Stdio, Stream } from "effect";
 import { canonicalJson, readAppliedSettings } from "../../../sdk/applied-settings.ts";
 import { readDesired, readSynced } from "../../../sdk/inspection.ts";
 import { readMachine, serviceEnvironment } from "../../features/machine/record.ts";
-import { UserSystemd } from "../../features/systemd/user-systemd.ts";
 import { readApplied } from "../../features/tools/applied.ts";
 import { runCommand } from "../../features/tools/process.ts";
 import { verifyInstallation } from "../../project/install.ts";
-import { readCompose, readTimers } from "../../features/recovery/native.ts";
+import { readCompose } from "../../features/recovery/native.ts";
 import { application, filesystemError, problem } from "../../launcher/records.ts";
-import { unitReceipts } from "./units.ts";
 
 const write = Effect.fnUntraced(function* (text: string) {
   yield* Stream.make(new TextEncoder().encode(text)).pipe(Stream.run((yield* Stdio.Stdio).stdout()));
@@ -26,25 +23,20 @@ export const passiveRead = Effect.fn("launcher.passiveRead")(function* (dir: str
   return yield* problem("Expected settings get <package> or env host-service <name>");
 }, Effect.catchTag("PlatformError", filesystemError));
 
+/**
+ * `office status`: what the launcher reads without the installed CLI. It sees the installation, the
+ * last plan and sync, the applied tools and the office's running containers; packages' own services
+ * are theirs to report, in `office check`.
+ */
 export const status = Effect.fn("launcher.status")(function* (dir: string, json: boolean) {
-  const [installed, synced, desired, applied, machine, compose, timers] = yield* Effect.all([
+  const [installed, synced, desired, applied, machine, compose] = yield* Effect.all([
     Effect.result(verifyInstallation(dir)), Effect.option(readSynced(dir)), Effect.option(readDesired(dir)),
-    Effect.result(application(dir, false)), Effect.result(readMachine()), Effect.result(readCompose(dir)), Effect.result(readTimers(dir)),
+    Effect.result(application(dir, false)), Effect.result(readMachine()), Effect.result(readCompose(dir)),
   ], { concurrency: 6 });
   const running: Array<string> = [];
-  const names: Array<string> = [];
   const errors: Array<string> = [];
   if (Result.isFailure(machine)) {
     errors.push(machine.failure.message);
-  }
-  if (Result.isFailure(timers)) {
-    errors.push(timers.failure.message);
-  } else if (timers.success) {
-    for (const file of Object.values(timers.success.owners).flat()) {
-      if (file.path.endsWith(".timer")) {
-        names.push(basename(file.path));
-      }
-    }
   }
   if (Result.isFailure(compose)) {
     errors.push(compose.failure.message);
@@ -57,8 +49,7 @@ export const status = Effect.fn("launcher.status")(function* (dir: string, json:
       running.push(...containers.stdout.split("\n").filter(Boolean));
     }
   }
-  const office = Result.getSuccess(compose).pipe(Option.getOrUndefined) ?? Result.getSuccess(applied).pipe(Option.getOrUndefined)
-    ?? Result.getSuccess(timers).pipe(Option.getOrUndefined);
+  const office = Result.getSuccess(compose).pipe(Option.getOrUndefined) ?? Result.getSuccess(applied).pipe(Option.getOrUndefined);
   const tools: Array<string> = [];
   if (office) {
     const active = yield* Effect.result(readApplied(office));
@@ -68,21 +59,6 @@ export const status = Effect.fn("launcher.status")(function* (dir: string, json:
       for (const [name, tool] of active.success.tools) {
         tools.push(`${name}@${tool.version}`);
       }
-    }
-    const receipts = yield* Effect.result(unitReceipts(office));
-    if (Result.isFailure(receipts)) {
-      errors.push(receipts.failure.message);
-    } else {
-      names.push(...receipts.success.map(item => item.name));
-    }
-  }
-  const systemd = yield* UserSystemd;
-  for (const name of names) {
-    const state = yield* Effect.result(systemd.state(name));
-    if (Result.isFailure(state)) {
-      errors.push(state.failure.message);
-    } else if (state.success.active === "active") {
-      running.push(name);
     }
   }
   const report = {
@@ -96,6 +72,6 @@ export const status = Effect.fn("launcher.status")(function* (dir: string, json:
   yield* Console.log(json ? JSON.stringify(report) : [
     `Installation: ${report.installation}`, `Desired: ${report.desired}`, `Synced: ${report.synced} (full sync: ${report.fullSync})`,
     `Sync warnings: ${report.warnings}`, `Applied tools: ${tools.join(", ") || "none observed"}`,
-    `Running: ${running.join(", ") || "none observed"}`, ...errors,
+    `Running containers: ${running.join(", ") || "none observed"}`, ...errors,
   ].join("\n"));
 });

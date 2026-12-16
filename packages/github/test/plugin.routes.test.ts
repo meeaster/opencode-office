@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Mcp } from "@opencode/plugin/effect";
 import type { MCPEditor } from "@opencode/plugin/effect/mcp";
 import { Effect, Redacted, Schema } from "effect";
-import type { Host, HostMachine } from "@office/core/sdk";
+import type { HostMachine } from "@office/core/sdk";
 import { run } from "../../../test/support/effect.ts";
 import { mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { HostedPlugin } from "../../../test/support/plugin-office.fixture.ts";
@@ -239,8 +239,6 @@ test("GITHUB_TOKEN is declared only while the direct route is on, and only execu
   expect(await setUp({ executor_app: true, opencode_mcp: false })).toMatchObject({ requires: ["executor_app needs executor"], secrets: [], apps: [{ directory: "executor-app" }] });
 });
 
-const host: Host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
-
 const machine: HostMachine = { consented: false, environmentDigest: () => Effect.succeed(""), unattended: () => Effect.succeed({ path: [], environment: [] }) };
 
 const linters = ["actionlint@1.7.12", "shellcheck@0.11.0", "zizmor@1.33.1"];
@@ -265,7 +263,7 @@ test("with act on, office check runs docker info and warns naming Docker only wh
     process.env.PATH = `${bin}:${previous.PATH}`;
     process.env.FAKE_DOCKER_STATUS = String(status);
     try {
-      const problems = await run(definition.check!({ office: { dir: scratch, name: "test", launcher: "office" }, entries: () => [], settings: applied({ act }), machineData: join(scratch, "machine"), host, machine }));
+      const problems = await run(definition.check!({ office: { dir: scratch, name: "test", launcher: "office" }, entries: () => [], settings: applied({ act }), machineData: join(scratch, "machine"), machine }));
 
       return { problems, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
     } finally {

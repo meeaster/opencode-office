@@ -6,7 +6,7 @@
 //   `office up` applies as the office's shared tools (src/features/tools/). The CLI runs the applied
 //   one; until there is one, the newest copy found serves: one mise installed, found through `mise
 //   ls` and `mise which --tool` (no shims, PATH, link or consent needed, so it works from cron,
-//   systemd timers and CI before office sync has linked anything), or one on PATH.
+//   scheduled jobs and CI before office sync has linked anything), or one on PATH.
 //
 // `office setup` installs the package's starting versions with mise into mise's own install folder
 // (through Socket Firewall where it applies). It keeps one more thing in host-tools: `bin/gh`, a link to

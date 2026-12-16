@@ -8,11 +8,12 @@ import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import { loadSelection, Office, replayDeclaration } from "../../../sdk/selection.ts";
 import { failureOf, run } from "../../../test/support/effect.ts";
 import { fakeMise, pinnedWorld } from "../../../test/support/mise.ts";
-import { fakeUserSystemd } from "../../../test/support/user-systemd.ts";
 import { pin } from "../../commands/pin.ts";
 import { deliveredPackages, prepareAppliedUp, runUpHooks } from "../../commands/compose.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { pendingHook, shutdownApplied } from "../../loader/lifecycle/shutdown.ts";
+import { release } from "../../commands/launcher/release.ts";
+import { readMachine, writeMachine } from "../../features/machine/record.ts";
 import { loadOffice } from "../../office.ts";
 import type { Installation } from "../../project/receipt.ts";
 import { OfficeConfig } from "../../schema.ts";
@@ -52,7 +53,7 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 function isolated<A, E, R>(effect: Effect.Effect<A, E, R>) {
   const config = ConfigProvider.fromEnv({ env: { HOME: home, XDG_STATE_HOME: join(home, "state") } });
   return effect.pipe(
-    Effect.provide(Layer.merge(fakeMise(pinnedWorld(join(root, "office.ts"))).layer, fakeUserSystemd().layer)),
+    Effect.provide(fakeMise(pinnedWorld(join(root, "office.ts"))).layer),
     Effect.provideService(ConfigProvider.ConfigProvider, config),
   );
 }
@@ -133,6 +134,22 @@ test("last start wins over a later sync and only successful stops clear pending 
   rmSync(join(root, "fail-one"));
   await run(isolated(shutdownApplied(installation)));
   expect(readFileSync(join(root, "log"), "utf8")).toEndWith("one:1\ntwo:9\n");
+});
+
+test("release refuses while a package's down hook is pending, before touching any machine file, and proceeds once down ran", async () => {
+  declaration("one");
+  const record = await complete(["one"]);
+  await run(isolated(pendingHook(record, "one")));
+  const file = join(home, "owned");
+  writeFileSync(file, "office's");
+  await run(isolated(writeMachine({ office: { name: "studio", dir: root }, consented: "fixture", files: [{ kind: "file", path: file, sha256: sha256("office's"), package: null }] })));
+  expect((await failureOf(isolated(release(root)))).message).toContain("packages one have pending down hooks; run office down first");
+  expect(existsSync(file)).toBe(true);
+  expect(await run(isolated(readMachine()))).toBeDefined();
+  await run(isolated(shutdownApplied(installation)));
+  await run(isolated(release(root)));
+  expect(existsSync(file)).toBe(false);
+  expect(await run(isolated(readMachine()))).toBeUndefined();
 });
 
 async function publish(ids: Array<string>) {

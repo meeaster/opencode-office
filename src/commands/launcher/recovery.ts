@@ -1,10 +1,13 @@
-import { Console, Effect, Option } from "effect";
+import { Console, Effect } from "effect";
 import { shutdownCompose } from "../../features/recovery/compose.ts";
-import { readCompose, readTimers } from "../../features/recovery/native.ts";
-import { application, problem } from "../../launcher/records.ts";
-import { removeRecordedUnits, removeTimers } from "./units.ts";
+import { readCompose } from "../../features/recovery/native.ts";
+import { problem } from "../../launcher/records.ts";
 import { runProject } from "../../launcher/worker.ts";
 
+/**
+ * `office down`: the packages' down hooks in the installed CLI, then the office's Compose project,
+ * which the launcher stops from its own record whatever happened to the hooks.
+ */
 export const down = Effect.fn("launcher.down")(function* (dir: string) {
   const failures: Array<string> = [];
   const attempt = <A, R>(label: string, effect: Effect.Effect<A, { message: string }, R>) =>
@@ -14,20 +17,9 @@ export const down = Effect.fn("launcher.down")(function* (dir: string) {
 
   const status = yield* attempt("package shutdown", runProject(dir, ["applied", "down"]));
   if (typeof status === "number" && status !== 0) {
-    failures.push(`package down hooks failed or skipped (exit ${status}); restore the synced installation and retry office down`);
+    failures.push(`package down hooks failed or skipped (exit ${status}); restore the synced installation with office sync and office up, then run office down again`);
   }
   const compose = yield* attempt("Compose record", readCompose(dir));
-  const timers = yield* attempt("timer record", readTimers(dir));
-  const synced = yield* Effect.option(application(dir, false));
-  const office = compose || timers || Option.getOrUndefined(synced);
-  if (timers) {
-    yield* attempt("timers", removeTimers(dir));
-  }
-  if (office) {
-    yield* attempt("package units", removeRecordedUnits(office));
-  } else {
-    failures.push("no recorded office identity for native service cleanup");
-  }
   if (compose) {
     yield* attempt("Compose", shutdownCompose(compose));
   }

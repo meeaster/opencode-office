@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import type { BunServices } from "@effect/platform-bun/BunServices";
 import { Effect, Schema } from "effect";
 import { PackageError } from "@office/core/sdk";
-import type { CommandInputs, Entries, Host, SyncInputs } from "@office/core/sdk";
+import type { CommandInputs, Entries, SyncInputs } from "@office/core/sdk";
 import { readEntries } from "../../../src/gather.ts";
 import { capturingLog, run } from "../../../test/support/effect.ts";
 import { registryProblem } from "../../../test/support/registries.fixture.ts";
@@ -157,10 +157,8 @@ async function sync(settings: Given, offered: Array<Offered> = []) {
   return { lines: (await run(definition.sync?.(inputs) ?? Effect.succeed([]))) ?? [], excluded };
 }
 
-const host: Host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
-
 function check(settings: Given) {
-  return run(definition.check?.({ ...syncInputs(settings).inputs, host, machine: fakeMachine() }) ?? Effect.succeed([]));
+  return run(definition.check?.({ ...syncInputs(settings).inputs, machine: fakeMachine() }) ?? Effect.succeed([]));
 }
 
 /** Expects `effect` to fail with a `PackageError` whose message contains `message`. */
@@ -363,7 +361,7 @@ function up(settings: Given) {
     throw new Error("skills has an up");
   }
 
-  return definition.up({ ...syncInputs(settings).inputs, host, machine: fakeMachine() });
+  return definition.up({ ...syncInputs(settings).inputs, machine: fakeMachine() });
 }
 
 test("seed without delivery, then restore the same repository's branch and tag by ID after reordering in a cold office", async () => {

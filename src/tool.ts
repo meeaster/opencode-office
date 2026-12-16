@@ -103,7 +103,7 @@ export const version = Effect.fn("tool.version")(function* () {
   return `office ${built} (commit ${commit}${dirty ? ", built with uncommitted changes" : ""})`;
 });
 
-/** How a systemd unit runs this office command: the executable itself, or the checkout's launcher. */
+/** How a service or timer outside a shell runs this office command: the executable itself, or the checkout's launcher. */
 export function officeCommand(): string {
   if (Bun.isStandaloneExecutable) {
     return process.execPath;

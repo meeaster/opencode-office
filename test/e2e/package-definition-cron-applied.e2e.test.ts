@@ -26,7 +26,7 @@ test("broken desired imports and setup stop manual jobs; applied jobs use the sy
   const failures = o.cli(1, "check").split("\n").filter(line => line.startsWith("FAIL "));
   expect(failures).toHaveLength(3);
   for (const failure of failures) {
-    expect(failure).toMatch(/^FAIL package cron: .*\.timer is missing/);
+    expect(failure).toMatch(/^FAIL package systemd: .*\.timer is missing/);
   }
   writeFileSync(join(repo, "document"), "advanced");
   const next = commitProject(repo);

@@ -7,6 +7,7 @@ import { expectOfficeError, failureOf, run } from "../../../test/support/effect.
 import { git } from "../../../test/support/git.ts";
 import { fakeMise, pinnedWorld } from "../../../test/support/mise.ts";
 import { sharedToolsLock } from "../../../test/support/test-package.ts";
+import { officeCron } from "../../../test/support/typed-unit.ts";
 import { pin } from "../../commands/pin.ts";
 import type { DesiredProject } from "../../desired.ts";
 import { sha256 } from "../../lib/hash.ts";
@@ -44,7 +45,7 @@ beforeEach(() => {
     import { appendFileSync, existsSync } from "node:fs";
     export default Office.define({ name: "studio" }, Effect.gen(function* () {
       appendFileSync(import.meta.dir + "/evaluations", "1");
-      yield* Office.Cron();
+      ${officeCron}
       if (!existsSync(import.meta.dir + "/withdraw")) yield* Local({ count });
     }));
   `);

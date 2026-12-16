@@ -53,7 +53,7 @@ test("applied.use runs the provider's own capability with its inputs, naming the
   const { office, gather } = await readUnit(root);
   const use = await run(appliedCapabilities(office, gather));
   const refuse = () => Effect.die("not in this test");
-  const applied = (owner: string): AppliedCommand => ({ runningUnit: refuse, installedSfw: refuse, use: use(owner) });
+  const applied = (owner: string): AppliedCommand => ({ installedSfw: refuse, use: use(owner) });
   const ask = (words: Array<string>) => run(dispatchGathered(office, gather, words, Effect.void, applied));
   const answer = (caller: string, arg: string) => JSON.stringify({ caller, machineData: machineData(office, "board"), label: "cork", git: { name: "Office Bot", email: "bot@example.com" }, consented: false, arg });
 

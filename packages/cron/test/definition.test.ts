@@ -6,13 +6,14 @@ import { dirname, join } from "node:path";
 
 import { Effect } from "effect";
 import { PackageError } from "@office/core/sdk";
-import type { Entries, Host, Run, Timer, TimerState } from "@office/core/sdk";
+import type { Entries, Run, SetupContext } from "@office/core/sdk";
+import { systemd } from "@office/core/systemd/handles";
+import type { TimerResolver } from "@office/core/systemd/handles";
 import { readEntries } from "../../../src/gather.ts";
 import { run } from "../../../test/support/effect.ts";
 import definition from "../office.ts";
 import { cron } from "../handles.ts";
 import type { Job } from "../handles.ts";
-import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 type Settings = NonNullable<typeof definition.settings>["Type"];
 
@@ -34,27 +35,6 @@ function write(relative: string, text: string): void {
   writeFileSync(path, text);
 }
 
-/** A host whose timers are a list: `set` records what it was given, `status` returns `installed`. */
-function fakeHost(installed: Array<TimerState> = []) {
-  const calls: Array<ReadonlyArray<Timer> | "clear"> = [];
-
-  const host: Host = { timers: {
-    set: timers => Effect.sync(() => {
-      calls.push(timers);
-
-      return ["set"];
-    }),
-    clear: () => Effect.sync(() => {
-      calls.push("clear");
-
-      return ["cleared"];
-    }),
-    status: () => Effect.succeed(installed),
-  } };
-
-  return { host, calls, machine: fakeMachine() };
-}
-
 const refuse = () => Effect.die("not in these tests");
 
 /** The inputs of package demo's jobs with `settings` for the cron package. */
@@ -62,7 +42,7 @@ function inputs(list: Array<Job>, settings: Settings = {}, args: Array<string> =
   const rows = list.map(value => ({ id: cron.jobs.id, value, owner: "demo", namespace: "demo", settings: {}, source: workspaceSource(join(root, "packages/demo")), folder: join(root, "packages/demo"), root: join(root, "packages/demo") }));
   const entries: Entries = registry => readEntries(rows, registry);
 
-  return { office: { dir: root, name: "test", launcher: "/bin/false" }, machineData: join(root, "state/data/cron"), entries, settings, args, exclude: refuse, updateExcluded: refuse, ...fakeHost() };
+  return { office: { dir: root, name: "test", launcher: "/bin/false" }, machineData: join(root, "state/data/cron"), entries, settings, args, exclude: refuse, updateExcluded: refuse };
 }
 
 const digest: Job = { name: "digest", schedule: "15 6 * * *", script: "digest.sh" };
@@ -114,46 +94,40 @@ async function failure(effect: Run<unknown> | undefined): Promise<string> {
   return error.message;
 }
 
-test("up sets one timer per job that applies, running cron run <id>; down clears", async () => {
-  write("packages/demo/digest.sh", "true");
-  const host = inputs([digest, box]);
+const isResolver = (value: unknown): value is TimerResolver => typeof value === "function";
 
-  expect(await run(definition.up!(host))).toEqual(["set"]);
-  expect(host.calls).toEqual([[{ id: "package.demo.digest", calendar: "*-*-* 06:15:00 UTC", run: ["cron", "run", "package.demo.digest"] }, { id: "package.demo.box", calendar: "*-*-* *:00:00 UTC", run: ["cron", "run", "package.demo.box"] }]]);
-  expect(await run(definition.down!(host))).toEqual(["cleared"]);
-  expect(host.calls.at(-1)).toEqual("clear");
+test("setup adds one timer resolver: a timer per job that applies, running cron run <id>, with the settings setup got", async () => {
+  write("packages/demo/digest.sh", "true");
+  const resolvers: Array<TimerResolver> = [];
+  const registered: Array<string> = [];
+  const settings: Settings = { overrides: { "package.demo.box": { schedule: "@daily" } } };
+  const ctx: SetupContext<Settings> = {
+    settings, machineData: join(root, "state/data/cron"),
+    registry: handle => Effect.sync(() => void registered.push(handle.id)),
+    add: (handle, value) => Effect.sync(() => {
+      if (handle.id === systemd.timers.id && typeof value === "object" && value !== null && "resolve" in value && isResolver(value.resolve)) {
+        resolvers.push(value.resolve);
+      }
+    }),
+    providers: { selected: () => true, require: () => Effect.void },
+  };
+
+  await run(definition.setup!(ctx));
+  expect(registered).toEqual(["cron.jobs"]);
+  expect(resolvers).toHaveLength(1);
+  const { office, entries } = inputs([digest, box]);
+  const resolved = resolvers[0]({ office, entries });
+
+  expect(await run(Effect.isEffect(resolved) ? resolved : Effect.succeed(resolved))).toEqual([
+    { id: "package.demo.digest", calendar: "*-*-* 06:15:00 UTC", run: ["cron", "run", "package.demo.digest"] },
+    { id: "package.demo.box", calendar: "*-*-* 00:00:00 UTC", run: ["cron", "run", "package.demo.box"] },
+  ]);
 });
 
 test("sync checks every job and returns nothing; a missing script fails naming the job", async () => {
   write("packages/demo/digest.sh", "true");
   expect(await run(definition.sync!(inputs([digest])))).toBeUndefined();
   expect(await failure(definition.sync!(inputs([{ ...digest, script: "absent.sh" }])))).toContain("cron package.demo.digest: absent.sh must be an existing regular script");
-});
-
-const timer = (id: string, change: Partial<TimerState> = {}): TimerState => ({ id, files: "pair", active: true, calendar: "*-*-* 06:15:00 UTC", persistent: true, ...change });
-const checked = (installed: Array<TimerState>, settings: Settings = {}) => run(definition.check!({ ...inputs([digest], settings), host: fakeHost(installed).host }));
-
-test("check names a timer missing, inactive, with another schedule or no longer wanted, and reports nothing when they match", async () => {
-  write("packages/demo/digest.sh", "true");
-
-  expect(await checked([timer("package.demo.digest")])).toEqual([]);
-  expect(await checked([])).toEqual([{ level: "failed", message: "office-test-cron-package.demo.digest.timer is missing (run office up)" }]);
-  expect(await checked([timer("package.demo.digest", { active: false })])).toEqual([{ level: "failed", message: "office-test-cron-package.demo.digest.timer is inactive (run office up)" }]);
-  expect(await checked([timer("package.demo.digest", { calendar: "*-*-* 05:00:00 UTC" })])).toEqual([{ level: "failed", message: "office-test-cron-package.demo.digest.timer: its installed schedule differs from *-*-* 06:15:00 UTC (run office up)" }]);
-  expect(await checked([timer("package.demo.digest")], { overrides: { "package.demo.digest": { enabled: false } } })).toEqual([
-    { level: "failed", message: "office-test-cron-package.demo.digest.timer is no longer wanted: no job package.demo.digest applies (office up removes it)" },
-    { level: "failed", message: "office-test-cron-package.demo.digest.service is no longer wanted: no job package.demo.digest applies (office up removes it)" },
-  ]);
-  // A job whose service was left without its timer: the timer is missing, not inactive.
-  const serviceOnly = { files: "service", active: false, calendar: "", persistent: false } as const;
-
-  expect(await checked([timer("package.demo.digest", serviceOnly)])).toEqual([{ level: "failed", message: "office-test-cron-package.demo.digest.timer is missing (run office up)" }]);
-  expect(await checked([timer("package.demo.digest", { files: "timer" })])).toEqual([{ level: "failed", message: "office-test-cron-package.demo.digest.service is missing (run office up)" }]);
-  // A lone timer or service no job wants is named as the file that is there.
-  expect(await checked([timer("package.demo.digest"), timer("package.demo.gone", serviceOnly), timer("package.demo.left", { files: "timer" })])).toEqual([
-    { level: "failed", message: "office-test-cron-package.demo.gone.service is no longer wanted: no job package.demo.gone applies (office up removes it)" },
-    { level: "failed", message: "office-test-cron-package.demo.left.timer is no longer wanted: no job package.demo.left applies (office up removes it)" },
-  ]);
 });
 
 test("list --json includes override provenance only for effective jobs and never script paths", async () => {

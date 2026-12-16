@@ -1,7 +1,8 @@
 import { Effect, Result, Schema } from "effect";
 import { Package, PackageError } from "@office/core/sdk";
-import type { CommandInputs, Lifecycle, Problem } from "@office/core/sdk";
-import { effectiveJobs, timerUnit } from "./effective.ts";
+import type { CommandInputs, Lifecycle } from "@office/core/sdk";
+import { systemd } from "@office/core/systemd/handles";
+import { effectiveJobs } from "./effective.ts";
 import { cron } from "./handles.ts";
 import { JobName, ScriptPath } from "./rules.ts";
 import { runJob } from "./runner.ts";
@@ -79,46 +80,12 @@ export default Package.define({
       }),
     },
   },
-  setup: ctx => ctx.registry(cron.jobs),
+  setup: ctx => Effect.gen(function* () {
+    yield* ctx.registry(cron.jobs);
+    const { settings } = ctx;
+
+    // Each job that applies is one timer, which runs it as cron run <id> does.
+    yield* systemd.timers.add(ctx, ({ office, entries }) => Effect.map(effectiveJobs(office, entries(cron.jobs), settings), jobs => jobs.map(job => ({ id: job.id, calendar: job.calendar, run: ["cron", "run", job.id] }))));
+  }),
   sync: inputs => Effect.asVoid(current(inputs)),
-  check: inputs => Effect.gen(function* () {
-    const { office, host } = inputs;
-    const wanted = new Map((yield* current(inputs)).map(job => [job.id, job]));
-    const installed = new Map((yield* host.timers.status()).map(timer => [timer.id, timer]));
-    const problems: Array<Problem> = [];
-
-    for (const [id, job] of wanted) {
-      const timer = installed.get(id);
-      const unit = `${timerUnit(office, id)}.timer`;
-
-      if (timer === undefined || timer.files === "service") {
-        problems.push({ level: "failed", message: `${unit} is missing (run office up)` });
-      } else if (timer.files === "timer") {
-        problems.push({ level: "failed", message: `${timerUnit(office, id)}.service is missing (run office up)` });
-      } else if (!timer.active) {
-        problems.push({ level: "failed", message: `${unit} is inactive (run office up)` });
-      } else if (timer.calendar !== job.calendar || !timer.persistent) {
-        problems.push({ level: "failed", message: `${unit}: its installed schedule differs from ${job.calendar} (run office up)` });
-      }
-    }
-
-    // Each unit file of a job no longer applying, as it is installed: a pair, or a lone timer or service.
-    for (const [id, timer] of installed) {
-      if (wanted.has(id)) {
-        continue;
-      }
-
-      for (const suffix of timer.files === "pair" ? ["timer", "service"] : [timer.files]) {
-        problems.push({ level: "failed", message: `${timerUnit(office, id)}.${suffix} is no longer wanted: no job ${id} applies (office up removes it)` });
-      }
-    }
-
-    return problems;
-  }),
-  up: inputs => Effect.gen(function* () {
-    const jobs = yield* current(inputs);
-
-    return yield* inputs.host.timers.set(jobs.map(job => ({ id: job.id, calendar: job.calendar, run: ["cron", "run", job.id] })));
-  }),
-  down: ({ host }) => host.timers.clear(),
 });

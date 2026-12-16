@@ -83,13 +83,13 @@ const definition = Package.define({
     return ["typed: ready"];
   }),
   fullSync: ({ verbose }) => Effect.succeed([{ item: "typed", run: output => Effect.sync(() => { output(String(verbose)); return { ok: true as const }; }) }]),
-  check: ({ host, office }) => Effect.gen(function* () {
-    const timers = yield* host.timers.status();
+  check: ({ machine, office }) => Effect.gen(function* () {
+    const digest = yield* machine.environmentDigest();
 
-    return [{ level: "warning" as const, message: \`\${timers.length} \${office.dir}\` }];
+    return [{ level: "warning" as const, message: \`\${digest} \${office.dir}\` }];
   }),
-  up: ({ host, office, updateExcluded }) => Effect.flatMap(updateExcluded({ add: [".typed/"] }), () => host.timers.set([{ id: "tick", calendar: "daily", run: [office.name] }])),
-  down: ({ host }) => host.timers.clear(),
+  up: ({ machine, office, updateExcluded }) => Effect.flatMap(updateExcluded({ add: [".typed/"] }), () => Effect.map(machine.unattended(), ({ path }) => [office.name, ...path])),
+  down: ({ machineData }) => Effect.succeed([machineData]),
 });
 
 export default definition;

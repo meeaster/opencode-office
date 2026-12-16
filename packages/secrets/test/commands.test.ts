@@ -36,8 +36,6 @@ const sentinel = "nt_SENTINEL-4c1d-never-shown";
 const other = "nt_other-value";
 
 const refuse = () => Effect.die("not in these tests");
-const host = { timers: { set: refuse, clear: refuse, status: refuse } };
-
 function inputs(args: Array<string>): CommandInputs<Settings> {
   return { office: { dir: office.dir, name: "test", launcher: "office" }, machineData: office.machineData, entries, settings, args, updateExcluded: refuse };
 }
@@ -132,7 +130,7 @@ test("a new owner's file needs a .sops.yaml creation rule that covers it; withou
   expect(existsSync(join(office.dir, "secrets/provided/notes.enc.json"))).toBe(false);
 });
 
-const check = () => definition.check!({ office: inputs([]).office, entries, settings, machineData: office.machineData, host, machine: fakeMachine() } satisfies CheckInputs<Settings>);
+const check = () => definition.check!({ office: inputs([]).office, entries, settings, machineData: office.machineData, machine: fakeMachine() } satisfies CheckInputs<Settings>);
 
 test("check warns of each declared secret that isn't provided and each stored one nothing declares, a removed package's whole store included, and fails a store this machine can't decrypt", async () => {
   expect(await run(check())).toEqual([

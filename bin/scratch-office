@@ -297,7 +297,7 @@ if machine.exists():
     verify(machine, owner["dir"] == str(root) and owner["name"] == name)
 
 shutdown = False
-for kind in ["applied", "compose", "timers", "pending-hooks"]:
+for kind in ["applied", "compose", "pending-hooks"]:
     path = records/kind/key
     verify(path, path.resolve() == path)
     if not path.exists():

@@ -219,18 +219,18 @@ const lifecycle = `{
 
     return ["wrote notes/label.txt", spawned.trim()];
   }),
-  up: Effect.fn("notes.up")(function* ({ host, updateExcluded, toolPostinstallFailed }) {
-    const set = yield* host.timers.set([{ id: "tick", calendar: "daily", run: ["notes"] }]);
+  up: Effect.fn("notes.up")(function* ({ machine, updateExcluded, toolPostinstallFailed }) {
+    const { path } = yield* machine.unattended();
     const excluded = yield* updateExcluded({ add: ["notes/"] });
 
-    return [...set, ...excluded, "postinstall failed: " + toolPostinstallFailed?.("tools")];
+    return ["path " + path.join(":"), ...excluded, "postinstall failed: " + toolPostinstallFailed?.("tools")];
   }),
-  check: Effect.fn("notes.check")(function* ({ host }) {
-    const timers = yield* host.timers.status();
+  check: Effect.fn("notes.check")(function* ({ machine }) {
+    const digest = yield* machine.environmentDigest();
 
-    return [{ level: "warning", message: timers.length + " timers" }];
+    return [{ level: "warning", message: "digest " + digest }];
   }),
-  down: ({ host }) => host.timers.clear(),
+  down: ({ machineData }) => Effect.succeed(["cleared " + machineData]),
   fullSync: ({ verbose }) => Effect.succeed([
     { item: "notes/one", run: output => Effect.sync(() => { output("verbose " + verbose); return { ok: true, summary: "done" }; }) },
     { item: "notes/two", run: () => Effect.fail(new PackageError({ message: "item failed" })) },
@@ -252,20 +252,20 @@ test("lifecycle functions run as Effects with the platform services, and get eac
   const { manifest: definition, settings: decoded } = await notes(p);
   const inputs = { office: { ...office, dir: p.dir }, machineData, entries, settings: decoded };
   const excluded: Array<string> = [];
-  const timers = { set: () => Effect.succeed(["set tick"]), clear: () => Effect.succeed(["cleared"]), status: () => Effect.succeed([]) };
+  const machine = fakeMachine({ unattended: () => Effect.succeed({ path: ["/bin"], environment: [] }), environmentDigest: () => Effect.succeed("0") });
 
   expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: paths => Effect.sync(() => { excluded.push(...paths); }), updateExcluded: excludedLines })))).toEqual({ ok: true, lines: ["package notes: wrote notes/label.txt", "package notes: spawned"] });
   expect(readFileSync(join(p.dir, "notes/label.txt"), "utf8")).toBe("edited");
   expect(excluded).toEqual(["notes/label.txt"]);
 
-  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, machine: fakeMachine(), toolPostinstallFailed: () => false, updateExcluded: excludedLines })))).toEqual({ ok: true, lines: ["package notes: set tick", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, machine, toolPostinstallFailed: () => false, updateExcluded: excludedLines })))).toEqual({ ok: true, lines: ["package notes: path /bin", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
   // A capability that fails fails the function, with its message.
-  const refused = { ...timers, set: () => Effect.fail(new PackageError({ message: "host timers refused" })) };
+  const refused = fakeMachine({ unattended: () => Effect.fail(new PackageError({ message: "machine facts refused" })) });
 
-  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, machine: fakeMachine(), updateExcluded: excludedLines })))).toEqual({ ok: false, problem: "package notes: its up failed: host timers refused" });
-  expect(await run(packageLines("notes", "down", () => definition.down?.({ office: inputs.office, machineData, settings: decoded, host: { timers } })))).toEqual({ ok: true, lines: ["package notes: cleared"] });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, machine: refused, updateExcluded: excludedLines })))).toEqual({ ok: false, problem: "package notes: its up failed: machine facts refused" });
+  expect(await run(packageLines("notes", "down", () => definition.down?.({ office: inputs.office, machineData, settings: decoded })))).toEqual({ ok: true, lines: [`package notes: cleared ${machineData}`] });
 
-  expect(await run(definition.check?.({ ...inputs, host: { timers }, machine: fakeMachine() }) ?? Effect.void)).toEqual([{ level: "warning", message: "0 timers" }]);
+  expect(await run(definition.check?.({ ...inputs, machine }) ?? Effect.void)).toEqual([{ level: "warning", message: "digest 0" }]);
 
   const output: Array<string> = [];
   const items = Schema.decodeUnknownSync(Items)(await run(definition.fullSync?.({ office: inputs.office, machineData, settings: decoded, verbose: true }) ?? Effect.succeed([])));
@@ -291,10 +291,8 @@ test("a function that returns something other than an Effect fails naming that, 
   p.select("notes");
   const { manifest: definition } = await notes(p);
   const inputs = { office: { ...office, dir: p.dir }, machineData, entries, settings: {}, updateExcluded: () => Effect.succeed([]) };
-  const timers = { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) };
-
   expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: () => Effect.void })))).toEqual({ ok: false, problem: "package notes: its sync failed: it returned something other than an Effect" });
-  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, machine: fakeMachine() })))).toEqual({ ok: false, problem: "package notes: its up failed: Service not found: effect/Terminal" });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, machine: fakeMachine() })))).toEqual({ ok: false, problem: "package notes: its up failed: Service not found: effect/Terminal" });
 });
 
 test("each function, a command's handler and a full-sync item's run are read once and called with their own object as this, however often a getter would answer anew", async () => {
@@ -374,7 +372,7 @@ test("a process package code starts that ignores SIGTERM is killed 2 seconds aft
   try {
     expect(await stopping(definition.sync?.({ ...inputs, exclude: () => Effect.void, updateExcluded: () => Effect.succeed([]) }), own)).toBeLessThan(1500);
     expect(await own.exitedWithin(1000)).toBe(true);
-    expect(await stopping(definition.down?.({ office: inputs.office, machineData, settings: {}, host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } } }), plain)).toBeGreaterThanOrEqual(2000);
+    expect(await stopping(definition.down?.({ office: inputs.office, machineData, settings: {} }), plain)).toBeGreaterThanOrEqual(2000);
     expect(await plain.exitedWithin(1000)).toBe(true);
   } finally {
     await own.cleanup();

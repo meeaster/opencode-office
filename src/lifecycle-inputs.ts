@@ -1,10 +1,10 @@
 // What the kernel gives a package's lifecycle functions and commands besides its settings and
-// registries: the office as the SDK describes it, and the host helpers scoped to the package; and
-// how it reads what the hooks return.
+// registries: the office as the SDK describes it, and this machine's facts; and how it reads what
+// the hooks return.
 import { Effect, Result, Schema, Stream } from "effect";
 
 import { PackageError } from "../sdk/index.ts";
-import type { ExclusionUpdate, Host, OfficeInfo, PackageServices, SyncInputs, UpInputs } from "../sdk/index.ts";
+import type { ExclusionUpdate, OfficeInfo, PackageServices, SyncInputs, UpInputs } from "../sdk/index.ts";
 import type { Called } from "./loader/sources/manifest-schema.ts";
 import { updateExcluded } from "./exclude-plumbing.ts";
 import type { Gathered } from "./gather.ts";
@@ -13,8 +13,6 @@ import type { Reporter } from "./report/index.ts";
 import type { Completed } from "./typed-publication/record.ts";
 import { machineData, OfficeError } from "./office.ts";
 import type { Office } from "./office.ts";
-import { hostTimers } from "./features/systemd/timers.ts";
-import type { UserSystemd } from "./features/systemd/user-systemd.ts";
 import { officeCommand } from "./tool.ts";
 import { hostMachine } from "./features/machine/host-machine.ts";
 
@@ -31,25 +29,6 @@ export function officeInfo(office: Pick<Office, "dir" | "name"> & Partial<Pick<O
 
   return { ...info, git: { ...(git.name !== undefined && { name: git.name }), ...(git.email !== undefined && { email: git.email }) } };
 }
-
-/**
- * The host helpers of package `name`; for `check`, which only reports, `set` and `clear` fail. Each
- * runs with the services and environment of the caller that built them, not the package's.
- */
-export const packageHost = Effect.fn("lifecycleInputs.packageHost")(function* (office: Office, name: string, { readOnly = false } = {}) {
-  const services = yield* Effect.context<PackageServices | UserSystemd>();
-  const timers = hostTimers(office, name);
-  const own = <A>(effect: Effect.Effect<A, OfficeError, PackageServices | UserSystemd>) => effect.pipe(Effect.mapError(error => new PackageError({ message: error.message })), Effect.provide(services));
-  const status = () => own(timers.status());
-
-  if (readOnly) {
-    const refuse = () => Effect.fail(new PackageError({ message: `package ${name}: check only reports; it can't change host timers` }));
-
-    return { timers: { set: refuse, clear: refuse, status } } satisfies Host;
-  }
-
-  return { timers: { set: wanted => own(timers.set(wanted)), clear: () => own(timers.clear()), status } } satisfies Host;
-});
 
 /**
  * `updateExcluded` as a package's function gets it: a change to the office's exclude block, failing
@@ -112,14 +91,13 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
   }
 
   yield* run.starting(name);
-  const host = yield* packageHost(office, name);
   const machine = yield* Effect.result(hostMachine(office));
 
   if (Result.isFailure(machine)) {
     return failed(name, run.phase, machine.failure);
   }
 
-  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host, machine: machine.success, compose: run.compose, upgrade: run.upgrade, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded }));
+  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), machine: machine.success, compose: run.compose, upgrade: run.upgrade, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded }));
 });
 
 /**
@@ -127,8 +105,8 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
  * that fails on a problem stops the rest.
  */
 export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: SyncRun): Stream.Stream<PackageLines, never, PackageServices>;
-export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: UpRun): Stream.Stream<PackageLines, never, PackageServices | UserSystemd>;
-export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices | UserSystemd> {
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: UpRun): Stream.Stream<PackageLines, never, PackageServices>;
+export function runPackageHooks(office: Office, gathered: Pick<Gathered, "entries" | "packages">, run: HookRun): Stream.Stream<PackageLines, never, PackageServices> {
   return Stream.fromIterable(gathered.packages.filter(({ entry, manifest }) => run.phase === "publish" ? run.prepared.has(entry.name) : manifest[run.phase] !== undefined)).pipe(Stream.mapEffect(item => runHook(office, gathered, run, item)));
 }
 

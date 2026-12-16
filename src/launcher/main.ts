@@ -14,7 +14,7 @@ import { invoke, runProject, workerFlag } from "./worker.ts";
 import { application, problem } from "./records.ts";
 import { down } from "../commands/launcher/recovery.ts";
 import { passiveRead, status as showStatus } from "../commands/launcher/status.ts";
-import { release } from "../commands/launcher/units.ts";
+import { release } from "../commands/launcher/release.ts";
 
 const recordedRoot = Effect.fnUntraced(function* (office?: string) {
   return office === undefined ? yield* discoverProject(process.cwd()) : yield* (yield* FileSystem.FileSystem).realPath(office);

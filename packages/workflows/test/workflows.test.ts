@@ -33,7 +33,6 @@ test("check warns about a workflow whose ID is another skill's, one without a de
     machineData: join(dir, "runtime/data/workflows"),
     settings: {},
     entries: () => [],
-    host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
     machine: fakeMachine(),
   }));
 

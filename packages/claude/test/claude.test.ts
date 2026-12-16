@@ -109,7 +109,6 @@ function checkInputs(office: string) {
     machineData: join(office, "state/data/claude"),
     settings: {},
     entries: () => [],
-    host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
     machine: fakeMachine(),
   };
 }

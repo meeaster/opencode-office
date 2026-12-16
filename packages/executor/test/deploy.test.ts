@@ -272,11 +272,10 @@ test("the catalog plan refuses an app of another origin and an inexact ID; adopt
 
 test("check reports readiness, the key, and missing or undeployed apps", async () => {
   const { default: definition } = await import("../office.ts");
-  const host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
   const machineData = join(dir, "state/data/executor");
   const key = join(machineData, "office-executor.env");
   const check = (catalog: Array<string>) => runEffect(definition.check!({
-    office: { dir, name: "proof", launcher: "office" }, machineData, entries: () => [], host, machine: fakeMachine(),
+    office: { dir, name: "proof", launcher: "office" }, machineData, entries: () => [], machine: fakeMachine(),
     settings: { port: Number(new URL(executor.url).port), owner_store: "secrets/owner.enc.json", catalog_apps: catalog },
   }));
 

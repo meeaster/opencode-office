@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 
-import { hasDeclaredUnits } from "../systemd/units.ts";
 import { selectsPackage } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import type { Gathered } from "../../gather.ts";
@@ -15,7 +14,7 @@ import { claim, consentCommand } from "./record.ts";
 import { Mise } from "../tools/mise/mise.ts";
 
 export const machinePlan = Effect.fn("machine.machinePlan")(function* (context: PlanContext) {
-  const { office, packages, entries, hostEnvironment } = context;
+  const { office, packages, hostEnvironment } = context;
   const links = selectsPackage(office, "mise-integration") ? yield* wantedMiseFiles(context) : [];
   const firewall = yield* wantedFirewall(office);
   const wanted = [...links, ...firewall.wanted];
@@ -24,7 +23,7 @@ export const machinePlan = Effect.fn("machine.machinePlan")(function* (context: 
   // A new package's claims need consent before sync has delivered its fragments.
   const packageEnvironment = packages.some(({ manifest, claims }) => manifest.host ||
     Object.values(claims).some(claim => Array.isArray(claim) ? claim.length > 0 : claim !== undefined));
-  if (wanted.length || packageEnvironment || hostEnvironment || hasDeclaredUnits(entries)) {
+  if (wanted.length || packageEnvironment || hostEnvironment) {
     const environment = yield* wantedEnvironment(context);
     wanted.push(environment.entry);
     problems.push(...environment.problems);

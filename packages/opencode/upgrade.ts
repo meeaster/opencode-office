@@ -4,6 +4,7 @@ import { Config, Console, Deferred, Effect, FileSystem, Option, Schema, SemVer, 
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { CommandInputs } from "@office/core/sdk";
 import { PackageError } from "@office/core/sdk";
+import { runningUnit } from "@office/core/systemd/handles";
 import { serverUnitName } from "./unit-state.ts";
 import { verifiedInfo } from "./request.ts";
 import type { Settings } from "./settings.ts";
@@ -62,13 +63,13 @@ export const upgrade = Effect.fn("opencode.upgrade")(function* ({ office, settin
   const binary = join(home, ".opencode/bin/opencode");
   const fs = yield* FileSystem.FileSystem;
   if (!(yield* fs.exists(dirname(binary)))) {
-    if (yield* applied.runningUnit("server")) {
+    if (yield* applied.use(runningUnit, "server")) {
       return yield* error("managed OpenCode binary directory is missing: " + dirname(binary));
     }
     return yield* Console.log("office: managed OpenCode is stopped; nothing to upgrade");
   }
   yield* withLock(binary + ".upgrade.lock", Effect.gen(function* () {
-    const unit = yield* applied.runningUnit("server");
+    const unit = yield* applied.use(runningUnit, "server");
     if (!unit) {
       return yield* Console.log("office: managed OpenCode is stopped; nothing to upgrade");
     }

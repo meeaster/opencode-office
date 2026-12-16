@@ -5,13 +5,12 @@ import type { HttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
 import { OfficeError } from "../../src/office-error.ts";
-import type { UserSystemd } from "../../src/features/systemd/user-systemd.ts";
 import type { GitHubReleases } from "../../src/features/tools/github-releases.ts";
 import type { Mise } from "../../src/features/tools/mise/mise.ts";
 import { cliLayer } from "../../src/lib/services.ts";
 
 /** What the CLI provides every command (`cliLayer`). */
-type CliServices = BunServices.BunServices | HttpClient.HttpClient | GitHubReleases | UserSystemd | Mise;
+type CliServices = BunServices.BunServices | HttpClient.HttpClient | GitHubReleases | Mise;
 
 // The default ConfigProvider copies process.env once per process; tests change it between runs.
 const withServices = <A, E>(effect: Effect.Effect<A, E, CliServices>) =>

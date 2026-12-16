@@ -68,7 +68,6 @@ function office(script: string) {
     machineData: join(dir, "state/data/hex"),
     settings,
     entries: () => [],
-    host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
     machine: fakeMachine(),
   });
   const calls = () => readFileSync(join(dir, "calls"), "utf8").trim().split("\n");

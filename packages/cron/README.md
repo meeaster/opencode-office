@@ -1,9 +1,13 @@
-# Cron in Office Desktop
+# Cron
+
+Cron requires the [systemd](../systemd/README.md) package, which runs each job that applies as a persistent user timer: in `setup`, cron adds one timer resolver with `systemd.timers.add`. `Standard()` selects both; `Cron()` alone fails with `cron requires systemd; yield* Systemd()`. `office check` reports the timers on `package systemd:` lines, and `office down` removes them through the systemd package's down hook.
+
+## Cron in Office Desktop
 
 Select both `cron` and `desktop` for the read-only **Cron** page. The schedule is today in UTC. Each dot is a scheduled start. A line connects jobs due in the same minute. Repeated schedules have one row per occurrence, grouped into pages of 40 start times. Jobs not due today are listed separately.
 
 - Select a row for its effective schedule, package default and office override (when applicable), installed timer and latest service evidence. Use Tab and Enter to navigate. Back returns to the originating control.
-- **Timer checks** compares generated user timer and service files, persistence, calendar and active state. It also lists leftover generated files. A matching timer says nothing about script success. Use `office check` for the authoritative host diagnostics.
+- **Timer checks** compares the timer and service files the systemd package generated for cron (those whose second line is `# Owner: package cron`), persistence, calendar and active state. It also lists leftover generated files. A matching timer says nothing about script success. Use `office check` for the authoritative host diagnostics.
 - **Compare starts** intersects the latest observed service intervals for those jobs today. These are service times, including the launcher, not measured script times. A manual run of the service or a persistent timer catching up can start outside the scheduled minute. For repeating schedules the comparison uses the same latest service evidence across occurrences. The page cannot identify the trigger or infer contention.
 
 The authenticated Desktop route is `GET /api/cron/score`. It reads the recorded plan, falling back to synced jobs if the plan failed or is unavailable. Check the source label. Run `office plan` after editing `office.ts`; refreshing the page does not evaluate project code.

@@ -4,7 +4,6 @@ import { ChildProcess } from "effect/process";
 import { join } from "node:path";
 
 import { hostTool } from "../features/tools/host-tools.ts";
-import { releaseMachine as releaseOwnedMachine } from "../features/machine/owned-files.ts";
 import { machineReconciliation } from "../features/machine/plan.ts";
 import { progress, say, streamChecked, warn } from "../report/index.ts";
 import { displayLines } from "../report/reporter.ts";
@@ -29,7 +28,6 @@ import { packageComposeFile, serviceFiles, serviceSettings } from "../features/c
 import type { UpgradedServices } from "../features/compose/services.ts";
 import { planPackageServices, preparePackageServices } from "../features/compose/package-services.ts";
 import { sweepSpawned } from "../features/compose/package-spawns.ts";
-import { precheckUnits, reconcileUnits } from "../features/systemd/units.ts";
 import { changes, describeMove, readApplied, wantedPins, writeApplied } from "../features/tools/runtime-pins.ts";
 import { compareVersions } from "../versions.ts";
 import { precheckTools, reconcileTools } from "../features/tools/host.ts";
@@ -362,8 +360,6 @@ export const startPreparedUp = Effect.fn("compose.startPreparedUp")(function* (s
   yield* progress("checking secrets, state and versions");
   // What the shared tools would refuse from this machine's files alone stops up before any service starts.
   yield* sharedToolsOutcome(yield* precheckTools(office, packages, { upgrade }));
-  // A destination office doesn't own, or a unit declaration it can't use, stops up the same way.
-  yield* precheckUnits(office, packages);
 
   const runtime = selectsPackage(office, "tools") ? yield* choosePins(office, upgrade) : undefined;
   const moved = runtime?.moved ?? [];
@@ -419,27 +415,9 @@ export const startPreparedUp = Effect.fn("compose.startPreparedUp")(function* (s
   if (runtime) {
     yield* writeApplied(office, runtime.pins);
   }
-  const units = yield* reconcileUnits(office, packages, { upgrade });
-
-  for (const line of units.lines) {
-    yield* say(line, "office: ");
-  }
-
-  for (const line of units.pending) {
-    yield* say(`pending: ${line}`, "office: ");
-  }
-
-  if (units.failed.length > 0) {
-    return yield* new OfficeError({ message: `packages' user units: ${units.failed.join("; ")}; office up stopped there, before the packages' up functions` });
-  }
-
   yield* runUpHooks(office, packages, failedPostinstalls, record, upgrade, plan.active);
 
   const summary = files.length ? "containers running" : "no containers";
   return { summary, office, packages };
 });
 
-/** Removes every file the office wrote on this machine, and its consent; succeeds with what changed. */
-export const releaseMachine = Effect.fn("compose.releaseMachine")(function* (office: Office) {
-  return yield* releaseOwnedMachine(office, yield* machineReconciliation);
-});

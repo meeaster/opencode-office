@@ -33,7 +33,6 @@ function office(body: string) {
     machineData: join(dir, "state/data/opencode"),
     settings: Schema.decodeSync(Settings)(windows_desktop === undefined ? {} : { windows_desktop }),
     entries: () => [],
-    host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
     machine: fakeMachine(),
   });
   const up = (windows_desktop?: boolean) => definition.up!({ ...inputs(windows_desktop), updateExcluded: () => Effect.succeed([]) });

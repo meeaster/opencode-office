@@ -64,13 +64,12 @@ test("sync only writes the connection, and up builds, starting with the prefligh
   const machineData = join(dir, "data");
   const refuse = () => Effect.die("unexpected exclusion change");
   const inputs = { office: { dir, name: "sample", launcher: "office" }, machineData, settings: { port: 4000, system_llvm: false }, entries: () => [], exclude: refuse, updateExcluded: refuse };
-  const host = { timers: { set: refuse, clear: refuse, status: refuse } };
   // Any process, cargo included, dies the test: sync spawns none, and up stops at its preflight first.
   const fake = ChildProcessSpawner.make(command => Effect.die(`unexpected process: ${ChildProcess.isStandardCommand(command) ? command.command : "pipeline"}`));
   yield* Effect.gen(function* () {
     yield* definition.sync!(inputs);
     expect(yield* fs.exists(join(machineData, "connection.json"))).toBe(true);
-    const failure = yield* Effect.flip(definition.up!({ ...inputs, host, machine: fakeMachine() }));
+    const failure = yield* Effect.flip(definition.up!({ ...inputs, machine: fakeMachine() }));
     expect(failure.message).toContain("cargo-xwin isn't installed for this office yet");
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake));
 }))));

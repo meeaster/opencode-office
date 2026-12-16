@@ -37,7 +37,6 @@ const check = (dir: string) => run(definition.check!({
   machineData: join(dir, "runtime/data/worktrees"),
   settings: {},
   entries: () => [],
-  host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
   machine: fakeMachine(),
 }));
 

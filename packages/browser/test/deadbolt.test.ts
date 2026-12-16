@@ -15,7 +15,6 @@ test("Deadbolt leaves Windows and the vault alone when disabled", async () => {
     machineData: "/no-such-office/state/data/browser",
     settings: { deadbolt: false, browse: true, agent_browser_tools: "core", system_chrome: false },
     entries: () => [],
-    host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
     machine: fakeMachine(),
   };
 
@@ -121,7 +120,6 @@ test("check warns of an interop timeout but fails any other exit, and up fails o
     machineData: join(office, "state/data/browser"),
     settings: { deadbolt: true, browse: true, agent_browser_tools: "core", system_chrome: false },
     entries: () => [],
-    host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
     machine: fakeMachine(),
   };
   try {

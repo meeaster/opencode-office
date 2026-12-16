@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { lifecycleProject } from "../../../../test/e2e/lifecycle-project.fixture.ts";
+import { lifecycleProject } from "../../../test/e2e/lifecycle-project.fixture.ts";
 
 // The emitted unit quotes each argument separately; decode the subset emitted by argument()
 // without interpreting its shell script in the test runner.
