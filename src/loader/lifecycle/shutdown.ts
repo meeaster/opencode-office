@@ -8,6 +8,7 @@ import { absolute, digest, reader, savePrivate } from "../../launcher/records.ts
 import { sha256 } from "../../lib/hash.ts";
 import { dependencies, loadingOrder, officeInfo, packageLines } from "../../lifecycle-inputs.ts";
 import { loadOffice, machineData, OfficeError } from "../../office.ts";
+import type { Office } from "../../office.ts";
 import type { Installation } from "../../project/receipt.ts";
 import { Name } from "../../schema.ts";
 import { authoringPaths } from "../../typed-publication/inputs.ts";
@@ -117,7 +118,11 @@ const restoreOne = Effect.fnUntraced(function* (root: string, run: HookRun, item
   return yield* Effect.fromResult(Result.mapError(parsed, errors => invalid(errors.join("; "))));
 });
 
-const stopRun = Effect.fnUntraced(function* (installation: Installation, run: HookRun, paths: ReadonlySet<string> | undefined, fallback?: Completed) {
+/** A restored down hook to call: its package, the office and settings it gets, and the completed record when it comes from there rather than a pending run. */
+type Stop = { name: string; office: Office; settings: typeof Binding.Type["settings"]; down: NonNullable<PackageManifest["down"]>; fallback?: Completed };
+
+/** Restores the down hooks of `run`'s owners, providers first; a package left out is a problem. */
+const restoreRun = Effect.fnUntraced(function* (installation: Installation, run: HookRun, paths: ReadonlySet<string> | undefined, fallback?: Completed) {
   const { root } = installation;
   const ids = new Set(run.packages.map(item => item.id));
   const declared = dependencies(run.packages);
@@ -166,10 +171,11 @@ const stopRun = Effect.fnUntraced(function* (installation: Installation, run: Ho
 
   const office = yield* loadOffice(root, {
     name: run.identity.name, state: run.state, packages: [], secrets: run.server ? { server: run.server } : {},
+    ...(run.identity.git && { git: run.identity.git }),
   });
   const problems = [...left].flatMap(([id, why]) => needed.has(id) ? [`package ${id}: left out of shutdown: ${why}`] : []);
-  // Restoring reads providers first; their down hooks run after their dependents', the reverse of up.
-  for (const item of loadingOrder(items, declared, pkg => pkg.id).reverse()) {
+  const stops: Array<Stop> = [];
+  for (const item of items) {
     const name = item.id;
     if (!run.owners.includes(name) || left.has(name)) {
       continue;
@@ -181,24 +187,29 @@ const stopRun = Effect.fnUntraced(function* (installation: Installation, run: Ho
       }
       continue;
     }
-    const result = yield* packageLines(name, "down", () => down({
-      office: officeInfo(office), machineData: machineData(office, name), settings: structuredClone(item.settings),
-    }));
-    if (!result.ok) {
-      if (fallback) {
-        yield* pendingHook(fallback, name);
-      }
-      problems.push(result.problem);
-      continue;
-    }
-    if (!fallback) {
-      yield* save(root, without(yield* pending(root), name));
-    }
-    for (const line of result.lines) {
-      yield* say(line);
-    }
+    stops.push({ name, office, settings: item.settings, down, ...(fallback && { fallback }) });
   }
-  return problems;
+  return { problems, stops, declared };
+});
+
+/** Calls one restored down hook and records what it did: a pending run's owner leaves the record once it succeeds; a completed record's is recorded pending when it fails. */
+const stopOne = Effect.fnUntraced(function* (root: string, { name, office, settings, down, fallback }: Stop) {
+  const result = yield* packageLines(name, "down", () => down({
+    office: officeInfo(office), machineData: machineData(office, name), settings: structuredClone(settings),
+  }));
+  if (!result.ok) {
+    if (fallback) {
+      yield* pendingHook(fallback, name);
+    }
+    return [result.problem];
+  }
+  if (!fallback) {
+    yield* save(root, without(yield* pending(root), name));
+  }
+  for (const line of result.lines) {
+    yield* say(line);
+  }
+  return [];
 });
 
 /** The launcher always attempts its independent native shutdown, even on failure here. */
@@ -208,15 +219,25 @@ export const shutdownApplied = Effect.fn("shutdown.applied")(function* (installa
   const started = new Set(runs.flatMap(run => run.owners));
   const completed = yield* Effect.result(readCompleted(installation));
   const paths = installation.collections.some(item => !item.commit) ? yield* authoringPaths(root) : undefined;
-  const problems: Array<string> = [];
+  const restored = [];
   for (const run of runs) {
-    problems.push(...yield* stopRun(installation, run, paths));
+    restored.push(yield* restoreRun(installation, run, paths));
   }
+  const problems = restored.flatMap(run => run.problems);
   if (Result.isFailure(completed)) {
     problems.push(completed.failure.message);
   } else {
     const others = completed.success.packages.map(item => item.id).filter(id => !started.has(id));
-    problems.push(...yield* stopRun(installation, snapshot(completed.success, others), paths, completed.success));
+    restored.push(yield* restoreRun(installation, snapshot(completed.success, others), paths, completed.success));
+    problems.push(...restored.at(-1)?.problems ?? []);
+  }
+  // Every hook to call, from pending runs and the completed record alike, in the reverse of up's order.
+  const declared = new Map<string, Array<string>>();
+  for (const [id, needs] of restored.flatMap(run => [...run.declared])) {
+    declared.set(id, [...new Set([...declared.get(id) ?? [], ...needs])]);
+  }
+  for (const stop of loadingOrder(restored.flatMap(run => run.stops), declared, item => item.name).reverse()) {
+    problems.push(...yield* stopOne(root, stop));
   }
   if (problems.length) {
     return yield* invalid(`${problems.join("; ")}; restore matching code and run office down again`);

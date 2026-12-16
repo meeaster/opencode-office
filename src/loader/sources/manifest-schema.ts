@@ -289,7 +289,7 @@ const SettingsField = Schema.Unknown.pipe(
 
 const functionMessage = "must be a function in office.ts";
 
-const appliedMessage = "must be a list of capabilities from Applied.define";
+const appliedMessage = "must be a list of capabilities from Applied.provide";
 
 /** What a package does for others' applied commands: each capability's id, the package's name or that name and a kebab-case suffix, once. */
 function appliedCapabilities(packageName: string) {

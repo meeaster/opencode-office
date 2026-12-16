@@ -1,9 +1,9 @@
-import { Effect } from "effect";
-import { Package, PackageError } from "@office/core/sdk";
+import { Effect, Result } from "effect";
+import { Applied, Package, PackageError } from "@office/core/sdk";
 import type { Problem } from "@office/core/sdk";
 import { runningUnit, systemd } from "./handles.ts";
 import { timerStatus, reconcileTimers, removeTimers } from "./timers.ts";
-import { precheckUnits, reconcileUnits, removeUnits, unitStatus } from "./units.ts";
+import { precheckUnits, reconcileUnits, removeUnits, runningUnit as running, unitStatus } from "./units.ts";
 
 /** Fails naming every failure after the lines were said, or succeeds with the lines. */
 function outcome(what: string, lines: ReadonlyArray<string>, failed: ReadonlyArray<string>) {
@@ -19,21 +19,28 @@ export default Package.define({
   requireResolved: inputs => inputs.phase === "up" ? precheckUnits(inputs) : Effect.void,
   up: inputs => Effect.gen(function* () {
     const units = yield* reconcileUnits(inputs, { upgrade: inputs.upgrade === true });
-    const timers = yield* reconcileTimers(inputs);
-    const lines = [...units.lines, ...units.pending.map(line => `pending: ${line}`), ...timers.lines];
+    const unitLines = [...units.lines, ...units.pending.map(line => `pending: ${line}`)];
 
-    return yield* outcome("user units and timers", lines, [...units.failed, ...timers.failed]);
+    // A unit that failed to start stops up before any timer is enabled.
+    if (units.failed.length) {
+      return yield* outcome("user units", unitLines, units.failed);
+    }
+    const timers = yield* reconcileTimers(inputs);
+
+    return yield* outcome("user timers", [...unitLines, ...timers.lines], timers.failed);
   }),
   check: inputs => Effect.gen(function* () {
     const problems: Array<Problem> = [...yield* unitStatus(inputs), ...yield* timerStatus(inputs)];
 
     return problems;
   }),
+  // Units and timers are cleaned up independently: one's failure doesn't keep the other.
   down: ({ office, machineData }) => Effect.gen(function* () {
-    const units = yield* removeUnits(office, machineData);
-    const timers = yield* removeTimers(machineData);
+    const results = [yield* Effect.result(removeUnits(office, machineData)), yield* Effect.result(removeTimers(office, machineData))];
+    const lines = results.flatMap(result => Result.isSuccess(result) ? result.success.lines : []);
+    const failed = results.flatMap(result => Result.isSuccess(result) ? result.success.failed : [result.failure.message]);
 
-    return yield* outcome("user units and timers", [...units.lines, ...timers.lines], [...units.failed, ...timers.failed]);
+    return yield* outcome("user units and timers", lines, failed);
   }),
-  applied: [runningUnit],
+  applied: [Applied.provide(runningUnit, (inputs, id) => running(inputs, id))],
 });

@@ -4,14 +4,14 @@ import { join } from "node:path";
 
 import { machineFixture, makeMachineUnit as makeOffice, machineOffice as readOffice, machineUnitReport as report, syncMachineUnit as sync, write } from "../../../../test/support/machine.fixture.ts";
 import { applyHooks } from "../../../loader/publication/publish.ts";
-import { changeText } from "../../../lib/change.ts";
 import { OfficeError } from "../../../office.ts";
-import { releaseMachine, syncMachine } from "../owned-files.ts";
+import { syncMachine } from "../owned-files.ts";
+import { release } from "../../../commands/launcher/release.ts";
 import { readUnit, unitPackage, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { machineReconciliation, machineUse } from "../plan.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { claim, grantConsent, readMachine, serviceEnvironment } from "../record.ts";
-import { failureOf, run } from "../../../../test/support/effect.ts";
+import { capturingLog, failureOf, run } from "../../../../test/support/effect.ts";
 
 const fixture = machineFixture();
 const links = () => (existsSync(fixture.confD) ? readdirSync(fixture.confD).sort() : []);
@@ -111,15 +111,19 @@ test("office sync --release-machine removes everything and the consent, keeping 
   unlinkSync(join(confD, "office-t-1-demo.toml"));
   writeFileSync(join(confD, "office-t-1-demo.toml"), "# mine now\n");
 
-  const first = (await run(releaseMachine(await readOffice(office), await run(machineReconciliation)))).map(changeText);
+  const first: Array<string> = [];
 
+  expect((await failureOf(capturingLog(release(office), first))).message).toContain("Unresolved machine files remain");
   expect(first).toContain(`FAILED to remove ${confD}/office-t-1-demo.toml: it changed since office wrote it, so it stays; delete it yourself`);
   expect(links()).toEqual(["office-t-1-demo.toml"]);
   expect((await run(readMachine()))?.files.map((file) => file.path)).toEqual([join(confD, "office-t-1-demo.toml")]);
 
   rmSync(join(confD, "office-t-1-demo.toml"));
 
-  expect(await run(releaseMachine(await readOffice(office), await run(machineReconciliation)))).toEqual([expect.stringMatching(/^office t no longer manages this machine/)]);
+  const second: Array<string> = [];
+
+  await run(capturingLog(release(office), second));
+  expect(second).toEqual(["office t no longer manages this machine"]);
   expect(await run(readMachine())).toBeUndefined();
   expect(await sync(office)).toEqual(expect.arrayContaining([expect.stringMatching(/^not linking/)]));
   expect(links()).toEqual([]);

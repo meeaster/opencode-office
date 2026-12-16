@@ -274,13 +274,14 @@ const render = Effect.fnUntraced(function* ({ office, entries, machine }: UnitIn
 
   return yield* Effect.gen(function* () {
     const inputs: Array<Array<string>> = [];
-    const location = yield* readLocation(office.dir);
-    const toolsFolder = Option.getOrUndefined(location)?.tools;
+    // Only a unit that names tools reads where they are and what is applied, once.
+    const toolsFolder = unit.tools.length > 0 ? Option.getOrUndefined(yield* readLocation(office.dir))?.tools : undefined;
+    const applied = toolsFolder === undefined ? undefined : { folder: toolsFolder, record: yield* readRecord(toolsFolder) };
 
     if (unit.tools.length > 0) {
       for (const tool of unit.tools) {
         for (const bin of tool.bin) {
-          const resolved = toolsFolder === undefined ? { status: "missing" as const } : yield* resolveTool(yield* readRecord(toolsFolder), toolsFolder, tool, bin);
+          const resolved = applied === undefined ? { status: "missing" as const } : yield* resolveTool(applied.record, applied.folder, tool, bin);
 
           if (resolved.status === "drifted") {
             return { ok: false, problem: `${what}: ${resolved.message}` } satisfies Rendered;

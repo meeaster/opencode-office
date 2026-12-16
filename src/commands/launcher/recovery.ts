@@ -17,7 +17,7 @@ export const down = Effect.fn("launcher.down")(function* (dir: string) {
 
   const status = yield* attempt("package shutdown", runProject(dir, ["applied", "down"]));
   if (typeof status === "number" && status !== 0) {
-    failures.push(`package down hooks failed or skipped (exit ${status}); restore the synced installation with office sync and office up, then run office down again`);
+    failures.push(`package down hooks failed or skipped (exit ${status}); restore the installation with office install and run office down again; if packages changed since office up, run office sync and office up first`);
   }
   const compose = yield* attempt("Compose record", readCompose(dir));
   if (compose) {

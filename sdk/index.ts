@@ -287,16 +287,26 @@ export type Problem = { level: "passed" | "warning" | "failed"; message: string 
  */
 export type AppliedInputs = Lifecycle & MachineFacts & { readonly caller: string };
 
+declare const appliedTypes: unique symbol;
+
 /**
- * Something a package does for another package's applied command, with the provider's own inputs.
- * Its id starts with the provider's name, as a registry's does. The provider lists it in its
- * definition's `applied`; a command calls it with `applied.use(capability, arg)`, and office runs
- * the provider's listed `run`, never one the caller passes. `arg` comes from the caller's code:
- * check it.
+ * The public handle of something a package does for another package's applied command: only its id,
+ * which starts with the provider's name as a registry's does, frozen, with the argument and result
+ * types for `applied.use`. It carries no implementation, so holding it runs nothing.
  */
 export type AppliedCapability<Arg, Out> = {
   readonly id: string;
-  run(inputs: AppliedInputs, arg: Arg): Run<Out>;
+  readonly [appliedTypes]?: (arg: Arg) => Out;
+};
+
+/**
+ * A provider's implementation of one of its capabilities, which only its definition's `applied`
+ * holds: office captures `run` when it loads the definition and calls it with the provider's own
+ * inputs. `arg` comes from the caller's code: check it.
+ */
+export type AppliedProvision = {
+  readonly id: string;
+  run(inputs: AppliedInputs, arg: never): Run<unknown>;
 };
 
 export type AppliedCommand = {
@@ -425,8 +435,8 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
    * The office's own shutdown runs after it in the `office down` process, whatever happens here.
    */
   down?(inputs: DownInputs<S["Type"]>): Run<ReadonlyArray<string> | void>;
-  /** What it does for other packages' applied commands (`Applied.define`), each id starting with its name. */
-  applied?: ReadonlyArray<AppliedCapability<never, unknown>>;
+  /** What it does for other packages' applied commands: `Applied.provide(handle, run)` for each of its handles, each id starting with its name. */
+  applied?: ReadonlyArray<AppliedProvision>;
   /** Folders directly under `.office/` that are committed, such as `.office/notes/`: sync leaves each out of its exclude block. */
   committed?: ReadonlyArray<string>;
   /** What its services, volumes and variables are named after, when that isn't its name. */
@@ -471,9 +481,13 @@ export const Package = {
 
 /** Makes applied capabilities. */
 export const Applied = {
-  /** A capability, for its provider to list in its definition's `applied` and for applied commands to `use`. */
-  define<Arg, Out>(capability: AppliedCapability<Arg, Out>): AppliedCapability<Arg, Out> {
-    return capability;
+  /** A capability's public handle, for its provider's handles module to export and applied commands to `use`. */
+  define<Arg, Out>({ id }: { readonly id: string }): AppliedCapability<Arg, Out> {
+    return Object.freeze({ id });
+  },
+  /** The provider's implementation of `capability`, for its definition's `applied` only. */
+  provide<Arg, Out>(capability: AppliedCapability<Arg, Out>, run: (inputs: AppliedInputs, arg: Arg) => Run<Out>): AppliedProvision {
+    return Object.freeze({ id: capability.id, run });
   },
 };
 

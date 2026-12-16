@@ -397,9 +397,13 @@ test("the kernel and SDK name neither systemd nor its timers, tests included", (
   const problems: Array<string> = [];
   for (const path of tracked.split("\0").filter(Boolean)) {
     const file = join(root, path);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
     if (forbidden.test(path)) {
       problems.push(`path match: ${path}`);
-    } else if (lstatSync(file, { throwIfNoEntry: false })?.isFile() && forbidden.test(readFileSync(file, "utf8"))) {
+    } else if (stat?.isSymbolicLink()) {
+      // A link could reach the package under a neutral name.
+      problems.push(`symlink: ${path}`);
+    } else if (stat?.isFile() && forbidden.test(readFileSync(file, "utf8"))) {
       problems.push(`content match: ${path}`);
     }
   }

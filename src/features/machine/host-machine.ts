@@ -14,36 +14,22 @@ import type { Office } from "../../office.ts";
 import { officeCommand } from "../../tool.ts";
 import { projectionPath } from "../tools/applied.ts";
 import { hostWrappers } from "../tools/sfw.ts";
-import { machineFolders, miseDefault, xdgDefault } from "./paths.ts";
+import { machineFolders } from "./paths.ts";
 import type { FolderKind, MachineFolders } from "./paths.ts";
 import { claim, serviceEnvironment } from "./record.ts";
 
 const kinds: ReadonlyArray<FolderKind> = ["CONFIG", "DATA", "STATE", "CACHE"];
 
-/** HOME and the XDG and mise folders as variables, leaving out those at their defaults with `omitDefaults`. */
-export function profileEnvironment(folders: MachineFolders, { omitDefaults = false } = {}): Array<string> {
-  const profile = [`HOME=${folders.home}`];
-
-  for (const kind of kinds) {
-    if (!omitDefaults || folders.xdg[kind] !== xdgDefault(folders, kind)) {
-      profile.push(`XDG_${kind}_HOME=${folders.xdg[kind]}`);
-    }
-  }
-
-  for (const kind of kinds) {
-    if (!omitDefaults || folders.mise[kind] !== miseDefault(folders, kind)) {
-      profile.push(`MISE_${kind}_DIR=${folders.mise[kind]}`);
-    }
-  }
-
-  return profile;
+/** HOME and the XDG and mise folders as variables. */
+function profileEnvironment(folders: MachineFolders): Array<string> {
+  return [`HOME=${folders.home}`, ...kinds.map(kind => `XDG_${kind}_HOME=${folders.xdg[kind]}`), ...kinds.map(kind => `MISE_${kind}_DIR=${folders.mise[kind]}`)];
 }
 
-export function hostBinDirs(folders: MachineFolders): Array<string> {
+function hostBinDirs(folders: MachineFolders): Array<string> {
   return [join(folders.home, ".local/bin"), folders.miseShims, folders.bunBin];
 }
 
-export const systemBinDirs = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
+const systemBinDirs = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
 
 /**
  * The PATH folders and the other variables an unattended run needs: the applied tools, mise's
@@ -94,9 +80,12 @@ export const hostMachine = Effect.fn("hostMachine.hostMachine")(function* (offic
   const consented = (yield* claim(office)).kind === "ours";
   const own = <A, E extends { readonly message: string }>(effect: Effect.Effect<A, E, PackageServices>) => effect.pipe(Effect.mapError(error => new PackageError({ message: error.message })), Effect.provide(services));
 
-  return {
+  // Frozen: one package's function can't change what another sees.
+  const machine: HostMachine = Object.freeze({
     consented,
     environmentDigest: () => own(environmentDigest(office)),
     unattended: () => own(unattendedEnvironment(office)),
-  } satisfies HostMachine;
+  });
+
+  return machine;
 });

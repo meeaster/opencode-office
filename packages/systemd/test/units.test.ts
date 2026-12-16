@@ -877,3 +877,18 @@ test("a verified unit whose only change is systemd's stale view is pending on pl
     done();
   }
 });
+
+test("a unit that names no tools renders without reading the office's tools, even when their location can't be read", async () => {
+  const { root, office, done } = await scratchOffice();
+  const { run } = manager();
+
+  try {
+    write(join(root, ".office/runtime/tools.json"), "not where the tools are");
+    write(join(root, "packages/demo/units/greeter.service"), shipped);
+    const declared = inputs(root, { demo: [{ id: "greeter", file: "units/greeter.service" }] });
+
+    expect((await run(reconcileUnits(office, declared, { upgrade: false, patience: quick }))).failed).toEqual([]);
+  } finally {
+    done();
+  }
+});

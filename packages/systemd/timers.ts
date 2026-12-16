@@ -15,7 +15,7 @@ import { PackageError } from "@office/core/sdk";
 import type { Entries, HostMachine, OfficeInfo, Problem } from "@office/core/sdk";
 import { systemd } from "./handles.ts";
 import type { TimerResolver } from "./handles.ts";
-import { argument, atomicWrite, fsFailure, ownershipProblem, quoted, requireLocalUnit, unitDirVariable, unitFolder, unitSha256 } from "./unit-files.ts";
+import { argument, atomicWrite, fsFailure, ownershipProblem, quoted, removeUnit, requireLocalUnit, unitDirVariable, unitFolder, unitSha256 } from "./unit-files.ts";
 import { UserSystemd } from "./user-systemd.ts";
 
 /** What the timers read of a run: the office, the registries, this package's machine folder and the machine's facts. */
@@ -26,7 +26,11 @@ type UnitTimer = { unit: string; calendar: string; description: string; args: Re
 
 const RecordFile = Schema.Struct({ owner: Schema.String, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)) });
 
-const TimersRecord = Schema.Struct({ files: Schema.Record(Schema.String, RecordFile) });
+const TimersRecord = Schema.Struct({
+  office: Schema.Struct({ name: Schema.String, dir: Schema.String }),
+  folder: Schema.String,
+  files: Schema.Record(Schema.String, RecordFile),
+});
 
 /** The unit files this package wrote, by file name, each with its owner and the SHA-256 written. */
 type Recorded = Map<string, typeof RecordFile.Type>;
@@ -48,7 +52,21 @@ const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 const recordPath = (machineData: string) => join(machineData, "timers.json");
 
-const readRecord = Effect.fnUntraced(function* (machineData: string) {
+/** Why `file` can't be one of `owner`'s timer units in this office, or undefined when it can. */
+function destinationProblem(office: Pick<OfficeInfo, "name">, owner: string, file: string): string | undefined {
+  const start = `${prefix(office)}${owner}-`;
+  const id = /^(.*)\.(?:timer|service)$/.exec(file.slice(start.length))?.[1];
+
+  if (!packageName.test(owner) || !file.startsWith(start) || id === undefined || !timerId.test(id)) {
+    return `${file} isn't a timer unit of package ${owner} in office ${office.name}`;
+  }
+}
+
+/**
+ * The record of the timer files this package wrote, checked before anything reads a unit: it must
+ * belong to this office and unit folder `dir`, and name only units in each owner's namespace.
+ */
+const readRecord = Effect.fnUntraced(function* (office: Pick<OfficeInfo, "name" | "dir">, machineData: string, dir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = recordPath(machineData);
   const info = yield* fs.lstat(path).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)), Effect.mapError(fsFailure));
@@ -62,15 +80,27 @@ const readRecord = Effect.fnUntraced(function* (machineData: string) {
   if (parsed === undefined || Result.isFailure(parsed)) {
     return yield* new PackageError({ message: `${path} isn't a timer record office can read; restore it or move it aside` });
   }
+  const record = parsed.success;
 
-  for (const [file, owned] of Object.entries(parsed.success.files)) {
+  if (record.office.name !== office.name || record.office.dir !== office.dir || record.folder !== dir) {
+    return yield* new PackageError({ message: `${path} records the timers of office ${record.office.name} in ${record.office.dir} and ${record.folder}, not this office's; move it aside` });
+  }
+
+  for (const [file, owned] of Object.entries(record.files)) {
+    const problem = destinationProblem(office, owned.owner, file);
+
+    if (problem !== undefined) {
+      return yield* new PackageError({ message: `${path}: ${problem}; move it aside` });
+    }
     files.set(file, owned);
   }
 
   return files;
 });
 
-const writeRecord = (machineData: string, files: Recorded) => atomicWrite(recordPath(machineData), `${JSON.stringify({ files: Object.fromEntries([...files].sort(([a], [b]) => a.localeCompare(b))) }, null, 2)}\n`);
+const writeRecord = (office: Pick<OfficeInfo, "name" | "dir">, machineData: string, dir: string, files: Recorded) => atomicWrite(recordPath(machineData), `${JSON.stringify({
+  office: { name: office.name, dir: office.dir }, folder: dir, files: Object.fromEntries([...files].sort(([a], [b]) => a.localeCompare(b))),
+}, null, 2)}\n`);
 
 /** The unit name of a package's timer, refused when the name can't be one safe unit of that package. */
 function timerUnit(office: Pick<OfficeInfo, "name">, owner: string, id: string): Result.Result<string, string> {
@@ -94,7 +124,7 @@ const Timers = Schema.Array(Schema.Struct({ id: Schema.String, calendar: Schema.
 
 /** The timers `owner`'s resolver wants, checked, or why they can't be written. */
 const wantedTimers = Effect.fnUntraced(function* ({ office, entries }: TimerInputs, owner: string, resolve: TimerResolver) {
-  const given = yield* Effect.try({ try: () => resolve({ office: { ...office }, entries }), catch: error => error });
+  const given = yield* Effect.try({ try: () => resolve({ office: structuredClone(office), entries }), catch: error => error });
   const returned = Effect.isEffect(given) ? yield* given : given;
   // A package's code is plain JavaScript at run time, whatever its types said.
   const parsed = Schema.decodeUnknownResult(Timers)(returned);
@@ -184,35 +214,37 @@ const serviceGitConfig = Effect.fnUntraced(function* ({ office, machineData }: T
   return path;
 });
 
-/** Stops and removes unit files of the unit folder `dir`; returns the line saying so, or none. */
-const stopUnits = Effect.fnUntraced(function* (dir: string, files: ReadonlyArray<string>) {
-  const fs = yield* FileSystem.FileSystem;
-  const manager = yield* UserSystemd;
-  const timers = files.filter(file => file.endsWith(".timer"));
-  const services = files.filter(file => file.endsWith(".service"));
-
-  for (const file of files) {
-    yield* requireLocalUnit(dir, file);
-  }
-
-  if (timers.length > 0) {
-    yield* manager.disable(timers);
-  }
-
-  if (services.length > 0) {
-    yield* manager.stop(services);
-  }
-
-  for (const file of files) {
-    yield* fs.remove(join(dir, file), { force: true }).pipe(Effect.mapError(fsFailure));
-  }
-
-  return files.length > 0 ? [`removed ${files.join(", ")}`] : [];
-});
-
 /** Why the recorded `file` can't be touched, or undefined. */
 const recordedProblem = Effect.fnUntraced(function* (dir: string, file: string, sha256: string) {
   return yield* ownershipProblem(dir, file, sha256, yield* (yield* UserSystemd).state(file));
+});
+
+/** The logical timers among recorded files: each unit name without its suffix. */
+const timersOf = (files: Iterable<string>) => [...new Set([...files].map(file => file.replace(/\.(?:timer|service)$/, "")))].sort();
+
+/**
+ * Removes one logical timer's recorded files and drops them from `record`: both files are checked
+ * first, then the timer is disabled and removed before its service, each by the rules for a
+ * recorded unit (a file gone while systemd still has it loaded or running is refused, and a gone
+ * one's enablement links are removed). Returns the line saying so.
+ */
+const removeTimer = Effect.fnUntraced(function* (dir: string, record: Recorded, unit: string) {
+  const files = [`${unit}.timer`, `${unit}.service`].filter(file => record.has(file));
+
+  for (const file of files) {
+    const issue = yield* recordedProblem(dir, file, record.get(file)?.sha256 ?? "");
+
+    if (issue !== undefined) {
+      return yield* new PackageError({ message: issue });
+    }
+  }
+
+  for (const file of files) {
+    yield* removeUnit(dir, file);
+    record.delete(file);
+  }
+
+  return `removed ${files.join(", ")}`;
 });
 
 /**
@@ -248,19 +280,14 @@ const writeTimers = Effect.fnUntraced(function* (inputs: TimerInputs, dir: strin
 
     yield* requireLocalUnit(dir, name);
   }
-  const gone = own.filter(file => !keep.includes(file));
-  const lines = yield* stopUnits(dir, gone);
+  const lines: Array<string> = [];
 
-  for (const file of gone) {
-    record.delete(file);
+  for (const unit of timersOf(own.filter(file => !keep.includes(file)))) {
+    lines.push(yield* removeTimer(dir, record, unit));
   }
 
   if (wanted.length === 0) {
-    yield* writeRecord(machineData, record);
-
-    if (gone.length > 0) {
-      yield* manager.reload;
-    }
+    yield* writeRecord(office, machineData, dir, record);
 
     return lines;
   }
@@ -291,7 +318,7 @@ const writeTimers = Effect.fnUntraced(function* (inputs: TimerInputs, dir: strin
   }
 
   // A reload can change a running timer even if enable subsequently fails.
-  yield* writeRecord(machineData, record);
+  yield* writeRecord(office, machineData, dir, record);
   yield* manager.reload;
   yield* manager.enable(wanted.map(timer => `${timer.unit}.timer`), { start: true });
 
@@ -311,7 +338,7 @@ export type TimersReconciled = { lines: Array<string>; failed: Array<string> };
 /** `up`'s part: makes each contributing package's timers equal what its resolver wants, and removes those of packages that no longer add any. */
 export const reconcileTimers = Effect.fn("timers.reconcileTimers")(function* (inputs: TimerInputs) {
   const dir = yield* unitFolder;
-  const record = yield* readRecord(inputs.machineData);
+  const record = yield* readRecord(inputs.office, inputs.machineData, dir);
   const wanted = yield* wantedByOwner(inputs);
   const owners = [...new Set([...wanted.keys(), ...[...record.values()].map(file => file.owner)])].sort();
   const result: TimersReconciled = { lines: [], failed: [] };
@@ -336,37 +363,25 @@ export const reconcileTimers = Effect.fn("timers.reconcileTimers")(function* (in
   return result;
 });
 
-/** `down`'s part: stops and removes every recorded timer file it still owns, each on its own; one it can't is a failure and keeps its record. */
-export const removeTimers = Effect.fn("timers.removeTimers")(function* (machineData: string) {
+/** `down`'s part: removes every recorded timer it still owns, each on its own; one it can't is a failure and keeps its record. */
+export const removeTimers = Effect.fn("timers.removeTimers")(function* (office: Pick<OfficeInfo, "name" | "dir">, machineData: string) {
   const dir = yield* unitFolder;
-  const record = yield* readRecord(machineData);
+  const record = yield* readRecord(office, machineData, dir);
   const lines: Array<string> = [];
   const failed: Array<string> = [];
-  let removed = false;
 
-  for (const [file, { sha256 }] of [...record]) {
-    const gone = yield* Effect.result(Effect.gen(function* () {
-      const issue = yield* recordedProblem(dir, file, sha256);
-
-      if (issue !== undefined) {
-        return yield* new PackageError({ message: issue });
-      }
-
-      return yield* stopUnits(dir, [file]);
-    }));
+  for (const unit of timersOf(record.keys())) {
+    const gone = yield* Effect.result(removeTimer(dir, record, unit));
 
     if (Result.isFailure(gone)) {
       failed.push(gone.failure.message);
-      continue;
+    } else {
+      lines.push(gone.success);
     }
-    lines.push(...gone.success);
-    record.delete(file);
-    removed = true;
   }
 
-  if (removed) {
-    yield* writeRecord(machineData, record);
-    yield* (yield* UserSystemd).reload;
+  if (lines.length > 0 || failed.length > 0) {
+    yield* writeRecord(office, machineData, dir, record);
   }
 
   return { lines, failed };
@@ -376,7 +391,7 @@ export const removeTimers = Effect.fn("timers.removeTimers")(function* (machineD
 export const timerStatus = Effect.fn("timers.timerStatus")(function* (inputs: TimerInputs) {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* unitFolder;
-  const record = yield* readRecord(inputs.machineData);
+  const record = yield* readRecord(inputs.office, inputs.machineData, dir);
   const wanted = yield* wantedByOwner(inputs);
   const manager = yield* UserSystemd;
   const problems: Array<Problem> = [];

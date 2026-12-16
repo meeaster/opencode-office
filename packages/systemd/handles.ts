@@ -133,10 +133,7 @@ export type RunningUnit = {
  * applied command uses it (`applied.use(runningUnit, id)`): office names the command's package as
  * the owner, so a package reaches only its own units.
  */
-export const runningUnit = Applied.define<string, RunningUnit | undefined>({
-  id: "systemd.running-unit",
-  run: (inputs, id) => Effect.flatMap(Effect.promise(() => import("./units.ts")), units => units.runningUnit(inputs, id)),
-});
+export const runningUnit = Applied.define<string, RunningUnit | undefined>({ id: "systemd.running-unit" });
 
 /** Declares native units and timers from a package's `setup`. */
 export const systemd = {

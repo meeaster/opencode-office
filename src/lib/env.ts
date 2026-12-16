@@ -127,9 +127,6 @@ export const term = optional("TERM");
 /** gh's configuration folder, when set. */
 export const ghConfigOverride = optional("GH_CONFIG_DIR");
 
-/** The global git config file git reads instead of its two usual places, when set. */
-export const gitConfigGlobal = optional("GIT_CONFIG_GLOBAL");
-
 /** The age identity SOPS decrypts with, when set. */
 export const sopsAgeKeyFile = optional("SOPS_AGE_KEY_FILE");
 

@@ -9,14 +9,15 @@ import { sha256 } from "../../../lib/hash.ts";
 import { behindSfwVariable } from "../../../lib/env.ts";
 import { defaultPins } from "../../../versions.ts";
 import { hostPlatform, writeApplied } from "../runtime-pins.ts";
-import { machineReport, releaseMachine } from "../../machine/owned-files.ts";
+import { machineReport } from "../../machine/owned-files.ts";
+import { release } from "../../../commands/launcher/release.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { machineReconciliation } from "../../machine/plan.ts";
 import { grantConsent, readMachine } from "../../machine/record.ts";
 import { installSfw, miseInstallCommand, sfwState, verifiedAppliedSfw } from "../firewall.ts";
 import { hostWrappers, wrappedCommands } from "../sfw.ts";
 import { managedSfwPath } from "../tools-root.ts";
-import { expectOfficeError, failureOf, run } from "../../../../test/support/effect.ts";
+import { capturingLog, expectOfficeError, failureOf, run } from "../../../../test/support/effect.ts";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -182,7 +183,10 @@ test("turning the firewall off in office.ts removes the wrappers and rewrites th
   makeOffice(office, { firewall: true });
   await syncMachineUnit(office);
 
-  expect(await run(releaseMachine(await readOffice(office), await run(machineReconciliation)))).toEqual(expect.arrayContaining([`removed ${join(hostWrappers(hostFolders()), "npm")}, as office sync --release-machine asked`, expect.stringMatching(/^office t no longer manages this machine/)]));
+  const lines: Array<string> = [];
+
+  await run(capturingLog(release(office), lines));
+  expect(lines).toEqual(expect.arrayContaining([`removed ${join(hostWrappers(hostFolders()), "npm")}, as office sync --release-machine asked`, "office t no longer manages this machine"]));
   expect(existsSync(join(data(), "sfw"))).toBe(false);
   expect(existsSync(hostFolders().envFile)).toBe(false);
   expect(await run(readMachine())).toBeUndefined();

@@ -24,6 +24,7 @@ test("a package reads consent, the verified environment's digest, and the PATH a
 
   const before = await run(hostMachine(office));
   expect(before.consented).toBe(false);
+  expect(Object.isFrozen(before)).toBe(true);
   expect(await run(before.environmentDigest())).toBe("");
   const { path, environment } = await run(before.unattended());
   expect(path.slice(0, 2)).toEqual([projectionPath(office), folders.miseShims]);

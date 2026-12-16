@@ -26,9 +26,10 @@ test("down names a changed report without a temp folder and still removes the ti
   const core = join(o.dir, "node_modules/@office/core");
   const target = readlinkSync(core);
   rmSync(core);
-  expect(o.cli(1, "down")).toContain("restore the synced installation with office sync and office up, then run office down again");
+  expect(o.cli(1, "down")).toContain("restore the installation with office install and run office down again");
   expect(o.files()).toContain("office-studio-cron-package.references.update.timer");
   expect(o.take().join("\n")).toMatch(/docker compose -p office-studio .* down/);
+  // What office install restores; the fixture has no Socket Firewall for install to run with.
   symlinkSync(target, core);
   o.cli(0, "down");
   expect(o.files()).toEqual([]);

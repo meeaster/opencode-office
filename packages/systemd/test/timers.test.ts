@@ -70,7 +70,7 @@ const inputs = (o: Office, wanted: Record<string, ReadonlyArray<Timer> | TimerRe
 /** Reconciles, failing with every failure. */
 const set = (o: Office, wanted: Record<string, ReadonlyArray<Timer> | TimerResolver>) => Effect.flatMap(reconcileTimers(inputs(o, wanted)), ({ lines, failed }) => failed.length ? Effect.fail(new PackageError({ message: failed.join("; ") })) : Effect.succeed(lines));
 
-const clear = (o: Office) => Effect.flatMap(removeTimers(o.machineData), ({ lines, failed }) => failed.length ? Effect.fail(new PackageError({ message: failed.join("; ") })) : Effect.succeed(lines));
+const clear = (o: Office) => Effect.flatMap(removeTimers(o.info, o.machineData), ({ lines, failed }) => failed.length ? Effect.fail(new PackageError({ message: failed.join("; ") })) : Effect.succeed(lines));
 
 const units = () => existsSync(join(root, "units")) ? readdirSync(join(root, "units")).sort() : [];
 const unit = (file: string) => readFileSync(join(root, "units", file), "utf8");
@@ -145,7 +145,8 @@ test("a changed service blocks its replacement and its removal until repaired; d
   expect((await failureOf(set(o, { cron: [daily("replacement")], notes: [daily("other")] }))).message).toContain("changed");
   expect(fake.calls.filter(call => call.includes("-cron-"))).toEqual([]);
   expect((await failureOf(clear(o))).message).toContain("changed");
-  expect(units()).toEqual([service]);
+  // The timer keeps its edited service: one logical timer goes as a whole or not at all.
+  expect(units()).toEqual([service, "office-edited-cron-task.timer"]);
   writeFileSync(join(root, "units", service), original);
   await run(clear(o));
   expect(units()).toEqual([]);
@@ -221,4 +222,98 @@ test("ids and calendars must fit one safe unit name and line; a malformed list o
   const failing = await run(reconcileTimers(inputs(o, { notes: () => Effect.fail(new PackageError({ message: "no jobs" })), other: [daily("keep")] })));
   expect(failing.failed).toEqual(["package notes: its timers failed: no jobs"]);
   expect(units()).toEqual(["office-o-other-keep.service", "office-o-other-keep.timer"]);
+});
+
+test("the timer record belongs to one office and unit folder and names only its owners' units; anything else stops before systemd is asked", async () => {
+  const o = office("o");
+  await run(set(o, { notes: [daily("one")] }));
+  const path = join(o.machineData, "timers.json");
+  const valid = readFileSync(path, "utf8");
+  const record = JSON.parse(valid);
+
+  for (const [changed, message] of [
+    [{ ...record, office: { ...record.office, dir: join(root, "elsewhere") } }, "records the timers of office o in"],
+    [{ ...record, folder: join(root, "other-units") }, "not this office's"],
+    [{ ...record, files: { ...record.files, "../escape.service": { owner: "notes", sha256: "0".repeat(64) } } }, "../escape.service isn't a timer unit of package notes in office o"],
+    [{ ...record, files: { ...record.files, "office-o-other-x.timer": { owner: "notes", sha256: "0".repeat(64) } } }, "office-o-other-x.timer isn't a timer unit of package notes"],
+    [{ files: record.files }, "isn't a timer record office can read"],
+  ] as const) {
+    writeFileSync(path, JSON.stringify(changed));
+    fake.reset();
+    expect((await failureOf(clear(o))).message).toContain(message);
+    expect((await failureOf(set(o, { notes: [daily("one")] }))).message).toContain(message);
+    expect([...fake.calls, ...fake.reads]).toEqual([]);
+  }
+  expect(units()).toEqual(["office-o-notes-one.service", "office-o-notes-one.timer"]);
+  writeFileSync(path, valid);
+  await run(clear(o));
+  expect(units()).toEqual([]);
+});
+
+test("removing a timer needs both its files unchanged and loaded from them, and disables the timer before its service", async () => {
+  const o = office("o");
+  const timer = "office-o-notes-one.timer";
+  const service = "office-o-notes-one.service";
+
+  await run(set(o, { notes: [daily("one")], other: [daily("keep")] }));
+  const original = unit(service);
+  writeFileSync(join(root, "units", service), "owner edits");
+  fake.reset();
+  expect((await run(removeTimers(o.info, o.machineData))).failed.join("; ")).toContain("changed since office wrote it");
+  expect(fake.calls.filter(call => call.includes("notes"))).toEqual([]);
+  expect(units()).toEqual([service, timer]);
+
+  writeFileSync(join(root, "units", service), original);
+  fake.overrides.set(timer, { fragment: "/other/unit" });
+  fake.reset();
+  expect((await failureOf(clear(o))).message).toContain(`${timer} is loaded from /other/unit`);
+  expect(fake.calls).toEqual([]);
+
+  fake.overrides.clear();
+  fake.reset();
+  await run(clear(o));
+  expect(units()).toEqual([]);
+  expect(fake.calls.indexOf(`disable ${timer}`)).toBeLessThan(fake.calls.indexOf(`disable ${service}`));
+});
+
+test("missing files do not let an overlapping package claim a running timer, nor its owner drop it while systemd still runs it", async () => {
+  const o = office("overlap");
+  const name = "office-overlap-a-b-x";
+
+  await run(set(o, { a: [daily("b-x")] }));
+  for (const file of units()) {
+    rmSync(join(root, "units", file));
+  }
+  fake.reset();
+  expect((await failureOf(set(o, { "a-b": [daily("x")] }))).message).toContain("belongs to package a's timers, not a-b's");
+  expect((await failureOf(set(o, { a: [daily("other")] }))).message).toContain(`${join(root, "units", `${name}.timer`)} is gone, but systemd still has ${name}.timer running`);
+  expect(fake.calls.filter(call => call.includes(name))).toEqual([]);
+  expect(fake.units.get(`${name}.timer`)?.active).toBe("active");
+
+  // Once systemd no longer has it, its enablement links go and so does its record.
+  stopped(`${name}.timer`);
+  fake.units.delete(`${name}.timer`);
+  await run(fake.service.reload);
+  expect(await run(clear(o))).toEqual([`removed ${name}.timer, ${name}.service`]);
+});
+
+test("a resolver gets its own copy of the office: changing its git identity reaches neither another resolver nor the timers' git config", async () => {
+  const o = office("o");
+  const git = { name: "Office Bot", email: "bot@example.com" };
+  const seen: Array<string | undefined> = [];
+  const timers = { ...inputs(o, {
+    a: ({ office: given }) => {
+      Reflect.set(given.git ?? {}, "name", "Mallory");
+      return [daily("one")];
+    },
+    b: ({ office: given }) => {
+      seen.push(given.git?.name);
+      return [daily("two")];
+    },
+  }), office: { ...o.info, git } };
+
+  await run(Effect.flatMap(reconcileTimers(timers), ({ failed }) => failed.length ? Effect.fail(new PackageError({ message: failed.join("; ") })) : Effect.void));
+  expect(seen).toEqual(["Office Bot"]);
+  expect(git.name).toBe("Office Bot");
+  expect(readFileSync(join(o.machineData, "gitconfig"), "utf8")).toContain("name = Office Bot");
 });

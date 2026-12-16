@@ -59,15 +59,5 @@ export function foldersOf(env: MachineEnvironment): MachineFolders {
   };
 }
 
-/** An XDG folder as it is with no variable set. */
-export function xdgDefault(folders: Pick<MachineFolders, "home">, kind: FolderKind): string {
-  return join(folders.home, xdgDefaults[kind]);
-}
-
-/** A mise folder as it is with no `MISE_*` variable set. */
-export function miseDefault(folders: Pick<MachineFolders, "xdg">, kind: FolderKind): string {
-  return resolve(join(folders.xdg[kind], "mise"));
-}
-
 /** This machine's folders, from the environment as the running program's `ConfigProvider` gives it. */
 export const machineFolders: Effect.Effect<MachineFolders> = machineEnvironment.pipe(Effect.map(foldersOf), Effect.withSpan("machine.machineFolders"));

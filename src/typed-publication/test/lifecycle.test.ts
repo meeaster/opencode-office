@@ -71,7 +71,7 @@ function declaration(id: string, metadata = "", fields = "") {
       settings: Schema.Struct({ count: Schema.NumberFromString }),
       setup: () => { throw new Error("setup was evaluated"); },
       down: ({ settings, office }) => Effect.sync(() => {
-        appendFileSync(office.dir + "/log", "${id}:" + settings.count + "\\n");
+        appendFileSync(office.dir + "/log", "${id}:" + settings.count + (office.git ? ":" + office.git.name : "") + "\\n");
         if (existsSync(office.dir + "/fail-${id}")) throw new Error("failed shutdown");
       }),
       ${fields}
@@ -133,13 +133,15 @@ test("last start wins over a later sync and only successful stops clear pending 
   expect((await failureOf(isolated(checkRetirement(root, new Set())))).message).toContain("one");
   rmSync(join(root, "fail-one"));
   await run(isolated(shutdownApplied(installation)));
-  expect(readFileSync(join(root, "log"), "utf8")).toEndWith("one:1\ntwo:9\n");
+  expect(readFileSync(join(root, "log"), "utf8")).toEndWith("two:9\none:1\n");
 });
 
 test("release refuses while a package's down hook is pending, before touching any machine file, and proceeds once down ran", async () => {
   declaration("one");
   const record = await complete(["one"]);
   await run(isolated(pendingHook(record, "one")));
+  // Without a machine claim, as an office whose only host use is timers has none.
+  expect((await failureOf(isolated(release(root)))).message).toContain("packages one have pending down hooks; run office down first");
   const file = join(home, "owned");
   writeFileSync(file, "office's");
   await run(isolated(writeMachine({ office: { name: "studio", dir: root }, consented: "fixture", files: [{ kind: "file", path: file, sha256: sha256("office's"), package: null }] })));
@@ -152,13 +154,13 @@ test("release refuses while a package's down hook is pending, before touching an
   expect(await run(isolated(readMachine()))).toBeUndefined();
 });
 
-async function publish(ids: Array<string>) {
+async function publish(ids: Array<string>, identity = '{ name: "studio" }') {
   writeFileSync(join(root, "office.ts"), `
     import { Office } from "@office/core";
     import { Standard } from "@office/core/standard";
     import { Effect } from "effect";
     ${ids.map(id => `import { Feature as ${id} } from "./packages/local/${id}/index.ts";`).join("\n")}
-    export default Office.define({ name: "studio" }, Effect.gen(function* () {
+    export default Office.define(${identity}, Effect.gen(function* () {
       ${ids.map(id => `yield* ${id}({ count: "7" });`).join("\n")}
       yield* Standard();
     }));
@@ -213,7 +215,7 @@ test("resolution and start see the same held, upgraded, new or absent Compose de
   }
 });
 
-test("up runs providers first and down runs their dependents first", async () => {
+test("up runs providers first and down runs their dependents first, across pending and completed bindings, with the recorded git identity", async () => {
   const hooks = `
     setup: () => Effect.void,
     up: ({ office }) => Effect.sync(() => { appendFileSync(office.dir + "/log", "up:ID\\n"); return []; }),
@@ -221,15 +223,17 @@ test("up runs providers first and down runs their dependents first", async () =>
   declaration("consumer", 'requires: ["provider"]', hooks.replace("ID", "consumer"));
   declaration("provider", "", hooks.replace("ID", "provider"));
   declaration("loner", "", hooks.replace("ID", "loner"));
-  const ids = ["consumer", "provider", "loner"];
-  const { record, gather } = await publish(ids);
+  // No up: its down comes from the completed record, not a pending run, and still runs before its provider's.
+  declaration("watcher", 'requires: ["provider"]', "setup: () => Effect.void,");
+  const ids = ["watcher", "consumer", "provider", "loner"];
+  const { record, gather } = await publish(ids, '{ name: "studio", git: { name: "Office Bot", email: "bot@example.com" } }');
   const { office, packages } = await run(isolated(prepareAppliedUp(record, gather)));
   const fixtures = { ...packages, packages: packages.packages.filter(item => ids.includes(item.entry.name)) };
   await run(isolated(runUpHooks(office, fixtures, new Set(), record, false)));
   await run(isolated(shutdownApplied(installation)));
   expect(readFileSync(join(root, "log"), "utf8").trim().split("\n")).toEqual([
     "up:provider", "up:consumer", "up:loner",
-    "loner:7", "consumer:7", "provider:7",
+    "watcher:7:Office Bot", "loner:7:Office Bot", "consumer:7:Office Bot", "provider:7:Office Bot",
   ]);
 });
 

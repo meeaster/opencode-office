@@ -93,53 +93,6 @@ export const removeFile = Effect.fn("machine.removeFile")(function* (file: Machi
   return { removed: true, line: `removed ${file.path}, ${why}` } satisfies Removal;
 }, Effect.catchTag("PlatformError", platformFailure));
 
-/** Removes every file the record lists and the record itself, ending this office's management of the machine. */
-const release = Effect.fnUntraced(function* (record: MachineRecord, why: string, hooks: ReleaseHooks) {
-  const fs = yield* FileSystem.FileSystem;
-  const lines: Array<Change> = [];
-  const kept: Array<MachineFile> = [];
-
-  for (const file of record.files) {
-    const result = yield* removeFile(file, why);
-
-    if (result.line !== undefined) {
-      lines.push(result.line);
-    }
-
-    if (!result.removed) {
-      kept.push(file);
-    }
-  }
-
-  yield* hooks.removeEmptyFolders();
-  const recordPath = (yield* machineFolders).machineRecord;
-
-  if (kept.length > 0) {
-    yield* writeMachine({ ...record, files: kept });
-
-    return [...lines, failure(`FAILED to release this machine: ${recordPath} still lists what couldn't be removed; deal with it, then run office sync --release-machine again`)];
-  }
-
-  yield* fs.remove(recordPath, { force: true });
-
-  return [...lines, `office ${record.office.name} no longer manages this machine: deleted ${recordPath}; office setup asks again before it writes there`];
-});
-
-/** `office sync --release-machine`: removes everything this office wrote on the machine and its consent. */
-export const releaseMachine = Effect.fn("machine.releaseMachine")(function* (office: Office, hooks: ReleaseHooks) {
-  const current = yield* claim(office);
-
-  if (current.kind === "free") {
-    return [`office ${office.name} doesn't manage this machine; nothing to remove`];
-  }
-
-  if (current.kind === "other") {
-    return [failure(`FAILED: ${ownedElsewhere(current.record, (yield* machineFolders).machineRecord)}`)];
-  }
-
-  return yield* release(current.record, "as office sync --release-machine asked", hooks);
-}, holdingRecord, Effect.catchTag("PlatformError", platformFailure));
-
 /** What to say about a wanted link, and what the record lists at its path afterwards. */
 type Placement = { line: Change | undefined; file: MachineFile | undefined };
 

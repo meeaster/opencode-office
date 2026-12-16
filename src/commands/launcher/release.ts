@@ -3,6 +3,7 @@ import { removeFile } from "../../features/machine/owned-files.ts";
 import { machineFolders } from "../../features/machine/paths.ts";
 import { holdingRecord, readMachine, writeMachine } from "../../features/machine/record.ts";
 import type { MachineFile } from "../../features/machine/record.ts";
+import { removeEmptyFirewallFolders } from "../../features/tools/firewall.ts";
 import { changeText } from "../../lib/change.ts";
 import { pendingOwners } from "../../loader/lifecycle/shutdown.ts";
 import { filesystemError, problem } from "../../launcher/records.ts";
@@ -15,6 +16,11 @@ import { filesystemError, problem } from "../../launcher/records.ts";
 export const release = Effect.fn("launcher.release")(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;
   const folders = yield* machineFolders;
+  // First, with or without a claim: an office without one can still have started what only a down hook stops.
+  const owners = yield* pendingOwners(dir).pipe(Effect.mapError(error => problem(`Cannot release machine: ${error.message}`)));
+  if (owners.length) {
+    return yield* problem(`Cannot release machine while packages ${owners.join(", ")} have pending down hooks; run office down first`);
+  }
   const record = yield* readMachine();
   if (!record) {
     yield* Console.log("No machine claim to release");
@@ -22,10 +28,6 @@ export const release = Effect.fn("launcher.release")(function* (dir: string) {
   }
   if (record.office.dir !== dir) {
     return yield* problem(`This machine belongs to ${record.office.dir}; refusing release from ${dir}`);
-  }
-  const owners = yield* pendingOwners(dir).pipe(Effect.mapError(error => problem(`Cannot release machine: ${error.message}`)));
-  if (owners.length) {
-    return yield* problem(`Cannot release machine while packages ${owners.join(", ")} have pending down hooks; run office down first`);
   }
   const keep: Array<MachineFile> = [];
   for (const file of record.files) {
@@ -37,6 +39,7 @@ export const release = Effect.fn("launcher.release")(function* (dir: string) {
       keep.push(file);
     }
   }
+  yield* removeEmptyFirewallFolders();
   if (keep.length) {
     yield* writeMachine({ ...record, files: keep });
     return yield* problem(`Unresolved machine files remain in ${folders.machineRecord}; retry office sync --release-machine`);
