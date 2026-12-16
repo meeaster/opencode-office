@@ -18,6 +18,7 @@ import { receiptFile } from "../links.ts";
 import definition from "../office.ts";
 import { settingsSchema } from "../settings.ts";
 import type { SkillSettings } from "../settings.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 /** The settings as the package gets them, defaults applied. */
 type Given = SkillSettings;
@@ -159,7 +160,7 @@ async function sync(settings: Given, offered: Array<Offered> = []) {
 const host: Host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
 
 function check(settings: Given) {
-  return run(definition.check?.({ ...syncInputs(settings).inputs, host }) ?? Effect.succeed([]));
+  return run(definition.check?.({ ...syncInputs(settings).inputs, host, machine: fakeMachine() }) ?? Effect.succeed([]));
 }
 
 /** Expects `effect` to fail with a `PackageError` whose message contains `message`. */
@@ -362,7 +363,7 @@ function up(settings: Given) {
     throw new Error("skills has an up");
   }
 
-  return definition.up({ ...syncInputs(settings).inputs, host });
+  return definition.up({ ...syncInputs(settings).inputs, host, machine: fakeMachine() });
 }
 
 test("seed without delivery, then restore the same repository's branch and tag by ID after reordering in a cold office", async () => {

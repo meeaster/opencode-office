@@ -115,6 +115,7 @@ async function setUp(given: Partial<Routes>): Promise<{ requires: Array<string>;
 
   await run(definition.setup?.({
     settings: Schema.decodeUnknownSync(declared)(given),
+    machineData: "/no-such-state/data/design",
     registry: () => Effect.void,
     add: (registry, value) => Effect.sync(() => void (registry.id === "secrets" && added.push(value))),
     providers: { selected: () => false, require: (provider, what) => Effect.sync(() => void requires.push(`${what} needs ${provider}`)) },

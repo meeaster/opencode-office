@@ -33,7 +33,7 @@ async function read(name: string, settings: Record<string, SettingValue>): Promi
 
 async function additions(item: InstalledPackage) {
   const inventory: InstalledPackages = { installed: [item], selected: new Set([item.entry.name]), unread: new Set(), problems: [], invalidSettings: [], definitions: new Map() };
-  const [setUp] = await run(registerPackages({ dir: office }, inventory, (_name, cause) => { throw cause; }));
+  const [setUp] = await run(registerPackages({ dir: office, state: join(office, "state") }, inventory, (_name, cause) => { throw cause; }));
 
   return setUp.registered.additions;
 }

@@ -12,6 +12,7 @@ import { sharedToolsLock } from "../../../test/support/test-package.ts";
 import { syncUnit, writeUnit } from "../../../test/support/typed-unit.ts";
 import { leftovers } from "../leftovers.ts";
 import definition from "../office.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 const scratch: Array<string> = [];
 
@@ -37,6 +38,7 @@ const check = (dir: string) => run(definition.check!({
   settings: {},
   entries: () => [],
   host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
+  machine: fakeMachine(),
 }));
 
 test("sync delivers the plugin and sets worktree.directory to the office's worktrees/ for the managed server", async () => {

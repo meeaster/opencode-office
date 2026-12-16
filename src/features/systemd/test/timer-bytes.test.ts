@@ -14,6 +14,7 @@ import { machineData } from "../../../office.ts";
 import { officeCommand } from "../../../tool.ts";
 import { writeMachine } from "../../machine/record.ts";
 import { fixtureOffice } from "../../../../test/support/office.ts";
+import { fakeMachine } from "../../../../test/support/host-machine.ts";
 
 let root: string;
 let saved: NodeJS.ProcessEnv;
@@ -87,7 +88,7 @@ test("a host cron job keeps the same units and Git identity across caller paths 
   const packageBin = join(dir, "packages/demo/bin");
 
   const host = await run(packageHost(office, "cron"));
-  const install = () => run(cron.up!({ office: officeInfo(office), machineData: machineData(office, "cron"), entries: noEntries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host, updateExcluded: () => Effect.succeed([]) }));
+  const install = () => run(cron.up!({ office: officeInfo(office), machineData: machineData(office, "cron"), entries: noEntries, settings: { jobs: { digest: { schedule: "15 6 * * 1", script: "run.sh" } } }, host, machine: fakeMachine(), updateExcluded: () => Effect.succeed([]) }));
 
   await run(writeMachine({
     office: { name: office.name, dir: office.dir },

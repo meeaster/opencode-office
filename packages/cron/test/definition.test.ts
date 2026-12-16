@@ -12,6 +12,7 @@ import { run } from "../../../test/support/effect.ts";
 import definition from "../office.ts";
 import { cron } from "../handles.ts";
 import type { Job } from "../handles.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 type Settings = NonNullable<typeof definition.settings>["Type"];
 
@@ -51,7 +52,7 @@ function fakeHost(installed: Array<TimerState> = []) {
     status: () => Effect.succeed(installed),
   } };
 
-  return { host, calls };
+  return { host, calls, machine: fakeMachine() };
 }
 
 const refuse = () => Effect.die("not in these tests");

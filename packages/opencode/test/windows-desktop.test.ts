@@ -9,6 +9,7 @@ import { Effect, Predicate, Schema } from "effect";
 import { failureOf, run } from "../../../test/support/effect.ts";
 import { Settings } from "../settings.ts";
 import definition from "../office.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 const scratch: Array<string> = [];
 
@@ -33,6 +34,7 @@ function office(body: string) {
     settings: Schema.decodeSync(Settings)(windows_desktop === undefined ? {} : { windows_desktop }),
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
+    machine: fakeMachine(),
   });
   const up = (windows_desktop?: boolean) => definition.up!({ ...inputs(windows_desktop), updateExcluded: () => Effect.succeed([]) });
   const check = (windows_desktop?: boolean) => definition.check!(inputs(windows_desktop)).pipe(Effect.map(results => results.filter(result => result.level !== "passed")));

@@ -7,6 +7,7 @@ import { Effect, Predicate } from "effect";
 
 import { failureOf, run } from "../../../test/support/effect.ts";
 import browser from "../office.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 test("Deadbolt leaves Windows and the vault alone when disabled", async () => {
   const inputs = {
@@ -15,6 +16,7 @@ test("Deadbolt leaves Windows and the vault alone when disabled", async () => {
     settings: { deadbolt: false, browse: true, agent_browser_tools: "core", system_chrome: false },
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
+    machine: fakeMachine(),
   };
 
   expect(await run(browser.check!(inputs))).toEqual([]);
@@ -120,6 +122,7 @@ test("check warns of an interop timeout but fails any other exit, and up fails o
     settings: { deadbolt: true, browse: true, agent_browser_tools: "core", system_chrome: false },
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
+    machine: fakeMachine(),
   };
   try {
     for (const [status, level] of [[3, "warning"], [1, "failed"]] as const) {

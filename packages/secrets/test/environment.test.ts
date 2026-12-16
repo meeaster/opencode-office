@@ -15,6 +15,7 @@ import { secrets } from "../handles.ts";
 import type { Generated, Provided } from "../handles.ts";
 import { storeValue } from "../store.ts";
 import { identity, recipient, sopsConfig, sopsDecrypt, sopsOffice } from "./sops.fixture.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 let office: Awaited<ReturnType<typeof sopsOffice>>;
 
@@ -50,7 +51,7 @@ const command = (name: string, args: Array<string>, overrides: Partial<Settings>
 
 const store = (file: string, name: string, value: string) => run(storeValue(office.dir, file, name, Redacted.make(value), { sops: "sops", identity: identity() }));
 
-const check = (overrides: Partial<Settings> = {}) => definition.check!({ office: inputs([]).office, entries, settings: { ...settings, ...overrides }, machineData: office.machineData, host } satisfies CheckInputs<Settings>);
+const check = (overrides: Partial<Settings> = {}) => definition.check!({ office: inputs([]).office, entries, settings: { ...settings, ...overrides }, machineData: office.machineData, host, machine: fakeMachine() } satisfies CheckInputs<Settings>);
 
 const marker = "envq8w2-never-shown";
 

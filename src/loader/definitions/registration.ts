@@ -1,6 +1,7 @@
 import { Effect, Result, Schema } from "effect";
 import { PackageError } from "../../../sdk/index.ts";
 import type { PackageSource, SettingValue, SetupContext } from "../../../sdk/index.ts";
+import { machineData } from "../../office.ts";
 import type { Office } from "../../office.ts";
 import type { PackageManifest } from "../sources/manifest-schema.ts";
 import type { RegistryHandle } from "../sources/manifest-schema.ts";
@@ -19,7 +20,7 @@ export type Registered = {
 type SetUp = { source: PackageSource; name: string; namespace: string; settings: Record<string, SettingValue>; folder: string; root: string; registered: Registered };
 
 /** With any invalid settings or a blocked inventory, no setup runs. A package whose setup fails is `onProblem`'s, with what it failed with, and isn't set up. */
-export const registerPackages = Effect.fn("registration.registerPackages")(function* (office: Pick<Office, "dir">, inventory: InstalledPackages, onProblem: (name: string, cause: unknown) => void) {
+export const registerPackages = Effect.fn("registration.registerPackages")(function* (office: Pick<Office, "dir" | "state">, inventory: InstalledPackages, onProblem: (name: string, cause: unknown) => void) {
   if (inventory.blocked || inventory.invalidSettings.length) {
     return [];
   }
@@ -30,7 +31,7 @@ export const registerPackages = Effect.fn("registration.registerPackages")(funct
     const name = item.entry.name;
     const folder = item.dir;
     const registered = yield* Effect.result(registerPackage({
-      name, manifest: item.manifest, settings: item.settings, integrations: item.active, selected: inventory.selected, source: "office.ts",
+      name, manifest: item.manifest, settings: item.settings, integrations: item.active, selected: inventory.selected, source: "office.ts", machineData: machineData(office, name),
     }));
 
     if (Result.isSuccess(registered)) {
@@ -53,13 +54,15 @@ type SetupInput = {
   integrations: ReadonlyArray<Integration>;
   /** The packages the office selects, for `ctx.providers.selected`. */
   selected: ReadonlySet<string>;
+  /** The package's own machine folder. */
+  machineData: string;
 };
 
 /**
  * Runs `setup`, then each given integration's, and gathers their registrations. Fails when a setup
  * or a registration call fails, with what it failed with.
  */
-const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings, integrations, selected, source }: SetupInput) {
+const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings, integrations, selected, source, machineData }: SetupInput) {
   const registries = new Map<string, RegistryHandle>();
   const additions: Registered["additions"] = [];
 
@@ -73,6 +76,7 @@ const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings,
 
   const ctx: SetupContext = {
     settings: structuredClone(settings),
+    machineData,
     registry: (handle: RegistryHandle) => Effect.suspend(() => {
       const { id } = handle;
 
@@ -102,7 +106,7 @@ const registerPackage = Effect.fnUntraced(function* ({ name, manifest, settings,
   }
 
   for (const integration of integrations) {
-    yield* integration.setup({ settings: structuredClone(settings), add: (handle, value) => ctx.add(handle, value) });
+    yield* integration.setup({ settings: structuredClone(settings), machineData, add: (handle, value) => ctx.add(handle, value) });
   }
 
   return { registries, additions } satisfies Registered;

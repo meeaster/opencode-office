@@ -10,6 +10,7 @@ import { workspace } from "../build-workspace.ts";
 import { powershell, target } from "../build-windows.ts";
 import definition from "../office.ts";
 import { cargoXwin, toolchain } from "../toolchain.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 /** Stand-in executables for `names` in `folder`, and one non-executable file. */
 const executables = Effect.fnUntraced(function* (folder: string, names: ReadonlyArray<string>) {
@@ -69,7 +70,7 @@ test("sync only writes the connection, and up builds, starting with the prefligh
   yield* Effect.gen(function* () {
     yield* definition.sync!(inputs);
     expect(yield* fs.exists(join(machineData, "connection.json"))).toBe(true);
-    const failure = yield* Effect.flip(definition.up!({ ...inputs, host }));
+    const failure = yield* Effect.flip(definition.up!({ ...inputs, host, machine: fakeMachine() }));
     expect(failure.message).toContain("cargo-xwin isn't installed for this office yet");
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake));
 }))));

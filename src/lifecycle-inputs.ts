@@ -16,10 +16,20 @@ import type { Office } from "./office.ts";
 import { hostTimers } from "./features/systemd/timers.ts";
 import type { UserSystemd } from "./features/systemd/user-systemd.ts";
 import { officeCommand } from "./tool.ts";
+import { hostMachine } from "./features/machine/host-machine.ts";
+
+export { hostMachine };
 
 /** The office a package's function gets: a fresh object each call, so one package can't change another's. */
-export function officeInfo(office: Pick<Office, "dir" | "name">): OfficeInfo {
-  return { dir: office.dir, name: office.name, launcher: officeCommand() };
+export function officeInfo(office: Pick<Office, "dir" | "name"> & Partial<Pick<Office, "git">>): OfficeInfo {
+  const info: OfficeInfo = { dir: office.dir, name: office.name, launcher: officeCommand() };
+  const git = office.git;
+
+  if (git?.name === undefined && git?.email === undefined) {
+    return info;
+  }
+
+  return { ...info, git: { ...(git.name !== undefined && { name: git.name }), ...(git.email !== undefined && { email: git.email }) } };
 }
 
 /**
@@ -103,8 +113,13 @@ const runHook = Effect.fnUntraced(function* (office: Office, gathered: Pick<Gath
 
   yield* run.starting(name);
   const host = yield* packageHost(office, name);
+  const machine = yield* Effect.result(hostMachine(office));
 
-  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host, compose: run.compose, upgrade: run.upgrade, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded }));
+  if (Result.isFailure(machine)) {
+    return failed(name, run.phase, machine.failure);
+  }
+
+  return yield* packageLines(name, run.phase, () => manifest.up?.({ ...inputs(), host, machine: machine.success, compose: run.compose, upgrade: run.upgrade, toolPostinstallFailed: run.toolPostinstallFailed, updateExcluded }));
 });
 
 /**

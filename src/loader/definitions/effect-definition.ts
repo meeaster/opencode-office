@@ -7,7 +7,7 @@
 import { Console, Context, Effect, FileSystem, Path, Predicate, Schema, Tracer } from "effect";
 import type { Duration } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import type { CheckInputs, Command, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, OnboardInputs, PackageInputs, PackageServices, PrepareSyncInputs, ResolutionInputs, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
+import type { AppliedInputs, CheckInputs, Command, CommandInputs, Definition, DownInputs, FullSyncInputs, IntegrationContext, OnboardInputs, PackageInputs, PackageServices, PrepareSyncInputs, ResolutionInputs, Run, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { EffectSettings, MalformedSettings } from "../sources/manifest-schema.ts";
 import type { Called } from "../sources/manifest-schema.ts";
 import { ActiveTrace } from "../../lib/trace.ts";
@@ -87,6 +87,7 @@ function ran<I>(fn: PackageFunction<I>, receiver: unknown, input: () => I): Call
 function setupContext(ctx: SetupContext<Settings>, unrun: Unrun): SetupContext<Settings> {
   return {
     settings: ctx.settings,
+    machineData: ctx.machineData,
     registry: handle => unrun.track(`registry ${handle.id}`, ctx.registry(handle)),
     add: (handle, value) => unrun.track(Unrun.addition(handle, value), ctx.add(handle, value)),
     providers: {
@@ -143,6 +144,32 @@ function calledItems(items: unknown, name: string) {
   });
 }
 
+type AppliedRun = (this: unknown, inputs: AppliedInputs, arg: unknown) => Run<unknown>;
+
+function isAppliedRun(value: unknown): value is AppliedRun {
+  return typeof value === "function";
+}
+
+/** Package `name`'s applied capabilities, each `run` read once and returning a Called in its span; anything else is left for the parser to reject. */
+function wrapApplied(name: string, applied: unknown) {
+  if (!isList(applied)) {
+    return applied;
+  }
+
+  return applied.map(each => {
+    if (!Predicate.hasProperty(each, "run") || !isAppliedRun(each.run)) {
+      return each;
+    }
+    const { run, ...rest } = each;
+    const id = "id" in each ? String(each.id) : "";
+    const call = function (this: unknown, [inputs, arg]: readonly [AppliedInputs, unknown]) {
+      return run.call(this, inputs, arg);
+    };
+
+    return { ...rest, run: (inputs: AppliedInputs, arg: unknown) => ran(call, each, () => [inputs, arg] as const).pipe(Effect.withSpan(`package.${name}.applied`, { attributes: { id } })) };
+  });
+}
+
 /** A command's handlers, read as values: a package may give anything. */
 type CommandHandlers = { readonly result?: unknown; readonly run?: unknown };
 
@@ -172,7 +199,7 @@ function wrapCommands(name: string, commands: Definition<SettingsSchema>["comman
 }
 
 /** A definition's fields as read once: each function a value, as a package may give anything. */
-type DefinitionFields = Omit<Definition<SettingsSchema>, "setup" | "resolve" | "requireResolved" | "prepareSync" | "sync" | "fullSync" | "check" | "up" | "onboard" | "down"> & {
+type DefinitionFields = Omit<Definition<SettingsSchema>, "setup" | "resolve" | "requireResolved" | "prepareSync" | "sync" | "fullSync" | "check" | "up" | "onboard" | "down" | "applied"> & {
   readonly setup?: unknown;
   readonly resolve?: unknown;
   readonly requireResolved?: unknown;
@@ -183,6 +210,7 @@ type DefinitionFields = Omit<Definition<SettingsSchema>, "setup" | "resolve" | "
   readonly up?: unknown;
   readonly onboard?: unknown;
   readonly down?: unknown;
+  readonly applied?: unknown;
 };
 
 /**
@@ -193,7 +221,7 @@ type DefinitionFields = Omit<Definition<SettingsSchema>, "setup" | "resolve" | "
  */
 export function effectDefinition(name: string, definition: Definition<SettingsSchema>) {
   const fields: DefinitionFields = definition;
-  const { settings, commands, setup, resolve, requireResolved, prepareSync, sync, fullSync, check, up, onboard, down, ...rest } = fields;
+  const { settings, commands, setup, resolve, requireResolved, prepareSync, sync, fullSync, check, up, onboard, down, applied, ...rest } = fields;
   const span = (what: string) => Effect.withSpan(`package.${name}.${what}`);
   const lifecycle = <I>(what: string, value: unknown) => whenFunction(value, (fn: PackageFunction<I>) => (inputs: I) => ran(fn, definition, () => inputs).pipe(span(what)));
 
@@ -217,6 +245,7 @@ export function effectDefinition(name: string, definition: Definition<SettingsSc
     up: lifecycle<UpInputs<Settings>>("up", up),
     onboard: lifecycle<OnboardInputs<Settings>>("onboard", onboard),
     down: lifecycle<DownInputs<Settings>>("down", down),
+    applied: wrapApplied(name, applied),
   };
 }
 
@@ -225,6 +254,6 @@ export function integrationSetup(name: string, provider: string, integration: un
   const span = Effect.withSpan(`package.${name}.integration.setup`, { attributes: { provider } });
 
   return (ctx: IntegrationContext<Settings>): Effect.Effect<void, unknown, PackageServices> => {
-    return trackedSetup("it", setup, integration, (unrun): IntegrationContext<Settings> => ({ settings: ctx.settings, add: (handle, value) => unrun.track(Unrun.addition(handle, value), ctx.add(handle, value)) })).pipe(span);
+    return trackedSetup("it", setup, integration, (unrun): IntegrationContext<Settings> => ({ settings: ctx.settings, machineData: ctx.machineData, add: (handle, value) => unrun.track(Unrun.addition(handle, value), ctx.add(handle, value)) })).pipe(span);
   };
 }

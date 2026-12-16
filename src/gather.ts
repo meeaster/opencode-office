@@ -75,6 +75,8 @@ export type Gathered = {
   committed: Array<string>;
   /** Reads a registry; throws when the gathering is incomplete. */
   entries: Entries;
+  /** Whether a registry that asks for it (`hostEnvironment`) has an entry: the office then needs its host environment. */
+  hostEnvironment: boolean;
 };
 
 export function publishedView(office: Office, gathered: Gathered): Gathered {
@@ -197,6 +199,7 @@ export const gatherInventory = Effect.fn("gather.gatherInventory")(function* (of
   }
 
   const added = parsed.entries;
+  const hostRegistries = new Set(setUp.flatMap(({ registered }) => [...registered.registries.values()].filter(handle => handle.hostEnvironment === true).map(handle => handle.id)));
   const complete = !inventory.blocked && !problems.length && !inventory.unread.size;
   const incomplete = () => problems.map(problemText).join("; ") || `not loaded: ${[...inventory.unread].join(", ")}`;
 
@@ -205,6 +208,7 @@ export const gatherInventory = Effect.fn("gather.gatherInventory")(function* (of
     blocked: inventory.blocked,
     names,
     committed: committed.folders,
+    hostEnvironment: added.some(entry => hostRegistries.has(entry.id)),
     entries: <T>(registry: RegistryRef<T>) => {
       if (!complete) {
         throw new Error(`cannot read ${registry.id}: the packages' registrations are incomplete: ${incomplete()}`);

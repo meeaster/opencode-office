@@ -163,7 +163,8 @@ const stopRun = Effect.fnUntraced(function* (installation: Installation, run: Ho
     name: run.identity.name, state: run.state, packages: [], secrets: run.server ? { server: run.server } : {},
   });
   const problems = [...left].flatMap(([id, why]) => needed.has(id) ? [`package ${id}: left out of shutdown: ${why}`] : []);
-  for (const item of items) {
+  // Restoring reads providers first; their down hooks run after their dependents', the reverse of up.
+  for (const item of loadingOrder(items, declared, pkg => pkg.id).reverse()) {
     const name = item.id;
     if (!run.owners.includes(name) || left.has(name)) {
       continue;

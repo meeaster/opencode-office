@@ -17,7 +17,7 @@ import type { LinkFile, MachineFile, MachineRecord, RealFile } from "./record.ts
 export type WantedFile = { file: LinkFile; what: string; made: string } | { file: RealFile; what: string; made: string; text: string };
 
 /** The packages a run gathered, with the selected ones it couldn't read. */
-export type MachinePackages = Pick<Gathered, "unread" | "packages" | "entries">;
+export type MachinePackages = Pick<Gathered, "unread" | "packages" | "entries" | "hostEnvironment">;
 
 export type PlanContext = MachinePackages & { office: Office; record: Pick<MachineRecord, "files"> };
 

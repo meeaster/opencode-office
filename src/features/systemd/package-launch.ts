@@ -6,7 +6,7 @@ import { codexHome } from "../../lib/env.ts";
 import type { Office } from "../../office.ts";
 import { officeCommand } from "../../tool.ts";
 import { machineFolders } from "../machine/paths.ts";
-import { hostBinDirs, profileEnvironment } from "./host-profile.ts";
+import { hostBinDirs, profileEnvironment } from "../machine/host-machine.ts";
 import { argument, quoted } from "./systemd.ts";
 
 /** What a package script's launch lines take from this machine: the launcher, its PATH and the verified environment. */

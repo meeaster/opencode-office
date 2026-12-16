@@ -15,6 +15,7 @@ import type { Reporting } from "../deploy.ts";
 import { appFolders } from "../inventory.ts";
 import type { AppFolder } from "../inventory.ts";
 import { fakeExecutor, typecheckCache } from "./fake-executor.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 const rules = {
   modules: new Map([["office.ts", "export const origin = 'fixture';\n"]]),
@@ -275,7 +276,7 @@ test("check reports readiness, the key, and missing or undeployed apps", async (
   const machineData = join(dir, "state/data/executor");
   const key = join(machineData, "office-executor.env");
   const check = (catalog: Array<string>) => runEffect(definition.check!({
-    office: { dir, name: "proof", launcher: "office" }, machineData, entries: () => [], host,
+    office: { dir, name: "proof", launcher: "office" }, machineData, entries: () => [], host, machine: fakeMachine(),
     settings: { port: Number(new URL(executor.url).port), owner_store: "secrets/owner.enc.json", catalog_apps: catalog },
   }));
 

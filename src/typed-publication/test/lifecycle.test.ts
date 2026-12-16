@@ -127,7 +127,7 @@ test("last start wins over a later sync and only successful stops clear pending 
   await complete(["one", "two"], "9");
   writeFileSync(join(root, "fail-one"), "");
   expect((await failureOf(isolated(shutdownApplied(installation)))).message).toContain("failed shutdown");
-  expect(readFileSync(join(root, "log"), "utf8")).toBe("one:1\ntwo:1\n");
+  expect(readFileSync(join(root, "log"), "utf8")).toBe("two:1\none:1\n");
   await run(isolated(checkRetirement(root, new Set(["one"]))));
   expect((await failureOf(isolated(checkRetirement(root, new Set())))).message).toContain("one");
   rmSync(join(root, "fail-one"));
@@ -194,6 +194,26 @@ test("resolution and start see the same held, upgraded, new or absent Compose de
       rmSync(path);
     }
   }
+});
+
+test("up runs providers first and down runs their dependents first", async () => {
+  const hooks = `
+    setup: () => Effect.void,
+    up: ({ office }) => Effect.sync(() => { appendFileSync(office.dir + "/log", "up:ID\\n"); return []; }),
+  `;
+  declaration("consumer", 'requires: ["provider"]', hooks.replace("ID", "consumer"));
+  declaration("provider", "", hooks.replace("ID", "provider"));
+  declaration("loner", "", hooks.replace("ID", "loner"));
+  const ids = ["consumer", "provider", "loner"];
+  const { record, gather } = await publish(ids);
+  const { office, packages } = await run(isolated(prepareAppliedUp(record, gather)));
+  const fixtures = { ...packages, packages: packages.packages.filter(item => ids.includes(item.entry.name)) };
+  await run(isolated(runUpHooks(office, fixtures, new Set(), record, false)));
+  await run(isolated(shutdownApplied(installation)));
+  expect(readFileSync(join(root, "log"), "utf8").trim().split("\n")).toEqual([
+    "up:provider", "up:consumer", "up:loner",
+    "loner:7", "consumer:7", "provider:7",
+  ]);
 });
 
 test("up requires current resolutions and records a down binding before a partially failed start", async () => {

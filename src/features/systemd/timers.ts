@@ -10,7 +10,7 @@
 // office.ts, each service's GIT_CONFIG_GLOBAL is a generated file that includes the user's global
 // git config and then sets that identity, so an unattended run commits as the office without the
 // host's global identity changing.
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import { Effect, FileSystem, Result, Schema } from "effect";
 
@@ -25,12 +25,9 @@ import { UserSystemd } from "./user-systemd.ts";
 import { ownershipProblem, running } from "./user-units.ts";
 import { officeCommand } from "../../tool.ts";
 import { runGit } from "../../git.ts";
-import { appConfigDirVariable, appPanelsDirVariable, gitConfigGlobal, miseConfigOverride, miseConfigVariable, tmpdir, unitDirVariable, passedOn } from "../../lib/env.ts";
+import { gitConfigGlobal, unitDirVariable } from "../../lib/env.ts";
 import { machineFolders } from "../machine/paths.ts";
-import { claim } from "../machine/record.ts";
-import { projectionPath } from "../tools/applied.ts";
-import { hostWrappers } from "../tools/sfw.ts";
-import { hostBinDirs, profileEnvironment, systemBinDirs } from "./host-profile.ts";
+import { unattendedEnvironment } from "../machine/host-machine.ts";
 
 /** A timer to write: its unit name without the suffix, OnCalendar value, a description, and the `office` arguments its service runs. */
 export type UnitTimer = { unit: string; calendar: string; description: string; args: ReadonlyArray<string> };
@@ -109,32 +106,9 @@ const ownedUnits = Effect.fnUntraced(function* (office: Pick<Office, "name">, ow
 });
 
 const hostTimerEnvironment = Effect.fnUntraced(function* (office: Office) {
-  const folders = yield* machineFolders;
-  const current = yield* claim(office);
-  const recorded = current.kind === "ours" ? current.record.files.find(file => file.path === folders.envFile) : undefined;
-  const packageDirs = recorded?.kind === "file" ? recorded.contributions?.flatMap(item => item.path) ?? [] : [];
-  const [local, shims, bun] = hostBinDirs(folders);
-  const dirs = [projectionPath(office), shims, ...packageDirs, dirname(officeCommand()), local, bun, ...systemBinDirs];
+  const { path, environment } = yield* unattendedEnvironment(office);
 
-  if (office.socketFirewall) {
-    dirs.unshift(hostWrappers(folders));
-  }
-
-  const environment = [
-    `PATH=${[...new Set(dirs)].join(":")}`,
-    ...profileEnvironment(folders),
-    `TMPDIR=${resolve((yield* tmpdir) || "/tmp")}`,
-    `OFFICE_MACHINE_DIR=${resolve(folders.machineDir)}`,
-    `OFFICE_MACHINE_RECORD=${resolve(folders.machineRecord)}`,
-    `${miseConfigVariable}=${resolve((yield* miseConfigOverride) || folders.mise.CONFIG)}`,
-    `${unitDirVariable}=${resolve(folders.systemdUser)}`,
-  ];
-
-  for (const [key, value] of Object.entries(yield* passedOn([appConfigDirVariable, appPanelsDirVariable]))) {
-    environment.push(`${key}=${value}`);
-  }
-
-  return environment;
+  return [`PATH=${path.join(":")}`, ...environment, `${unitDirVariable}=${resolve((yield* machineFolders).systemdUser)}`];
 });
 
 /**

@@ -8,6 +8,7 @@ import { Effect } from "effect";
 import { run } from "../../../test/support/effect.ts";
 import codex from "../office.ts";
 import { holdsCodex, install, installDir, installerCommand, installerEnvironment, installerText, installerUrl, pathNotice } from "../scripts/install.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 const scripts = join(import.meta.dir, "../scripts");
 let root: string;
@@ -143,6 +144,7 @@ test("check fails only a launcher that is there but isn't the standalone one", a
     settings: {},
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
+    machine: fakeMachine(),
   };
   const previous = { HOME: process.env.HOME };
 

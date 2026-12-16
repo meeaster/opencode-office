@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseEntries, readEntries, problemLines } from "../../../../src/gather.ts";
 import { failureOf } from "../../../support/effect.ts";
 import { declarations } from "./declarations.fixture.ts";
@@ -43,6 +43,20 @@ test("selected integrations run sequentially after base setup even when the prov
     { id: "provider.offers", value: { directory: "own" } },
     { id: "provider.offers", value: { directory: "skills/review", title: "T" } },
   ]);
+});
+
+test("setup and its integrations get the package's own machine folder, and only its own", async () => {
+  using p = declarations();
+  p.pkg("consumer", `{ setup: ctx => ${offer}.add(ctx, { directory: ctx.machineData }) }`, "", { provider: "./adapter.ts" });
+  p.write("packages/consumer/adapter.ts", integration(`{ setup: ctx => ${offer}.add(ctx, { title: ctx.machineData }) }`));
+  p.pkg("provider", `{ setup: ctx => Effect.andThen(ctx.registry(${offer}), ${offer}.add(ctx, { directory: ctx.machineData })) }`);
+  p.select("consumer", "provider");
+
+  const { setUp, failures } = await p.register();
+  const data = (name: string) => join(dirname(p.dir), "state/data", name);
+  expect(failures).toEqual([]);
+  expect(setUp.find(item => item.name === "consumer")?.registered.additions.map(row => row.value)).toEqual([{ directory: data("consumer") }, { title: data("consumer") }]);
+  expect(setUp.find(item => item.name === "provider")?.registered.additions.map(row => row.value)).toEqual([{ directory: data("provider") }]);
 });
 
 test("admission names the adapter and explains import, export and getter failures", async () => {

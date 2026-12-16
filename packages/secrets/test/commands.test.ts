@@ -13,6 +13,7 @@ import { secrets } from "../handles.ts";
 import type { Generated, Provided } from "../handles.ts";
 import { storeValue } from "../store.ts";
 import { identity, recipient, sopsConfig, sopsDecrypt, sopsOffice } from "./sops.fixture.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 let office: Awaited<ReturnType<typeof sopsOffice>>;
 
@@ -131,7 +132,7 @@ test("a new owner's file needs a .sops.yaml creation rule that covers it; withou
   expect(existsSync(join(office.dir, "secrets/provided/notes.enc.json"))).toBe(false);
 });
 
-const check = () => definition.check!({ office: inputs([]).office, entries, settings, machineData: office.machineData, host } satisfies CheckInputs<Settings>);
+const check = () => definition.check!({ office: inputs([]).office, entries, settings, machineData: office.machineData, host, machine: fakeMachine() } satisfies CheckInputs<Settings>);
 
 test("check warns of each declared secret that isn't provided and each stored one nothing declares, a removed package's whole store included, and fails a store this machine can't decrypt", async () => {
   expect(await run(check())).toEqual([

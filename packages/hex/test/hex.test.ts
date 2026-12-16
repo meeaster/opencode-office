@@ -10,6 +10,7 @@ import { failureOf, run } from "../../../test/support/effect.ts";
 import { sharedToolsLock } from "../../../test/support/test-package.ts";
 import { syncUnit, writeUnit } from "../../../test/support/typed-unit.ts";
 import hex from "../office.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 const scratch: Array<string> = [];
 
@@ -68,6 +69,7 @@ function office(script: string) {
     settings,
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
+    machine: fakeMachine(),
   });
   const calls = () => readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
 

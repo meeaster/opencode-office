@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { run } from "../../../test/support/effect.ts";
 import definition from "../office.ts";
 import { temporary, workflow, write } from "./workflows.fixture.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 test("check warns about a workflow whose ID is another skill's, one without a description and an unknown approval, and passes good ones", async () => {
   const dir = temporary();
@@ -33,6 +34,7 @@ test("check warns about a workflow whose ID is another skill's, one without a de
     settings: {},
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
+    machine: fakeMachine(),
   }));
 
   expect(problems).toEqual([

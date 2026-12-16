@@ -1,7 +1,7 @@
 import { Data, Option, Predicate, Result, Schema, SchemaGetter } from "effect";
 
 import type { Effect } from "effect";
-import type { CheckInputs, CommandInputs, DownInputs, EntrySchema, FullSyncInputs, JsonValue, OnboardInputs, PackageInputs, PackageServices, PrepareSyncInputs, RegistryDefinition, ResolutionInputs, SettingValue, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
+import type { AppliedInputs, CheckInputs, CommandInputs, DownInputs, EntrySchema, FullSyncInputs, JsonValue, OnboardInputs, PackageInputs, PackageServices, PrepareSyncInputs, RegistryDefinition, ResolutionInputs, SettingValue, SettingsSchema, SetupContext, SyncInputs, UpInputs } from "../../../sdk/index.ts";
 import { decode } from "../../parse.ts";
 import { jsonValue, mappingOf, mapping, Name, recordOf, Text } from "../../schema.ts";
 
@@ -289,6 +289,18 @@ const SettingsField = Schema.Unknown.pipe(
 
 const functionMessage = "must be a function in office.ts";
 
+const appliedMessage = "must be a list of capabilities from Applied.define";
+
+/** What a package does for others' applied commands: each capability's id, the package's name or that name and a kebab-case suffix, once. */
+function appliedCapabilities(packageName: string) {
+  const Capability = mappingOf({
+    id: Schema.String.annotate({ message: "must be text" }).check(Schema.makeFilter((id) => id === packageName || (id.startsWith(`${packageName}.`) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id.slice(packageName.length + 1))) || `${JSON.stringify(id)} must be ${packageName} or start with ${packageName}. and a kebab-case name`)),
+    run: handler<(inputs: AppliedInputs, arg: unknown) => Called>(functionMessage),
+  }, appliedMessage);
+
+  return withDefault(Schema.mutable(Schema.Array(Capability)).annotate({ message: appliedMessage }).check(Schema.makeFilter((list) => new Set(list.map(({ id }) => id)).size === list.length, { message: "lists a capability id twice" })), () => [], appliedMessage);
+}
+
 /**
  * The definition of the package named `name`: what can't be discovered from its folders. Its name
  * and description are in its package.json; the namespace defaults to the name.
@@ -310,6 +322,7 @@ export function packageManifestSchema(packageName: string) {
       up: optionalField(handler<(inputs: UpInputs) => Called>(functionMessage)),
       onboard: optionalField(handler<(inputs: OnboardInputs) => Called>(functionMessage)),
       down: optionalField(handler<(inputs: DownInputs) => Called>(functionMessage)),
+      applied: appliedCapabilities(packageName),
       committed: withDefault(Schema.mutable(Schema.Array(CommittedFolder)).annotate({ message: committedMessage }).check(Schema.makeFilter((list) => new Set(list).size === list.length, { message: "lists a folder twice" })), () => [], committedMessage),
       secrets: withDefault(recordOf(Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/, { message: "must be an environment variable name in capitals" })), PackageSecret, secretsMessage), () => ({}), secretsMessage, true),
       host: optionalField(mappingOf({
@@ -321,7 +334,7 @@ export function packageManifestSchema(packageName: string) {
       // The boolean setting without which its compose.yaml doesn't count.
       servicesSetting: optionalField(Schema.String, "must be the name of a setting"),
     },
-    "must be a mapping of namespace, settings, commands, setup, resolve, requireResolved, prepareSync, sync, fullSync, check, up, onboard, down, committed, secrets, host, spawns and servicesSetting",
+    "must be a mapping of namespace, settings, commands, setup, resolve, requireResolved, prepareSync, sync, fullSync, check, up, onboard, down, applied, committed, secrets, host, spawns and servicesSetting",
   ).check(
     // Every compose file of the office is interpolated with the same process environment, which wins
     // over a package's own values, so a package's secrets carry its namespace.

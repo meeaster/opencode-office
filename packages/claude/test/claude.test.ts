@@ -8,6 +8,7 @@ import { Effect } from "effect";
 import { run } from "../../../test/support/effect.ts";
 import claude from "../office.ts";
 import { install, installerCommand, installerText, installerUrl } from "../scripts/install.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 const scripts = join(import.meta.dir, "../scripts");
 let root: string;
@@ -109,6 +110,7 @@ function checkInputs(office: string) {
     settings: {},
     entries: () => [],
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
+    machine: fakeMachine(),
   };
 }
 

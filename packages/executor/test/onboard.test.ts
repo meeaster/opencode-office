@@ -8,6 +8,7 @@ import { recipient, sopsConfig, sopsDecrypt, sopsOffice } from "../../secrets/te
 import definition from "../office.ts";
 import { settingsSchema } from "../settings.ts";
 import { fakeExecutor } from "./fake-executor.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 let dir: string;
 let state: string;
@@ -67,6 +68,7 @@ function inputs() {
     machineData: join(state, "data/executor"),
     entries: () => [], updateExcluded: () => Effect.succeed([]),
     host: { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } },
+    machine: fakeMachine(),
   };
 }
 

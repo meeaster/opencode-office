@@ -18,6 +18,7 @@ import { hangingCommand } from "../../../support/hanging.ts";
 import { PackageError } from "../../../../sdk/index.ts";
 import { Effect, Fiber, Schema } from "effect";
 import type { Called } from "../../../../src/loader/sources/manifest-schema.ts";
+import { fakeMachine } from "../../../support/host-machine.ts";
 
 async function gather(p: ReturnType<typeof declarations>) {
   const { setUp, failures } = await p.register();
@@ -257,14 +258,14 @@ test("lifecycle functions run as Effects with the platform services, and get eac
   expect(readFileSync(join(p.dir, "notes/label.txt"), "utf8")).toBe("edited");
   expect(excluded).toEqual(["notes/label.txt"]);
 
-  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, toolPostinstallFailed: () => false, updateExcluded: excludedLines })))).toEqual({ ok: true, lines: ["package notes: set tick", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, machine: fakeMachine(), toolPostinstallFailed: () => false, updateExcluded: excludedLines })))).toEqual({ ok: true, lines: ["package notes: set tick", "package notes: excluded notes/", "package notes: postinstall failed: false"] });
   // A capability that fails fails the function, with its message.
   const refused = { ...timers, set: () => Effect.fail(new PackageError({ message: "host timers refused" })) };
 
-  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, updateExcluded: excludedLines })))).toEqual({ ok: false, problem: "package notes: its up failed: host timers refused" });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers: refused }, machine: fakeMachine(), updateExcluded: excludedLines })))).toEqual({ ok: false, problem: "package notes: its up failed: host timers refused" });
   expect(await run(packageLines("notes", "down", () => definition.down?.({ office: inputs.office, machineData, settings: decoded, host: { timers } })))).toEqual({ ok: true, lines: ["package notes: cleared"] });
 
-  expect(await run(definition.check?.({ ...inputs, host: { timers } }) ?? Effect.void)).toEqual([{ level: "warning", message: "0 timers" }]);
+  expect(await run(definition.check?.({ ...inputs, host: { timers }, machine: fakeMachine() }) ?? Effect.void)).toEqual([{ level: "warning", message: "0 timers" }]);
 
   const output: Array<string> = [];
   const items = Schema.decodeUnknownSync(Items)(await run(definition.fullSync?.({ office: inputs.office, machineData, settings: decoded, verbose: true }) ?? Effect.succeed([])));
@@ -293,7 +294,7 @@ test("a function that returns something other than an Effect fails naming that, 
   const timers = { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) };
 
   expect(await run(packageLines("notes", "sync", () => definition.sync?.({ ...inputs, exclude: () => Effect.void })))).toEqual({ ok: false, problem: "package notes: its sync failed: it returned something other than an Effect" });
-  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers } })))).toEqual({ ok: false, problem: "package notes: its up failed: Service not found: effect/Terminal" });
+  expect(await run(packageLines("notes", "up", () => definition.up?.({ ...inputs, host: { timers }, machine: fakeMachine() })))).toEqual({ ok: false, problem: "package notes: its up failed: Service not found: effect/Terminal" });
 });
 
 test("each function, a command's handler and a full-sync item's run are read once and called with their own object as this, however often a getter would answer anew", async () => {

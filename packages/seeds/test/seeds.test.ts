@@ -109,7 +109,7 @@ test("the definition registers the registry, commits the store and declares the 
   expect(Object.entries(definition.commands ?? {}).map(([name, { usage }]) => [name, usage])).toEqual([["seeds diff", "[<path>]"], ["seeds settle", "<path>"]]);
   const registered: Array<string> = [];
 
-  await run(definition.setup?.({ settings: {}, registry: handle => Effect.sync(() => void registered.push(handle.id)), add: () => Effect.void, providers: { selected: () => false, require: () => Effect.void } }) ?? Effect.void);
+  await run(definition.setup?.({ settings: {}, machineData: "/no-such-state/data/seeds", registry: handle => Effect.sync(() => void registered.push(handle.id)), add: () => Effect.void, providers: { selected: () => false, require: () => Effect.void } }) ?? Effect.void);
   expect(registered).toEqual(["seeds"]);
 });
 

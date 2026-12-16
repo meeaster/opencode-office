@@ -17,7 +17,7 @@ import { pendingHook } from "../loader/lifecycle/shutdown.ts";
 import { requireResolutions } from "../resolutions.ts";
 import type { Completed } from "../typed-publication/record.ts";
 import { packageDigest } from "../typed-publication/stage.ts";
-import { runPackageHooks } from "../lifecycle-inputs.ts";
+import { dependencies, loadingOrder, runPackageHooks } from "../lifecycle-inputs.ts";
 import { OfficeError, selectsPackage } from "../office.ts";
 import type { Office } from "../office.ts";
 import { claim } from "../features/machine/record.ts";
@@ -310,8 +310,9 @@ const sharedToolsOutcome = Effect.fnUntraced(function* ({ lines, failures }: Too
   }
 });
 
+/** Each package's `up`, providers first: after the packages it requires and the providers of its active integrations. */
 export const runUpHooks = Effect.fn("compose.runUpHooks")(function* (office: Office, packages: Gathered, failed: ReadonlySet<string>, record: Completed, upgrade: boolean, definitions?: ReadonlyMap<string, string>) {
-  for (const item of packages.packages) {
+  for (const item of loadingOrder(packages.packages, dependencies(record.packages), pkg => pkg.entry.name)) {
     if (!item.manifest.up) {
       continue;
     }

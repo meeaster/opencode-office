@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Mcp } from "@opencode/plugin/effect";
 import type { MCPEditor } from "@opencode/plugin/effect/mcp";
 import { Effect, Redacted, Schema } from "effect";
-import type { Host } from "@office/core/sdk";
+import type { Host, HostMachine } from "@office/core/sdk";
 import { run } from "../../../test/support/effect.ts";
 import { mcpEditor, officePlugin, skillEditor, startPlugin } from "../../../test/support/plugin-office.fixture.ts";
 import type { HostedPlugin } from "../../../test/support/plugin-office.fixture.ts";
@@ -201,6 +201,7 @@ async function setUp(given: Routes): Promise<Added & { requires: Array<string> }
   const added: Added = { secrets: [], apps: [], tools: [] };
   const inputs = {
     settings: applied(given),
+    machineData: "/no-such-state/data/github",
     registry: () => Effect.void,
     add: (registry: { id: string }, value: unknown) => Effect.sync(() => {
       if (registry.id === "secrets") {
@@ -240,6 +241,8 @@ test("GITHUB_TOKEN is declared only while the direct route is on, and only execu
 
 const host: Host = { timers: { set: () => Effect.succeed([]), clear: () => Effect.succeed([]), status: () => Effect.succeed([]) } };
 
+const machine: HostMachine = { consented: false, environmentDigest: () => Effect.succeed(""), unattended: () => Effect.succeed({ path: [], environment: [] }) };
+
 const linters = ["actionlint@1.7.12", "shellcheck@0.11.0", "zizmor@1.33.1"];
 
 test("the workflow linters are always required, and act unless act is off", async () => {
@@ -262,7 +265,7 @@ test("with act on, office check runs docker info and warns naming Docker only wh
     process.env.PATH = `${bin}:${previous.PATH}`;
     process.env.FAKE_DOCKER_STATUS = String(status);
     try {
-      const problems = await run(definition.check!({ office: { dir: scratch, name: "test", launcher: "office" }, entries: () => [], settings: applied({ act }), machineData: join(scratch, "machine"), host }));
+      const problems = await run(definition.check!({ office: { dir: scratch, name: "test", launcher: "office" }, entries: () => [], settings: applied({ act }), machineData: join(scratch, "machine"), host, machine }));
 
       return { problems, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
     } finally {

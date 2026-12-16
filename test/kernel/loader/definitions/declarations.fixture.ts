@@ -49,7 +49,7 @@ export function declarations() {
   }
   async function register() {
     const failures: Array<{ name: string; cause: unknown }> = [];
-    const setUp = await run(registerPackages({ dir }, await inventory(), (name, cause) => failures.push({ name, cause })));
+    const setUp = await run(registerPackages({ dir, state: join(home, "state") }, await inventory(), (name, cause) => failures.push({ name, cause })));
     return { setUp, failures };
   }
   return { dir, write, pkg, select, gather, inventory, register,

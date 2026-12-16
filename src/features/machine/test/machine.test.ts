@@ -7,7 +7,7 @@ import { applyHooks } from "../../../loader/publication/publish.ts";
 import { changeText } from "../../../lib/change.ts";
 import { OfficeError } from "../../../office.ts";
 import { releaseMachine, syncMachine } from "../owned-files.ts";
-import { readUnit, writeUnit } from "../../../../test/support/typed-unit.ts";
+import { readUnit, unitPackage, writeUnit } from "../../../../test/support/typed-unit.ts";
 import { machineReconciliation, machineUse } from "../plan.ts";
 import { hostFolders } from "../../../../test/support/machine-folders.ts";
 import { claim, grantConsent, readMachine, serviceEnvironment } from "../record.ts";
@@ -31,6 +31,35 @@ test("registry providers alone do not need a machine; projecting a machine mise 
   expect(await run(machineUse(office, gather))).toBe("none");
   write(join(root, "machine.mise.toml"), '[tools]\njq = "1.8.0"\n');
   expect(await run(machineUse(office, gather))).toBe("wanted");
+});
+
+test("a registry asking for the host environment needs it only once an entry is added to it", async () => {
+  const { office: root } = fixture;
+  const board = 'Registry.define({ id: "board", schema: Schema.Struct({ name: Schema.String }), hostEnvironment: true })';
+  const imports = 'import { Registry } from "@office/core/sdk";';
+  writeUnit(root);
+  unitPackage(root, "board", `{ setup: ctx => ctx.registry(${board}) }`, imports);
+  unitPackage(root, "pinner", `{ setup: ctx => ${board}.add(ctx, { name: "pin" }) }`, imports, ["board"]);
+  const office = (selected: string) => {
+    delete require.cache[join(root, "office.ts")];
+    write(join(root, "office.ts"), `
+    import { Effect } from "effect";
+    import { Office } from "@office/core";
+    import Board from "./packages/board/index.ts";
+    import Pinner from "./packages/pinner/index.ts";
+    export default Office.define({ name: "notes" }, Effect.gen(function* () { ${selected} }));
+  `);
+  };
+
+  office("yield* Board();");
+  const alone = await readUnit(root);
+  expect(alone.gather.hostEnvironment).toBe(false);
+  expect(await run(machineUse(alone.office, alone.gather))).toBe("none");
+
+  office("yield* Board(); yield* Pinner();");
+  const added = await readUnit(root);
+  expect(added.gather.hostEnvironment).toBe(true);
+  expect(await run(machineUse(added.office, added.gather))).toBe("wanted");
 });
 
 test("an empty selection reconciles only its own machine record", async () => {

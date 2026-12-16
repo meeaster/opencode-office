@@ -65,6 +65,11 @@ export type RegistryDefinition<S extends EntrySchema> = {
   key?(entry: S["Type"]): string;
   /** Where keys must be unique: across the registry (the default), or within each adding package's own entries. */
   readonly keyScope?: "office" | "package";
+  /**
+   * Whether an entry in it needs the office's host environment on this machine, as a package's
+   * `host` field does. Registering the registry alone needs nothing; an entry added to it does.
+   */
+  readonly hostEnvironment?: boolean;
 };
 
 /** A handle's `add`: the Effect of its context's `add`, which adds the entry once it runs. */
@@ -109,6 +114,8 @@ export type OfficeInfo = {
   readonly name: string;
   /** The command that runs office here: the executable, or a checkout's bin/office. For a script or a process a package starts. */
   readonly launcher: string;
+  /** The commit identity office.ts's `git` sets, for a process the office runs unattended; absent when it sets none. */
+  readonly git?: { readonly name?: string; readonly email?: string };
 };
 
 /** A timer a package wants: `run` is the words after `office --office <dir>` its service runs. */
@@ -134,6 +141,28 @@ export type Host = {
     /** What is installed for it, wanted or not, including a service left without its timer. Fails when systemd loaded one of its units from another file. */
     status(): Effect.Effect<ReadonlyArray<TimerState>, PackageError>;
   };
+};
+
+/**
+ * This machine as the office sees it, for a package that starts processes outside a login shell.
+ * Office keeps the machine record, PATH and firewall policy; a package reads only what they come to.
+ */
+export type HostMachine = {
+  /** Whether the owner agreed to this office managing this machine (`office setup`). */
+  readonly consented: boolean;
+  /** The SHA-256 of the verified host environment file a host service loads at launch; "" when the office has none. Fails when the claimed file is missing or changed. */
+  environmentDigest(): Run<string>;
+  /**
+   * What a process started outside a login shell, such as a scheduled run, needs to run office and
+   * the office's tools: the folders for its PATH, in order, and `KEY=value` lines for the rest of its
+   * environment (home, XDG and mise folders, the machine record and the like).
+   */
+  unattended(): Run<{ readonly path: ReadonlyArray<string>; readonly environment: ReadonlyArray<string> }>;
+};
+
+/** What reads this machine's facts: `requireResolved`, `check`, `up` and an applied capability get it. */
+export type MachineFacts = {
+  readonly machine: HostMachine;
 };
 
 /** Returns a registry's entries, each with its owner and folder. The frozen values are shared. */
@@ -213,7 +242,7 @@ export type ResolutionInputs<Settings = Readonly<Record<string, SettingValue>>> 
   /** This run's package compose.yaml during up, including a held definition awaiting --upgrade. */
   readonly compose?: string;
   readonly phase: "sync" | "up" | "check";
-};
+} & MachineFacts;
 
 /** What a package's `fullSync` gets: its inputs, and whether the sync shows full progress (`--verbose`), such as Git's progress meter, in its items' output. */
 export type FullSyncInputs<Settings = Readonly<Record<string, SettingValue>>> = PackageInputs<Settings> & {
@@ -237,7 +266,7 @@ export type AccessSource = {
 export type Access = (settings: Readonly<Record<string, SettingValue>>) => ReadonlyArray<AccessSource>;
 
 /** What a package's `check` gets: also the host helpers, to read its timers. */
-export type CheckInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & { readonly host: Host };
+export type CheckInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecycle<Settings> & { readonly host: Host } & MachineFacts;
 
 /**
  * What a package's `up` gets: the office, the registries to read, its settings, the host helpers,
@@ -252,7 +281,7 @@ export type UpInputs<Settings = Readonly<Record<string, SettingValue>>> = Lifecy
   readonly upgrade?: boolean;
   /** Whether a package's tool postinstall failed in this up. */
   toolPostinstallFailed?(packageName: string): boolean;
-} & ExclusionUpdate;
+} & ExclusionUpdate & MachineFacts;
 
 export type OnboardQuestion =
   | { kind: "text"; message: string; validate?: (value: string) => string | undefined }
@@ -283,9 +312,30 @@ export type RunningUnit = {
   applyUpgrade(): Run<{ readonly pid: number }>;
 };
 
+/**
+ * What an applied capability's implementation gets: its own package's office, registries, settings
+ * and machine folder, this machine's facts, and `caller`, the package whose applied command used it.
+ * Office names the caller from the command it dispatched; the command can't choose it.
+ */
+export type AppliedInputs = Lifecycle & MachineFacts & { readonly caller: string };
+
+/**
+ * Something a package does for another package's applied command, with the provider's own inputs.
+ * Its id starts with the provider's name, as a registry's does. The provider lists it in its
+ * definition's `applied`; a command calls it with `applied.use(capability, arg)`, and office runs
+ * the provider's listed `run`, never one the caller passes. `arg` comes from the caller's code:
+ * check it.
+ */
+export type AppliedCapability<Arg, Out> = {
+  readonly id: string;
+  run(inputs: AppliedInputs, arg: Arg): Run<Out>;
+};
+
 export type AppliedCommand = {
   runningUnit(id: string): Run<RunningUnit | undefined>;
   installedSfw(): Run<string>;
+  /** Runs `capability` of the selected package that provides it, as that package, for this command's package. Fails when no selected package provides it. */
+  use<Arg, Out>(capability: AppliedCapability<Arg, Out>, arg: Arg): Run<Out>;
 };
 
 /**
@@ -319,9 +369,11 @@ export type Command<Settings = Readonly<Record<string, SettingValue>>> = {
   | { run(inputs: CommandInputs<Settings>): Run<void>; result?: never }
 );
 
-/** What `setup` gets: the package's decoded settings, and the registries to register and add to. */
+/** What `setup` gets: the package's decoded settings, its machine folder, and the registries to register and add to. */
 export type SetupContext<Settings = Readonly<Record<string, SettingValue>>> = {
   readonly settings: Settings;
+  /** The package's own machine folder, as its other functions get it: capture it in what it adds rather than putting it in an entry. */
+  readonly machineData: string;
   /** Registers a registry this package owns; its id starts with the package's name. */
   registry<S extends EntrySchema>(registry: RegistryDefinition<S>): Effect.Effect<void, PackageError>;
   /** Adds an entry, the schema's encoded side, to a registry. Use the handle's `add` in package code. Gathering decodes and freezes the value. */
@@ -346,7 +398,7 @@ export type AddContext = Pick<SetupContext, "add">;
  * What an integration's `setup` gets: its package's decoded settings, and a way to add to the
  * provider's registries as its package. It decides from the settings whether to add anything.
  */
-export type IntegrationContext<Settings = Readonly<Record<string, SettingValue>>> = Pick<SetupContext<Settings>, "settings" | "add">;
+export type IntegrationContext<Settings = Readonly<Record<string, SettingValue>>> = Pick<SetupContext<Settings>, "settings" | "machineData" | "add">;
 
 /** An integration module's default export: the setup office runs, as its package, once per gathering while its provider is selected. */
 export type Integration<Settings = Readonly<Record<string, SettingValue>>> = {
@@ -369,7 +421,11 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
   setup?(ctx: SetupContext<S["Type"]>): Run<void>;
   /** Explicit refresh only: update this package's resolutions, without delivering them. */
   resolve?(inputs: PackageInputs<S["Type"]>): Run<void>;
-  /** Read-only preflight of the resolutions needed for this phase. */
+  /**
+   * Read-only preflight for this phase: of the resolutions it needs, and during up of anything that
+   * must stop up before any service starts, such as what its registries' entries ask for that it
+   * can't do. Runs for every package before any `up`.
+   */
   requireResolved?(inputs: ResolutionInputs<S["Type"]>): Run<void>;
   /** Stage outputs before delivery switches; return a publish function to apply them after all sync hooks succeed. */
   prepareSync?(inputs: PrepareSyncInputs<S["Type"]>): Run<PreparedSync<S["Type"]>>;
@@ -389,17 +445,21 @@ export type Definition<S extends SettingsSchema = NoSettings> = {
   check?(inputs: CheckInputs<S["Type"]>): Run<ReadonlyArray<Problem>>;
   /**
    * Runs at the end of `office up`, after the office's own work, with every selected package loaded,
-   * in the order packages load. Succeeds with the lines to print. A failure stops the later ones.
+   * providers first: after the packages it `requires` and the providers of its active integrations.
+   * Succeeds with the lines to print. A failure stops the later ones.
    */
   up?(inputs: UpInputs<S["Type"]>): Run<ReadonlyArray<string> | void>;
   /** Runs on every office setup, providers first, after up and before check. */
   onboard?(inputs: OnboardInputs<S["Type"]>): Run<OnboardResult | void>;
   /**
    * Runs at the start of `office down`, in a shutdown process of its own, with no `setup` run and no
-   * registry to read: it undoes what the package itself installed. Succeeds with the lines to print.
+   * registry to read: it undoes what the package itself installed, before the packages it depends on
+   * (the reverse of `up`). Succeeds with the lines to print.
    * The office's own shutdown runs after it in the `office down` process, whatever happens here.
    */
   down?(inputs: DownInputs<S["Type"]>): Run<ReadonlyArray<string> | void>;
+  /** What it does for other packages' applied commands (`Applied.define`), each id starting with its name. */
+  applied?: ReadonlyArray<AppliedCapability<never, unknown>>;
   /** Folders directly under `.office/` that are committed, such as `.office/notes/`: sync leaves each out of its exclude block. */
   committed?: ReadonlyArray<string>;
   /** What its services, volumes and variables are named after, when that isn't its name. */
@@ -439,6 +499,14 @@ export const Package = {
   /** An access declaration module's default export; see `Access`. */
   access(access: Access): Access {
     return markAccess(access);
+  },
+};
+
+/** Makes applied capabilities. */
+export const Applied = {
+  /** A capability, for its provider to list in its definition's `applied` and for applied commands to `use`. */
+  define<Arg, Out>(capability: AppliedCapability<Arg, Out>): AppliedCapability<Arg, Out> {
+    return capability;
   },
 };
 

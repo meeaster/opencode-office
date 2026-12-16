@@ -13,6 +13,7 @@ import { clientManager, withClientManager } from "./client-manager.fixture.ts";
 import { serverUnit, validateServer } from "../server.ts";
 import { serverOrigin, writeServer } from "./server.fixture.ts";
 import { Settings } from "../settings.ts";
+import { fakeMachine } from "../../../test/support/host-machine.ts";
 
 let root: string;
 let facts: UnitFacts;
@@ -95,7 +96,7 @@ test("up refuses a caller identity different from the managed server's default b
   try {
     writeFileSync(join(dir, "store.json"), "not ciphertext");
     const settings = Schema.decodeUnknownSync(Settings)({ server: { url } });
-    const validate = validateServer({ office: { ...facts.office, dir }, entries: gather.entries, machineData, phase: "up", settings });
+    const validate = validateServer({ office: { ...facts.office, dir }, entries: gather.entries, machineData, phase: "up", settings, machine: fakeMachine() });
     const check = (env: Record<string, string>) => failureOf(validate.pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { HOME: home, ...env } })),
     ));
@@ -113,7 +114,7 @@ test("up distinguishes a foreign listener from its own unresponsive unit", async
   try {
     clientManager(root);
     const settings = Schema.decodeUnknownSync(Settings)({ server: { url: server.url.origin } });
-    const validate = validateServer({ ...facts, entries: () => [], phase: "up", settings }).pipe(withClientManager(root));
+    const validate = validateServer({ ...facts, entries: () => [], phase: "up", settings, machine: fakeMachine() }).pipe(withClientManager(root));
     expect((await failureOf(validate)).message).toContain("stop its supervisor and listener");
     clientManager(root, process.pid);
     expect((await failureOf(validate)).message).toContain("see journalctl --user -u office-test-pkg-opencode.server.service");
@@ -132,7 +133,7 @@ test("up admits a registered native listener only outside a systemd service", as
     mkdirSync(join(root, "opencode"));
     writeFileSync(join(root, "opencode/service-custom.json"), JSON.stringify({ url, pid, password: "fixture" }));
     let group = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/terminal.scope";
-    const validate = validateServer({ ...facts, entries: () => [], phase: "up", settings }).pipe(
+    const validate = validateServer({ ...facts, entries: () => [], phase: "up", settings, machine: fakeMachine() }).pipe(
       withClientManager(root),
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { HOME: root, XDG_STATE_HOME: root, OPENCODE_CHANNEL: "custom" } })),
       Effect.updateService(FileSystem.FileSystem, fs => ({
