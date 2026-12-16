@@ -71,7 +71,8 @@ for (const { name, id, settings } of cases) {
         event: { subscribe: () => Stream.empty },
         model: { list: () => Effect.die("not called") },
         session: { prompt: () => Effect.die("not called"), wait: () => Effect.void, context: () => Effect.succeed([]), generate: () => Effect.die("not called"), remove: () => Effect.void, create: () => Effect.die("not called"), list: () => Effect.die("not called"), switchModel: () => Effect.die("not called"), hook: () => Effect.succeed(registered), instructions: { entry: { put: () => Effect.void } }, compact: () => Effect.die("not called") },
-        mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
+        agent: { transform: () => Effect.succeed(registered), reload: () => Effect.void },
+        mcp: { transform: () => Effect.succeed(registered), reload: () => Effect.void, list: () => Effect.succeed({ data: [], location }) },
         tool: { hook: () => Effect.succeed(registered), reload: () => Effect.void, transform: () => Effect.succeed(registered) },
         permission: { hook: () => Effect.succeed(registered), assert: () => Effect.die("not called") },
       });

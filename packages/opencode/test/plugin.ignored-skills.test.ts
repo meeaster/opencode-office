@@ -60,6 +60,8 @@ async function started(settings: { ignore_claude_synced_skills: boolean; ignore_
 
   close = await startPlugin(plugin, {
     location,
+    agent: { transform: () => Effect.succeed({ dispose: Effect.void }), reload: () => Effect.void },
+    mcp: { list: () => Effect.succeed({ data: [], location }) },
     skill: {
       transform: callback => Effect.sync(() => {
         transforms.push(callback);

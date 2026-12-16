@@ -6,9 +6,10 @@ import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { Location } from "@opencode/plugin/effect";
 import type { Registration } from "@opencode/plugin/effect/registration";
-import type { SessionDomain } from "@opencode/plugin/effect/session";
 import { officeRootAt, officeRootOf, packageFolderOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import { expandFolder, ignoredFolders, inFolders } from "./ignored-skills.ts";
+import type { ExploreHost } from "./explore.ts";
+import { explore } from "./explore.ts";
 
 const SkillSettings = Schema.Struct({ ignore_claude_synced_skills: Schema.Boolean, ignore_skill_folders: Schema.Array(Schema.String) });
 
@@ -38,9 +39,8 @@ const readSkill = Effect.fn("opencode.readSkill")(function* (id: string, path: s
 });
 
 /** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
-export interface Host {
+export interface Host extends ExploreHost {
   readonly location: Pick<Location.Info, "directory">;
-  readonly session: Pick<SessionDomain, "hook">;
   readonly skill: Pick<SkillDomain, "transform" | "list">;
 }
 
@@ -71,6 +71,8 @@ export default Plugin.define({
     if (Option.isNone(office)) {
       return;
     }
+
+    yield* explore(ctx);
 
     const root = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const settings = yield* Effect.orDie(readAppliedSettingsAs(root, "opencode", SkillSettings));
