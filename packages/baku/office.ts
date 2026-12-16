@@ -6,10 +6,9 @@ import { Package, PackageError } from "@office/core/sdk";
 import { tools } from "@office/core/tools/handles";
 import { settingsSchema } from "./settings.ts";
 
-const windowsBlender = Effect.fn("baku.windowsBlender")(function* (dir: string, name: string, device: string, upgrade: boolean) {
+const run = Effect.fn("baku.run")(function* (dir: string, command: string, args: Array<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const script = ".office/packages/baku/scripts/windows.py";
-  const child = yield* spawner.spawn(ChildProcess.make("/usr/bin/python3", ["-I", script, name, device, upgrade ? "upgrade" : "install"], {
+  const child = yield* spawner.spawn(ChildProcess.make(command, args, {
     cwd: dir, detached: false, stdin: "ignore", stdout: "pipe", stderr: "pipe",
   }));
   const [stdout, stderr, code] = yield* Effect.all([
@@ -18,10 +17,13 @@ const windowsBlender = Effect.fn("baku.windowsBlender")(function* (dir: string, 
     child.exitCode,
   ], { concurrency: "unbounded" });
   if (code !== 0) {
-    return yield* new PackageError({ message: stderr.trim() || `Windows Blender installer exited ${code}` });
+    return yield* new PackageError({ message: stderr.trim() || `${command} exited ${code}` });
   }
-  return [stdout.trim()];
+  return stdout.trim();
 });
+
+const bakuSkills = (dir: string, action: "install" | "check") =>
+  Effect.scoped(run(dir, "/bin/bash", [".office/packages/baku/scripts/skills.sh", action]));
 
 export default Package.define({
   settings: settingsSchema,
@@ -43,7 +45,18 @@ export default Package.define({
     });
     yield* opencode.plugins.add(ctx, { directory: "plugin" });
   }),
-  up: ({ office, settings, upgrade }) => settings.windows_blender === true
-    ? Effect.scoped(windowsBlender(office.dir, office.name, settings.hip_device, upgrade === true))
-    : Effect.void,
+  up: ({ office, settings, upgrade }) => Effect.gen(function* () {
+    const skills = yield* bakuSkills(office.dir, "install");
+    if (settings.windows_blender !== true) {
+      return [skills];
+    }
+    const blender = yield* Effect.scoped(run(office.dir, "/usr/bin/python3", [
+      "-I", ".office/packages/baku/scripts/windows.py", office.name, settings.hip_device, upgrade ? "upgrade" : "install",
+    ]));
+    return [skills, blender];
+  }),
+  check: ({ office }) => bakuSkills(office.dir, "check").pipe(
+    Effect.map(message => [{ level: "passed" as const, message }]),
+    Effect.catch(error => Effect.succeed([{ level: "failed" as const, message: error.message }])),
+  ),
 });

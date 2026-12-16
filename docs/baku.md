@@ -6,6 +6,8 @@ On Linux x86-64, `office up` installs `zstd` as a shared tool before Baku's inst
 
 Add `yield* Office.Baku()` after `yield* Office.Standard(...)` in `office.ts`, then run `office sync` and `office up`. The package runs Anomaly's stable installer when `~/.local/bin/ba` is missing. An existing installation should use Baku's default data directory, `${XDG_DATA_HOME:-$HOME/.local/share}/baku`. OpenCode loads `current/skills/baku/SKILL.md` from that directory and watches the file for changes, so the instructions follow the installed version.
 
+The package also provides `style-pack` for building and reviewing reusable visual styles. On `office up`, it reads `ba --version` and extracts the skill and its references from the matching upstream Git tag into `.office/data/baku/style-pack/`. Run `office up` again after upgrading Baku. A matching installation needs no download. `office check` reports missing or mismatched skills. OpenCode watches both skills and offers `style-pack` only for the matching release.
+
 In a fresh session ask OpenCode to load `baku` and render a small scene. To check the CLI directly:
 
 ```sh
