@@ -22,7 +22,7 @@ test("Baku offers matching style-pack guidance with plain colons and keeps Windo
   writeFileSync(join(base, "SKILL.md"), "---\nname: baku\ndescription: Edit scenes\n---\nEdit");
   writeFileSync(join(pack, "SKILL.md"), "---\nname: style-pack\ndescription: Generic: no story.\n---\nStyle");
   writeFileSync(join(office, "package.json"), '{"office":{"format":1}}');
-  await run(writeAppliedSnapshot(office, { baku: { windows_blender: true } }));
+  await run(writeAppliedSnapshot(office, { baku: { windows_blender: true, wsl_hip: true } }));
   const entry = join(plugin, "index.js");
   writeFileSync(entry, await run(bundlePlugin("baku")));
   const delivered = await importPlugin<Host>(entry);
@@ -45,5 +45,6 @@ test("Baku offers matching style-pack guidance with plain colons and keeps Windo
   expect((await load("0.6.1")).has("style-pack")).toBe(false);
   const skills = await load("0.7.0");
   expect(skills.get("baku")).toContain("Windows GPU rendering");
+  expect(skills.get("baku")).toContain("launcher sets up HIP");
   expect(skills.get("style-pack")).toBe("Generic: no story.\nStyle");
 });

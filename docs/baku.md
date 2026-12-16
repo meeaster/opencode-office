@@ -18,6 +18,16 @@ ba --session check session.shutdown
 
 Use a different session name for each project. Save a `.blend` before shutting down. For GPU rendering check the actual device in the render result: Cycles defaults to CPU even if a GPU is available. On WSL, Windows GPU access does not guarantee Blender can use the device inside Linux.
 
+## Render directly in WSL2 with AMD HIP
+
+Select `yield* Office.Baku({ wsl_hip: true })` on x86-64 WSL2 with a supported Radeon Windows driver, `/dev/dxg`, `dpkg-deb` and `sha256sum`. Run `office sync` and `office up`. The setting defaults to false and is independent of `windows_blender` and its `hip_device` filter.
+
+Office checks the pinned AMD downloads against SHA-256 hashes and unpacks ROCm 7.2.4 and librocdxg 1.2.2 under `.office/data/baku/`, without sudo or system packages. Before switching `~/.local/bin/ba` from the standard installer link to the launcher, it renders a small Cycles frame in a disposable session and requires a `HIP` result. `office check` checks the launcher and GPU discovery without rendering.
+
+The launcher makes the libraries and GPU settings available to `ba` and its children, including outside the office. Start a fresh session after enabling it. For a Cycles scene use `ba --session shot render.frame --device GPU --path "$PWD/frame.png"` and check the result's `device` is `HIP`. Baku respects scenes set to CPU. This setup does not accelerate EEVEE.
+
+After `ba update`, run `office up` again to verify the new version and refresh the skills. To restore the upstream link, set `wsl_hip: false` and run `office sync` and `office up` before removing the package or moving the office. The runtime stays on disk.
+
 ## Render on an AMD GPU from WSL
 
 Set `windows_blender: true` for a managed portable Windows install. `hip_device` matches part of the GPU name, ignoring case. Omit it to enable all HIP devices.

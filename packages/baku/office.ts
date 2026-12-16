@@ -22,8 +22,12 @@ const run = Effect.fn("baku.run")(function* (dir: string, command: string, args:
   return stdout.trim();
 });
 
-const bakuSkills = (dir: string, action: "install" | "check") =>
-  Effect.scoped(run(dir, "/bin/bash", [".office/packages/baku/scripts/skills.sh", action]));
+const bakuSetup = Effect.fn("baku.setup")(function* (dir: string, action: "install" | "check", hip: boolean) {
+  const scripts = ".office/packages/baku/scripts";
+  const skills = yield* Effect.scoped(run(dir, "/bin/bash", [`${scripts}/skills.sh`, action]));
+  const gpu = yield* Effect.scoped(run(dir, "/bin/bash", [`${scripts}/wsl-hip.sh`, action, hip ? "on" : "off"]));
+  return gpu ? [skills, gpu] : [skills];
+});
 
 export default Package.define({
   settings: settingsSchema,
@@ -46,17 +50,17 @@ export default Package.define({
     yield* opencode.plugins.add(ctx, { directory: "plugin" });
   }),
   up: ({ office, settings, upgrade }) => Effect.gen(function* () {
-    const skills = yield* bakuSkills(office.dir, "install");
+    const lines = yield* bakuSetup(office.dir, "install", settings.wsl_hip);
     if (settings.windows_blender !== true) {
-      return [skills];
+      return lines;
     }
     const blender = yield* Effect.scoped(run(office.dir, "/usr/bin/python3", [
       "-I", ".office/packages/baku/scripts/windows.py", office.name, settings.hip_device, upgrade ? "upgrade" : "install",
     ]));
-    return [skills, blender];
+    return [...lines, blender];
   }),
-  check: ({ office }) => bakuSkills(office.dir, "check").pipe(
-    Effect.map(message => [{ level: "passed" as const, message }]),
+  check: ({ office, settings }) => bakuSetup(office.dir, "check", settings.wsl_hip).pipe(
+    Effect.map(lines => lines.map(message => ({ level: "passed" as const, message }))),
     Effect.catch(error => Effect.succeed([{ level: "failed" as const, message: error.message }])),
   ),
 });

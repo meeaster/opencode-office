@@ -1,0 +1,7 @@
+02951341120d23ebf34b066a84ab172e4813cba4a601f910545c6658989bee87  https://repo.radeon.com/rocm/apt/7.2.4/pool/main/c/comgr/comgr_3.0.0.70204-93~24.04_amd64.deb
+70961d0f79708148a54f23bdde2ebab5c389d5ab4373170d8df94f3e54d87a0b  https://repo.radeon.com/rocm/apt/7.2.4/pool/main/h/hip-runtime-amd/hip-runtime-amd_7.2.53211.70204-93~24.04_amd64.deb
+6af02a99d15efbf21ba0e20a333aac32e2d712aa4b325dd0617842f4cde64ab4  https://repo.radeon.com/rocm/apt/7.2.4/pool/main/h/hsa-rocr/hsa-rocr_1.18.0.70204-93~24.04_amd64.deb
+dfe0d173da998a669921faf08351a01add377cd4d1b471865f921a03484974b6  https://repo.radeon.com/rocm/apt/7.2.4/pool/main/r/rocm-core/rocm-core_7.2.4.70204-93~24.04_amd64.deb
+61df284de6dc05d915d9c585a7f06a53144bec7c78e0377347ab482d1e2073f3  https://repo.radeon.com/rocm/apt/7.2.4/pool/main/r/rocminfo/rocminfo_1.0.0.70204-93~24.04_amd64.deb
+3b13874e567fa40b6eaf9f8d572d5c9a4ac780eb37496b31565755463a378295  https://repo.radeon.com/rocm/apt/7.2.4/pool/main/r/rocprofiler-register/rocprofiler-register_0.6.0.70204-93~24.04_amd64.deb
+28ded1254811192ebace1f76c0227580184af7b27ab2475fb9728295a702d541  https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb

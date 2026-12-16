@@ -15,6 +15,12 @@ class BakuSkillError extends Schema.TaggedError<BakuSkillError>()("BakuSkillErro
   message: Schema.String,
 }) {}
 
+const wslRendering = `## AMD GPU rendering in WSL
+
+Use ba directly. The launcher sets up HIP. For Cycles, pass device: 'GPU' to render calls or set C.scene.cycles.device = 'GPU' and save. Check that the result reports HIP. A CPU scene can still request CPU.
+
+`;
+
 const windowsRendering = `## Windows GPU rendering
 
 For final renders, save the scene with ba.session.save to a .blend file first. Pack external assets or use Blender-relative paths. From WSL use absolute paths:
@@ -26,7 +32,7 @@ This uses Windows Blender with Cycles HIP. Check the reported GPU and inspect th
 
 `;
 
-const readSkill = Effect.fn("baku.readSkill")(function* (path: string, id: "baku" | "style-pack", windows: boolean) {
+const readSkill = Effect.fn("baku.readSkill")(function* (path: string, id: "baku" | "style-pack", guidance: string) {
   const text = yield* Effect.try({
     try: () => readFileSync(path, "utf8"),
     catch: error => new BakuSkillError({ message: String(error) }),
@@ -43,7 +49,7 @@ const readSkill = Effect.fn("baku.readSkill")(function* (path: string, id: "baku
   });
   const { description } = yield* Schema.decodeUnknownEffect(Schema.Struct({ description: Schema.String }))(meta);
   return yield* Schema.decodeUnknownEffect(Skill.Info)({
-    id, name: id, description, path, content: (windows ? windowsRendering : "") + text.slice(header[0].length),
+    id, name: id, description, path, content: guidance + text.slice(header[0].length),
   });
 });
 
@@ -55,18 +61,19 @@ export default Plugin.define({
     const path = join(data, "baku/current/skills/baku/SKILL.md");
     const office = yield* Effect.orDie(officeRootOf(import.meta.dirname));
     const settings = yield* Effect.orDie(readAppliedSettingsAs(office, "baku", settingsSchema));
+    const guidance = (settings.wsl_hip ? wslRendering : "") + (settings.windows_blender ? windowsRendering : "");
     const pack = join(office, ".office/data/baku/style-pack");
     const stylePath = join(pack, "SKILL.md");
     const last = yield* Ref.make<Array<Skill.Info>>([]);
     const refresh = Effect.gen(function* () {
-      const baku = yield* readSkill(path, "baku", Boolean(settings.windows_blender));
+      const baku = yield* readSkill(path, "baku", guidance);
       const matches = yield* Effect.try({
         try: () => basename(realpathSync(join(data, "baku/current"))) === readFileSync(join(pack, ".version"), "utf8").trim(),
         catch: error => new BakuSkillError({ message: String(error) }),
       }).pipe(Effect.catch(error => Effect.as(Effect.logError(error.message), false)));
       const skills = [baku];
       if (matches) {
-        const style = yield* readSkill(stylePath, "style-pack", false).pipe(
+        const style = yield* readSkill(stylePath, "style-pack", "").pipe(
           Effect.catch(error => Effect.as(Effect.logError(`style-pack: ${error.message}`), undefined)),
         );
         if (style) {
