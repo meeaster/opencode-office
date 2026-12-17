@@ -190,3 +190,9 @@ time, sudo and builds, records excluded privilege decisions and exercises
 the real hash, consent flag, state and cleanup paths. No fixture evidence is
 reusable for admission. The real disposable WSL/VM commands above, including
 the 72-hour wait and Docker startup, remain unrun.
+
+For a separately scheduled real-closure check, preflight
+`nix/tests/run.sh --plan bootstrap-build` then run
+`nix/tests/run.sh bootstrap-build`. This realizes all three roots with the
+harness's existing Nix client, checks the helper, manifest and Home Manager
+executable and leaves the generation inactive. It does not test installation.

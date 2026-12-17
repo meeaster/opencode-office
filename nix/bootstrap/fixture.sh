@@ -22,6 +22,7 @@ clock() { echo $(( $(date +%s) + $(<"$fixture/advance") )); }
 fetch() {
   echo "fetch $1" >>"$fixture/actions"
   if [[ $1 == "$metadata" ]]; then
+    if [[ -e $fixture/failed-transfer ]]; then echo "$hash"; return 18; fi
     if [[ -e $fixture/bad-sidecar ]]; then echo wrong; else echo "$hash"; fi
   else
     [[ $1 == "$url" && $2 == -o ]]
@@ -105,10 +106,11 @@ echo ' ' >>nix/bootstrap/pins.json
 reject apply unreviewed
 cp /src/nix/bootstrap/pins.json nix/bootstrap/
 test ! -e actions
+touch failed-transfer; reject apply 'checksum unavailable'; rm failed-transfer
 touch bad-sidecar; reject apply 'checksum unavailable'; rm bad-sidecar
 reject apply 'first-seen pending'
 reject apply 'first-seen pending'
-[[ $(wc -l <actions) == 2 && ! -e store-root ]]
+[[ $(wc -l <actions) == 3 && ! -e store-root ]]
 run uninstall
 snapshot >after; cmp before after
 reject apply 'first-seen pending'

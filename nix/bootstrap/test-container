@@ -8,4 +8,4 @@ base=$(jq -r .fixture nix/bootstrap/pins.json)
 tar cf - flake.{lock,nix} nix/bootstrap | docker run --rm -i --pull=never --network=none \
   --read-only --tmpfs /tmp:exec --tmpfs /src:uid=1000,gid=1000,exec \
   --cap-drop ALL --security-opt=no-new-privileges --user 1000:1000 "$base" \
-  bash -euc 'test ! -e /nix; test ! -w /; ! command -v nix; cd /src; tar xf -; exec bash nix/bootstrap/fixture.sh'
+  bash -euc 'test ! -e /nix; test ! -w /; if command -v nix; then exit 1; fi; cd /src; tar xf -; exec bash nix/bootstrap/fixture.sh'

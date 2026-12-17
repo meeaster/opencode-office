@@ -133,7 +133,9 @@ inspect() {
 admit() {
   if [[ ! -v eligible ]]; then
     consent "Create private receipt and observe $metadata; wait at least 72 hours."
-    [[ $(fetch "$metadata") == "$hash" ]] || die "upstream checksum unavailable or mismatched"
+    local checksum
+    checksum=$(fetch "$metadata") || die "upstream checksum unavailable or mismatched"
+    [[ $checksum == "$hash" ]] || die "upstream checksum unavailable or mismatched"
     if ! exists "$state"; then mkdir "$state"; printf '%s\n' "$receipt" >"$state/receipt"; fi
     printf '%s %s %s\n' "$(clock)" "$url" "$hash" >"$state/seen"
     inspect
@@ -194,7 +196,12 @@ outputs() {
 verify() {
   [[ -v eligible && $(clock) -ge $eligible && -f $state/installed && -f $state/nix.conf ]] || die "incomplete installation"
   private "$state/installed" 600
-  [[ $(outputs) == "$(<"$state/installed")" && -x $state/generation/activate && -f $manifest &&
+  verify_generation
+}
+verify_generation() {
+  local links
+  links=$(outputs)
+  [[ $links == "$(<"$state/installed")" && -x $state/generation/activate && -f $manifest &&
      -x $state/helper/bin/office && -x $state/manager/bin/home-manager ]] || die "damaged generation"
   settings
   OFFICE_MANIFEST="$manifest" "$state/helper/bin/office" status >/dev/null
@@ -209,7 +216,9 @@ inventory() {
 }
 checkpoint() {
   private "$state/checkpoint" 600
-  [[ $(inventory) == "$(<"$state/checkpoint")" ]] || die "interrupted store changed; review separately"
+  local current
+  current=$(inventory)
+  [[ $current == "$(<"$state/checkpoint")" ]] || die "interrupted store changed; review separately"
   for path in "$state"/{helper,manager,generation,inventory}; do absent "$path"; done
 }
 
@@ -217,8 +226,11 @@ uninstall() {
   if ! exists "$state"; then echo "Nothing installed"; return; fi
   if exists "$store"; then
     if exists "$state/installed"; then
-      [[ $(inventory) == "$(<"$state/inventory")" ]] || die "store or runtime changed; preserve and review separately"
-      [[ $(outputs) == "$(<"$state/installed")" ]] || die "changed roots"
+      local current links
+      current=$(inventory)
+      links=$(outputs)
+      [[ $current == "$(<"$state/inventory")" ]] || die "store or runtime changed; preserve and review separately"
+      [[ $links == "$(<"$state/installed")" ]] || die "changed roots"
     else
       checkpoint
     fi
