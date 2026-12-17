@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+here=$(cd -P -- "$(dirname -- "$0")" && pwd)
+for name in NIX_CONFIG NIX_USER_CONF_FILES NIX_CONF_DIR NIX_REMOTE NIX_PATH XDG_CONFIG_HOME XDG_CONFIG_DIRS; do
+  if [[ -n ${!name:-} ]]; then echo "Refusing ambient $name" >&2; exit 1; fi
+done
+exec /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin LC_ALL=C /bin/bash "$here/bootstrap.sh" "$@"

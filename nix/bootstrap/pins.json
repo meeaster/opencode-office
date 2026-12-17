@@ -1,0 +1,18 @@
+{
+  "nix": {
+    "source": "upstream-release",
+    "version": "2.36.0",
+    "releaseDate": "2026-11-19T21:00:53Z",
+    "url": "https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz",
+    "hash": "c4d1aed088f62aa729823cffa3269e880de6ce6102fecb8909f2821eedb2f2eb",
+    "metadata": "https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz.sha256",
+    "age": "first-seen"
+  },
+  "trustedSeed": {
+    "flake": "ef927523cc500ac5948809667e1628b4d036ca5417a9c159d8394c17d6f20e3b",
+    "lock": "c67e48f3d068fc55a2f6491f44f905cefcb8debe9a62306301c35a1593b4c6ab",
+    "nixpkgsEvent": "2026-12-11T23:35:19Z",
+    "homeManagerEvent": "2026-12-12T01:51:39Z"
+  },
+  "fixture": "docker.io/library/debian:13-slim@sha256:4e401d95de7083948053197a9c3913343cd06b706bf15eb6a0c3ccd26f436a0e"
+}
