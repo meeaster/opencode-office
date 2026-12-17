@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Host-side only. Run in a disposable Linux VM with an empty rootless engine.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+[[ ${B5_DISPOSABLE:-} == yes && $EUID != 0 && ${DOCKER_HOST:-} == unix:///* ]]
+unset DOCKER_CONTEXT
+docker info --format '{{json .SecurityOptions}}' | jq -e 'any(.[];contains("rootless"))'
+docker compose version
+test -z "$(docker ps -aq)"
+test -z "$(docker volume ls -q)"
+umask 077
+tmp=$(mktemp -d)
+name=proof-$(cat /proc/sys/kernel/random/uuid | cut -c1-12)
+project=office-$name
+export HOME="$tmp" OFFICE_MANIFEST=$tmp/current.json
+mkdir "$tmp/work"
+sourcefile=$tmp/executor.yaml
+cp packages/executor/compose.yaml "$sourcefile"
+jq -n --arg name "$name" --arg root "$tmp" --arg source "$sourcefile" '{
+  name:$name, dir:($root+"/work"), stateDir:($root+"/state"),
+  compose:{services:{executor:{source:$source,environment:{EXECUTOR_PORT:"41440"},secretFiles:{},generated:{},spawnLabel:null}},override:null}
+}' >"$OFFICE_MANIFEST"
+compose() { bun --no-install --no-env-file --config=/dev/null nix/helper/main.ts compose "$@"; }
+cleanup() {
+  if test -e "$tmp/state/compose/applied.json"; then compose down || return 1; fi
+  for suffix in data traces; do
+    volume=${project}_executor-$suffix
+    if docker volume inspect "$volume" >/dev/null 2>&1; then
+      [[ $(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$volume") == "$project" ]]
+      docker volume rm "$volume"
+    fi
+  done
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+compose up
+compose check
+container() { docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=executor; }
+before=$(container)
+test -n "$before"
+docker port "$before" 4400 | grep -Fx '127.0.0.1:41440'
+printf '%s\n' "$name" >"$tmp/proof"
+docker cp "$tmp/proof" "$before:/app/data/proof"
+sed -i '/^    init:/a\    labels: {proof: upgraded}' "$sourcefile"
+compose up
+test "$(container)" = "$before"
+compose up --upgrade
+compose check
+after=$(container)
+[[ -n "$after" && $after != "$before" ]]
+test "$(docker inspect --format '{{index .Config.Labels "proof"}}' "$after")" = upgraded
+archives=("$tmp/state/compose/backups/"*/*.tar)
+test "${#archives[@]}" = 2
+for archive in "${archives[@]}"; do
+  tar -tf "$archive" >"$tmp/list"
+  if [[ $archive == *executor-data.tar ]]; then
+    proof=$(grep -Ex '(\./)?proof' "$tmp/list")
+    tar -xOf "$archive" "$proof" | cmp - "$tmp/proof"
+  fi
+done
+rm "$sourcefile"
+compose down
+test -z "$(container)"
+for suffix in data traces; do docker volume inspect "${project}_executor-$suffix" >/dev/null; done
+echo "PASS: real Executor health, hold, volume bytes backed up, upgrade, offline down, retained volumes"

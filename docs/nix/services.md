@@ -1,0 +1,102 @@
+# Secrets, containers and connected apps
+
+Start with the [configuration template](README.md). Keep the configuration flake separate from the workspace. All Nix options, app settings, plugin bundles, Compose sources and `current.json` are public to store readers. Only put **public data** there. Keep credentials, account links, private endpoints, state and mutable app sources outside the flake. Ignore `.office/` in workspace Git.
+
+A minimal `office.nix` addition (inside the module's outer braces):
+
+```nix
+office.executor = {
+  enable = true;
+  catalogApps = [ "whoop" ];
+};
+```
+
+Switch the Home Manager generation. With Docker Compose v2 already available on PATH, in the owner's terminal:
+
+```sh
+office secrets init
+office compose up
+read -rp 'Owner email: ' EXECUTOR_OWNER_EMAIL
+export EXECUTOR_OWNER_EMAIL
+office apps setup
+unset EXECUTOR_OWNER_EMAIL
+office apps deploy
+office compose status
+office apps check
+```
+
+This initializes a **new** Executor on `http://localhost:41440` and installs a catalog app. Complete its account connection in the dashboard. Existing accounts require a working local key or the encrypted owner login. Neither switching nor `compose up` creates accounts, installs apps or deploys code. Docker Desktop or an equivalent setup must make `host.docker.internal` reach host services for apps that use them.
+
+## Commands and state
+
+| Old operation | Nix edition |
+|---|---|
+| `secrets` package, `setup --generate-age-key` | `office.secretStore.enable = true;` then `office secrets init` creates or validates the private identity, printing its **public** recipient. Default `~/.config/sops/age/keys.txt`; `identity` must be an absolute runtime string outside workspace, state and store. |
+| `secrets set/get/remove/list/decrypt` | `office secrets set owner NAME` reads a hidden line or stdin. `get owner.NAME` and `decrypt secrets/provided/owner.enc.json` write plaintext to stdout; use a private pipe. `remove owner.NAME` also removes undeclared stored entries. `list` prints declarations, not values. |
+| Shared server environment, `service: true`, generated secrets | Explicit `file = true` and `office secrets apply` for private runtime paths (`office.secrets."owner.NAME".path`); `office secrets clear` removes that delivery. Select just the needed secret in `office.agent.mcp.<id>.secretEnv`. No implicit server-wide export. For Compose use `secretFiles` or `generated` below. |
+| `up`, `up --upgrade`, `down` for Compose | `office compose up`, `office compose up --upgrade`, `office compose down`. Run separately from held host units. `office compose status` reports desired groups, applied groups and running service names. `office compose check` fails on pending changes, missing processes or failed Executor health. |
+| `executor setup`, `executor credentials` | `office apps setup` creates or recovers the local key. `office apps credentials [--password-only]` reveals the stored login offline, only for the owner's terminal. `EXECUTOR_TOKEN` overrides the key for API operations; an invalid override fails. |
+| `apps deploy`, `apps adopt ID` | `office apps deploy` and `office apps adopt ID`. `office apps check` compares desired uploads with active source using reads only. |
+| `sync`, rollback, release | Switch generations for desired state. Reconcile removals with `office compose up` (even after disabling the last group). Stop with `office compose down` and `office secrets clear` before relinquishing the machine. Keep the same office name and state root. Rollback does not undo data migrations, accounts, remote deployments or generated credentials. |
+
+`office.secretStore.entries."worker.PASSWORD" = {};` declares a provided value. Optional `pattern` is a JavaScript regular expression. SOPS JSON lives at `secrets/provided/worker.enc.json` under `office.dir`. Writes verify decryption before replacing it. Git can share ciphertext and public recipients. Set `office.secretStore.recipients` to a list including the current **and** new machines' public age keys, switch, then `office secrets rekey worker.PASSWORD` (once per owner file) and `office apps rekey` for the Executor owner file. Verify the new identity before removing the old recipient and rekeying again. With no list, writes target only this machine. Rotate provided values with `set`, reapply service changes with `compose up`; GitHub and Doop plugins watch encrypted files. A running process can retain its old value until reloaded.
+
+```nix
+office.secretStore = {
+  enable = true;
+  entries = {
+    "worker.PASSWORD" = {};
+    "worker.SESSION_KEY".generate = "hex";
+  };
+};
+office.compose = {
+  enable = true;
+  services.worker = {
+    source = ./worker.yaml;
+    secretFiles.PASSWORD_FILE = "worker.PASSWORD";
+    generated.SESSION_KEY = "worker.SESSION_KEY";
+  };
+};
+```
+
+Use a trusted, self-contained Compose file. Bind `${PASSWORD_FILE}:/run/password:ro` in `volumes`; the variable is a pathname. The helper writes a 0600 file under state, with a keyed digest in the filename so rotation changes the mount, and prunes stale files after reconciliation. `down` removes those deliveries. `${SESSION_KEY}` is a generated **value** interpolated by Docker, visible in container metadata if used in `environment`. Use files for provided credentials. Generated `hex` or `base64` secrets (32 random bytes by default, optional `prefix` and `bytes`) persist in private `secrets/generated/` under `office.stateDir`. Back those up with state. Losing a database password or encryption key can make retained data unusable.
+
+Every group supplies one immutable YAML source; `environment` is a public string map. Use distinct variables, service names and project-owned volume names across groups. Publish only on `127.0.0.1`. No relative build contexts, external includes or implicit `.env` files: the helper stages the YAML under state and uses `--env-file /dev/null`. `office.compose.override` is the last YAML file; restrict it to existing non-Executor services without volume declarations. The helper rejects Executor overrides to protect its literal image guard.
+
+Ordinary `up` adds new groups, holds existing changed definitions and removes dropped groups. `--upgrade` stops changed services and inspects and archives **old** named volumes under `compose/backups/<id>/` before publishing `compose/applied.json` and running `up -d --build --remove-orphans`. Backups need the applied image locally. A failure can leave stopped services; fix the cause and reconcile again. A receipt records selected bytes, not proof that a container started. `down` needs just the activated manifest, state and Docker, not the source tree. Volumes are retained. After Executor health succeeds the helper records `data/executor/highest-version`; it refuses to start an older version, including after a generation rollback.
+
+## Apps and integrations
+
+`office.executor.port`, `ownerStore` (default `secrets/executor-owner.enc.json`) and `catalogApps` replace `port`, `owner_store` and `catalog_apps`. A 0600 key in `data/executor/office-executor.env` stays on this machine. The workspace pointer `.office/executor/connection.json` contains only a local URL and key path. The OpenCode plugin watches both files.
+
+Use editable `executor-apps/<slug>/{package.json,index.ts,...}` under the workspace or contribute public `office.executor.apps.<slug> = { source = ./app; settings = { ... }; };`. Every regular file except `.git`, `node_modules` and the adoption marker is upload material; keep credentials entirely outside. `package.ts` receives contributed public settings, `office.ts` receives the configured OpenCode host and workspace, and `dependencies.apps` is pinned in the upload to the served release. `opencodeApp = true` selects the starter app; do not also supply a local `opencode` app. `apps adopt ID` copies a selected installed catalog app into an absent directory and marks its origin. Adopted source bytes are preserved.
+
+Before deploying changed apps provide **screened**, compatible dependencies under `office.executor.modules` (default `<workspace>/node_modules`), including the exact served `apps` version. The helper runs Nixpkgs TypeScript on staged copies before any installs, writes or links. It does not run a dependency installer. It skips identical uploads and reuses matching OpenCode accounts; other missing app-scoped accounts receive a connection request. Open private links from `data/executor/connections/` only in the owner's browser; rerun deploy to refresh expired links.
+
+| Enable under `office` | Settings and delivery |
+|---|---|
+| `design.enable` | Doop + Postgres, generated keys, `port` 41441, `url`, `oauth`, `executorApp`, `opencodeMcp`. Direct route: `office secrets set design DOOP_AGENT_KEY`. |
+| `chatgpt-apps.enable` | Held loopback bridge (`bridgePort` 41442), `connectors`, `showUnselectedConnectors`, `executorApp`, `opencodeMcp`. Run `office up` for the unit; `office check` probes authenticated routes. Requires Codex on the service PATH for discovery. Direct defaults to the opposite of `executorApp`, as for Doop. |
+| `github.enable` | `actionlint`, `shellcheck`, `zizmor`, optional `act` (default on), `jira` mappings. Direct `opencodeMcp` defaults on: `office secrets set github GITHUB_TOKEN`. `readonly` requests read tools; choose token permissions independently. `executorApp` is separate. |
+| `atlassian.enable` | OAuth `opencodeMcp`, `twg` CLI and extracted `skills` (formerly `enable_skills`), optional `jira = { site = ...; boards = [ 1 ]; };`. TWG pin in `packages/atlassian/releases.json`; override `office.tools.twg.package` for another reviewed build. |
+| `datadog.enable` | Independent `pup` and OAuth `opencodeMcp`, `site` and optional `toolsets` list. |
+| `aws.enable` | `aws`, optional `sam`, `cdk`, `emulator`. Floci `port` 4566, `uiPort` 4500, `storage`, `sourceReference` with the workspace module. Use an explicit endpoint; AWS is not redirected. `dockerSocket` defaults **off**. Turning it on gives Floci control of Docker, including spawned services whose upstream port bindings are not all configurable. |
+
+`executorApp` requires `office.executor.enable`. Enable `office.opencode.enable` for OpenCode delivery. Native tool logins remain separate from OAuth MCP, Executor and Desktop. Public plugin settings are copied under `stateDir/integrations/<package>/` for the existing readers. ChatGPT uses a port suffix here so a held bridge can restart on the old port until `office up --upgrade`.
+
+## Acquisition and unverified checks
+
+Nixpkgs, substitutes and the [fixed releases](../../nix/modules/aws/tools.nix) (AWS CLI, SAM, CDK npm tarball, act, pup, TWG) do not pass through Socket Firewall. Versions, URLs, dates and hashes are exposed in tool provenance. Docker pulls, Doop's upstream Dockerfile and its transitive installs, mutable Floci source, Executor catalog and server-side app dependency resolution are also outside that screening. **These are policy gaps.** The helper neither screens nor enforces release age on those runtime downloads.
+
+The native files are the source of the complete image digests and Git revision. Public release dates (UTC):
+
+- [Executor](../../packages/executor/compose.yaml) `2.0.0-beta.90`: [2026-12-13](https://github.com/usefulsoftwareco/executor/releases/tag/executor%402.0.0-beta.90).
+- [Doop](../../packages/design/compose.yaml) [v0.15.0](https://github.com/kgoedecke/doop/releases/tag/v0.15.0): 2026-11-16; Postgres `16-alpine` digest's amd64 image `16.16-alpine3.24` built 2026-11-12; [index publicly recorded by 2026-11-15](https://github.com/docker-library/repo-info/blob/9624f0796c45a8bd21d31073fe5778ff51373338/repos/postgres/remote/16-alpine.md).
+- [Floci](../../packages/aws/compose.yaml) `2.5.0` 2026-11-15, `floci-ui` `0.7.0` 2026-10-15 (Docker Hub tag timestamps); `alpine/socat:1.8.1.3` digest's amd64 build 2026-11-14. Exact historical publication timestamps for the Postgres and socat indexes remain unverified; do not use build dates as release-age proof.
+
+### Not verified here
+
+- Docker protocol checks use a recorder; HTTP checks use isolated loopback fixtures. For a real health, backup-bytes, upgrade and retention check, in an empty disposable Linux VM with Bun, jq, rootless Docker and Compose v2 run `B5_DISPOSABLE=yes DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock nix/tests/scenarios/services-engine.bash`. It cleans up its own test volumes after checking retention.
+- On an isolated configured host: `office compose up && office compose check`; verify Doop via `curl -fsS http://127.0.0.1:41441/ >/dev/null`, Floci via `AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws --region us-east-1 --endpoint-url http://127.0.0.1:4566 s3 ls`. Socket-dependent resource spawning and backup restore need separate engine tests.
+- Real Executor onboarding, catalog, local and contributed apps: run the startup commands above with disposable accounts and screened dependencies. Verify account consent in the dashboard; run `office apps deploy` again and expect no changed uploads.
+- Real systemd bridge ownership and connector access: `codex login`, `office up --upgrade`, `office check`, then `tools["chatgpt-apps"].list_connectors({})` in OpenCode. Real OAuth, Desktop, `twg login`, `pup auth login`, `gh auth status` and remote API access need owner verification. In OpenCode use `/mcps` to connect the OAuth servers.
