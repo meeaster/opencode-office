@@ -11,7 +11,13 @@ let
   inputs = lib.mapAttrs (_: node: node.locked or {}) (removeAttrs lock.nodes [ lock.root ]);
   releases = lib.importJSON ../../policy/releases.json;
   gitEvidence = lib.importJSON ../../policy/git.json;
-  updater = (read "pins.json" {}).opencode or null;
+  recipesDir = ../tools/recipes;
+  recipes = lib.mapAttrs (id: _: lib.importJSON (recipesDir + "/${id}/recipe.json"))
+    (lib.filterAttrs (_: kind: kind == "directory") (if builtins.pathExists recipesDir then builtins.readDir recipesDir else {}));
+  locked = id: pin:
+    let recipe = if id == null then null else o.tools.${id}.recipe or null;
+    in recipe != null && recipes ? ${recipe} &&
+      pin == (import ../../lib/locked-tool.nix { inherit pkgs; inherit (o) toolsLock; } recipe).provenance;
   approved = id: pin:
     let
       hash = pin.hash or (pin.sha256 or "");
@@ -22,11 +28,10 @@ let
         (builtins.match "([0-9a-f]{64}|sha256-[a-zA-Z0-9+/]{43}=|sha512-[a-zA-Z0-9+/]{86}==)" hash != null &&
          builtins.match "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+([.][0-9]+)?Z" (pin.releaseDate or "") != null &&
          !(lib.hasInfix ".." url) && !(lib.hasInfix "%" url) &&
-         (if builtins.elem (pin.source or "") [ "npm" "cargo" ] then
+         (if locked id pin then true else if builtins.elem (pin.source or "") [ "npm" "cargo" ] then
             (import ../../policy/coverage.nix { inherit lib; }).admitted url hash
           else pin.source or "" == "upstream-release" && lib.any (p: lib.hasPrefix p url) sources.releases &&
-            (if reviewed == null then id == "opencode" && o.opencode.enable && pin == updater
-             else reviewed.url == url && reviewed.hash == hash && reviewed.releaseDate == pin.releaseDate && reviewed.version == pin.version)))) &&
+            (reviewed != null && reviewed.url == url && reviewed.hash == hash && reviewed.releaseDate == pin.releaseDate && reviewed.version == pin.version)))) &&
       lib.all (approved null) (pin.dependencies or []);
   gitSource = p:
     if p.type or "" == "github" && !(p ? host) then "github:${p.owner}/${p.repo}"
@@ -61,6 +66,8 @@ in {
     }];
     office.manifest = {
       inherit releases gitEvidence;
+      admissionRecipes = recipes;
+      admissionLibrary = "${../../lib}";
       verified = lib.importJSON ../../policy/verified.json;
       lockedInputs = inputs;
       admissionLedger = "${../../policy/ledger.json}";

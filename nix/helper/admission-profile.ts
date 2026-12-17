@@ -1,0 +1,150 @@
+import { list, object, parse, string } from "./admission-json.ts"
+import { source } from "./admission-git.ts"
+import type { Lock } from "./admission-git.ts"
+
+const store = "/nix/store/"
+const offline = ["--offline", "--option", "substitute", "false", "--option", "allow-import-from-derivation", "false",
+  "--option", "eval-cache", "false", "--option", "builders", "", "--option", "pure-eval", "true"]
+
+function run(command: Array<string>) {
+  const result = Bun.spawnSync(command)
+  if (!result.success) { throw new Error(`${command[0]}: ${result.stderr.toString().trim().slice(-1000)}`) }
+  return result.stdout.toString().trim()
+}
+
+export function evaluate(root: string, profile: string, inputs: Record<string, Lock>, options: Array<string>) {
+  const uris = Object.values(inputs).map(lock => {
+    const repo = source(lock)
+    const hash = encodeURIComponent(lock.narHash).replaceAll("%2F", "/")
+    return lock.type === "github" ? `${repo}/${lock.rev}?narHash=${hash}` : `git+${repo}?narHash=${hash}&rev=${lock.rev}`
+  })
+  if (!/^[\w./-]+$/.test(root) || uris.some(uri => /\s/.test(uri))) { throw new Error("unsupported flake path") }
+  const target = `path:${root}#homeConfigurations.${profile}`
+  return parse(run(["nix", ...options, ...offline, "--option", "restrict-eval", "true", "--option", "allowed-uris", uris.join(" "),
+    "eval", "--no-update-lock-file", "--json", target, "--apply", `c: let
+      a = c.activationPackage;
+      m = c.config.office.manifest;
+    in {
+      inherit (a) drvPath outPath system;
+      inherit (m) tools policy;
+      acquisitions = m.acquisitions or {};
+      compose = m ? compose;
+    }`]))
+}
+
+export interface Leaf {
+  drv: string
+  url?: string
+  hash: string
+  path: string
+}
+
+export function sri(hash: string) {
+  return /^[0-9a-f]{64}$/.test(hash) ? "sha256-" + Buffer.from(hash, "hex").toString("base64") : hash
+}
+
+// Candidate overlays and package labels never establish origin. Hints only
+// broaden the set of stock derivations we can recognize by exact identity.
+function stock(nixpkgs: string, system: string, hints: Array<string>, options: Array<string>) {
+  if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(nixpkgs) || !/^(x86_64|aarch64)-linux$/.test(system)) {
+    throw new Error("unsupported stock input or system")
+  }
+  const names = hints.filter(name => /^[a-zA-Z0-9_-]+$/.test(name)).map(name => JSON.stringify(name)).join(" ")
+  const reference = `let
+    p = import ${nixpkgs} { system = "${system}"; config = {}; overlays = []; };
+    maybe = name: let r = builtins.tryEval (p.\${name}.drvPath or null); in if r.success then r.value else null;
+  in {
+    empty = p.emptyDirectory.drvPath;
+    roots = map maybe ([
+      "systemd" "shared-mime-info" "jq" "sd-switch" "desktop-file-utils" "nixos-render-docs"
+      "util-linux" "bun" "ripgrep" "gnupg" "libxkbcommon" "numactl" "libxi" "vulkan-loader"
+      "libxxf86vm" "dpkg" "autoPatchelfHook" "unzip" "nodejs_26" "python315" "gitMinimal"
+      "libxcrypt-legacy" "kubernetes-helm" "fluxcd" "stdenvNoCC"
+    ] ++ [ ${names} ]);
+  }`
+  const ref = parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--expr", reference]))
+  const roots = list(ref.roots).filter(Boolean).map(string)
+  return { empty: string(ref.empty), paths: new Set(run(["nix-store", ...options, "--query", "--requisites", ...roots]).split("\n")) }
+}
+
+// A direct fixed output is still an acquisition when its output path also
+// occurs in a stock recipe. Never skip an edge just because it's warm.
+export function frontier(result: ReturnType<typeof evaluate>, nixpkgs: string, options: Array<string>) {
+  const system = string(result.system)
+  const reference = stock(nixpkgs, system, Object.keys(object(result.tools)), options)
+  const root = string(result.drvPath)
+  const leaves: Array<Leaf> = []
+  const seen = new Set<string>()
+  let pending = new Set([root])
+  while (pending.size) {
+    const batch = [...pending]
+    pending = new Set()
+    if (batch.some(path => !/^\/nix\/store\/[a-z0-9]{32}-[^/]+\.drv$/.test(path))) { throw new Error("invalid derivation path") }
+    const graph = parse(run(["nix", ...options, ...offline, "derivation", "show", ...batch]))
+    if (graph.version !== 4) { throw new Error("unsupported Nix derivation format") }
+    const derivations = object(graph.derivations)
+    for (const path of batch) {
+      seen.add(path)
+      const drv = object(derivations[path.slice(store.length)])
+      if (drv.version !== 4 || drv.system !== system) { throw new Error(`unsupported derivation: ${path}`) }
+      const outputs = object(drv.outputs)
+      if (path === root && store + object(outputs.out).path !== result.outPath) { throw new Error("activation output mismatch") }
+      if (path === reference.empty) { continue }
+      if (Object.values(outputs).some(value => object(value).hash)) {
+        const out = object(outputs.out)
+        const urls = list(object(drv.structuredAttrs ?? {}).urls ?? [])
+        if (Object.keys(outputs).length !== 1 || out.method !== "flat" || urls.length > 1) {
+          throw new Error(`unsupported fixed output: ${path}`)
+        }
+        leaves.push({ drv: path, url: urls.length ? string(urls[0]) : undefined, hash: string(out.hash), path: string(object(drv.env).out) })
+        continue
+      }
+      if (Object.values(outputs).some(value => !object(value).path)) { throw new Error(`non-static derivation: ${path}`) }
+      if (reference.paths.has(path)) { continue }
+      for (const [key, edge] of Object.entries(object(object(drv.inputs).drvs))) {
+        if (Object.keys(object(object(edge).dynamicOutputs)).length) { throw new Error("dynamic derivation") }
+        if (!seen.has(store + key)) { pending.add(store + key) }
+      }
+    }
+  }
+  return leaves
+}
+
+export interface Request {
+  url: string
+  hash: string
+  recipe?: object
+  pin?: object
+}
+
+export function matchLeaves(leaves: Array<Leaf>, declared: Map<string, Request>, library: string, nixpkgs: string,
+  system: string, options: Array<string>) {
+  const matched = new Map<string, Leaf>()
+  if (!declared.size && !leaves.length) { return matched }
+  if (!/^\/nix\/store\/[a-z0-9]{32}-lib$/.test(library)) { throw new Error("missing trusted recipe library") }
+  const json = JSON.stringify(JSON.stringify([...declared.values()])).replaceAll("${", "\\${")
+  const expression = `let
+    pkgs = import ${nixpkgs} { system = "${system}"; config = {}; overlays = []; };
+    leaf = r: let
+      f = if r ? recipe then (import ${library}/tool.nix { inherit pkgs; inherit (r) recipe pin; }).src
+          else pkgs.fetchurl ({ inherit (r) url; } // (if pkgs.lib.hasPrefix "sha" r.hash
+            then { inherit (r) hash; } else { sha256 = r.hash; }));
+    in { inherit (r) url; inherit (f) drvPath outPath; };
+  in map leaf (builtins.fromJSON ${json})`
+  const expected = new Map(list(JSON.parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--expr", expression])))
+    .map(value => { const item = object(value); return [string(item.drvPath), item] }))
+  for (const leaf of leaves) {
+    const entry = expected.get(leaf.drv)
+    const url = entry && string(entry.url)
+    const pin = url && declared.get(url)
+    if (!entry || !url || !pin || entry.outPath !== leaf.path || sri(pin.hash) !== leaf.hash ||
+        (pin.recipe ? leaf.url !== undefined : leaf.url !== url)) {
+      throw new Error(`undeclared or changed fixed output: ${leaf.drv} ${leaf.url ?? ""}`)
+    }
+    matched.set(url, leaf)
+  }
+  for (const [url, request] of declared) {
+    if (request.recipe && !matched.has(url)) { throw new Error(`selected recipe has no matching fixed output: ${url}`) }
+  }
+  return matched
+}

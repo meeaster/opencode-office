@@ -1,6 +1,6 @@
 import { list, object, parse, string } from "./admission-json.ts"
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -136,11 +136,15 @@ export async function metadata(url: string) {
   return res.text()
 }
 
-export async function publication(pin: Artifact, query = metadata) {
+export async function publication(pin: Artifact, query = metadata, standalone = false) {
   const { name, version, integrity } = pin
   if (pin.source === "npm") {
     const data = parse(await query(`https://registry.npmjs.org/${name}`))
-    const dist = object(object(object(data.versions)[version]).dist)
+    const release = object(object(data.versions)[version])
+    if (standalone && ["dependencies", "optionalDependencies", "peerDependencies"].some(key => Object.keys(object(release[key] ?? {})).length)) {
+      throw new Error("recipe requires a standalone npm archive; transitive dependencies need a screened lock")
+    }
+    const dist = object(release.dist)
     if (dist.integrity !== integrity || dist.tarball !== pin.url) { throw new Error(`registry mismatch: ${name}`) }
     return string(object(data.time)[version])
   }
@@ -159,10 +163,12 @@ async function parallel<T>(items: Array<T>, fn: (item: T) => Promise<void>) {
   }))
 }
 
-export async function screen(pins: Array<Artifact>, bin: string, hours: number, query = metadata, policyDir?: string) {
+export async function screen(pins: Array<Artifact>, bin: string, hours: number, query = metadata, policyDir?: string,
+  standalone?: { file: string; published: string }) {
   const dates = new Map<string, string>()
   await parallel(pins, async pin => {
-    const date = await publication(pin, query)
+    const date = await publication(pin, query, !!standalone)
+    if (standalone && date !== standalone.published) { throw new Error("registry publication mismatch") }
     age(date, hours, Date.now())
     dates.set(pin.url, date)
   })
@@ -185,6 +191,7 @@ export async function screen(pins: Array<Artifact>, bin: string, hours: number, 
     if (digest !== pin.integrity) { throw new Error(`corrupt archive: ${pin.name}`) }
     const releaseDate = dates.get(pin.url)
     if (!releaseDate) { throw new Error("missing publish time") }
+    if (standalone) { copyFileSync(path, standalone.file) }
     ledger[pin.url] = { ...pin, releaseDate, sfw: "1.16.0", verdict: "allowed", admitted: new Date().toISOString() }
   }
   try {

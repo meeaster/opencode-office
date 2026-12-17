@@ -1,3 +1,6 @@
+import { evaluate, frontier, matchLeaves, sri } from "../admission-profile.ts"
+import type { Request } from "../admission-profile.ts"
+import { lockedRequest, stage } from "../admission-stage.ts"
 import { list, object, parse, string } from "../admission-json.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -28,6 +31,8 @@ interface Pin {
 }
 type Admission = GitPolicy & Images & {
   policy: { ages: Record<string, number>; sources: { releases: Array<string> } }
+  admissionRecipes: Record<string, unknown>
+  admissionLibrary: string
   admissionLedger: string
   admissionBin?: string
   lockedInputs: Record<string, Lock>
@@ -48,6 +53,7 @@ function parsePin(data: unknown): Pin {
     source: string(p.source ?? "upstream-release"),
     url: string(p.url), version: string(p.version), releaseDate: string(p.releaseDate),
     hash: string(p.hash ?? p.sha256),
+    artifacts: list(p.artifacts ?? []).map(string),
     dependencies: list(p.dependencies ?? []).map(parsePin),
   }
 }
@@ -104,7 +110,7 @@ function releaseURL(m: Admission, pin: Pin) {
 async function release(m: Admission, p: Pin, hours: number, now: number, verify: boolean, observe: boolean) {
   releaseURL(m, p)
   const known = m.releases[p.url]
-  if (known && (hash(known) !== hash(p) || known.version !== p.version || known.releaseDate !== p.releaseDate)) {
+  if (known && (sri(hash(known) ?? "") !== sri(hash(p) ?? "") || known.version !== p.version || known.releaseDate !== p.releaseDate)) {
     throw new Error("changed release hash or provenance")
   }
   const git = p.url.match(/^https:\/\/codeload\.github\.com\/([^/]+\/[^/]+)\/tar\.gz\/([0-9a-f]{40})$/)
@@ -119,6 +125,7 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
   const hex = h.startsWith("sha256-") ? Buffer.from(h.slice(7), "base64").toString("hex") : h
   if (gh) {
     if (gh[2] !== `v${p.version}` && gh[2] !== p.version &&
+        !(gh[1] === "openai/codex" && gh[2] === `rust-v${p.version}`) &&
         !(gh[1] === "oven-sh/bun" && gh[2] === `bun-v${p.version}`)) { throw new Error("release tag/version mismatch") }
     const authority = `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}`
     const receipt = m.verified?.[p.url]
@@ -149,6 +156,10 @@ export default async function policy(m: Admission, args: Array<string>) {
       flags.some(f => f !== "--json" && !(prefetch && f === `--before-prefetch=${prefetch}`) && (!admit || !["--screen", "--verify-metadata"].includes(f)))) {
     throw new Error("usage: office policy check [--json] | admit FLAKE-DIR [--json] [--verify-metadata] [--screen]")
   }
+  const [directory, profile] = (dir ?? "").split("#")
+  if (admit && dir.includes("#") && (!directory || !profile || !/^[A-Za-z0-9_-]+$/.test(profile) ||
+      dir !== directory + "#" + profile || flags.includes("--screen"))) { throw new Error("expected FLAKE-DIR#PROFILE") }
+  const tools: Record<string, { status: string; reason: string; eligibleAt?: string }> = Object.create(null)
   const verify = flags.includes("--verify-metadata")
   const now = Date.now()
   const hours = m.policy.minimumReleaseAgeHours
@@ -208,7 +219,7 @@ export default async function policy(m: Admission, args: Array<string>) {
 
   await check("policy", async () => {
     if (!Number.isInteger(hours) || hours < 72) { throw new Error("minimum age must be at least 72 hours") }
-    const root = admit ? resolve(dir) : ""
+    const root = admit ? resolve(directory) : ""
     let options: Array<string> | undefined
     await check("Nix", () => { options = nixOptions(); row("Nix substituters", ["signed-cache"]) })
     const trees = new Map<string, string>()
@@ -235,11 +246,91 @@ export default async function policy(m: Admission, args: Array<string>) {
           return
         }
         if (evidence.narHash && evidence.narHash !== lock.narHash) { throw new Error("changed input narHash") }
+        if (profile && !prefetch && !evidence.narHash && !Object.values(m.lockedInputs).some(applied =>
+          applied.rev === lock.rev && applied.narHash === lock.narHash && source(applied) === repo)) {
+          throw new Error("no reviewed revision and tree hash binding")
+        }
         tree(false)
         row(`input ${id}`, classes, { ...evidence, repo, rev: lock.rev, narHash: lock.narHash })
       })
     }
     if (admit) {
+      if (profile && !prefetch) {
+        if (!options || reasons.length) { return }
+        const stock = Object.keys(inputs).find(id => source(inputs[id]) === "github:NixOS/nixpkgs")
+        const nixpkgs = stock && trees.get(stock)
+        if (!nixpkgs) { throw new Error("missing approved locked nixpkgs") }
+        const selected = evaluate(root, profile, inputs, options)
+        const system = string(selected.system)
+        const policy = object(selected.policy)
+        const floor = (value: unknown) => {
+          if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) { throw new Error("invalid age floor") }
+          return value
+        }
+        const minimum = Math.max(hours, floor(policy.minimumReleaseAgeHours))
+        const declared = new Map<string, Request>()
+        const upstream = new Map<string, { request: Request; hours: number }>()
+        ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
+        function declare(p: Pin) {
+          if (p.source === "upstream-release" || p.source === "npm" || p.source === "cargo") {
+            if (p.source === "upstream-release" && !m.releases[p.url]) { throw new Error(`unreviewed release: ${p.url}`) }
+            declared.set(p.url, { url: p.url, hash: string(hash(p)) })
+          }
+          for (const url of p.artifacts ?? []) { declared.set(url, { url, hash: string(ledger[url]?.integrity) }) }
+          for (const child of p.dependencies ?? []) { declare(child) }
+        }
+        for (const [id, raw] of Object.entries(object(selected.tools))) {
+          const start = reasons.length
+          const t = object(raw)
+          const provenance = object(t.provenance)
+          await check(id, async () => {
+            const consumers = Object.keys(object(t.floors))
+            const ages = object(policy.ages)
+            const required = Math.max(minimum, ...consumers.flatMap(key => [floor(m.policy.ages[key] ?? 0), floor(ages[key] ?? 0)]))
+            if (string(t.version) !== provenance.version || (t.hold != null && t.hold !== t.version)) { throw new Error("version or hold mismatch") }
+            if (t.source === "upstream") {
+              const request = lockedRequest(root, string(t.recipe), m.admissionRecipes, system, provenance)
+              declared.set(request.url, request)
+              upstream.set(id, { request, hours: required })
+              if (provenance.source === "npm") { return }
+            }
+            if (provenance.source === "nixpkgs") {
+              if (provenance.url || provenance.hash || provenance.sha256 || provenance.dependencies) { throw new Error("false stock claim") }
+              return
+            }
+            if (provenance.source === "local" && inputs[id]) {
+              await gitAge({ ...m, policy: { ...m.policy, minimumReleaseAgeHours: required } }, source(inputs[id]), inputs[id].rev, false, false, now)
+              return
+            }
+            const p = parsePin(provenance)
+            if (t.source !== "upstream") { declare(p) }
+            await pin(id, p, required)
+          })
+          const problem = reasons.slice(start).join("; ")
+          tools[id] = problem ? { status: "refused", reason: problem } :
+            { status: t.hold ? "held" : provenance.source === "nixpkgs" ? "stock" : "admitted", reason: "selected evidence verified" }
+        }
+        for (const [id, raw] of Object.entries(object(selected.acquisitions))) {
+          const p = parsePin(raw)
+          declare(p)
+          await pin(id, p, minimum)
+        }
+        const leaves = frontier(selected, nixpkgs, options)
+        const matches = matchLeaves(leaves, declared, m.admissionLibrary, nixpkgs, system, options)
+        row(`profile ${profile}`, ["selected-closure"], { drvPath: selected.drvPath, outPath: selected.outPath, leaves })
+        if (reasons.length) { return }
+        for (const [id, { request, hours }] of upstream) {
+          const start = reasons.length
+          await check(id, async () => {
+            const leaf = matches.get(request.url)
+            if (!leaf) { throw new Error("missing selected fixed output") }
+            const evidence = await stage(m, request, hours, leaf.path, options)
+            row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
+          })
+          if (reasons.length > start) { tools[id] = { status: "refused", reason: reasons[start] } }
+        }
+        return
+      }
       const candidateAge = Math.max(hours, ...Object.values(m.policy.ages))
       const receipts = join(m.stateDir, "admission", "receipts")
       const inspect = async (root: string, prefix: string) => {
@@ -363,11 +454,20 @@ export default async function policy(m: Admission, args: Array<string>) {
   const traffic = {
     metadata: "Git observations and publication queries are metadata only, not screened downloads",
     downloads: flags.includes("--screen") ? "cold package downloads via Socket Firewall when eligible" :
-      admit ? "eligible locked input trees may be prefetched; no release or package downloads" : "no artifact downloads; screened records describe exact bytes at admission",
+      profile ? "eligible locked input trees and verified selected tool payloads" : admit ? "eligible locked input trees may be prefetched; no release or package downloads" : "no artifact downloads; screened records describe exact bytes at admission",
   }
   const ok = !reasons.length
+  if (profile && !ok) {
+    for (const tool of Object.values(tools)) {
+      if (tool.status === "admitted" || tool.status === "held") { tool.status = "refused"; tool.reason = reasons.join("; ") }
+    }
+    for (const reason of reasons) {
+      const id = reason.match(/office\.tools(?:\.|: )([\w-]+)/)?.[1]
+      if (id && !tools[id]) { tools[id] = { status: "refused", reason } }
+    }
+  }
   if (flags.includes("--json")) {
-    process.stdout.write(JSON.stringify({ ok: ok && !prefetch, prefetchAllowed: prefetch && ok, paths, blocked, reasons, traffic }) + "\n")
+    process.stdout.write(JSON.stringify({ ok: ok && !prefetch, prefetchAllowed: prefetch && ok, paths, blocked, reasons, traffic, tools }) + "\n")
   } else {
     process.stdout.write(`${traffic.metadata}\n${traffic.downloads}\n`)
     process.stdout.write("Path\tEvidence classes\tEvidence\n")
