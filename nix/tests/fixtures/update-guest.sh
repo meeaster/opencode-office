@@ -35,7 +35,7 @@ state=$HOME/.local/state/office/personal/updates
 git config --global user.name Fixture
 git config --global user.email fixture@example.invalid
 mkdir config office
-cp /tests/old.json config/pins.json
+cp /tests/old.json config/tools.lock.json
 cp /tests/hold.nix config/flake.nix
 echo '{"nodes":{"root":{}},"root":"root","version":7}' >config/flake.lock
 git -C config init -q
@@ -52,8 +52,8 @@ cat >admit <<'SH'
 #!/bin/sh
 set -eu
 test "$2" = --json
-jq -e --slurpfile new /tests/new.json '. == $new[0]' "$1/pins.json" >/dev/null
-echo '{"ok":true}'
+jq -e --slurpfile new /tests/new.json '. == $new[0]' "${1%#personal}/tools.lock.json" >/dev/null
+echo '{"ok":true,"tools":{"opencode":{"status":"admitted","reason":"guest fixture"}}}'
 SH
 chmod +x notify admit
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=api.github.com \
@@ -61,11 +61,12 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=api.github.com \
 export NODE_EXTRA_CA_CERTS=$HOME/cert
 systemctl --user import-environment NODE_EXTRA_CA_CERTS NIX_CONFIG
 cat >metadata.js <<'JS'
-const pin = (await Bun.file("/tests/new.json").json()).opencode
+const pin = (await Bun.file("/tests/new.json").json()).tools.opencode
+const artifact = pin.systems["x86_64-linux"]
 Bun.serve({hostname:"127.0.0.1",port:443,tls:{key:Bun.file("key"),cert:Bun.file("cert")},fetch(req) {
   if (!req.url.endsWith("/repos/anomalyco/opencode/releases?per_page=100")) return new Response("",{status:404})
-  return Response.json([{tag_name:"v"+pin.version,draft:false,prerelease:false,published_at:pin.releaseDate,
-    assets:[{name:"opencode-linux-x64.tar.gz",created_at:"2026-12-09T20:39:36Z",browser_download_url:pin.url,digest:"sha256:"+pin.hash}]}])
+  return Response.json([{tag_name:"v"+pin.version,draft:false,prerelease:false,published_at:pin.published,
+    assets:[{name:"opencode-linux-x64.tar.gz",created_at:"2026-12-09T20:39:36Z",browser_download_url:artifact.url,digest:"sha256:"+Buffer.from(artifact.hash.slice(7),"base64").toString("hex")}]}])
 }})
 JS
 bun metadata.js &
@@ -138,14 +139,14 @@ cp /tests/automatic.nix config/flake.nix
 before=$(invocation)
 systemctl --user start "$timer"
 for _ in {1..240}; do
-  if cmp -s config/pins.json /tests/new.json && [[ ! -e $state/transaction.json ]]; then break; fi
+  if cmp -s config/tools.lock.json /tests/new.json && [[ ! -e $state/transaction.json ]]; then break; fi
   sleep 1
 done
 cat timer-errors
 cat "$state/last.json"
 test "$(invocation)" != "$before"
-cmp config/pins.json /tests/new.json
-git -C config diff --exit-code HEAD -- pins.json
+cmp config/tools.lock.json /tests/new.json
+git -C config diff --exit-code HEAD -- tools.lock.json
 office status | jq -e '.running.version == "2.5.1" and .running.problems == [] and .updates.recoveryRequired == false'
 pass "2.5.1 to 2.5.0 rollback, then automatic timer builds, switches, verifies and commits 2.5.1"
 office down

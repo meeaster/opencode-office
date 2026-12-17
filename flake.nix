@@ -22,6 +22,7 @@
       };
       homeModules = { default = ./nix/modules; } // collect ./nix/presets lib.id;
       lib = {
+        toolSelection = import ./nix/lib/tool-selection.nix { inherit home-manager pkgs; };
         ociImage = import ./nix/lib/oci-image.nix;
         mkOffice = { modules, inputs ? {}, extraSpecialArgs ? {} }:
           home-manager.lib.homeManagerConfiguration {

@@ -405,10 +405,10 @@ export default async function policy(m: Admission, args: Array<string>) {
             row(prefix + a.url, [...classes, "screened"], { kind: "registry-publish-time", ...r })
           }
         }
-        for (const f of [policyPath(root, "pins.json"), policyPath(folder, "releases.json")]) {
-          if (!existsSync(f)) { continue }
+        const f = policyPath(folder, "releases.json")
+        if (existsSync(f)) {
           const declared = parse(readFileSync(f, "utf8"))
-          for (const [id, entry] of Object.entries(object(declared.pins ?? declared))) {
+          for (const [id, entry] of Object.entries(object(declared))) {
             const label = prefix + id
             await check(label, () => pin(label, parsePin(entry), candidateAge))
           }

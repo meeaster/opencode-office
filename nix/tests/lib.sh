@@ -32,7 +32,8 @@ owner() {
   nix flake init -t "$OFFICE"
   git init -q
   # Trust the two disposable Git sources explicitly, never a wildcard or host checkout.
-  sed -i 's|outputs = inputs@{ office, ... }: {|outputs = inputs@{ office, ... }: let mk = args: office.lib.mkOffice (args // { modules = args.modules ++ [ { office.policy.sources.flakes = [ "file:///src" "file:///home/dev/ticker" ]; } ]; }); in {|;s|= office.lib.mkOffice {|= mk {|' flake.nix
+  sed -i '/^      profiles = {/i\      local = { office.policy.sources.flakes = [ "file:///src" "file:///home/dev/ticker" ]; };
+    s/^      profiles = {/      profiles = builtins.mapAttrs (_: args: args \/\/ { modules = [ local ] ++ args.modules; }) {/' flake.nix
   commit template
   nix flake lock --override-input office "$OFFICE"
   commit lock

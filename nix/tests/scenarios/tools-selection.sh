@@ -32,15 +32,7 @@ pass "approved stock agent defaults; OpenCode in this locked input needs an upst
 sed -i '2d' office.nix
 sed -i '2i\  office.toolsLock = ./tools.lock.json; office.tools.opencode.hold = "2.5.1";' office.nix
 commit discovery
-nix eval --offline --impure --json --expr '
-  let
-    self = builtins.getFlake (toString ./.);
-    inherit (self.inputs) office;
-    inherit (office.inputs) nixpkgs home-manager;
-    pkgs = import nixpkgs { overlays = [ office.overlays.default ]; };
-    select = import (office + "/nix/lib/tool-selection.nix") { inherit pkgs home-manager; };
-  in select { inputs = self.inputs // { inherit self; }; modules = [ ./office.nix ]; }
-' >projection
+nix eval --offline --no-update-lock-file --json .#officeSelections.personal >projection
 jq -e '.policy.minimumReleaseAgeHours==72 and .update.system=="x86_64-linux" and
   .tools.opencode == {floors:{opencode:"2.5.0"},hold:"2.5.1",recipe:"opencode",source:"upstream"}
   and .tools.uv.source == "nixpkgs"' projection

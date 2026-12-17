@@ -87,7 +87,8 @@ SHA256:
     assert.match(rows[0].evidence.blocked ?? "", reason, JSON.stringify(rows[0]))
     assert.ok(!existsSync(ledger) || !Object.hasOwn(JSON.parse(read(ledger)), `${first.url}#sha256=${first.hash}`))
   }
-  save("candidate/pins.json", Object.fromEntries(pins.map(p => [p.url, { ...p, metadata: "https://untrusted.invalid/key" }])))
+  mkdirSync("candidate/nix/policy", { recursive: true })
+  save("candidate/nix/policy/releases.json", Object.fromEntries(pins.map(p => [p.url, { ...p, metadata: "https://untrusted.invalid/key" }])))
   save("policy/amd.json", policy)
   mkdirSync(join(stateDir, "admission"), { recursive: true })
   save(ledger, { [`${first.url}#sha256=${first.hash}`]: { kind: "first-seen", metadata: first.url, time: "2001-01-01T00:00:00Z" } })

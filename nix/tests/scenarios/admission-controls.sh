@@ -110,18 +110,20 @@ deny "changed input narHash" offline policy admit candidate --json
 jq 'del(.nodes.nixpkgs)' /src/flake.lock >candidate/flake.lock
 deny "missing flake input lock" offline policy admit candidate --json
 cp /src/flake.lock candidate/
-jq '{sfw:.}' /src/nix/policy/sfw.json >candidate/pins.json
+mkdir -p candidate/nix/policy
+jq '{sfw:.}' /src/nix/policy/sfw.json >candidate/nix/policy/releases.json
 office policy admit candidate --json >report
 office policy admit candidate --json --verify-metadata >report || { cat report; fail "metadata"; }
 jq -e ".ok and (.paths|length==4)" report
 pass "live forge run and release API metadata verification"
-jq '.sfw.url="https://example.invalid/app"' candidate/pins.json >bad
-mv bad candidate/pins.json
+jq '.sfw.url="https://example.invalid/app"' candidate/nix/policy/releases.json >bad
+mv bad candidate/nix/policy/releases.json
 deny "unapproved release URL" offline policy admit candidate --json
-jq '{sfw:(.hash=("0"*64))}' /src/nix/policy/sfw.json >candidate/pins.json
+mkdir -p candidate/nix/policy
+jq '{sfw:(.hash=("0"*64))}' /src/nix/policy/sfw.json >candidate/nix/policy/releases.json
 deny "changed release hash" offline policy admit candidate --json
 pass "unapproved sources and changed release hash refused"
-rm candidate/pins.json
+rm candidate/nix/policy/releases.json
 mkdir -p candidate/nix/modules/tools candidate/nix/policy
 cp -r /src/nix/modules/tools/opencode-drive candidate/nix/modules/tools/
 cp /src/nix/policy/ledger.* candidate/nix/policy/
