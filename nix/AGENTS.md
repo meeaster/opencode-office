@@ -6,6 +6,7 @@
 - Home Manager owns job timers and oneshots. Deliver held units as data; only the helper publishes approved definitions and roots.
 - Record source, version, release date, URL and hash for every non-nixpkgs pin. A hash does not establish screening.
 - Run Nix only via `nix/tests/run.sh` with a dedicated store and output directory (see `docs/nix/README.md`). Fail fast; never weaken or skip assertions. Update `docs/nix/` with behavior.
+- Preflight selectors with `--plan`, then use the [change table](../docs/nix/README.md#integration-harness) for focused checks. Keep development tiers in the repository; `fast` never replaces final cold `all`.
 - Default to locked nixpkgs. Historical versions are comparison data; preserve real holds, floors, executable names and functional cases. The 35-tool set intentionally excludes terminal-control and openwiki.
 - Before acquisition require approved sources and independent age (at least 72 hours). Declared times and fork-network presence are not evidence. Verify reachability from an approved ref. Git dates never count: use a forge event or first observation of the exact revision. Workspace-only checkouts are exempt; any execution, bundling, hook, PATH or agent delivery requires admission.
 - Keep evidence distinct: signed substitutes, verified release hashes, cold Socket Firewall receipts for every package-manager archive, digest-pinned admitted OCI images. Refuse unsupported downloads before launch. Observe owner-installed versions only through download-free integration.

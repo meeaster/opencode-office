@@ -221,14 +221,33 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 Use Bash, Docker and jq on Linux. The harness disables registry and channel resolution, uses locked inputs for development shells and fails a run that logs an ambient channel or registry download. Give each worker a dedicated Docker volume and each evidence run an empty output directory outside the checkout. No host Nix installation is needed.
 
 ```sh
+nix/tests/run.sh --list                    # no Docker or store required
 export NIX_OFFICE_STORE=nix-office-review-$(date +%s)
 export NIX_OFFICE_OUT=$(mktemp -d)
 nix/tests/run.sh --cold eval                # frozen flake check --no-build, no activation
+nix/tests/run.sh --jobs 2 fast
+nix/tests/run.sh --plan slow               # inspect before scheduling nix/tests/run.sh slow
 NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh workspace-hooks workspace-seeds
 NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh --jobs 2 'workspace-*'
 ```
 
-Quote a trailing `*` to select a prefix. Unknown and duplicate selections fail. The runner builds the test tools once per invocation, then gives each scenario a fresh container, home, source copy and export directory. Keep the same store name after a successful run for warm checks. The runner checks the volume's Office label and reserves the Docker name `$NIX_OFFICE_STORE-run` for the whole run. Never mount or garbage-collect that store elsewhere during a run.
+Preflight each command with `--list` (alias `--plan`) before launching any. It validates selectors including `extra:name` against `$NIX_OFFICE_EXTRA/name.sh` and prints tier, step and last recorded duration in `$NIX_OFFICE_OUT/runs.jsonl` (`-` if unknown). Quote a trailing `*` to select a prefix. Unknown and duplicate selections fail.
+
+Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast](../../nix/tests/fast.txt) covers evaluation, refusals and local updater logic. It is development feedback, **not release evidence**: no real systemd, engine, reboot, version-to-version upgrade or large catalog. Every other `scenarios/*.sh`, including new ones, defaults to slow. `eval`, `lock` and consumer scripts are separate.
+
+| Change under `nix/` | First check | Escalate to |
+|---|---|---|
+| `helper/commands/workspace.ts`, `seeds.ts` | `workspace-git` or `workspace-seeds` | `'workspace-*'` for shared behavior |
+| `modules/*` options | `eval`, then `foundation-diagnostics` or `workspace-diagnostics` | affected activation scenario; `integration-all` for shared defaults |
+| `policy/`, `helper/commands/policy.ts` | `admission-evaluation` | cold `'admission-*'`, `tools-policy`, `update-admission` |
+| `helper/update-*.ts`, `modules/update` | `update-discovery`, `update-lock`, `update-input` | `update-transaction`, `update-manager` for switching or recovery |
+| `modules/systemd`, helper up/down/ready | `lifecycle-jobs` for jobs, `foundation-runtime` for readiness | `lifecycle-manager`, `lifecycle-reboot`, `services-engine-guest` for engine changes |
+| `modules/desktop` API | `windows-desktop-api` | `windows-desktop` for service wiring |
+| `tests/run.sh`, `lib.sh`, boot or shared fixtures | valid and invalid plans, `fast` | review all consumers; exercise affected serial and parallel paths |
+
+Run affected slow checks whenever a change reaches those paths. For shared or uncertain impact require the whole slow tier; the final cold `all` below covers it without a duplicate run. Queue guests, large builds and the legacy suite one at a time across workers. Use a disk-backed `TMPDIR` with room for staging.
+
+The runner builds the test tools once per invocation, then gives each scenario a fresh container, home, source copy and export directory. Keep the same store name after a successful run for warm checks. The runner checks the volume's Office label and reserves the Docker name `$NIX_OFFICE_STORE-run` for the whole run. Never mount or garbage-collect that store elsewhere during a run.
 
 `--jobs 1` is the default. `--jobs 2` runs adjacent independent scenarios in pairs, each capped at two CPUs and 4 GiB (at most 8 GiB for the pair on a 15 GiB machine). They share Nix builds but have private temporary roots, per-user profiles and automatic GC links. A failure stops new work after the current pair, lists remaining scenarios as `not run` and returns nonzero. Artifacts are beside that run’s logs (`$NIX_OFFICE_OUT` first, then its run ID subdirectory). The serial barriers in `run.sh` are:
 

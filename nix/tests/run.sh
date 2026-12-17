@@ -2,6 +2,86 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 image=nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
+die() { echo "$*" >&2; exit 2; }
+plan=false
+jobs=1
+cold=false
+while (($#)); do
+  case $1 in
+    --list|--plan) plan=true; shift ;;
+    --cold) cold=true; shift ;;
+    --jobs) [[ ${2:-} =~ ^[12]$ ]] || die "Expected --jobs 1 or --jobs 2"; jobs=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
+if [[ -n ${NIX_OFFICE_EXTRA:-} ]]; then
+  [[ $NIX_OFFICE_EXTRA == /* && -d $NIX_OFFICE_EXTRA ]] || die "Expected an absolute NIX_OFFICE_EXTRA directory"
+fi
+fast=()
+while read -r name; do
+  [[ -z $name || $name == '#'* ]] && continue
+  [[ -f nix/tests/scenarios/$name.sh ]] || die "Unknown fast scenario: $name"
+  fast+=("$name")
+done <nix/tests/fast.txt
+is_fast() { [[ " ${fast[*]} " == *" $1 "* ]]; }
+if (($# <= 1)); then
+  case ${1-all} in
+    all) set -- nix/tests/scenarios/*.sh ;;
+    fast) set -- "${fast[@]}" ;;
+    slow)
+      set --
+      for file in nix/tests/scenarios/*.sh; do
+        name=${file##*/}
+        if ! is_fast "${name%.sh}"; then set -- "$@" "$file"; fi
+      done ;;
+  esac
+fi
+(($#)) || die "Empty tier"
+scenarios=()
+for file in "$@"; do
+  case $file in
+    extra:*)
+      [[ $file =~ ^extra:[a-zA-Z0-9_-]+$ && -n ${NIX_OFFICE_EXTRA:-} && -f "$NIX_OFFICE_EXTRA/${file#extra:}.sh" ]] || die "Unknown consumer scenario: $file"
+      matches=("$file") ;;
+    lock) [[ $# == 1 ]] || die "Run lock separately"; matches=(lock) ;;
+    eval) matches=(eval) ;;
+    *\*)
+      [[ $file =~ ^[a-zA-Z0-9_-]+\*$ ]] || die "Expected a prefix like 'tools-*'"
+      matches=(nix/tests/scenarios/"${file%'*'}"*.sh)
+      [[ -f ${matches[0]} ]] || die "No scenarios match $file" ;;
+    *)
+      name=${file#nix/tests/scenarios/}
+      name=${name%.sh}
+      [[ $name =~ ^[a-zA-Z0-9_-]+$ ]] || die "Unknown selector: $file"
+      [[ -f nix/tests/scenarios/$name.sh ]] || die "Unknown scenario: $file"
+      matches=("$name") ;;
+  esac
+  for match in "${matches[@]}"; do
+    name=${match##*/}
+    name=${name%.sh}
+    [[ " ${scenarios[*]} " != *" $name "* ]] || die "Duplicate scenario: $name"
+    scenarios+=("$name")
+  done
+done
+
+steps=("${scenarios[@]}")
+if [[ ${steps[0]} != lock ]]; then steps=(prepare "${steps[@]}"); fi
+if $plan; then
+  history=/dev/null
+  if [[ -n ${NIX_OFFICE_OUT:-} && -f $NIX_OFFICE_OUT/runs.jsonl ]]; then history=$NIX_OFFICE_OUT/runs.jsonl; fi
+  for name in "${steps[@]}"; do
+    case $name in
+      prepare) group=setup ;;
+      eval|lock|extra:*) group=standalone ;;
+      *) if is_fast "$name"; then group=fast; else group=slow; fi ;;
+    esac
+    printf '%s\t%s\n' "$group" "$name"
+  done | jq -nRr --slurpfile runs "$history" '
+    (reduce $runs[].results[] as $r ({}; .[$r.name] = $r.ms)) as $last |
+    inputs | split("\t") | . + [if $last[.[1]] then "\($last[.[1]] / 1000)s" else "-" end] | @tsv'
+  exit
+fi
+
 store=${NIX_OFFICE_STORE:?set NIX_OFFICE_STORE to a dedicated nix-office-... volume}
 [[ $store =~ ^nix-office-[a-z0-9-]+$ ]] || exit 2
 command -v jq >/dev/null || { echo "Install jq to record test results" >&2; exit 2; }
@@ -29,7 +109,6 @@ screen() {
 git ls-files -co --exclude-standard -z | screen | tar --null --no-recursion -T - -cf "$stage/src.tar"
 extra=()
 if [[ -n ${NIX_OFFICE_EXTRA:-} ]]; then
-  [[ $NIX_OFFICE_EXTRA == /* && -d $NIX_OFFICE_EXTRA ]] || exit 2
   mkdir "$stage/extra"
   (cd "$NIX_OFFICE_EXTRA"
    find . -name .git -prune -o -print0 | screen | tar --null --no-recursion -T - -cf -) |
@@ -37,41 +116,6 @@ if [[ -n ${NIX_OFFICE_EXTRA:-} ]]; then
   chmod -R a+rX "$stage/extra"
   extra=(-v "$stage/extra:/extra:ro")
 fi
-die() { echo "$*" >&2; exit 2; }
-jobs=1
-cold=false
-while (($#)); do
-  case $1 in
-    --cold) cold=true; shift ;;
-    --jobs) [[ ${2:-} =~ ^[12]$ ]] || die "Expected --jobs 1 or --jobs 2"; jobs=$2; shift 2 ;;
-    *) break ;;
-  esac
-done
-if [[ $# == 0 || ($# == 1 && $1 == all) ]]; then set -- nix/tests/scenarios/*.sh; fi
-scenarios=()
-for file in "$@"; do
-  case $file in
-    extra:*)
-      [[ $file =~ ^extra:[a-zA-Z0-9_-]+$ && -f "$stage/extra/${file#extra:}.sh" ]] || die "Unknown consumer scenario: $file"
-      matches=("$file") ;;
-    lock) [[ $# == 1 ]] || die "Run lock separately"; matches=(lock) ;;
-    eval) matches=(eval) ;;
-    *\*)
-      [[ $file =~ ^[a-zA-Z0-9_-]+\*$ ]] || die "Expected a prefix like 'tools-*'"
-      matches=(nix/tests/scenarios/"${file%'*'}"*.sh)
-      [[ -f ${matches[0]} ]] || die "No scenarios match $file" ;;
-    *)
-      name=$(basename -- "$file" .sh)
-      [[ -f nix/tests/scenarios/$name.sh ]] || die "Unknown scenario: $file"
-      matches=("$name") ;;
-  esac
-  for match in "${matches[@]}"; do
-    name=${match##*/}
-    name=${name%.sh}
-    [[ " ${scenarios[*]} " != *" $name "* ]] || die "Duplicate scenario: $name"
-    scenarios+=("$name")
-  done
-done
 
 # Reserve the old single-container name across the whole run, including GC.
 guard=$(docker create --name "$store-run" --label office.run="$id" "$image" true)
@@ -142,8 +186,6 @@ drain() {
   for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
   pids=()
 }
-steps=("${scenarios[@]}")
-if [[ ${steps[0]} != lock ]]; then steps=(prepare "${steps[@]}"); fi
 for scenario in "${steps[@]}"; do
   options=()
   if ((jobs > 1)) && independent "$scenario"; then

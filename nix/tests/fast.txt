@@ -1,0 +1,54 @@
+# Fast allowlist: evaluation, expected refusals and local logic only.
+admission-evaluation
+tools-compat-map
+tools-compat-refusal
+update-discovery
+workspace-diagnostics
+
+# Everything else under scenarios/*.sh is slow by default:
+# admission-boundaries    broad acquisition closure
+# admission-cli           large CLI downloads
+# admission-controls      live forge metadata
+# admission-screen        cold archive screening
+# agent-assets            third-party asset delivery
+# agent-claude            provisions screened Claude
+# agent-image             OCI build and startup
+# agent-runtime           live agent readiness
+# agent-skills            skill delivery closure
+# foundation              builds and activates multiple profiles
+# foundation-diagnostics  activates standalone contributions
+# foundation-distribution module upgrades and rollback
+# foundation-runtime      authenticated server startup
+# integration-all         full module closure
+# lifecycle-jobs          job generation and activation
+# lifecycle-manager       systemd guest
+# lifecycle-reboot        reboot guest
+# services-compose        Compose activation and readiness
+# services-engine-guest   real engine guest
+# services-plugins        live OpenCode and MCP
+# services-providers      provider delivery and withdrawal
+# services-secrets        activation and SOPS round trip
+# services-tools          live bridge startup
+# tools-catalog           large catalog closure
+# tools-compat-floors     builds accepted generation
+# tools-compat-full       full compatibility probes
+# tools-compat-machine    machine tool closure
+# tools-compat-project    project shell acquisition
+# tools-hooks             scanner activation and withdrawal
+# tools-lint              real lint toolchain
+# tools-policy            activates catalog packages
+# tools-shared            shared tool activation
+# tools-shell             shell generation and startup
+# update-admission        staged admission checks
+# update-input            TLS forge and activation
+# update-lock             frozen generation rebuild
+# update-manager          upgrade guest
+# update-transaction      rollback and store GC
+# windows-baku            Blender closure
+# windows-browser         Chromium and MCP startup
+# windows-desktop         full desktop service lifecycle
+# windows-desktop-api     live desktop server
+# workspace-git           activated Git workspace
+# workspace-hooks         activated scanner and rollback
+# workspace-parallel      live sync deadline
+# workspace-seeds         seed activation and withdrawal
