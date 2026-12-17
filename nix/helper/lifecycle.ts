@@ -56,7 +56,7 @@ function valid(value: unknown): value is Records {
     typeof a.unit === "string" && /^\/nix\/store\/[a-z0-9]{32}-[^/]+$/.test(a.unit))
 }
 
-function records(m: Manifest): Records {
+export function records(m: Manifest): Records {
   if (!existsSync(receipt(m))) { return {} }
   const saved: unknown = JSON.parse(readFileSync(receipt(m), "utf8"))
   if (!valid(saved)) { throw new Error("invalid service receipt") }
@@ -145,7 +145,7 @@ export async function up(m: Manifest, mode?: string) {
     save(m, approvals)
     process.stdout.write(`${unit}: ${target.unit === desired.unit ? "verified" : "held; run office up --upgrade"}\n`)
   }
-  if (mode !== "--activation" && timers(m).length) {
+  if (timers(m).length && (mode !== "--activation" || existsSync(marker(m)))) {
     ctl("daemon-reload")
     write(marker(m), JSON.stringify(timers(m)))
     ctl("start", ...timers(m))
@@ -154,7 +154,8 @@ export async function up(m: Manifest, mode?: string) {
 }
 
 function checkTimers(m: Manifest) {
-  for (const timer of timers(m)) {
+  for (const [id, program] of Object.entries(m.jobPrograms)) {
+    const timer = `office-${m.name}-job-${id}.timer`
     for (const unit of [timer, timer.replace(/\.timer$/, ".service")]) {
       const state = show(unit)
       if (state.LoadState !== "loaded" || state.NeedDaemonReload !== "no" || state.DropInPaths ||
@@ -162,6 +163,11 @@ function checkTimers(m: Manifest) {
           (unit === timer && state.ActiveState !== "active")) {
         throw new Error(`${unit}: missing, stale or inactive`)
       }
+      const lines = readFileSync(state.FragmentPath, "utf8").split("\n")
+      const current = unit === timer
+        ? lines.includes("Persistent=true") && lines.includes(`OnCalendar=${m.jobs[id].schedule}`)
+        : lines.some(line => line.startsWith("ExecStart=") && line.endsWith(` run-job ${id} --timer ${program}`))
+      if (!current) { throw new Error(`${unit}: schedule or launch command differs from the activated job`) }
     }
   }
 }
@@ -181,10 +187,16 @@ export function liveUnits(m: Manifest) {
 
 export async function check(m: Manifest) {
   const approvals = records(m)
+  for (const id of Object.keys(m.services)) {
+    if (!approvals[id] && !(id === "opencode" && m.opencode)) {
+      throw new Error(`${id}: not approved; run office up`)
+    }
+  }
   for (const [id, approved] of Object.entries(approvals)) {
     if (approved.unit !== m.services[id]?.unit) { throw new Error(`${id}: pending upgrade`) }
     await verify(m, id, approved)
   }
+  if (timers(m).length && !existsSync(marker(m))) { throw new Error("jobs not started; run office up") }
   checkTimers(m)
 }
 
@@ -206,8 +218,14 @@ export async function down(m: Manifest, next?: Withdrawal) {
     if (!Array.isArray(previous) || !previous.every((t: unknown): t is string =>
       typeof t === "string" && timers(m).includes(t))) { throw new Error("invalid timer receipt") }
     const keep = same ? timers(next) : []
-    for (const timer of previous.filter(t => !keep.includes(t))) {
-      try { ctl("stop", timer, timer.replace(/\.timer$/, ".service")) }
+    for (const timer of previous) {
+      const id = timer.slice(`office-${m.name}-job-`.length, -".timer".length)
+      if (keep.includes(timer) && m.jobPrograms[id] === next?.jobPrograms[id]) { continue }
+      // A firing between linkGeneration and daemon-reload would run a stale program.
+      try {
+        ctl("stop", timer)
+        if (!keep.includes(timer)) { ctl("stop", timer.replace(/\.timer$/, ".service")) }
+      }
       catch (error) { failures.push(String(error)) }
     }
     if (!failures.length) {

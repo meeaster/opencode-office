@@ -1,4 +1,5 @@
 set -euo pipefail
+trap 'echo "FAIL: guest line $LINENO" >&2' ERR
 cd "$HOME"
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 dbus-daemon --config-file="$vm/share/dbus-1/session.conf" --address="$DBUS_SESSION_BUS_ADDRESS" --fork --nopidfile
@@ -42,6 +43,19 @@ rm -f "$path"
 systemctl --user daemon-reload
 pass "pre-existing service refused; timers wait for up"
 
+bun -e 'Bun.serve({hostname:"127.0.0.1",port:4096,fetch:()=>new Response("other")})' &
+other=$!
+for _ in {1..30}; do curl -sf http://127.0.0.1:4096/ >/dev/null && break; sleep 1; done
+refuse 'unknown listener' office up
+kill "$other"
+wait "$other" || :
+systemd-run --user --unit=foreign "$start"
+office ready --timeout 150 | jq -e '.pid > 1'
+refuse 'belongs to foreign.service' office up
+systemctl --user is-active foreign.service
+systemctl --user stop foreign.service
+pass "unrelated and other-service listeners left alone"
+
 "$start" >unmanaged.log 2>&1 &
 standalone=$!
 office ready --timeout 150 | jq -e --argjson pid "$standalone" '.pid == $pid'
@@ -69,6 +83,9 @@ test -s office/runs
 systemctl --user stop "$timer"
 systemctl --user stop "${timer%.timer}.service"
 count=$(wc -l <office/runs)
+systemctl --user start "${timer%.timer}.service"
+test "$(wc -l <office/runs)" = "$count"
+pass "an independent oneshot start cannot duplicate a timer firing"
 office run-job sample
 test "$(wc -l <office/runs)" = "$((count + 1))"
 sleep 16
@@ -82,6 +99,8 @@ test "$(wc -l <office/runs)" -gt "$((count + 1))"
 pass "manual run and persistent calendar catch-up"
 "$v2/activate"
 office up
+grep '00/20' "$HOME/.config/systemd/user/$timer"
+test "$(systemctl --user list-timers --all --no-legend "$timer" | wc -l)" = 1
 test "$(pid)" = "$first"
 cmp "$v1unit" "$path"
 office status | jq -e '.approved.opencode.unit != .desired.units.opencode.unit'
@@ -119,6 +138,17 @@ test ! -e "$HOME/.config/systemd/user/$timer"
 if systemctl --user is-active --quiet "$timer"; then fail "withdrawn timer active"; fi
 refuse "stale or disabled" office run-job sample
 pass "one schedule across switches; disabled job withdrawn"
+refuse 'missing skills: absent' office up --upgrade
+jq -e '.opencode.verified == null' "$approved/receipt.json"
+pass "unloaded skill prevents verification of the new invocation"
+printf '# owner edit\n' >> "$path"
+refuse "edited, shadowed or stale unit" office release
+test -s "$approved/receipt.json"
+test -e "$HOME/.local/state/office/machine.json"
+grep 'owner edit' "$path"
+cat "$(jq -r .opencode.unit "$approved/receipt.json")" > "$path"
+systemctl --user daemon-reload
+pass "release refuses edited units and keeps the claim"
 office down
 test ! -e "$path"
 test ! -e "$approved/receipt.json"

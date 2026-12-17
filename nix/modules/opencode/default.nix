@@ -35,6 +35,7 @@ let
     exec ${lib.getExe cfg.package} "$@"
   '') // { version = lib.getVersion cfg.package; };
   passwordFile = o.secrets.${toString server.passwordSecret}.path or null;
+  privateNames = lib.attrNames server.secretEnv ++ lib.attrNames server.envCommands;
   command = pkgs.writeShellScript "office-${o.name}-opencode" ''
     set -eu
     export PATH=${lib.makeBinPath [ launcher pkgs.coreutils pkgs.bash pkgs.gitMinimal ]}:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}
@@ -44,6 +45,25 @@ let
       mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
     ''}
     ${environment server.environment}
+    mkdir -p ${lib.escapeShellArg o.dir}
+    cd ${lib.escapeShellArg o.dir}
+    ${lib.concatStrings (lib.mapAttrsToList (key: script: ''
+      if value=$( ( ${script}
+      ) 2>/dev/null ); then
+        export ${key}="$value"
+      else
+        unset ${key}
+        echo "could not set ${key} from command (output withheld)" >&2
+      fi
+      unset value
+    '') server.envCommands)}
+    ${lib.concatStrings (lib.mapAttrsToList (key: id: ''
+      file=${lib.escapeShellArg (o.secrets.${id}.path or "/missing")}
+      [[ -f $file && -s $file && -O $file && $(stat -c %a "$file") =~ ^[46]00$ ]] || {
+        echo "OpenCode needs a private file for ${key}" >&2; exit 1
+      }
+      export ${key}="$(< "$file")"
+    '') server.secretEnv)}
     password=${lib.escapeShellArg (if passwordFile == null then "/missing" else passwordFile)}
     [[ -f $password && -O $password && $(stat -c %a "$password") =~ ^[46]00$ ]] || {
       echo "OpenCode needs an owner-only password file" >&2; exit 1
@@ -51,8 +71,6 @@ let
     OPENCODE_SERVER_PASSWORD="$(< "$password")"
     test -n "$OPENCODE_SERVER_PASSWORD"
     export OPENCODE_SERVER_PASSWORD
-    mkdir -p ${lib.escapeShellArg o.dir}
-    cd ${lib.escapeShellArg o.dir}
     exec ${launcher}/bin/opencode serve --hostname ${server.hostname} --port ${toString server.port}
   '';
 in {
@@ -68,6 +86,8 @@ in {
       port = mkOption { type = types.port; default = 4096; };
       environment = mkOption { type = types.attrsOf types.str; default = {}; };
       readinessTimeout = mkOption { type = types.ints.between 1 600; default = 30; };
+      secretEnv = mkOption { type = types.attrsOf types.str; default = {}; };
+      envCommands = mkOption { type = types.attrsOf types.str; default = {}; };
       afterUpgrade = mkOption { type = types.enum [ "hold" "restart" ]; default = "hold"; };
       passwordSecret = mkOption { type = types.nullOr types.str; default = null; };
       stateDir = mkOption { type = types.nullOr types.str; default = null; };
@@ -82,6 +102,14 @@ in {
             (lib.attrNames (cfg.environment // server.environment));
           message = "office.opencode: use valid environment variable names";
         }
+        { assertion = !server.enable || (
+            lib.all (id: o.secrets ? ${id}) (lib.attrValues server.secretEnv)
+            && lib.length privateNames == lib.length (lib.unique privateNames)
+            && lib.all (key: builtins.match "[A-Za-z_][A-Za-z_0-9]*" key != null
+              && builtins.match "(OPENCODE|OFFICE|XDG|SOPS|LD)_.*" key == null
+              && !(lib.elem key ([ "PATH" "HOME" "SHELL" "ENV" "BASH_ENV" "ZDOTDIR" "IFS" "TMPDIR" "value" "file" "password" ]
+                ++ lib.attrNames (cfg.environment // server.environment)))) privateNames);
+          message = "office.opencode.server: use declared secrets and distinct, non-reserved secretEnv and envCommands keys"; }
         { assertion = !server.enable || !(lib.any (key: lib.elem key [ "OPENCODE_SERVER_PASSWORD" "OPENCODE_SERVER_USERNAME" "OPENCODE_CONFIG_DIR" "OPENCODE_DISABLE_AUTOUPDATE" "HOME" "PATH" ]) (lib.attrNames (cfg.environment // server.environment)));
           message = "office.opencode: reserved server environment variable"; }
         { assertion = server.port > 0; message = "office.opencode.server.port must be positive"; }
@@ -114,6 +142,7 @@ in {
         ExecStart=${command}
         Restart=on-failure
         RestartSec=2s
+        SuccessExitStatus=143
         UMask=0077
         KillMode=mixed
         TimeoutStopSec=10s

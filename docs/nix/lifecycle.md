@@ -52,6 +52,15 @@ office run-job daily
 | `down`, `sync --release-machine` | `office down` stops schedules and removes approved services and roots. `office release` does that and drops the matching machine claim. Neither evaluates the owner project. Switch to an empty profile to withdraw Home Manager files, including inactive timer definitions. |
 | `Cron()`, `cron list`, `applied cron run ID` | Define `office.jobs.<id>`, read `.jobs` in `~/.local/share/office/current.json`, inspect `systemctl --user list-timers`, or use `office run-job ID`. |
 
+For the former `env_commands`, set e.g.
+`office.opencode.server.envCommands.RUNTIME_USER = "id -un";`.
+Command **source** is public; the server runs it in the workspace at launch
+with stderr withheld. A failed command leaves the variable unset. To load a
+declared private file use `office.opencode.server.secretEnv.PROVIDER_TOKEN =
+"provider";` with a corresponding `office.secrets.provider.path`. Use distinct
+non-reserved names. Neither kind of value goes into the generated unit file.
+These are environment variables, visible to the server and its children.
+
 A generation carries the desired unit as data. Only the helper publishes the
 approved copy under `~/.config/systemd/user/`. It roots the store unit and
 transitive dependencies under `<stateDir>/approved/` and records them in
@@ -73,13 +82,15 @@ Activation under `restart` also applies on rollback. This does not restore data.
 service itself and unrecognized listeners. It can stop a standalone IPv4
 OpenCode listener on the same port only when its executable matches the
 selected binary, its socket owner and authenticated API PID agree, and it is
-outside another service. Stop any other supervisor explicitly first.
+outside another service. Readiness also requires a local IPv4 socket
+owner matching the selected executable; use a directly executable OpenCode
+binary, not a wrapper, as `office.opencode.package`. Stop any other supervisor explicitly first.
 
 ## Jobs
 
 Home Manager owns the persistent timer and oneshot. An activation can switch
 the schedule of an already started office. `office up` enables scheduling after
-service checks. `office down` clears the scheduling marker. Persistent timers
+service checks. Unlike the legacy timers, enabled jobs also need the Office machine claim. `office down` clears the scheduling marker. Persistent timers
 can catch up for missed time; manual runs are independent of the schedule.
 
 `command` is Bash source, stored publicly. Both triggers use the active

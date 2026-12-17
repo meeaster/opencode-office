@@ -39,6 +39,10 @@ in {
       Unit.Description = "Office job ${id}";
       Service = {
         Type = "oneshot";
+        # A Home Manager switch can restart the oneshot separately from its timer.
+        ExecCondition = "${pkgs.writeShellScript "office-trigger-${id}" ''
+          [[ $TRIGGER_UNIT == ${unit id}.timer ]]
+        ''}";
         UMask = "0077";
         ExecStart = "${helper}/bin/office run-job ${id} --timer ${program id jobs.${id}}";
       };

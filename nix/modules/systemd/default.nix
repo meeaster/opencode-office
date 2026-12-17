@@ -13,12 +13,13 @@ in {
     # Withdraw the previous owner's recorded services before its manifest and claim disappear.
     home.activation.officeWithdraw = lib.hm.dag.entryBetween [ "officeClaim" "linkGeneration" ] [ "writeBoundary" "officeGuard" ] ''
       if [[ -e ${lib.escapeShellArg current} ]]; then
-        run ${pkgs.coreutils}/bin/env OFFICE_MANIFEST=${lib.escapeShellArg current} ${helper}/bin/office down --withdraw ${o.manifestFile}
+        run ${pkgs.coreutils}/bin/env PATH="${pkgs.systemd}/bin:$PATH" OFFICE_MANIFEST=${lib.escapeShellArg current} ${helper}/bin/office down --withdraw ${o.manifestFile}
       fi
     '';
-    home.activation.officeRestart = lib.mkIf (lib.any (s: s.afterUpgrade == "restart") (lib.attrValues o.services))
+    home.activation.officeRestart = lib.mkIf (lib.any (s: s.afterUpgrade == "restart") (lib.attrValues o.services)
+      || lib.any (job: job.enable) (lib.attrValues o.jobs))
       (lib.hm.dag.entryAfter [ "officeClaim" "linkGeneration" "reloadSystemd" ] ''
-        run ${pkgs.coreutils}/bin/env OFFICE_MANIFEST=${o.manifestFile} ${helper}/bin/office up --activation
+        run ${pkgs.coreutils}/bin/env PATH="${pkgs.systemd}/bin:$PATH" OFFICE_MANIFEST=${o.manifestFile} ${helper}/bin/office up --activation
       '');
   };
 }

@@ -7,6 +7,8 @@
       enable = true;
       passwordSecret = "server";
       environment.OPENCODE_DISABLE_MODELS_FETCH = "1";
+      envCommands.TEST_DERIVED = "printf runtime";
+      secretEnv.TEST_PRIVATE = "server";
       readinessTimeout = 150;
       afterUpgrade = "hold";
     };

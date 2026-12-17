@@ -7,11 +7,11 @@ cp -r "$TESTS/fixtures/lifecycle-caller" .
 sed -i '/agent.skills/i\    agent.plugins."example.caller".opencode.source = ./lifecycle-caller;' office.nix
 commit manager
 gen=$(build)
-sed -i "s/ticker/signal/g" office.nix skill/SKILL.md
+sed -i "s/ticker/signal/g; s|00/15|00/20|" office.nix skill/SKILL.md
 v2=$(build)
 sed -i "s/hold/restart/" office.nix
 restart=$(build)
-sed -i "/agent.skills/d;s/restart/hold/" office.nix
+sed -i "s|agent.skills.signal.source = ./skill|agent.skills.absent.source = ./lifecycle-caller|;s/restart/hold/;s/readinessTimeout = 150/readinessTimeout = 90/" office.nix
 sed -i "/jobs.sample = {/a\\      enable = false;" office.nix
 disabled=$(build)
 grep cgroup /proc/mounts

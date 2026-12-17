@@ -6,13 +6,26 @@ commit jobs
 mkdir -p "$HOME/office"
 activate
 program=$(jq -r .jobPrograms.sample "$MANIFEST")
+unit=$HOME/.config/systemd/user/office-personal-job-sample
+grep -Fx 'Persistent=true' "$unit.timer"
+grep -Fx 'OnCalendar=*-*-* *:*:00/15' "$unit.timer"
+grep -F " run-job sample --timer $program" "$unit.service"
 office run-job sample
 test "$(wc -l <"$HOME/office/runs")" = 1
 rc=0
 office run-job failure || rc=$?
 test "$rc" = 23
 pass "manual job in workspace with noninteractive PATH, Git identity and exact exit status"
+mkdir -p "$HOME/.local/state/office/personal/approved"
 if office run-job sample --timer "$program"; then fail "timer not started"; fi
+sed -i 's|date +%s|date +%F|' office.nix
+activate
+new=$(jq -r .jobPrograms.sample "$MANIFEST")
+test "$new" != "$program"
+echo '["office-personal-job-sample.timer"]' >"$HOME/.local/state/office/personal/approved/jobs"
+if office run-job sample --timer "$program"; then fail "changed script"; fi
+rm "$HOME/.local/state/office/personal/approved/jobs"
+pass "stale timer rejected even while job remains enabled"
 sed -i '/jobs.sample = {/a\      enable = false;' office.nix
 activate
 if office run-job sample; then fail "manual disabled"; fi

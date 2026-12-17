@@ -1,10 +1,12 @@
 import { stat } from "node:fs/promises"
+import { listener } from "./listener.ts"
 
 type Contributions = { skills: Array<string>; plugins: Array<string>; mcp: Array<string> }
 export interface Server {
   url: string
   version: string
   configDir: string
+  executable?: string
   passwordFile: string
   readinessTimeout?: number
   expect: Contributions
@@ -18,6 +20,8 @@ export interface Manifest {
   tools: Record<string, { bins: Record<string, string>; version: string }>
   secrets: Record<string, string>
   checks: Record<string, string>
+  jobs: Record<string, { schedule: string }>
+  jobPrograms: Record<string, string>
   services: Record<string, { unit: string; afterUpgrade: "hold" | "restart" }>
   opencode?: Server
 }
@@ -68,6 +72,8 @@ function data(value: unknown) {
 }
 
 export async function observe(server: Server) {
+  const owner = server.executable ? listener(server) : undefined
+  if (server.executable && !owner) { throw new Error("OpenCode is not listening") }
   const password = await secret(server.passwordFile)
   const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
   async function api<T>(route: string, parse: (value: unknown) => T): Promise<T> {
@@ -87,6 +93,7 @@ export async function observe(server: Server) {
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
     throw new Error("invalid OpenCode PID")
   }
+  if (owner && owner !== pid) { throw new Error("OpenCode PID differs from socket owner") }
   const loaded: Contributions = {
     skills: skills.map((entry) => text(entry.id)),
     plugins: plugins
