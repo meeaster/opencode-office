@@ -16,11 +16,6 @@
     "time": "2026-12-12T04:42:40Z",
     "metadata": "https://api.github.com/repos/anomalyco/rune/actions/runs/48932215495"
   },
-  "github:ghostty-org/ghostty/a887df42c56f6de86c0fe6da9c4eeca37931e083": {
-    "kind": "forge-event",
-    "time": "2026-07-12T18:33:34Z",
-    "metadata": "https://api.github.com/repos/ghostty-org/ghostty/actions/runs/29204104010"
-  },
   "github:fdellwing/zsh-bat/467337613c1c220c0d01d69b19d2892935f43e9f": {
     "kind": "forge-event",
     "time": "2024-11-12T21:35:36Z",

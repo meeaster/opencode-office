@@ -112,7 +112,8 @@ in {
       (lib.mapAttrs' (_: pin: lib.nameValuePair ("desktop-" + pin.name) {
         inherit (pin) source version url releaseDate;
         hash = pin.integrity;
-      }) (lib.importJSON ./ledger.json));
+      }) (lib.mapAttrs (_: p: (lib.importJSON ../../policy/ledger.json).${p.resolved})
+        (removeAttrs (lib.importJSON ./runtime/package-lock.json).packages [ "" ])));
     office.manifest.desktop = {
       inherit connection;
       inherit (cfg) port;

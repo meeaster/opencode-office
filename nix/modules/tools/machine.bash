@@ -75,11 +75,9 @@ grep -F skip.log sizes
 check gdu "noninteractive directory scan"
 
 echo 'export fn answer() i32 { return 42; }' >answer.zig
-for compiler in zig zig-0.15; do
-  "$compiler" build-obj answer.zig -femit-bin="$compiler.o"
-  test -s "$compiler.o"
-done
-check zig "compile with default and parallel 0.15"
+zig build-obj answer.zig -femit-bin=zig.o
+test -s zig.o
+check zig "compile an object"
 mkdir infra
 cd infra
 printf 'terraform {\n required_version = ">= 1.17, < 2"\n}\noutput "answer" { value = 42 }\n' >main.tf
@@ -188,6 +186,6 @@ PATH="$PWD/fake:$PATH" TERM=xterm-256color GHUI_PR_PAGE_SIZE=7 timeout 15 \
 grep -Fx first=7 "$HOME/search"
 check ghui "PTY sends paged search to a fixture gh"
 
-if [[ $1 == 37 ]]; then
-  source /src/nix/modules/tools/native.bash
+if [[ $1 == 35 ]]; then
+  source /src/nix/modules/tools/npm.bash
 fi

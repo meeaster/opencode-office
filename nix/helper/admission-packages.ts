@@ -81,7 +81,7 @@ export function inventory(root: string) {
     }
   }
   const tools = join(root, "nix/modules/tools")
-  for (const name of existsSync(tools) ? readdirSync(tools) : []) {
+  for (const name of ["../desktop/runtime", ...(existsSync(tools) ? readdirSync(tools) : [])]) {
     const file = join(tools, name, "package-lock.json")
     if (!existsSync(file)) { continue }
     const lock = parse(readFileSync(file, "utf8"))

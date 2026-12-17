@@ -64,6 +64,7 @@ cat >>office.nix <<'NIX'
 NIX
 commit inventory
 activate
+no_removed_tools
 jq -e '
   .machine.managing and .tools.jq and .tools.gitleaks and .tools.tsrs and .tools.baku and
   .tools.opencode.provenance.hash and .claude and .codex and .desktop and
@@ -81,6 +82,7 @@ test -f "$HOME/.local/state/office/machine.json"
 pass "all public modules build and activate together"
 if office policy check >policy 2>&1; then fail "unscreened inventory passed"; fi
 cat policy
+cp policy /out/policy-check.txt
 grep 'cargo-xwin dependency 1 .*anomalyco/rune' policy
 grep 'baku dependency 1 .*anomalyco/baku' policy
 grep 'opencode .*opencode-linux-x64' policy

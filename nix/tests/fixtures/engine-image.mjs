@@ -1,6 +1,7 @@
 import { file as bunFile, CryptoHasher, write, YAML } from "bun"
 // Stage the original multi-platform OCI index, not a Docker save (loses the digest).
 import { mkdirSync } from "node:fs"
+import { admitImage } from "../../helper/admission-images.ts"
 import pin from "./engine-image.json"
 const { registry, repository, version, digest, amd64, releaseDate } = pin
 const ref = registry + "/" + repository + ":" + version
@@ -8,6 +9,10 @@ if (registry !== "ghcr.io" || repository !== "usefulsoftwareco/executor-selfhost
     !/^sha256:[a-f0-9]{64}$/.test(digest) || !(Date.now() - Date.parse(releaseDate) >= 72 * 3_600_000) ||
     YAML.parse(await bunFile("/src/packages/executor/compose.yaml").text()).services.executor.image !== ref + "@" + digest)
   {throw Error("Unapproved Executor archive")}
+admitImage({
+  policy: { minimumReleaseAgeHours: 72, sources: { registries: ["ghcr.io"] } },
+  imageLedger: { [ref + "@" + digest]: pin },
+}, ref + "@" + digest)
 process.stdout.write(["Executor fixture:", ref, digest, "release-api-time:", releaseDate, pin.metadata].join(" ") + "\n")
 const base = "https://" + registry
 const grant = await fetch(base + "/token?service=ghcr.io&scope=repository:" + repository + ":pull")

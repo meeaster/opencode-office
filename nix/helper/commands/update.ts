@@ -4,8 +4,9 @@ import { join } from "node:path"
 import { guardUpdate, reconcileServices, snapshotServices } from "../lifecycle.ts"
 import type { Lock, Office, Pins, Seen } from "../update-discovery.ts"
 import { discover, github } from "../update-discovery.ts"
-import { nixOptions } from "../update-nix.ts"
-import { checkout, json, run, write, candidateManifest, sourceLock, sourcePins, observations, generationList } from "../update-source.ts"
+import { observationPath, observations } from "../admission-git.ts"
+import { nixOptions } from "../admission-nix.ts"
+import { checkout, json, run, write, candidateManifest, sourceLock, sourcePins, generationList } from "../update-source.ts"
 import { secret } from "../runtime.ts"
 
 const manifest = ".local/share/office/current.json"
@@ -62,8 +63,8 @@ async function transaction(m: Office, state: string, action: string, get: typeof
   const journal = join(state, "transaction.json")
   if (existsSync(journal)) { throw new Error("intervention required: interrupted update or failed rollback") }
   const history = join(state, "history.json")
-  const ledger = join(m.stateDir, "admission", "first-seen.json")
-  const seen: Seen = existsSync(ledger) ? json(ledger, observations) : {}
+  const ledger = observationPath(m.stateDir)
+  const seen: Seen = observations(m.stateDir)
   const result = { phase: "baseline", changes: [] as Array<string>, deferred: [] as Array<string>, pending: [] as Array<string>,
     outside: m.claude ? ["owner-installed Claude"] : [] }
   function report(status: string) {
@@ -84,7 +85,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     if (plan.inputs.length || Object.keys(m.update.inputs).length) {
       mkdirSync(join(m.stateDir, "admission"), { recursive: true, mode: 0o700 })
       // Don't drop observations a policy check wrote during network requests.
-      const latest = existsSync(ledger) ? json(ledger, observations) : {}
+      const latest = observations(m.stateDir)
       write(ledger, { ...seen, ...latest })
     }
     result.changes = plan.changes

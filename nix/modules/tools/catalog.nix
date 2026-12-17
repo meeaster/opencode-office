@@ -19,9 +19,6 @@ let
         inherit (pkgs.stdenv.hostPlatform) system;
         config.allowUnfreePredicate = p: lib.getName p == "terraform";
       }).terraform;
-      # Two Zig versions cannot own the same profile bin.
-      zig-0_15 = (pkgs.writeShellScriptBin "zig-0.15" ''exec ${pkgs.zig_0_15}/bin/zig "$@"'')
-        // { version = pkgs.zig_0_15.version; };
     };
   bins = {
     node = [ "node" "npm" ];
@@ -29,11 +26,9 @@ let
     rust = [ "rustc" "cargo" "rustfmt" "cargo-clippy" ];
     ripgrep = [ "rg" ];
     sqlite = [ "sqlite3" ];
-    zig-0_15 = [ "zig-0.15" ];
     flux2 = [ "flux" ];
     imagemagick = [ "magick" ];
     ffmpeg = [ "ffmpeg" "ffprobe" ];
-    terminal-control = [ "termctrl" ];
     age = [ "age" "age-keygen" ];
     tsrs = [ "tsrs-lint" ];
     aws-cli = [ "aws" ];

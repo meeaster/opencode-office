@@ -11,6 +11,23 @@ export interface GitRecord {
   time: string
   metadata: string
 }
+export function observationPath(stateDir: string) {
+  return join(stateDir, "admission", "first-seen.json")
+}
+
+export function observations(stateDir: string) {
+  const path = observationPath(stateDir)
+  const seen: Record<string, GitRecord> = {}
+  if (existsSync(path)) {
+    for (const [id, item] of Object.entries(parse(readFileSync(path, "utf8")))) {
+      const record = object(item)
+      if (record.kind !== "first-seen") { throw new Error("invalid observation") }
+      seen[id] = { kind: record.kind, time: string(record.time), metadata: string(record.metadata) }
+    }
+  }
+  return seen
+}
+
 export interface Lock {
   type: string
   owner?: string
@@ -39,16 +56,8 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
   if (!/^[0-9a-f]{40}$/.test(rev)) { throw new Error("missing locked Git revision") }
   const key = `${repo}/${rev}`
   const api = `https://api.github.com/repos/${repo.slice(7)}`
-  const dir = join(m.stateDir, "admission")
-  const path = join(dir, "first-seen.json")
-  const seen: Record<string, GitRecord> = {}
-  if (existsSync(path)) {
-    for (const [id, item] of Object.entries(parse(readFileSync(path, "utf8")))) {
-      const record = object(item)
-      if (record.kind !== "first-seen") { throw new Error("invalid observation") }
-      seen[id] = { kind: record.kind, time: string(record.time), metadata: string(record.metadata) }
-    }
-  }
+  const path = observationPath(m.stateDir)
+  const seen = observations(m.stateDir)
   let evidence = m.gitEvidence[key] ?? seen[key]
   const local = repo.startsWith("file:///")
   const url = local ? repo : `${api}/commits/${rev}`

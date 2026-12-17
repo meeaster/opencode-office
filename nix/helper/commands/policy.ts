@@ -80,7 +80,7 @@ function readInputs(path: string) {
 const hash = (p: Pin) => p.hash ?? p.sha256
 const digest = (data: string) => createHash("sha256").update(data).digest("hex")
 const knownBlocks = [
-  "Compose builds and unadmitted images", "Executor catalog installs and app dependency deployment",
+  "unreviewable Compose builds and unadmitted images", "Executor catalog installs and app dependency deployment",
   "Hex model installation", "vendor installers", "Claude installation and upgrades", "runtime pip/uv acquisition",
 ]
 
@@ -113,7 +113,8 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
   const gh = p.url.match(/^https:\/\/github.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\//)
   const authority = gh ? `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}` : known?.metadata
   if (!authority) { throw new Error("missing approved release metadata authority") }
-  if (gh && gh[2] !== `v${p.version}` && gh[2] !== p.version) { throw new Error("release tag/version mismatch") }
+  if (gh && gh[2] !== `v${p.version}` && gh[2] !== p.version &&
+      !(gh[1] === "oven-sh/bun" && gh[2] === `bun-v${p.version}`)) { throw new Error("release tag/version mismatch") }
   if (verify || !known) {
     if (!gh) { throw new Error("no live verifier for this metadata authority") }
     const body = parse(await metadata(authority))
@@ -142,7 +143,11 @@ export default async function policy(m: Admission, args: Array<string>) {
   const reasons: Array<string> = []
   function row(path: string, classes: Array<string>, evidence?: unknown) { paths.push({ path, classes, evidence }) }
   async function check(id: string, fn: () => Promise<void> | void) {
-    try { await fn() } catch (error) { reasons.push(`${id}: ${error instanceof Error ? error.message : String(error)}`) }
+    try { await fn() } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      reasons.push(`${id}: ${reason}`)
+      row(id, [], { blocked: reason })
+    }
   }
   let ledger: Ledger = {}
   const classes = ["source-approved", "locked", "age"]
@@ -278,8 +283,8 @@ export default async function policy(m: Admission, args: Array<string>) {
       }
     }
     if (m.executor) {
-      for (const id of m.executor.catalogApps) { reasons.push(`blocked: Executor catalog ${id}`) }
-      for (const id of Object.keys(m.executor.apps)) { reasons.push(`blocked: Executor app ${id}`) }
+      for (const id of m.executor.catalogApps) { await check(`Executor catalog ${id}`, () => { throw new Error("blocked: server-side installation") }) }
+      for (const id of Object.keys(m.executor.apps)) { await check(`Executor app ${id}`, () => { throw new Error("blocked: dependency deployment") }) }
     }
     const installed = { ...m.ownerInstalled, Claude: m.claude ? "claude" : "", Hex: m.hex?.executable }
     for (const [id, bin] of Object.entries(installed)) {
@@ -300,10 +305,16 @@ export default async function policy(m: Admission, args: Array<string>) {
       })
     }
   })
+  const traffic = {
+    metadata: "Git observations and publication queries are metadata only, not screened downloads",
+    downloads: flags.includes("--screen") ? "cold package downloads via Socket Firewall when eligible" :
+      "no artifact downloads; screened records describe exact bytes at admission",
+  }
   const ok = !reasons.length
   if (flags.includes("--json")) {
-    process.stdout.write(JSON.stringify({ ok, paths, blocked, reasons }) + "\n")
+    process.stdout.write(JSON.stringify({ ok, paths, blocked, reasons, traffic }) + "\n")
   } else {
+    process.stdout.write(`${traffic.metadata}\n${traffic.downloads}\n`)
     process.stdout.write("Path\tEvidence classes\tEvidence\n")
     for (const p of paths) { process.stdout.write(`${p.path}\t${p.classes.join(", ")}\t${JSON.stringify(p.evidence ?? "")}\n`) }
     for (const text of blocked) { process.stdout.write(`BLOCKED: ${text}\n`) }

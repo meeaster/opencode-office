@@ -39,14 +39,6 @@
     "source": "npm",
     "url": "https://registry.npmjs.org/aws-cdk/-/aws-cdk-2.1150.0.tgz"
   },
-  "terminal-control": {
-    "name": "terminal-control",
-    "version": "1.2.1",
-    "integrity": "d5467b4786c3eb69d0aa9668c9aebc4b66e6a20b0605427d45fdeaa4816cedd4",
-    "releaseDate": "2026-09-04T15:12:50.029103Z",
-    "source": "cargo",
-    "url": "https://static.crates.io/crates/terminal-control/terminal-control-1.2.1.crate"
-  },
   "cargo-fframes": {
     "name": "cargo-fframes",
     "version": "1.4.4",

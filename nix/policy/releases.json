@@ -39,78 +39,6 @@
     "url": "https://codeload.github.com/fdellwing/zsh-bat/tar.gz/467337613c1c220c0d01d69b19d2892935f43e9f",
     "metadata": "https://api.github.com/repos/fdellwing/zsh-bat/commits/467337613c1c220c0d01d69b19d2892935f43e9f"
   },
-  "https://codeload.github.com/ghostty-org/ghostty/tar.gz/a887df42c56f6de86c0fe6da9c4eeca37931e083": {
-    "source": "upstream-release",
-    "version": "a887df42c56f6de86c0fe6da9c4eeca37931e083",
-    "releaseDate": "2026-07-11T21:47:59Z",
-    "hash": "sha256-+0svn/oK8SWYMEH9vk75TT+nn7ny0iucITwOOEeoZrY=",
-    "url": "https://codeload.github.com/ghostty-org/ghostty/tar.gz/a887df42c56f6de86c0fe6da9c4eeca37931e083",
-    "metadata": "https://api.github.com/repos/ghostty-org/ghostty/commits/a887df42c56f6de86c0fe6da9c4eeca37931e083"
-  },
-  "https://codeload.github.com/ivanstepanovftw/zigimg/tar.gz/d7b7ab0ba0899643831ef042bd73289510b39906": {
-    "source": "upstream-release",
-    "version": "d7b7ab0ba0899643831ef042bd73289510b39906",
-    "releaseDate": "2025-09-18T12:58:59Z",
-    "hash": "sha256-LB7Xa6KzVRRUSwwnyWM+y6fDG+kIDjfnoBDJO1obxVM=",
-    "url": "https://codeload.github.com/ivanstepanovftw/zigimg/tar.gz/d7b7ab0ba0899643831ef042bd73289510b39906",
-    "metadata": "https://api.github.com/repos/ivanstepanovftw/zigimg/commits/d7b7ab0ba0899643831ef042bd73289510b39906"
-  },
-  "https://codeload.github.com/jacobsandlund/uucode/tar.gz/5f05f8f83a75caea201f12cc8ea32a2d82ea9732": {
-    "source": "upstream-release",
-    "version": "5f05f8f83a75caea201f12cc8ea32a2d82ea9732",
-    "releaseDate": "2025-10-10T15:08:59Z",
-    "hash": "sha256-QLkK4IfiZUaleWHECuDK4ZJtlBQFArr9D1Udud5m5io=",
-    "url": "https://codeload.github.com/jacobsandlund/uucode/tar.gz/5f05f8f83a75caea201f12cc8ea32a2d82ea9732",
-    "metadata": "https://api.github.com/repos/jacobsandlund/uucode/commits/5f05f8f83a75caea201f12cc8ea32a2d82ea9732"
-  },
-  "https://deps.files.ghostty.org/ghostty-themes-release-20260629-161812-8c97c3c.tgz": {
-    "source": "upstream-release",
-    "version": "ghostty-themes-release-20260629-161812-8c97c3c",
-    "releaseDate": "2026-07-12T00:25:43Z",
-    "hash": "sha256-quMCPsbVIeLqzIV2okjRDZTKxA6YdkUSYuxmBHf3xMg=",
-    "url": "https://deps.files.ghostty.org/ghostty-themes-release-20260629-161812-8c97c3c.tgz",
-    "metadata": "https://deps.files.ghostty.org/ghostty-themes-release-20260629-161812-8c97c3c.tgz"
-  },
-  "https://deps.files.ghostty.org/libxev-34fa50878aec6e5fa8f532867001ab3c36fae23e.tar.gz": {
-    "source": "upstream-release",
-    "version": "libxev-34fa50878aec6e5fa8f532867001ab3c36fae23e",
-    "releaseDate": "2025-10-03T14:37:36Z",
-    "hash": "sha256-YAPqa5bkpRihKPkyMn15oRvTCZaxO3O66ymRY3lIfdc=",
-    "url": "https://deps.files.ghostty.org/libxev-34fa50878aec6e5fa8f532867001ab3c36fae23e.tar.gz",
-    "metadata": "https://deps.files.ghostty.org/libxev-34fa50878aec6e5fa8f532867001ab3c36fae23e.tar.gz"
-  },
-  "https://deps.files.ghostty.org/uucode-0.2.0-ZZjBPqZVVABQepOqZHR7vV_NcaN-wats0IB6o-Exj6m9.tar.gz": {
-    "source": "upstream-release",
-    "version": "uucode-0.2.0-ZZjBPqZVVABQepOqZHR7vV_NcaN-wats0IB6o-Exj6m9",
-    "releaseDate": "2026-02-22T04:35:32Z",
-    "hash": "sha256-0KvuD0+L1urjwFF3fhbnxC2JZKqqAVWRxOVlcD9GX5U=",
-    "url": "https://deps.files.ghostty.org/uucode-0.2.0-ZZjBPqZVVABQepOqZHR7vV_NcaN-wats0IB6o-Exj6m9.tar.gz",
-    "metadata": "https://deps.files.ghostty.org/uucode-0.2.0-ZZjBPqZVVABQepOqZHR7vV_NcaN-wats0IB6o-Exj6m9.tar.gz"
-  },
-  "https://deps.files.ghostty.org/vaxis-7dbb9fd3122e4ffad262dd7c151d80d863b68558.tar.gz": {
-    "source": "upstream-release",
-    "version": "vaxis-7dbb9fd3122e4ffad262dd7c151d80d863b68558",
-    "releaseDate": "2025-12-13T21:51:32Z",
-    "hash": "sha256-LnIzK8icW1Qexua9SHaeHz+3V8QAbz0a+UC1T5sIjvY=",
-    "url": "https://deps.files.ghostty.org/vaxis-7dbb9fd3122e4ffad262dd7c151d80d863b68558.tar.gz",
-    "metadata": "https://deps.files.ghostty.org/vaxis-7dbb9fd3122e4ffad262dd7c151d80d863b68558.tar.gz"
-  },
-  "https://deps.files.ghostty.org/z2d-0.10.0-j5P_Hu-6FgBsZNgwphIqh17jDnj8_yPtD8yzjO6PpHRQ.tar.gz": {
-    "source": "upstream-release",
-    "version": "z2d-0.10.0-j5P_Hu-6FgBsZNgwphIqh17jDnj8_yPtD8yzjO6PpHRQ",
-    "releaseDate": "2026-02-22T04:35:32Z",
-    "hash": "sha256-afIdou/V7gk3/lXE0J5Ir8T7L5GgHvFnyMJ1rgRnl/c=",
-    "url": "https://deps.files.ghostty.org/z2d-0.10.0-j5P_Hu-6FgBsZNgwphIqh17jDnj8_yPtD8yzjO6PpHRQ.tar.gz",
-    "metadata": "https://deps.files.ghostty.org/z2d-0.10.0-j5P_Hu-6FgBsZNgwphIqh17jDnj8_yPtD8yzjO6PpHRQ.tar.gz"
-  },
-  "https://deps.files.ghostty.org/zf-3c52637b7e937c5ae61fd679717da3e276765b23.tar.gz": {
-    "source": "upstream-release",
-    "version": "zf-3c52637b7e937c5ae61fd679717da3e276765b23",
-    "releaseDate": "2025-12-13T21:51:31Z",
-    "hash": "sha256-OwFdkorwTp4mJyvBXrTbtNmp1GnrbSkKDdrmc7d8RWg=",
-    "url": "https://deps.files.ghostty.org/zf-3c52637b7e937c5ae61fd679717da3e276765b23.tar.gz",
-    "metadata": "https://deps.files.ghostty.org/zf-3c52637b7e937c5ae61fd679717da3e276765b23.tar.gz"
-  },
   "https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip": {
     "source": "upstream-release",
     "version": "5.3.1",
@@ -174,6 +102,22 @@
     "hash": "244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd",
     "url": "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_x86_64.tar.gz",
     "metadata": "https://api.github.com/repos/nektos/act/releases/tags/v0.2.99"
+  },
+  "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip": {
+    "source": "upstream-release",
+    "version": "1.4.5",
+    "releaseDate": "2026-11-19T08:47:28Z",
+    "metadata": "https://api.github.com/repos/oven-sh/bun/releases/tags/bun-v1.4.5",
+    "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip",
+    "hash": "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb"
+  },
+  "https://github.com/pnpm/pnpm/releases/download/v12.28.0/pnpm-linux-x64.tar.gz": {
+    "source": "upstream-release",
+    "version": "12.28.0",
+    "releaseDate": "2026-12-07T21:14:40Z",
+    "metadata": "https://api.github.com/repos/pnpm/pnpm/releases/tags/v12.28.0",
+    "url": "https://github.com/pnpm/pnpm/releases/download/v12.28.0/pnpm-linux-x64.tar.gz",
+    "hash": "1ff4db79e0b3d029189e7c1ae8e23e7de1ea0136f180e7e87fcbb283af1e0ee4"
   },
   "https://github.com/rust-cross/cargo-xwin/releases/download/v0.24.2/cargo-xwin-v0.24.2.x86_64-unknown-linux-musl.tar.gz": {
     "source": "upstream-release",

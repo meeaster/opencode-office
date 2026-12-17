@@ -44,7 +44,7 @@ export interface Lock {
   nodes: Record<string, { inputs: Record<string, string>; original: Revision; locked: Revision }>
 }
 export type Pins = Record<string, Pin>
-export type Seen = Record<string, { kind: string; time: string; metadata: string }>
+export type Seen = Record<string, import("./admission-git.ts").GitRecord>
 type Release = {
   draft: boolean
   prerelease: boolean

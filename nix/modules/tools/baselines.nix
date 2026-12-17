@@ -16,7 +16,6 @@ in {
   yt-dlp = tool "2026.12.12" [ "media metadata" ];
   gdu = tool "6.0.0" [ "disk usage" ];
   zig = tool "0.17.1" [ "Zig projects" ];
-  zig-0_15 = tool "0.15.2" [ "terminal-control" ];
   terraform = tool "1.17.3" [ "infrastructure" ];
   terragrunt = tool "1.2.4" [ "infrastructure" ];
   kind = tool "0.33.0" [ "cluster CLI" ];
@@ -36,7 +35,5 @@ in {
   wrangler = tool "4.173.1" [ "Workers" ];
   shadcn = tool "4.24.1" [ "UI projects" ];
   opencode-drive = tool "2.5.0" [ "OpenCode automation" ];
-  openwiki = tool "0.9.0" [ "native SQLite" ];
   xurl = tool "1.3.4" [ "X CLI" ];
-  terminal-control = tool "1.2.1" [ "PTY automation" ];
 }

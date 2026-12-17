@@ -24,11 +24,9 @@ let
   }) (lib.filterAttrs (_: item: item.minimum != "0") catalog);
 in {
   inherit floors;
-  # One historical selection exposes two Zig binaries.
+  intentionalRemovals = [ "openwiki" "terminal-control" ];
   tools = lib.mapAttrs (id: item: {
-    variants = { ${id} = item; } // lib.optionalAttrs (id == "zig") {
-      zig-0_15 = rows.zig-0_15;
-    };
+    variants = { ${id} = item; };
     verdict = "unrun";
-  }) (removeAttrs rows [ "zig-0_15" ]);
+  }) rows;
 }

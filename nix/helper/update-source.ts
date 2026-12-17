@@ -1,4 +1,4 @@
-import type { Lock, Office, Pins, Seen } from "./update-discovery.ts"
+import type { Lock, Office, Pins } from "./update-discovery.ts"
 import { createHash } from "node:crypto"
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
@@ -109,11 +109,6 @@ export function sourceLock(value: unknown): value is Lock {
 
 export function sourcePins(value: unknown): value is Pins {
   return record(value) && Object.values(value).every(pin => record(pin) && typeof pin.version === "string")
-}
-
-export function observations(value: unknown): value is Seen {
-  return record(value) && Object.values(value).every(entry =>
-    record(entry) && typeof entry.time === "string" && typeof entry.metadata === "string")
 }
 
 export function generationList(value: unknown): value is Array<string> {

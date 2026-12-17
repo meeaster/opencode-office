@@ -2,14 +2,15 @@ owner
 sed -i '1s/{ lib, ... }/{ lib, inputs, ... }/' office.nix
 case "$1" in
   tools-compat-machine)
-    sed -i '2i\  office.catalog = builtins.filter (name: !(builtins.elem name [ "terminal-control" "opencode-drive" "openwiki" ])) (builtins.attrNames (import (inputs.office + "/nix/modules/tools/baselines.nix")));' office.nix
+    sed -i '2i\  office.catalog = builtins.filter (name: !(builtins.elem name [ "opencode-drive" ])) (builtins.attrNames (import (inputs.office + "/nix/modules/tools/baselines.nix")));' office.nix
     expected=34 ;;
   tools-compat-full)
     sed -i '2i\  office.catalog = builtins.attrNames (import (inputs.office + "/nix/modules/tools/baselines.nix"));' office.nix
-    expected=37 ;;
+    expected=35 ;;
   *) fail "unknown compatibility suite" ;;
 esac
 activate
+no_removed_tools
 cd "$HOME"
 mkdir cases
 cd cases

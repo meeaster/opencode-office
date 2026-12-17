@@ -7,6 +7,13 @@ export MANIFEST="$HOME/.local/share/office/current.json"
 git config --global user.name fixture
 git config --global user.email fixture@example.invalid
 git config --global init.defaultBranch main
+no_removed_tools() {
+  jq -e '.tools | has("openwiki") or has("terminal-control") | not' "$MANIFEST"
+  for bin in termctrl openwiki; do
+    if command -v "$bin"; then fail "removed executable $bin"; fi
+  done
+  pass "neither intentionally removed tool is delivered"
+}
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 commit() { git add -A; git commit -qm "$1"; }

@@ -30,6 +30,8 @@ commit bot
 build_output() { nix build --no-update-lock-file --no-link --print-out-paths ".#$1"; }
 image=$(build_output image)
 test -x "$image"
+nix-store -qR "$image" >closure
+if grep -E "/[a-z0-9]+-(terminal-control|openwiki)-" closure; then fail "removed tool in bot"; fi
 prepare=$(build_output prepare)
 config=$(build_output config)
 "$prepare"
