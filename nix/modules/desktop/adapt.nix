@@ -3,7 +3,13 @@
 { pkgs, name, settings ? {}, prepare ? "" }:
 let
   src = ./runtime;
-  deps = pkgs.buildNpmPackage {
+  ledger = pkgs.lib.importJSON ./ledger.json;
+  admitted = pin: let entry = ledger.${pin.resolved} or {}; in
+    entry.verdict or null == "allowed" && entry.integrity or null == pin.integrity &&
+    entry.version or null == pin.version && entry.sfw or null == "1.16.1";
+  pins = (pkgs.lib.importJSON ./runtime/package-lock.json).packages;
+  deps = assert pkgs.lib.all admitted (builtins.attrValues (removeAttrs pins [ "" ]));
+    pkgs.buildNpmPackage {
     inherit src;
     pname = "desktop-runtime";
     version = "1.0.0";

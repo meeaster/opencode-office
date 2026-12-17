@@ -41,6 +41,7 @@ test -n "$before"
 docker port "$before" 4400 | grep -Fx '127.0.0.1:41440'
 printf '%s\n' "$name" >"$tmp/proof"
 docker cp "$tmp/proof" "$before:/app/data/proof"
+docker cp "$tmp/proof" "$before:/app/motel-data/proof"
 sed -i '/^    init:/a\    labels: {proof: upgraded}' "$sourcefile"
 compose up
 test "$(container)" = "$before"
@@ -52,12 +53,29 @@ test "$(docker inspect --format '{{index .Config.Labels "proof"}}' "$after")" = 
 archives=("$tmp/state/compose/backups/"*/*.tar)
 test "${#archives[@]}" = 2
 for archive in "${archives[@]}"; do
+  fresh=$(docker volume create)
+  restore=$(docker create --network=none --pull=never --mount "source=$fresh,target=/restore" "$(awk '/image:/ {print $2}' "$sourcefile")" true)
+  docker cp -a - "$restore:/restore" <"$archive"
+  docker cp "$restore:/restore/proof" "$tmp/restored"
+  cmp "$tmp/restored" "$tmp/proof"
+  rm "$tmp/restored"
+  docker rm "$restore"
+  docker volume rm "$fresh"
   tar -tf "$archive" >"$tmp/list"
   if [[ $archive == *executor-data.tar ]]; then
     proof=$(grep -Ex '(\./)?proof' "$tmp/list")
     tar -xOf "$archive" "$proof" | cmp - "$tmp/proof"
   fi
 done
+echo "PASS: restored both backup archives into fresh volumes and compared proof bytes"
+highest=$tmp/state/data/executor/highest-version
+cp "$highest" "$tmp/version"
+echo 99.0.0 >"$highest"
+if compose up >"$tmp/out" 2>&1; then exit 1; fi
+grep -F 'refusing Executor downgrade' "$tmp/out"
+mv "$tmp/version" "$highest"
+test "$(container)" = "$after"
+echo "PASS: downgrade refused before stopping healthy service"
 rm "$sourcefile"
 compose down
 test -z "$(container)"

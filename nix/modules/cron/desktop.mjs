@@ -1,8 +1,9 @@
+import { spawn } from "bun"
 import { readFileSync, readdirSync, existsSync, watch } from "node:fs"
 import { join } from "node:path"
 import settings from "./settings.json"
 
-const day = 86400000
+const day = 86_400_000
 const start = "7d4958e842da4a758f6c1cdc7b36dcc5"
 const success = "39f53479d3a045ac8e11786248231fbf"
 const failed = "be02cf6855d2428ba40df7e9d022f03d"
@@ -10,12 +11,12 @@ const matches = ["_COMM=systemd", ...[start, success, failed].map(id => "MESSAGE
 const units = office => Object.keys(settings.jobs).map(id => "office-" + office.name + "-job-" + id)
 
 async function read(bin, ...args) {
-  const p = Bun.spawn([settings.systemd + "/bin/" + bin, ...args], {
+  const p = spawn([settings.systemd + "/bin/" + bin, ...args], {
     env: { ...process.env, LC_ALL: "C", SYSTEMD_COLORS: "0" },
-    stdin: "ignore", stderr: "ignore", stdout: "pipe", timeout: 15000,
+    stdin: "ignore", stderr: "ignore", stdout: "pipe", timeout: 15_000,
   })
   const [text, code] = await Promise.all([p.stdout.text(), p.exited])
-  if (code) throw Error("systemd unavailable")
+  if (code) {throw Error("systemd unavailable")}
   return text
 }
 
@@ -28,12 +29,12 @@ async function minutes(schedule, today) {
       "--iterations=" + count, "--", schedule)
     const stamps = [...text.matchAll(/(?:Next elapse|Iter\. #\d+|\(in UTC\)):\s+\w+ (\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(?:\.\d+)? UTC/g)]
     for (const [, date, time] of stamps) {
-      const m = (Date.parse(date + "T" + time + "Z") - today) / 60000
-      if (m >= 1440) return [...due]
-      if (m >= 0) due.add(Math.floor(m))
+      const m = (Date.parse(date + "T" + time + "Z") - today) / 60_000
+      if (m >= 1440) {return [...due]}
+      if (m >= 0) {due.add(Math.floor(m))}
     }
-    if (!stamps.length && !text.includes("never")) throw Error("Invalid calendar")
-    if (stamps.length < count) return [...due]
+    if (!stamps.length && !text.includes("never")) {throw Error("Invalid calendar")}
+    if (stamps.length < count) {return [...due]}
   }
   throw Error("Too many firings")
 }
@@ -43,13 +44,13 @@ function activity(text, live, now) {
   for (const line of text.trim().split("\n").filter(Boolean)) {
     const { USER_UNIT: unit, USER_INVOCATION_ID: invocation, MESSAGE_ID: id, __REALTIME_TIMESTAMP: stamp } = JSON.parse(line)
     const time = Number(stamp) / 1000
-    if (!/^[a-f0-9]{32}$/.test(invocation) || !(time <= now && time >= now - now % day)) continue
+    if (!/^[a-f0-9]{32}$/.test(invocation) || !(time <= now && time >= now - now % day)) {continue}
     if (id === start) {
       starts.set(unit, { invocation, begin: time })
       records.delete(unit)
       const state = live.get(unit)
       if (state?.InvocationID === invocation && state.ActiveState === "activating" && Number(state.MainPID) > 0)
-        records.set(unit, { invocation, begin: time, end: now, status: "Running" })
+        {records.set(unit, { invocation, begin: time, end: now, status: "Running" })}
     } else if (id === success || id === failed) {
       const previous = starts.get(unit)
       if (previous?.invocation === invocation && previous.begin <= time) {
@@ -69,7 +70,7 @@ async function score(office) {
   const live = new Map()
   for (const block of output.trim().split(/\n\n+/)) {
     const fields = Object.fromEntries(block.split("\n").map(line => line.split(/=(.*)/)))
-    if (!fields.Id || !fields.ActiveState) throw Error("Invalid unit")
+    if (!fields.Id || !fields.ActiveState) {throw Error("Invalid unit")}
     live.set(fields.Id, fields)
   }
   const journal = await read("journalctl", "--user", "--no-pager", "-q", "-o", "json",
@@ -108,7 +109,7 @@ async function score(office) {
     asOf: date.toISOString().slice(11, 19), jobs, unwanted }
 }
 export async function handle({ office, request, path }) {
-  if (path !== "/score" || new URL(request.url).search) return Response.json({ error: "Not found" }, { status: 404 })
+  if (path !== "/score" || new URL(request.url).search) {return Response.json({ error: "Not found" }, { status: 404 })}
   try { return Response.json(await score(office), { headers: { "Cache-Control": "no-store" } }) }
   catch { return Response.json({ error: "Schedule unavailable" }, { status: 422 }) }
 }
@@ -118,16 +119,16 @@ export function events({ office, invalidate }) {
   midnight()
   try {
     watch(settings.units, (_, file) => {
-      if (file?.startsWith("office-" + office.name + "-job-")) changed()
+      if (file?.startsWith("office-" + office.name + "-job-")) {changed()}
     }).on("error", changed)
   } catch { changed() }
   async function journal() {
-    const p = Bun.spawn([settings.systemd + "/bin/journalctl", "--user", "--follow", "-n", "0", "-q", "-o", "json",
+    const p = spawn([settings.systemd + "/bin/journalctl", "--user", "--follow", "-n", "0", "-q", "-o", "json",
       "--output-fields=USER_UNIT", ...matches, ...units(office).map(name => "USER_UNIT=" + name + ".service")],
       { stdin: "ignore", stderr: "ignore", stdout: "pipe" })
-    for await (const chunk of p.stdout) changed()
+    for await (const _chunk of p.stdout) {changed()}
     await p.exited
   }
-  const follow = () => journal().catch(() => {}).finally(() => setTimeout(follow, 5000))
+  const follow = () => void journal().catch(() => {}).finally(() => setTimeout(follow, 5000))
   follow()
 }

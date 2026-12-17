@@ -11,7 +11,7 @@ export const events = ({ invalidate }) => void run(watch(requests, invalidate))
 export function handle({ office, path, request }) {
   return run(Effect.gen(function* () {
     if (!new URL(request.url).search) {
-      if (path.startsWith("/context/")) return yield* contextRoute(office, path, yield* verifiedGet(office))
+      if (path.startsWith("/context/")) {return yield* contextRoute(office, path, yield* verifiedGet(office))}
       if (path === "/snapshot" || path === "/activity") {
         const local = yield* connection(office).pipe(Effect.orElseSucceed(() => null))
         const full = path === "/snapshot"
