@@ -22,11 +22,12 @@ checks). A blocked operation is not a failure for an office that doesn't request
 | --- | --- | --- |
 | Flake inputs | `source-approved`, `locked` revision and narHash, `age` from a forge event or first observation | Git author/committer dates and `lastModified` never establish eligibility. Local Git must be explicitly approved; first observation checks for the exact commit without lazy fetching. |
 | Nix substitutes | `signed-cache` policy: only `https://cache.nixos.org/`, published cache key, `require-sigs=true`. Empty substituters stay empty. | Inspect ambient and explicit client settings; the system administrator must also enforce daemon policy. Content-addressed paths are exempt from Nix signatures. No per-source age or screening claim for nixpkgs and its own transitive sources. |
-| Direct releases | `source-approved` HTTPS directory, `locked` SHA-256, `age` from recorded upstream publication metadata | See [release declarations](../../nix/policy/releases.json). GitHub release verification checks the release timestamp and asset URL, age and digest. Unknown or unsupported live authorities fail verification. Nix checks bytes when realizing the derivation. No Socket verdict. |
+| Direct releases | `source-approved` HTTPS directory, `locked` SHA-256, `age` from verified GitHub asset metadata or an eligible exact observation | See [release declarations](../../nix/policy/releases.json). GitHub release verification checks the release timestamp and asset URL, age and digest. Unknown or unsupported live authorities fail verification. Nix checks bytes when realizing the derivation. No Socket verdict. |
 | Git archives | Approved codeload path, content hash, independent evidence for full revisions | Commit dates in old pin descriptions aren't used. A missing observation blocks the path. |
 | Office npm and Cargo | `source-approved`, `locked`, `age` from registry publication, `screened` by Socket Firewall at admission for these bytes | [Receipts](../../nix/policy/ledger.json) include transitive lock entries. The Nix fetch of hash-identical bytes isn't a second screening. |
-| Compose `up` | Explicit registry, exact `@sha256:` image and publication record in consumer ledger | Checked on the selected definition including held groups and overrides before hooks or engine. Only [closed inline builds](services.md) with admitted bases are supported. Includes, extensions and unadmitted images are refused. `down` still works. |
+| Compose `up` | Explicit registry, exact `@sha256:` image, sealed trusted ledger and aged registry observation | Checked on the selected definition including held groups and overrides before hooks or engine. Only [closed inline builds](services.md) with admitted bases are supported. Includes, extensions and unadmitted images are refused. `down` still works. |
 | Executor | Setup and checking installed apps are separate from deployment | `apps deploy` refuses before the API, including catalog and server-side dependency installs. |
+| Office pre-commit | Only `local` or `meta`, language `system` or `unsupported` (implicit system for built-in meta hooks), no additional dependencies | The dispatcher validates and runs one snapshot. Remote hooks and installing languages are refused before pre-commit runs. Review local commands separately. |
 | Workspace | `usage = "workspace"` for editable content only; existing origin checks, no age requirement | For scripts, hooks, plugins, code built, sourced, placed on PATH or delivered to agents use `usage = "executable"` or `usage = "both"` when also reading as content. Require an approved HTTPS GitHub reference ending in `.git`, exact 40-hex `ref`, independent age and clean checkout. Mutable executable repos refused. Prefer an admitted flake input for delivery. |
 | Owner-installed applications | `owner-installed`: observe installed Claude, Hex, system Chrome and Deadbolt versions, no Office screening claim | Claude launch disables self-update; installer/update commands, Hex model install and Deadbolt installation are blocked. Hex can check an already active model. `office-deadbolt register` can register the bridge when the CLI, browser extension and its native host are already configured; vendor installation stays blocked. No Windows vendor download authorization. |
 | Python / user package managers | No Office-owned pip lock. Office's interactive firewall wrappers refuse pip, pip3, uv and uvx except for `--version`. | Arbitrary user processes outside the wrappers are outside this boundary. Interactive wrappers aren't Nix build protection. |
@@ -52,20 +53,59 @@ Public defaults: NixOS/nixpkgs, nix-community/home-manager and
 meeaster/opencode-office; [release directories](../../nix/policy/sources.json);
 registry.npmjs.org and the crates.io sparse index and static archive host. No
 default OCI registry. For images use `images` in `nix/policy/ledger.json` keyed
-by the **exact** image string, with `releaseDate` (UTC RFC3339) and `metadata`
-(HTTPS publication record). Review that record against the digest; Office checks
-its presence and age, not a registry signature. Build dates aren't publication dates.
+by the **exact** image string. `releaseDate` and `metadata` are declarations only.
+Review the full set separately in the trusted profile (`imageLedger`); an
+untrusted candidate cannot authorize its own images. Recompute `sha256sum
+nix/policy/ledger.json | cut -d' ' -f1 >nix/policy/ledger.sha256` after a reviewed
+edit. Even an image-only ledger needs the seal and the exact trusted records.
+Use the same private state directory for admission and runtime.
 
 For an input building its own tool, `{ source = "local"; inherit version; }`
 requires a same-name locked flake input and inherits its Git checks.
 
-GitHub Actions run creation and PR merge times in [git.json](../../nix/policy/git.json)
-are forge assertions for the exact revision, not cryptographic proof of publication.
-For a new revision, admission queries the approved repository's commit API (or the local object store for an explicitly listed file URL) and
-records the first successful exact-SHA observation under
-`<stateDir>/admission/first-seen.json`. Retry after the minimum interval.
-Losing that record restarts the wait. A trusted clock and protected state are required.
+## What the clocks prove
 
+| Evidence kind | Verified fact | Limit |
+| --- | --- | --- |
+| `registry-publish-time` | npm registry `time[version]` and matching `dist` URL/integrity, or crates.io sparse-index `pubtime` and checksum; captured during screening | No claim about the upstream source commit or future safety |
+| `github-release-api-time` | GitHub API published release time plus asset creation time, exact asset URL and SHA-256 digest; **both** times must clear the floor | Not a tag date, source archive time or an OCI upload time |
+| `forge-event` | GitHub Actions run creation in the approved repository at that head SHA, or GitHub PR merge time for that base repository and merge SHA; separately verified ancestry | The event establishes existence, not how long the commit was on that branch or whether it passed CI |
+| `first-seen` | This installation observed the exact revision, URL + SHA-256 or registry digest at the approved source, then waited the whole interval | Not the original publish time; requires protected state and a trusted clock |
+| `first-seen-pending` | Observation exists but the interval has not elapsed. `eligibleFrom` is the earliest UTC retry time at this policy floor | No `age` class; admission fails until eligible |
+| `declared-unverified` | A declaration only, or required confirmation unavailable | No `age` class. Waiting on a declaration alone never helps |
+
+The approved ref is `nixos-26.11` for NixOS/nixpkgs, `release-26.11` for
+nix-community/home-manager and default `HEAD` otherwise. The GitHub compare
+API must report the revision behind or identical to that ref, with the exact
+revision as merge base. Shared fork-network presence and an Actions run alone
+are insufficient. Local Git requires an ancestor of HEAD with lazy fetching
+and replacements disabled. Reachability is as of verification, not forever.
+[Verified snapshots](../../nix/policy/verified.json) in the trusted helper are
+generated by [the verifier](../../nix/policy/verify.ts) using the same API checks.
+To refresh, run `bun --no-install --no-env-file nix/policy/verify.ts` on reviewed
+sources, require exit zero and review its JSON before replacing the trusted file.
+`--verify-metadata` queries the authorities again. Unknown GitHub assets need
+a live match; an unavailable verifier never promotes a declaration.
+
+Admission observes Rust's exact upstream `.sha256` sidecar or a successful HEAD
+on browse's hash-addressed URL. The latter proves the source advertised the
+hash in the path; Nix still verifies the bytes. For OCI it uses a registry
+manifest HEAD by digest and requires the matching `Docker-Content-Digest`
+(anonymous token requests for GHCR and Docker Hub). No layer download or
+signature claim. Observations live in `<stateDir>/admission/first-seen.json`.
+The command never pre-ages them. Losing state restarts the wait. Applied
+`check` only reports existing observations; it cannot start the clock.
+
+**Currently blocked:** AWS CLI, twg, the Baku tag source archive, Windows
+Blender and all six Radeon repository packages (comgr, hip-runtime-amd,
+hsa-rocr, rocm-core, rocminfo and rocprofiler-register) lack a supported
+source digest/time verifier. Browse and the six Rust archives start pending.
+These prevent whole-collection admission. Functional scenarios use isolated,
+explicitly simulated observations; their passes are not acquisition evidence.
+The separate `admission-cli` real report must fail closed. Also blocked:
+remote or installing pre-commit hooks, unreviewable Compose builds and
+unadmitted images, Executor catalog and deployment, Hex model installation,
+vendor installers, Claude installation/upgrades and runtime pip/uv acquisition.
 ## Screen a changed package set
 
 Use an isolated trusted profile with `office.policy.screening = true;`. Its private
@@ -85,7 +125,7 @@ office policy admit ./candidate --json
 ledger and checksum. Ordinary admission **rejects** missing or changed receipts.
 Review and commit both files. The checksum catches edits; it is not an independent
 signature. Ordinary admission accepts only receipts matching the applied Office ledger
-or a separate local observation under `<stateDir>/admission/receipts/`. Re-screen
+or matching the exact bytes of a separate local observation under `<stateDir>/admission/receipts/`. Re-screen
 new pins on a second machine. Protect this state with the same care as the profile.
 
 1. Metadata only: read npm `time` and `dist`, or sparse index `pubtime` and

@@ -184,7 +184,7 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 | `help`, `version`, `--office DIR` | `office` lists helper verbs; consult the area guides for usage. `nix flake metadata .` shows locked inputs. Select a configuration with `--flake DIR#personal`; the helper follows the activated record, not the current directory. |
 | `init`, `install`, `install --resolve` | `nix flake init -t "$collection"`, build frozen, or explicitly `nix flake lock` after changing inputs. |
 | `update [--check]`, `packages update [name]`, `skills update` | `office update --check` discovers eligible changes. `office update` stages, admits, builds, switches and verifies supported floating GitHub inputs and the OpenCode release recipe. Other inputs need manual review and admission. See [updates](updates.md). |
-| Acquisition | `office policy admit DIR --json` checks candidate locks and receipts without evaluating it. `office policy check [--json]` audits applied paths; exits zero only with every required protection, listing blocked operations separately. |
+| Acquisition | `office policy admit DIR --json` checks candidate locks and receipts without evaluating it, records first observations and reports pending `eligibleFrom` times. The updater alone uses its preliminary `--before-prefetch=NODE` gate. `office policy check [--json]` audits applied paths; exits zero only with every required protection, listing blocked operations separately. |
 | `pin`, `bump`, `upgrade-tools`, `tools postinstall` | Review derivations, hashes, exact holds, floors and lock changes; build and switch. No mutable postinstall. `office policy check` reports the activated acquisitions and **fails** while coverage is missing. |
 | `typecheck`, `plan` | `nix flake check --no-update-lock-file`, build, inspect `result` and `result/home-files/.local/share/office/current.json`. Check application code with its own compiler. |
 | `setup [--install-deps]`, `refresh` | Supply prerequisites and provider access separately. Build, switch, initialize selected secrets, sync workspace, start services, onboard apps, then check. No automatic host installer. |
@@ -208,7 +208,7 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 
 ## Integration harness
 
-Use Bash, Docker and jq on Linux. Give each worker a dedicated Docker volume and each evidence run an empty output directory outside the checkout. No host Nix installation is needed.
+Use Bash, Docker and jq on Linux. The harness disables registry and channel resolution, uses locked inputs for development shells and fails a run that logs an ambient channel or registry download. Give each worker a dedicated Docker volume and each evidence run an empty output directory outside the checkout. No host Nix installation is needed.
 
 ```sh
 export NIX_OFFICE_STORE=nix-office-review-$(date +%s)

@@ -61,12 +61,26 @@ no native agent updater is called.
   author/committer dates, to select the newest previously observed eligible
   revision still in history. A new installation may need several daily
   checks before the first update. The clock and that private ledger are
-  trusted. Discovery examines one page of 100 entries per source and refuses
-  an input whose baseline is outside that window. A change requiring a new
-  transitive lock graph needs separate owner review.
-* Nixpkgs-owned programs advance with their input; fixed custom derivations
-  need a reviewed pin change. Workspace checkouts do not update here.
-
+  trusted. Discovery pages through the branch, anchoring subsequent pages to
+  the initial tip. It does not discard previously observed candidates beyond
+  the first 100 commits. Only the [approved ref](acquisition.md#what-the-clocks-prove)
+  is supported. The input's own version-7 lock, including new and changed
+  transitive nodes and internal follows paths, travels with that revision.
+  Admission checks **every** resulting node. A new approved node without
+  independent evidence starts a first-seen wait. The input is deferred until
+  the last required `eligibleFrom` time; it is reconsidered on the next run.
+* Today automation covers only the OpenCode recipe and explicitly configured
+  floating GitHub roots on those branches, with their upstream locks. No root
+  floats by default. The collection's own fixed nixpkgs and Home Manager
+  revisions need a reviewed change. Nixpkgs packages move with an advancing
+  input. Other refs, local Git, top-level follows aliases, consumer overrides,
+  missing/unsupported upstream locks, non-GitHub recipes, other custom pins,
+  OCI images and workspace updates require separate owner action.
+* `.updates.last.outcomes` lists each requested source independently, including
+  fixed, held, current, available, blocked, deferred and updated sources.
+  A failed discovery or deferred input does not prevent an unrelated update
+  on an otherwise admissible baseline. `--check` and notify inspect metadata
+  only; transitive checks require staging on apply. No partial lock is built.
 ## Transaction and recovery
 
 The updater snapshots Git-tracked working bytes, including unrelated local
@@ -74,9 +88,13 @@ edits, outside the checkout. Keep secrets and private overlays out of Git.
 Linked files, submodules and common private filenames are rejected. The
 default `admitCommand` is `[ "office" "policy" "admit" ]`; it receives the
 staged directory and `--json` and must exit successfully with `ok: true`.
-It is a trusted policy boundary. For floating Git inputs, admission checks the existing graph before
-Nix prefetches a source-approved, age-eligible exact revision; the resulting complete
-lock is admitted again. The build uses explicit signed-cache settings and
+For a floating input it first sees the **new** revision without a NAR hash,
+with `--before-prefetch=NODE`. This preliminary gate must approve source,
+reachability and age. The default returns `prefetchAllowed: true, ok: false`
+only for this stage. A custom command must explicitly approve that stage.
+Only then does Nix prefetch the exact revision. The updater reads its lock as
+data and merges the subtree without evaluating it or fetching dependencies.
+Full admission, including the new NAR hash, must return `ok: true` before build. The build uses explicit signed-cache settings and
 forbids lock changes.
 
 Preflight checks identity, service/job topology, tool executables, pin
@@ -108,7 +126,7 @@ generations, not unrelated Home Manager profiles or user-owned roots.
 | Notification command | `delivery failed`; no application |
 | Activation, service verification or persistence | Restore previous generation, approved definitions and service states, verify again; `failed, rolled back` or `conflict, rolled back` |
 | Restore failure or interruption during switch | Both roots and `transaction.json` retained; intervention required |
-| Retention failure after commit | Verified switch persisted; inspect the transaction and roots before resuming |
+| Retention failure after commit | `updated, retention failed`; verified switch persisted; inspect the transaction and roots before resuming |
 
 If `.updates.recoveryRequired` is true, check for a running update first.
 After interruption, inspect `transaction.json`, its generation directory,
@@ -136,7 +154,7 @@ default admission, build, activation and commit from 2.5.0.
 
 Discovery uses a loopback metadata fixture and backdated local Git history.
 Lock persistence uses a local Git input, a Nix-generated lock change and
-a frozen rebuild. Transaction tests use a version-printing fixture and
+a frozen rebuild. A controlled clock exercises admission of a changed transitive graph. Transaction tests use a version-printing fixture and
 fixture admission.
 The offline QEMU guest uses fixture admission, a local TLS metadata authority and prebuilt,
 hashed OpenCode 2.5.0 and 2.5.1 Home Manager generations. Its minimal flake
@@ -147,8 +165,7 @@ refusal and successful and failed notification delivery.
 
 ## Not verified here
 
-Real upstream automatic discovery and admission together, a changed
-transitive input graph, a physical WSL reboot/linger, production notification
+Real upstream automatic discovery and admission together, a physical WSL reboot/linger, production notification
 delivery and recovery from machine failure. Run `office update --check`,
 `office update` and `office status` in a disposable, policy-configured
 consumer before considering deployment. A fixture admission verdict is not

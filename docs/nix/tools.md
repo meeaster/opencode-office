@@ -100,7 +100,7 @@ jq -r '.tools | to_entries[] | .key as $tool | .value as $row |
 separate `floors` object for the 22 package-tool minima. `compat-34.json`
 joins the offline results with that evaluation, checking the activated
 versions, provenance source, executable names and absence of exact holds.
-`tools-compat-full` additionally requires admitted npm and Cargo inputs
+The compatibility fixtures use simulated observations for unsupported direct releases. `tools-compat-full` additionally requires admitted npm and Cargo inputs
 and produces `compat-35.json`. A `fixture-pass` covers the behavior in
 [the machine cases](../../nix/modules/tools/machine.bash) and
 [npm](../../nix/modules/tools/npm.bash), not all commands or
@@ -203,7 +203,7 @@ and node_modules. Add `--effect` for Effect projects.
   The remaining repository install and test require
   a screened offline pnpm store for the frozen repository install before
   `bash bin/test ./src/features/machine/test/host-env.test.ts`. A clean
-  container with no admitted store cannot complete this test. Do not
+  container must produce `ERR_PNPM_NO_OFFLINE_META`. A fixture provisioned with a separately admitted `$HOME/admitted-pnpm/{cache,data}` must instead complete both install and unit test. Do not
   remove `--offline` to make it work.
 - Cluster creation, interactive cluster access, real GitHub and X accounts,
   media downloads, live infrastructure and cloud deployment. The fixture

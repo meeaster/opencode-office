@@ -12,7 +12,7 @@ office.executor = {
 };
 ```
 
-First declare the exact [Executor image](../../nix/tests/fixtures/engine-image.json) in the [consumer ledger](acquisition.md), review its publication evidence, and admit the candidate. Switch the Home Manager generation. With Docker Compose v2 already available on PATH, in the owner's terminal:
+First declare the exact [Executor image](../../nix/tests/fixtures/engine-image.json) in the [consumer ledger](acquisition.md), obtain an eligible registry observation, and admit the candidate. Switch the Home Manager generation. With Docker Compose v2 already available on PATH, in the owner's terminal:
 
 ```sh
 office secrets init
@@ -103,11 +103,10 @@ The native files are the source of the complete image digests and Git revision. 
 Use the [isolated harness](README.md#integration-harness) with
 `nix/tests/run.sh services-engine-guest`. The outer builder stages a full OCI
 archive from the public GHCR repository, checking the registry, exact Compose
-reference and 72-hour floor before the anonymous download. The
+reference and 72-hour floor with a **simulated first-seen fixture** before the anonymous download. The
 [fixture record](../../nix/tests/fixtures/engine-image.json) pins the index,
-amd64 descriptor and GitHub release publication time. Every manifest, config
-and layer is checked by SHA-256. The time is evidence for the named release,
-not a separate observation of the upload time of each layer. Hashes establish
+amd64 descriptor and a declared release time. Every manifest, config
+and layer is checked by SHA-256. The declared time does not prove the age of the index or layers. Hashes establish
 identity, not a malware verdict.
 
 The guest has no external NIC or host socket. It boots from a temporary mount

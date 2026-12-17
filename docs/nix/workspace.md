@@ -43,7 +43,7 @@ Add `welcome.md` to the flake and Git, then build and activate. Review `office r
 
 **Hooks.** A `.pre-commit-config.yaml` in a Git workspace root enables installation when requested. The workspace installer requires a real `.git` directory, so it won't change hooks shared by a linked worktree. Office links `.git/hooks/pre-commit` to a generation script with pinned pre-commit, Git and tool paths. Use local `language: unsupported` hooks and declare the required tools under `office.tools`. Existing hooks and `core.hooksPath` are respected. Withdrawal unlinks only a matching recorded link. See [the local gitleaks scenario](../../nix/tests/scenarios/workspace-hooks.sh).
 
-The workspace module adds only nixpkgs tools. Git clone/fetch and any remote environments selected in an owner's pre-commit config do not pass through Socket Firewall or Office release-age checks. Treat these as separate trust decisions; review the workspace and hook sources before using them.
+The workspace module adds only nixpkgs tools. The dispatcher refuses remote hook repositories, installing languages and extra dependencies before pre-commit starts. Use local or built-in meta hooks with `system` or `unsupported`. Review the local commands themselves and the workspace sources; workspace-only Git fetches have no Office age or Socket checks.
 
 ## Not verified here
 
