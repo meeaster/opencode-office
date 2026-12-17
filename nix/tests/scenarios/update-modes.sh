@@ -107,9 +107,10 @@ pass "manual and automatic stage the same lock; fixture refusal in status leaves
 touch "$HOME/incomplete"
 if run manual; then fail "accepted incomplete admission"; fi
 status | jq -e '.updates.last.phase=="admission" and (.tools.opencode.reason|contains("missing admission result"))'
-rm "$HOME/incomplete"
+rm "$HOME/incomplete" "$HOME/proposed"
 touch "$HOME/allow"
 if run automatic --timer >"$HOME/build-log" 2>&1; then fail "failed build accepted"; fi
+cat "$HOME/build-log"
 grep -F 'fixture build refused' "$HOME/build-log"
 status | jq -e '.updates.last.phase=="build" and .updates.last.status=="failed"'
 cmp tools.lock.json "$HOME/baseline"
