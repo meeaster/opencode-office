@@ -93,6 +93,10 @@ at least 259200 seconds. After the wait, verify bytes before extraction.
 Use the archive's `install --no-daemon --no-channel-add --no-modify-profile`,
 never an unpinned web installer. No release signature or Socket verdict claimed.
 
+The installer pin stays in `nix/bootstrap/pins.json`. Shared release policy
+needs its own approved observer for the exact archive and `.sha256` sidecar
+before it can admit this pin. Bootstrap observations cannot be imported.
+
 The trusted bootstrap is the reviewed **local root** itself, not an Office
 consumer. The sealed [lock](../../flake.lock) and [flake](../../flake.nix)
 restrict its inputs to nixpkgs and Home Manager. Their exact revisions and

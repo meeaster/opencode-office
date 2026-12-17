@@ -2,6 +2,8 @@
 
 For x86-64 Linux (including WSL), with Git, Nix flakes and a Home Manager user profile. The flake is the configuration project. Keep it **separate from the mutable workspace**. Nix copies source to a readable store, including tracked files you never import. Keep credentials, private data and working repositories outside it. Put only public settings and **runtime path strings** in Nix.
 
+[Bootstrap a dedicated Linux or WSL account](bootstrap.md) if starting without Nix.
+
 ## Start with no agents
 
 First review the collection and its `flake.lock` as files. Even `nix eval` can run untrusted expressions and fetch inputs. Review new modules, build scripts, caches and signing keys before running Nix; never auto-accept a project's Nix settings. A lock verifies content, not publisher trust, release eligibility or Socket Firewall coverage. Use a trusted applied helper to [admit the candidate](acquisition.md) **before** evaluating it. Only reviewed declarations are covered. Nix uses approved sources, independently aged revisions, verified hashes and trusted caches. Office-owned package-manager archives require cold Socket Firewall admission, including transitive packages. The helper cannot bootstrap its own trust: provision a reviewed helper and settings separately.
@@ -166,8 +168,9 @@ See the [independent fixture](../../nix/tests/fixtures/third-party/module.nix) a
 ## Manual steps
 
 Classify each selected prerequisite before deployment: **(a) provisioned**
-by the generation, **(b) automation missing** (host bootstrap, Docker engine,
-Windows client), **(c) interaction** (license approval, credentials, pairing,
+by the generation or [bootstrap](bootstrap.md) (single-user Nix, Home Manager,
+helper and optional rootless Docker on a prepared host), **(b) automation
+missing** (privileged engine prerequisites, Windows client), **(c) interaction** (license approval, credentials, pairing,
 first activation) or **(d) blocked distribution** (unsupported pins, models,
 extensions, unreviewed builds). A provisioned tool still needs successful
 [admission](acquisition.md). See [agents](agents.md), [tools](tools.md) and
@@ -235,7 +238,7 @@ NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh --jobs 2 'workspace-*'
 
 Preflight each command with `--list` (alias `--plan`) before launching any. It validates selectors including `extra:name` against `$NIX_OFFICE_EXTRA/name.sh` and prints tier, step and last recorded duration in `$NIX_OFFICE_OUT/runs.jsonl` (`-` if unknown). Quote a trailing `*` to select a prefix. Unknown and duplicate selections fail.
 
-Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast](../../nix/tests/fast.txt) covers evaluation, refusals and local updater logic. It is development feedback, **not release evidence**: no real systemd, engine, reboot, version-to-version upgrade or large catalog. Every other `scenarios/*.sh`, including new ones, defaults to slow. `eval`, `lock` and consumer scripts are separate.
+Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast](../../nix/tests/fast.txt) covers evaluation, refusals, the bootstrap recorder and seed checks, and local updater logic. It is development feedback, **not release evidence**: no real systemd, engine, reboot, version-to-version upgrade or large catalog. Every other `scenarios/*.sh`, including new ones, defaults to slow. `eval`, `lock` and consumer scripts are separate.
 
 | Change under `nix/` | First check | Escalate to |
 |---|---|---|

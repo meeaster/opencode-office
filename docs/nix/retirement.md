@@ -10,6 +10,10 @@
 - `lifecycle-reboot`: two kernel boots, persistent home, missed timer catch-up and retained approval with manually started user managers.
 - [Acquisition](acquisition.md): cold package-manager receipts and independent Git ages. [Tools](tools.md): 35 required from the historical 37; `terminal-control` and `openwiki` intentionally removed.
 
+Production admission still blocks the AWS CLI ZIP and six [ROCm pins](amd.md).
+The [bootstrap](bootstrap.md) recorder and seed evaluation do not establish
+a real installation, first activation or engine startup on the target host.
+
 ## Scope (historical phase-one counts)
 
 From the repository root, sum `wc -l` over Git-tracked files (newline counts, including blanks and comments). For example `git ls-files -z nix/modules | xargs -0 wc -l`. The left side counts **all** edition files, separating tests and docs. For code comparisons use only `.nix`, `.ts`, `.mjs` and `.sh` outside tests on that side, versus all `.ts` in `src/`, `sdk/`, `packages/` excluding `test/`, `tests/`, `vendor/`, `*.test.ts` and `*.d.ts`. Count each legacy file once, using the first matching row below. Excludes legacy launch scripts, locks, guides, native UI, data and other languages. No projection of net deletions from these counts.

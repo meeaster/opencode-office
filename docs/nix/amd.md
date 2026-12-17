@@ -51,7 +51,8 @@ rechecks metadata and records each successful observation separately in the
 trusted state's `admission/first-seen.json` via `observeExact`. Each key is
 `<exact URL>#sha256=<lowercase hex>` and the value is
 `{"kind":"first-seen","time":"<UTC observation time>","metadata":"<exact URL>"}`.
-Use the same protected state on subsequent admissions. `eligible` requires
+Use the same protected state on subsequent admissions. Ordinary `policy admit`
+reconfirms the signed metadata even for an existing observation. `eligible` requires
 at least 72 hours from the actual observation, or longer under stricter policy.
 `policy check` does not write observations. Publisher dates and research
 captures cannot start this clock.

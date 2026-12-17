@@ -34,6 +34,10 @@ is opt-in. Use the following keys, dropping old `aqua:`, `github:`, `npm:`,
 | [npm assets](../../nix/modules/tools/npm.nix) | oxlint, tsrs (tsrs-lint), twg, aws-cdk (cdk) |
 | [npm lock files](../../nix/modules/tools/locked.nix) | opencode-drive |
 
+TWG uses the screened `@atlassian/twg-cli-linux-x64` npm archive and checks
+the extracted binary against the publisher’s SHA-256. The AWS CLI ZIP remains
+[blocked](acquisition.md); locked nixpkgs falls below the 2.40.4 minimum.
+
 `office.tools.<id>.package` selects a different derivation. Specify
 `hold = "exact-version";` to reject any drift, including an input update.
 Setting a hold does not fetch that release. Nixpkgs versions may differ from

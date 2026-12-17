@@ -118,17 +118,23 @@ signature claim. Observations live in `<stateDir>/admission/first-seen.json`.
 The command never pre-ages them. Losing state restarts the wait. Applied
 `check` only reports existing observations; it cannot start the clock.
 
+The 99 screened archive paths include the TWG Linux npm package. Its extracted
+binary must also match the publisher’s SHA-256. Baku’s `style-pack` uses the
+[exact revision](../../nix/modules/baku/style-pack.nix) with forge-event age
+evidence, not a mutable tag or a Socket verdict.
+
 AWS requires CLI 2.40.4 or newer. The locked `awscli2` is 2.36.31 and
 its Python `awscrt` is 0.36.2, below the 0.38.1 required to build 2.40.4.
 The ZIP’s Last-Modified date is not independent age evidence.
 
-**Currently blocked:** AWS CLI
-and all six Radeon repository packages (comgr, hip-runtime-amd,
-hsa-rocr, rocm-core, rocminfo and rocprofiler-register) lack a supported
-source digest/time verifier. Browse and the six Rust archives start pending.
+**Currently blocked:** the AWS CLI ZIP lacks an approved digest and age
+verifier. The [ROCm verifier](amd.md) covers comgr, hip-runtime-amd,
+hsa-rocr, rocm-core, rocminfo and rocprofiler-register, but refuses all six
+until the AMD signing key is independently validated. No ROCm clock starts
+while the key is untrusted. Browse and the six Rust archives start pending.
 These seven unsupported and seven pending pins block **every consumer of this
 collection**, even after the consumer's Git and image waits finish. Only the
-seven pending pins can mature without further verifier work. Unsupported URLs
+seven pending pins can mature with the current trust policy. Unsupported URLs
 remain blocked even with an old first-seen record. `admission-cli` exports the
 real `policy-admit.json` refusal and checks that distinction. `integration-all`
 exports an applied `policy-check.txt`, not a passing admission. Functional
