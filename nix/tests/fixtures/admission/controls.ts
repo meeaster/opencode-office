@@ -60,7 +60,7 @@ assert.throws(() => admitImage(images, image, now), /declared-unverified/)
 observeExact(images.stateDir, image, "https://example.invalid/v2/worker/manifests/sha256:"+"0".repeat(64), now - 72 * hours)
 admitImage(images, image, now)
 assert.throws(() => admitImage(images, image.replace(/0$/, "1"), now), /unadmitted/)
-process.stdout.write("PASS: OCI registry and exact digest age\n")
+process.stdout.write("PASS: fixture observations: OCI registry and exact digest age\n")
 
 const bin = join(process.cwd(), "bin")
 mkdirSync(bin)

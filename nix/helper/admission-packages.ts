@@ -1,6 +1,6 @@
 import { list, object, parse, string } from "./admission-json.ts"
 import { createHash } from "node:crypto"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -58,21 +58,34 @@ export function parseLedger(text: string) {
   return ledger
 }
 
+// Only regular files inside the locked tree can contribute policy data.
+export function policyPath(root: string, ...parts: Array<string>) {
+  let path = root
+  for (const part of parts) {
+    path = join(path, part)
+    const item = lstatSync(path, { throwIfNoEntry: false })
+    if (item?.isSymbolicLink()) { throw new Error(`linked policy path: ${path}`) }
+  }
+  return path
+}
+
 export function inventory(root: string) {
   const set = new Map<string, Artifact>()
   function add(pin: Artifact) {
     if (set.has(pin.url) && set.get(pin.url)?.integrity !== pin.integrity) { throw new Error("conflicting lock integrity") }
     set.set(pin.url, pin)
   }
-  const policy = join(root, "nix/policy")
-  const packages = join(policy, "packages.json")
+  const policy = policyPath(root, "nix", "policy")
+  const packages = policyPath(policy, "packages.json")
+  const locks = new Set(existsSync(policy) ? readdirSync(policy).filter(file => file.endsWith(".lock")) : [])
   if (existsSync(packages)) {
     const pins = parse(readFileSync(packages, "utf8"))
     for (const item of Object.values(pins)) {
       const pin = parseArtifact(item)
       add(pin)
       if (pin.source !== "cargo") { continue }
-      const lock = object(Bun.TOML.parse(readFileSync(join(policy, pin.name + ".lock"), "utf8")))
+      locks.delete(pin.name + ".lock")
+      const lock = object(Bun.TOML.parse(readFileSync(policyPath(policy, pin.name + ".lock"), "utf8")))
       for (const p of list(lock.package).map(object)) {
         if (!p.source && p.name === pin.name && p.version === pin.version) { continue }
         if (p.source !== "registry+https://github.com/rust-lang/crates.io-index") { throw new Error("unapproved crate") }
@@ -80,9 +93,17 @@ export function inventory(root: string) {
       }
     }
   }
-  const tools = join(root, "nix/modules/tools")
-  for (const name of ["../desktop/runtime", ...(existsSync(tools) ? readdirSync(tools) : [])]) {
-    const file = join(tools, name, "package-lock.json")
+  if (locks.size) { throw new Error(`undeclared Cargo locks: ${[...locks].join(", ")}`) }
+  const tools = policyPath(root, "nix", "modules", "tools")
+  const folders = [policyPath(root, "nix", "modules", "desktop", "runtime")]
+  if (existsSync(tools)) {
+    for (const name of readdirSync(tools)) {
+      const folder = policyPath(tools, name)
+      if (lstatSync(folder).isDirectory()) { folders.push(folder) }
+    }
+  }
+  for (const folder of folders) {
+    const file = policyPath(folder, "package-lock.json")
     if (!existsSync(file)) { continue }
     const lock = parse(readFileSync(file, "utf8"))
     if (lock.lockfileVersion !== 3) { throw new Error("unsupported npm lock") }

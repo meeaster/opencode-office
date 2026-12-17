@@ -84,7 +84,7 @@ for archive in "${archives[@]}"; do
     tar -xOf "$archive" "$proof" | cmp - "$tmp/proof"
   fi
 done
-echo "PASS: restored both backup archives into fresh volumes and compared proof bytes"
+echo "PASS: fixture observations: restored both backup archives into fresh volumes and compared proof bytes"
 highest=$tmp/state/data/executor/highest-version
 cp "$highest" "$tmp/version"
 echo 99.0.0 >"$highest"
@@ -92,14 +92,14 @@ if compose up >"$tmp/out" 2>&1; then exit 1; fi
 grep -F 'refusing Executor downgrade' "$tmp/out"
 mv "$tmp/version" "$highest"
 test "$(container)" = "$after"
-echo "PASS: downgrade refused before stopping healthy service"
+echo "PASS: fixture observations: downgrade refused before stopping healthy service"
 docker network disconnect "${project}_default" "$after"
 test "$(container)" = "$after"
 if compose check >"$tmp/out" 2>&1; then exit 1; fi
 grep -F 'Executor health check failed' "$tmp/out"
-echo "PASS: running container without reachable health endpoint rejected"
+echo "PASS: fixture observations: running container without reachable health endpoint rejected"
 rm "$sourcefile"
 compose down
 test -z "$(container)"
 for suffix in data traces; do docker volume inspect "${project}_executor-$suffix" >/dev/null; done
-echo "PASS: real Executor health, hold, volume bytes backed up, upgrade, offline down, retained volumes"
+echo "PASS: fixture observations: real Executor health, hold, volume bytes backed up, upgrade, offline down, retained volumes"

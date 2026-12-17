@@ -42,7 +42,7 @@ assert.equal((await check(now)).deferred.length,2)
 assert.equal((await check(now + 72*3600000 - 60000)).changes.length,0)
 assert.equal((await check(now + 72*3600000)).changes.length,2)
 assert.equal(requests.length,7)
-console.log("PASS: backdated commit and release deferred at 71h59m, eligible at 72h from first sight/publication; metadata only")
+console.log("PASS: fixture observations: backdated commit and release deferred at 71h59m, eligible at 72h from first sight/publication; metadata only")
 m.tools.opencode.hold = "2.5.1"
 assert.equal((await check(now + 72*3600000)).changes.length,1)
 delete m.tools.opencode.hold

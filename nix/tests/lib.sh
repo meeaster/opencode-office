@@ -16,9 +16,10 @@ no_removed_tools() {
 }
 # Disposable scenario HOME only. Never exported to the collection ledger.
 fixture_images() {
+  fixture_label="fixture observations: "
   bun --no-install "$TESTS/fixtures/admission/state.mjs" "$1" images
 }
-pass() { echo "PASS: $*"; }
+pass() { if [[ $* == *"fixture observations"* ]]; then echo "PASS: $*"; else echo "PASS: ${fixture_label:-}$*"; fi; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 commit() { git add -A; git commit -qm "$1"; }
 owner() {

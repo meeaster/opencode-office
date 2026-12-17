@@ -220,12 +220,12 @@ NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh --jobs 2 'workspace-*'
 
 Quote a trailing `*` to select a prefix. Unknown and duplicate selections fail. The runner builds the test tools once per invocation, then gives each scenario a fresh container, home, source copy and export directory. Keep the same store name after a successful run for warm checks. The runner checks the volume's Office label and reserves the Docker name `$NIX_OFFICE_STORE-run` for the whole run. Never mount or garbage-collect that store elsewhere during a run.
 
-`--jobs 1` is the default. `--jobs 2` runs adjacent independent scenarios in pairs, each capped at two CPUs and 4 GiB (at most 8 GiB for the pair on a 15 GiB machine). They share Nix builds but have private temporary roots, per-user profiles and automatic GC links. A failure stops new work after the current pair and returns nonzero. The serial barriers in `run.sh` are:
+`--jobs 1` is the default. `--jobs 2` runs adjacent independent scenarios in pairs, each capped at two CPUs and 4 GiB (at most 8 GiB for the pair on a 15 GiB machine). They share Nix builds but have private temporary roots, per-user profiles and automatic GC links. A failure stops new work after the current pair, lists remaining scenarios as `not run` and returns nonzero. Artifacts are beside that run’s logs (`$NIX_OFFICE_OUT` first, then its run ID subdirectory). The serial barriers in `run.sh` are:
 
 - `lifecycle-manager`, `lifecycle-reboot`, `services-engine-guest`, `update-manager` (QEMU/systemd) and `update-transaction` (store deletion and GC).
 - `agent-runtime`, `foundation-runtime`, `services-compose`, `services-plugins`, `services-tools`, `windows-browser`, `windows-desktop*` and `workspace-parallel` (live readiness or concurrency deadlines).
 - `admission-cli`, `admission-controls`, `admission-screen`, `tools-compat-project` (live acquisition or screening), `tools-catalog`, `tools-compat-{machine,full}`, `windows-baku` and `integration-all` (large closures, overlapping tool exports or runtime probes). `integration-all` activates an empty profile and an all-module fixture without external authentication.
-- `lock`, external consumers and new scenarios until reviewed for independence.
+- `update-input` (loopback forge), `lock`, external consumers and new scenarios until reviewed for independence.
 
 **Reuse evidence.** `runs.jsonl` records the commit, dirty flag, selected names, initial store kind, total milliseconds and each attempted step's status, milliseconds and log path. Builders and reviewers run focused checks. Reuse a clean result when `git diff --stat <evidence-commit>..HEAD -- <paths>` shows no relevant changes, including the scenario, harness, locks, shared modules and fixtures. Check local and consumer inputs too; a dirty flag alone cannot identify them. Cite the run and paths checked.
 

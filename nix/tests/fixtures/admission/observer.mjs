@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 const root = dirname(process.argv[1])
 const file = join(root, "admission-observer.ts")
 const { observer } = await import(file)
-const pins = await Bun.file(process.env.FIXTURE_RELEASES ?? "/src/nix/policy/releases.json").json()
+const pins = await globalThis.Bun.file(process.env.FIXTURE_RELEASES ?? "/src/nix/policy/releases.json").json()
 if (process.env.HOME !== "/home/dev") { throw Error("disposable fixture only") }
 const unsupported = Object.values(pins).filter(({url}) =>
   /^https:\/\/(awscli\.amazonaws\.com|teamwork-graph\.atlassian\.com|repo\.radeon\.com|download\.blender\.org|codeload\.github\.com\/anomalyco\/baku)\//.test(url))
@@ -20,4 +20,4 @@ mock.module(file, () => ({
     return () => { throw Error("no live fixture authority") }
   },
 }))
-console.error("FIXTURE ONLY: simulated checksum authority for ten exact pins")
+process.stderr.write("FIXTURE ONLY: simulated checksum authority for ten exact pins\n")

@@ -1,5 +1,6 @@
 # Functional fixtures use a private simulated observation ledger. The real
 # admission scenario separately requires pending and blocked paths.
+fixture_label="fixture observations: "
 empty=$(nix build --no-link --no-update-lock-file --print-out-paths "$OFFICE#checks.x86_64-linux.empty")
 jq --arg state "$HOME/compat-fixture" '.stateDir=$state' "$empty/home-files/.local/share/office/current.json" >"$HOME/compat-manifest"
 bun --no-install "$TESTS/fixtures/admission/state.mjs" "$HOME/compat-manifest" releases

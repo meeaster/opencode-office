@@ -95,7 +95,15 @@ reachability and age. The default returns `prefetchAllowed: true, ok: false`
 only for this stage. A custom command must explicitly approve that stage.
 Only then does Nix prefetch the exact revision. The updater reads its lock as
 data and merges the subtree without evaluating it or fetching dependencies.
-Full admission, including the new NAR hash, must return `ok: true` before build. The build uses explicit signed-cache settings and
+Full admission, including the new NAR hash, must return `ok: true` before build.
+It reads [the entire locked input policy](acquisition.md), including transitive
+module releases, package locks and image ledgers. Eligible trees missing from
+the store can be prefetched at this point. Pending observations defer an input
+with its path and the latest eligibility time; a hard refusal blocks it and
+restores the preceding staged lock. **The ten unsupported collection pins
+currently prevent every consumer of this revision from advancing**, even a
+pin-only update or a profile with those tools disabled. `--check` does not
+establish that a selected update can pass admission. The build uses explicit signed-cache settings and
 forbids lock changes.
 
 Preflight checks identity, service/job topology, tool executables, pin
@@ -146,12 +154,21 @@ already-fired jobs. Do not use automatic updates for irreversible migrations.
 ## Verification
 
 ```sh
-NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-admission update-discovery update-lock update-transaction update-manager
+NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-admission update-discovery update-input update-lock update-transaction update-manager
 ```
 
 `update-admission` supplies discovery metadata for the reviewed 2.5.1 release,
-rejects an altered digest with the real applied command and exercises the
-default admission, build, activation and commit from 2.5.0.
+rejects an altered digest and exercises the default admission command, build,
+activation and commit from 2.5.0. Its disposable helper models the missing
+checksum authorities with fixture observations; neither OpenCode digest is simulated.
+
+`update-input` runs `office update --timer` against a loopback TLS forge serving
+real Git history and archives. It checks the before-prefetch gate, Nix archive
+fetch, rejected module pin and unchanged checkout, graph import, full admission,
+pending module release and transitive revision at 72 hours minus 1 ms and at
+eligibility, frozen build, activated file contents and sole lock commit. It uses
+fixture observations, a controlled clock and a test checksum endpoint. This
+demonstrates the transaction, not live upstream readiness.
 
 Discovery uses a loopback metadata fixture and backdated local Git history.
 Lock persistence uses a local Git input, a Nix-generated lock change and

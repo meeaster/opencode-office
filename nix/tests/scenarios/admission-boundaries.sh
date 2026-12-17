@@ -39,7 +39,7 @@ fixture_admit() {
 if fixture_admit $((72*3600000-1)) >report; then fail "early admission"; fi
 jq -e '.reasons==["input ticker: younger than 72 hours"]' report
 fixture_admit $((72*3600000)) | jq -e '.ok and any(.paths[]; .evidence.kind=="first-seen")'
-pass "real policy admit defers backdated commit; controlled clock fixture crosses exactly 72 hours"
+pass "fixture observations: backdated commit deferred; controlled clock crosses exactly 72 hours"
 for usage in executable both; do
   sed -i -E "s/usage = \"[a-z]+\"/usage = \"$usage\"/" office.nix
   activate
@@ -74,7 +74,7 @@ done
 for app in office-claude office-codex; do
   for args in "update" "--model x update" "--name x update" "--json-schema s update" "-r abc update" \
     "--debug-file f plugin install x" "--unknown arg upgrade" "--plugin-url https://example.invalid/p.zip" \
-    "--plugin-url=x" "--file x" "--file=x" "-p text install" "-p --file x" "--print update plugin"; do
+    "--plugin-url=x" "--file x" "--file=x" "--teleport=x" "-p text install" "-p --file x" "--print update plugin"; do
     if "$app" $args 2>err; then fail "$app $args"; fi
     grep -F 'blocked:' err
     test ! -e "$HOME/children"
@@ -127,3 +127,19 @@ first=$(jq -er '.paths[]|select(.path=="input ticker")|.evidence.time' report)
 if fixture_admit $((73*3600000)) >report; then fail "admitted unsupported module pin"; fi
 jq -e '(.reasons|length)==1 and (.reasons[0]|startswith("input ticker: https://awscli"))' report
 pass "fixture observations: consumer blocked by input archive even after pending pin matures"
+(
+  cd "$HOME/ticker"
+  mkdir -p nix/modules/tools
+  cp -R /src/nix/modules/tools/opencode-drive nix/modules/tools/
+  echo '{"images":{"example.invalid/image@sha256:bad":{"metadata":"https://example.invalid","releaseDate":"2001-01-01T00:00:00Z"}}}' >nix/policy/ledger.json
+  sha256sum nix/policy/ledger.json | cut -d' ' -f1 >nix/policy/ledger.sha256
+  commit locks
+)
+rev=$(git -C "$HOME/ticker" rev-parse HEAD)
+nix flake prefetch --json git+file:///home/dev/ticker >prefetch
+jq --arg rev "$rev" --arg hash "$(jq -er .hash prefetch)" '.nodes.ticker.locked += {rev:$rev,narHash:$hash}' candidate/flake.lock >lock
+mv lock candidate/flake.lock
+if office policy admit candidate --json >report; then fail "admitted unprotected module"; fi
+jq -e 'any(.reasons[]; startswith("input ticker nix/policy: missing or mismatched ledger entry")) and
+  any(.reasons[]; startswith("input ticker: example.invalid/image@sha256:bad: modified or untrusted image receipt"))' report
+pass "sealed input ledger still needs trusted image receipts and transitive npm coverage"

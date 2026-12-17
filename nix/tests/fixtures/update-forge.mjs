@@ -4,8 +4,8 @@ import { appendFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 const git = (...args) => execFileSync("git", ["-C", "upstream", ...args], {encoding:"utf8"}).trim()
 const log = line => appendFileSync("events", line + "\n")
-Bun.serve({
-  hostname: "127.0.0.1", port: 443, tls: {key:Bun.file("key"), cert:Bun.file("cert")},
+globalThis.Bun.serve({
+  hostname: "127.0.0.1", port: 443, tls: {key:globalThis.Bun.file("key"), cert:globalThis.Bun.file("cert")},
   fetch(req) {
     const {hostname, pathname} = new URL(req.url)
     log(`${hostname} ${pathname}`)
@@ -18,9 +18,9 @@ Bun.serve({
     }
     const base = "/repos/example/ticker"
     if (hostname === "api.github.com") {
-      if (pathname === base+"/commits") return Response.json(history)
+      if (pathname === base+"/commits") { return Response.json(history) }
       for (const commit of history) {
-        if (pathname === base+"/commits/"+commit.sha) return Response.json(commit)
+        if (pathname === base+"/commits/"+commit.sha) { return Response.json(commit) }
         if (pathname === base+"/compare/HEAD..."+commit.sha) {
           return Response.json({status:"behind",merge_base_commit:{sha:commit.sha}})
         }
@@ -36,4 +36,4 @@ Bun.serve({
     return new Response("unexpected request", {status:404})
   },
 })
-await Bun.write("listening","ready")
+await globalThis.Bun.write("listening","ready")

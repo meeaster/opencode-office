@@ -5,7 +5,7 @@
 ## Isolated gates closed
 
 - `services-engine-guest`: real rootless Docker and Compose in an offline guest; restore both volume archives into fresh volumes. A fixture waits for container health before the production probe.
-- `update-manager`: real OpenCode 2.5.0 → 2.5.1, hold, restart and rollback. `update-admission` exercises the real policy gate separately.
+- `update-manager`: real OpenCode 2.5.0 → 2.5.1, hold, restart and rollback. `update-admission` and `update-input` exercise the transactions with fixture observations. See `admission-cli` and its `policy-admit.json` for real approval evidence and refusals.
 - `windows-desktop-api`: six Desktop adapters, authenticated API and event delivery with fixture providers.
 - `lifecycle-reboot`: two kernel boots, persistent home, missed timer catch-up and retained approval with manually started user managers.
 - [Acquisition](acquisition.md): cold package-manager receipts and independent Git ages. [Tools](tools.md): 35 required from the historical 37; `terminal-control` and `openwiki` intentionally removed.

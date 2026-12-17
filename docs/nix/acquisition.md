@@ -9,9 +9,27 @@ office policy admit ./candidate --verify-metadata
 office policy check
 ```
 
-Admission reads `flake.lock`, top-level `pins.json`, and `nix/policy/` plus the
-Office tool package locks. It does not import candidate Nix code. Its only Nix queries
-are `nix config show --json` without a flake target. `check` reads the applied record.
+Admission parses the consumer's `flake.lock` without importing candidate code.
+It checks `pins.json`, `nix/policy/` release and ledger data and the Office tool
+locks in the consumer **and in every locked input**, including third-party
+modules, transitive nodes and non-flake sources. Diagnostics name the lock node.
+`check` instead reads the applied record.
+
+After checking effective Nix settings and Git identity, the helper computes the
+standard `source` store path from the recursive SHA-256 (`narHash`) and checks
+local store validity. It can report the contents of an already local tree even
+when Git age is pending; this never grants eligibility. Only for an eligible
+revision missing locally does it run `nix flake prefetch --json` on the exact
+revision, requiring the returned hash and store path to match. Neither operation
+evaluates outputs or builds the candidate. It rejects linked policy paths and
+unsupported input subdirectories, submodules and LFS. The store and daemon
+are trusted. The gate covers the declared formats below, not arbitrary downloads
+hidden in code. `--screen` writes only the root ledger; screen changed module
+locks separately before consuming them.
+
+Selection depends on arbitrary Nix expressions. Admission therefore requires
+**the entire input** to pass, even for a consumer that disables every affected
+tool. This conservative refusal applies to automatic updates too.
 Both exit successfully only when required checks pass. JSON has `ok`, `paths`,
 `blocked` (unavailable operations, even if not requested), `traffic` (metadata versus downloads), and `reasons` (failed
 checks). A blocked operation is not a failure for an office that doesn't request it.
@@ -29,7 +47,7 @@ checks). A blocked operation is not a failure for an office that doesn't request
 | Executor | Setup and checking installed apps are separate from deployment | `apps deploy` refuses before the API, including catalog and server-side dependency installs. |
 | Office pre-commit | Only `local` or `meta`, language `system` or `unsupported` (implicit system for built-in meta hooks), no additional dependencies | The dispatcher validates and runs one snapshot. Remote hooks and installing languages are refused before pre-commit runs. Review local commands separately. |
 | Workspace | `usage = "workspace"` for editable content only; existing origin checks, no age requirement | For scripts, hooks, plugins, code built, sourced, placed on PATH or delivered to agents use `usage = "executable"` or `usage = "both"` when also reading as content. Require an approved HTTPS GitHub reference ending in `.git`, exact 40-hex `ref`, independent age and clean checkout. Mutable executable repos refused. Prefer an admitted flake input for delivery. |
-| Owner-installed applications | `owner-installed`: observe installed Claude, Hex, system Chrome and Deadbolt versions, no Office screening claim | Claude launch disables self-update; installer/update commands, Hex model install and Deadbolt installation are blocked. Hex can check an already active model. `office-deadbolt register` can register the bridge when the CLI, browser extension and its native host are already configured; vendor installation stays blocked. No Windows vendor download authorization. |
+| Owner-installed applications | `owner-installed`: observe installed Claude, Hex, system Chrome and Deadbolt versions, no Office screening claim | Claude launch disables self-update. Claude, Codex and Hex wrappers scan to `--` for installer, update, plugin and download operations, including `--plugin-url`, `--file`, teleport and local model pulls. Only Claude treats a keyword immediately after `-p` or `--print` as prompt text. Deadbolt installation is blocked. Hex can check an already active model. `office-deadbolt register` can register the bridge when the CLI, browser extension and its native host are already configured; vendor installation stays blocked. No Windows vendor download authorization. |
 | Python / user package managers | No Office-owned pip lock. Office's interactive firewall wrappers refuse pip, pip3, uv and uvx except for `--version`. | Arbitrary user processes outside the wrappers are outside this boundary. Interactive wrappers aren't Nix build protection. |
 
 `office.policy.minimumReleaseAgeHours` defaults to 72 and cannot be lowered.
@@ -100,9 +118,15 @@ The command never pre-ages them. Losing state restarts the wait. Applied
 Blender and all six Radeon repository packages (comgr, hip-runtime-amd,
 hsa-rocr, rocm-core, rocminfo and rocprofiler-register) lack a supported
 source digest/time verifier. Browse and the six Rust archives start pending.
-These prevent whole-collection admission. Functional scenarios use isolated,
-explicitly simulated observations; their passes are not acquisition evidence.
-The separate `admission-cli` real report must fail closed. Also blocked:
+These ten unsupported and seven pending pins block **every consumer of this
+collection**, even after the consumer's Git and image waits finish. Only the
+seven pending pins can mature without further verifier work. Unsupported URLs
+remain blocked even with an old first-seen record. `admission-cli` exports the
+real `policy-admit.json` refusal and checks that distinction. `integration-all`
+exports an applied `policy-check.txt`, not a passing admission. Functional
+fixtures (`tools-compat-full`, `integration-all`, update rehearsals) model
+checksum authorities for ten exact pins and use isolated fixture observations;
+their passes are not real admission evidence. Also blocked:
 remote or installing pre-commit hooks, unreviewable Compose builds and
 unadmitted images, Executor catalog and deployment, Hex model installation,
 vendor installers, Claude installation/upgrades and runtime pip/uv acquisition.

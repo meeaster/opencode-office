@@ -95,7 +95,7 @@ if office update --timer; then fail "accepted previous blocked tip"; fi
 unchanged
 advance "$day3"
 office update --timer
-jq -e '.status=="deferred" and .phase=="admission" and (.outcomes["input ticker"]|startswith("deferred: eligible from "))' "$last"
+jq -e '.status=="deferred" and .phase=="admission" and (.outcomes["input ticker"]|startswith("deferred: eligible from ") and contains("input ticker: pending") and contains("input dep: younger"))' "$last"
 jq -e 'any(keys[]; startswith("file:///home/dev/dep/")) and any(keys[]; startswith("https://static.rust-lang.org/dist/fixture#"))' "$state/admission/first-seen.json"
 unchanged
 advance "$((day3-1))"

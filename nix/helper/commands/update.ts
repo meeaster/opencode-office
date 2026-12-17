@@ -38,7 +38,7 @@ function admit(m: Office, source: string, beforePrefetch?: string) {
     return evidence.kind === "first-seen-pending" ? [string(evidence.eligibleFrom)] : []
   })
   if (dates.length && dates.length === reasons.length) {
-    throw new Error(`deferred: eligible from ${dates.sort().at(-1)}`)
+    throw new Error(`deferred: eligible from ${dates.sort().at(-1)}; ${reasons.join("; ")}`)
   }
   throw new Error("policy admission refused: " + (reasons.join("; ") || "no verdict"))
 }

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto"
 import { atomic } from "./secrets.ts"
 import { acquisitions } from "./compose.ts"
 import type { Project } from "./compose.ts"
-import { age, artifact, covered, inventory, parseLedger, publication, screen } from "../admission-packages.ts"
+import { age, artifact, covered, inventory, parseLedger, policyPath, publication, screen } from "../admission-packages.ts"
 import type { Ledger } from "../admission-packages.ts"
 import { assetEvidence } from "../admission-authority.ts"
 import { eligible, gitAge, observations, observeExact, Pending, source } from "../admission-git.ts"
@@ -55,7 +55,7 @@ function parsePin(data: unknown): Pin {
 function readInputs(path: string, prefetch?: string) {
   const lock = parse(readFileSync(path, "utf8"))
   const nodes = object(lock.nodes)
-  const inputs: Record<string, Lock> = Object.create(null)
+  const inputs: Record<string, Lock> = {}
   const roots = object(object(nodes[string(lock.root)]).inputs)
   if (lock.version !== 7 || !Object.keys(roots).length) { throw new Error("invalid flake.lock") }
   for (const entry of Object.values(nodes)) {
@@ -70,13 +70,13 @@ function readInputs(path: string, prefetch?: string) {
     if (id === lock.root) { continue }
     const p = object(object(entry).locked)
     if (p.dir !== undefined || p.submodules || p.lfs) { throw new Error(`input ${id}: unsupported flake tree options`) }
-    inputs[id] = {
+    Object.defineProperty(inputs, id, { enumerable: true, value: {
       type: string(p.type), rev: string(p.rev), narHash: id === prefetch && p.narHash === undefined ? "" : string(p.narHash),
       host: p.host === undefined ? undefined : string(p.host),
       owner: p.owner === undefined ? undefined : string(p.owner),
       repo: p.repo === undefined ? undefined : string(p.repo),
       url: p.url === undefined ? undefined : string(p.url),
-    }
+    } })
   }
   if (prefetch && inputs[prefetch]?.narHash !== "") { throw new Error("expected one unhashed prefetch input") }
   return inputs
@@ -242,8 +242,8 @@ export default async function policy(m: Admission, args: Array<string>) {
       const inspect = async (root: string, prefix: string) => {
         const folder = join(root, "nix/policy")
         const pins = inventory(root)
-        const file = join(folder, "ledger.json")
-        const seal = join(folder, "ledger.sha256")
+        const file = policyPath(folder, "ledger.json")
+        const seal = policyPath(folder, "ledger.sha256")
         const existing = existsSync(file) ? readFileSync(file, "utf8") : undefined
         const images = existing ? parse(existing).images : undefined
         if (existing !== undefined && digest(existing) !== readFileSync(seal, "utf8").trim()) {
@@ -267,8 +267,8 @@ export default async function policy(m: Admission, args: Array<string>) {
           if (realpathSync(folder) !== folder) { throw new Error("refusing symlinked ledger directory") }
           if (!m.admissionBin || !pins.length) { throw new Error("enable office.policy.screening and declare packages") }
         } else if (pins.length || existsSync(file)) {
-          const data = existing ?? readFileSync(file, "utf8")
-          const candidate = parseLedger(data)
+          if (existing === undefined) { throw new Error("missing nix/policy/ledger.json") }
+          const candidate = parseLedger(existing)
           const trusted = parseLedger(readFileSync(m.admissionLedger, "utf8"))
           for (const a of pins) {
             const r = covered(a, candidate, candidateAge, now)
@@ -282,17 +282,18 @@ export default async function policy(m: Admission, args: Array<string>) {
             row(prefix + a.url, [...classes, "screened"], { kind: "registry-publish-time", ...r })
           }
         }
-        for (const f of [join(root, "pins.json"), join(folder, "releases.json")]) {
+        for (const f of [policyPath(root, "pins.json"), policyPath(folder, "releases.json")]) {
           if (!existsSync(f)) { continue }
           const declared = parse(readFileSync(f, "utf8"))
           for (const [id, entry] of Object.entries(object(declared.pins ?? declared))) {
-            await pin(prefix + id, parsePin(entry), candidateAge)
+            const label = prefix + id
+            await check(label, () => pin(label, parsePin(entry), candidateAge))
           }
         }
         return { pins, images, folder, file, seal }
       }
       for (const [id, path] of trees) {
-        await check(`input ${id} policy`, async () => { await inspect(path, `input ${id}: `) })
+        await check(`input ${id} nix/policy`, async () => { await inspect(path, `input ${id}: `) })
       }
       const { pins, images, folder, file, seal } = await inspect(root, "")
       if (!reasons.length && m.admissionBin && flags.includes("--screen")) {
