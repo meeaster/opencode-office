@@ -31,12 +31,12 @@ nix eval --offline --no-update-lock-file --json .#homeConfigurations.controller.
 office_cli policy admit .#controller --json >/out/controller.json || { jq .reasons /out/controller.json; fail controller; }
 # Prepare the reviewed controller and stock build dependencies, not tool payloads.
 nix build --no-link --no-update-lock-file .#homeConfigurations.controller.activationPackage
-nix build --no-link --impure --expr 'with (builtins.getFlake "git+file:///src").inputs.nixpkgs.legacyPackages.x86_64-linux; [ stdenvNoCC patchelf stdenv.cc.cc.lib ]'
+nix build --no-link --impure --expr 'with (builtins.getFlake "git+file:///src").inputs.nixpkgs.legacyPackages.x86_64-linux; [ stdenvNoCC patchelf stdenv.cc.cc.lib alsa-lib procps ripgrep bubblewrap socat ]'
 build_tool() {
   nix build --offline --option substitute false --no-link --print-out-paths --no-update-lock-file \
     "path:$snapshot#homeConfigurations.$id.config.office.tools.$id.exposed"
 }
-for id in uv pnpm ghui terragrunt codex claude opencode; do
+for id in codex claude opencode uv pnpm ghui terragrunt; do
   echo "REAL: $id"
   rm -f tools.lock.json
   nix eval --offline --no-update-lock-file --json ".#officeSelections.$id" >"$HOME/selection"
@@ -65,7 +65,7 @@ for id in uv pnpm ghui terragrunt codex claude opencode; do
     uv) printf '[project]\nname="demo"\nversion="1.2.3"\nrequires-python=">=3.12"\n' >pyproject.toml; "$exe" version --offline --short | grep -Fx 1.2.3; "$package/bin/uvx" --help >/dev/null ;;
     pnpm) "$exe" config get registry | grep 'https://' ;;
     codex) "$exe" completion bash >"$HOME/completion"; grep -q codex "$HOME/completion" ;;
-    terragrunt) "$exe" hcl fmt --help | grep -i 'format' ;;
+    terragrunt) echo "inputs = { answer = 42 }" >terragrunt.hcl; "$exe" hcl validate ;;
     *) OPENCODE_DISABLE_MODELS_FETCH=1 "$exe" --help >"$HOME/help"; test -s "$HOME/help" ;;
   esac
   pass "REAL: $id $version admitted, selected executable and offline replay $package"

@@ -57,11 +57,11 @@ function stock(nixpkgs: string, system: string, hints: Array<string>, options: A
     maybe = name: let r = builtins.tryEval (p.\${name}.drvPath or null); in if r.success then r.value else null;
   in {
     empty = p.emptyDirectory.drvPath;
-    roots = map maybe ([
+    roots = [ ((p.formats.toml {}).generate "reference.toml" {}).drvPath ] ++ map maybe ([
       "systemd" "shared-mime-info" "jq" "sd-switch" "desktop-file-utils" "nixos-render-docs"
       "util-linux" "bun" "ripgrep" "gnupg" "libxkbcommon" "numactl" "libxi" "vulkan-loader"
       "libxxf86vm" "dpkg" "autoPatchelfHook" "unzip" "nodejs_26" "python315" "gitMinimal"
-      "libxcrypt-legacy" "kubernetes-helm" "fluxcd" "stdenvNoCC"
+      "alsa-lib" "procps" "bubblewrap" "socat" "libxcrypt-legacy" "kubernetes-helm" "fluxcd" "stdenvNoCC"
     ] ++ [ ${names} ]);
   }`
   const ref = parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--expr", reference]))
