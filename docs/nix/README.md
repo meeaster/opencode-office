@@ -114,6 +114,7 @@ See the [independent fixture](../../nix/tests/fixtures/third-party/module.nix) a
 - [Repositories, references, worktrees, hooks and editable seeds](workspace.md)
 - [Secrets, Compose, Executor, apps, AWS, GitHub, Atlassian and Datadog](services.md)
 - [Desktop, Agent Desktop, browser, Hex and Baku](windows.md)
+- [Replacement counts, retained code and retirement gates](retirement.md)
 
 ## Command map
 
