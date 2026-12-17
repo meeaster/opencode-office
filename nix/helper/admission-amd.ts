@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { object, parse, string } from "./admission-json.ts"
@@ -37,6 +37,7 @@ function authenticate(key: Buffer, envelope: Buffer, fingerprint: string) {
     const status = gpg("--output", "Release", "--decrypt", "InRelease")
     const valid = status.filter(row => row[1] === "VALIDSIG")
     if (status.filter(row => row[1] === "NEWSIG").length !== 1 ||
+        status.filter(row => row[1] === "PLAINTEXT").length !== 1 ||
         !status.some(row => row[1] === "GOODSIG") || valid.length !== 1 ||
         valid[0][2] !== fingerprint || valid[0][11] !== fingerprint ||
         !["8", "9", "10"].includes(valid[0][9]) || valid[0][10] !== "01") {
@@ -86,7 +87,9 @@ async function snapshot(base: string, suite: string, origin: string, version: st
 let packages: ReturnType<typeof snapshot> | undefined
 
 export function amdObserver(url: string, hex: string) {
-  const policy = parse(readFileSync(join(import.meta.dir, "../policy/amd.json"), "utf8"))
+  const file = join(import.meta.dir, "../policy/amd.json")
+  if (!existsSync(file)) { throw new Error("declared-unverified: AMD signing key policy unavailable") }
+  const policy = parse(readFileSync(file, "utf8"))
   if (policy.independentlyVerified !== true) { throw new Error("declared-unverified: AMD signing key needs independent validation") }
   const fingerprint = string(policy.fingerprint)
   const version = string(policy.version)
