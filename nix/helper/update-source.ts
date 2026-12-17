@@ -1,13 +1,18 @@
+import type { Lock, Office, Pins, Seen } from "./update-discovery.ts"
 import { createHash } from "node:crypto"
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 
-export function run(cmd: string[], cwd?: string) {
+export function run(cmd: Array<string>, cwd?: string) {
   const result = Bun.spawnSync(cmd, { cwd, stderr: "inherit" })
   if (!result.success) { throw new Error(`failed: ${basename(cmd[0])}`) }
   return result.stdout.toString().trimEnd()
 }
-export function json(path: string) { return JSON.parse(readFileSync(path, "utf8")) }
+export function json<T>(path: string, valid: (value: unknown) => value is T): T {
+  const value: unknown = JSON.parse(readFileSync(path, "utf8"))
+  if (!valid(value)) { throw new Error("invalid update record: " + basename(path)) }
+  return value
+}
 export function write(path: string, value: unknown) {
   const temp = `${path}.${process.pid}`
   writeFileSync(temp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600, flag: "wx" })
@@ -16,7 +21,7 @@ export function write(path: string, value: unknown) {
 
 export function checkout(directory: string, state: string) {
   const dir = realpathSync(directory)
-  const git = (...args: string[]) => run(["git", "--no-optional-locks", ...args], dir)
+  const git = (...args: Array<string>) => run(["git", "--no-optional-locks", ...args], dir)
   const owned = ["flake.lock", "pins.json"]
   if (git("rev-parse", "--show-toplevel") !== dir || realpathSync(state).startsWith(dir + "/")) {
     throw new Error("use a Git configuration root separate from update state")
@@ -50,7 +55,7 @@ export function checkout(directory: string, state: string) {
   function unchanged(stage?: string) {
     if (JSON.stringify(baseline(stage)) !== JSON.stringify(initial)) { throw new Error("conflict: configuration changed") }
   }
-  function persist(stage: string, files: string[], commit: boolean) {
+  function persist(stage: string, files: Array<string>, commit: boolean) {
     unchanged()
     const backups = new Map<string, string>()
     try {
@@ -83,4 +88,36 @@ export function checkout(directory: string, state: string) {
     return git("rev-parse", "HEAD")
   }
   return { unchanged, persist, dir, head: initial.head, digest: initial.digest }
+}
+
+function record(value: unknown): value is {
+  root?: unknown; nodes?: unknown; version?: unknown; time?: unknown; metadata?: unknown;
+  name?: unknown; stateDir?: unknown; services?: unknown; jobPrograms?: unknown; lifecycle?: unknown;
+  update?: unknown; machine?: unknown; tools?: unknown
+} {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function sourceLock(value: unknown): value is Lock {
+  return record(value) && typeof value.root === "string" && record(value.nodes) &&
+    Object.hasOwn(value.nodes, value.root)
+}
+
+export function sourcePins(value: unknown): value is Pins {
+  return record(value) && Object.values(value).every(pin => record(pin) && typeof pin.version === "string")
+}
+
+export function observations(value: unknown): value is Seen {
+  return record(value) && Object.values(value).every(entry =>
+    record(entry) && typeof entry.time === "string" && typeof entry.metadata === "string")
+}
+
+export function generationList(value: unknown): value is Array<string> {
+  return Array.isArray(value) && value.every((dir: unknown) => typeof dir === "string")
+}
+
+export function candidateManifest(value: unknown): value is Office {
+  return record(value) && typeof value.name === "string" && typeof value.stateDir === "string" &&
+    record(value.services) && record(value.jobPrograms) && record(value.lifecycle) && record(value.update) &&
+    record(value.machine) && record(value.tools)
 }

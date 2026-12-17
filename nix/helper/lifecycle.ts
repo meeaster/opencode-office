@@ -294,7 +294,7 @@ export function guardUpdate(m: Manifest) {
   }
 }
 
-export async function snapshotServices(m: Manifest, backup: string, options: string[]) {
+export async function snapshotServices(m: Manifest, backup: string, options: Array<string>) {
   if (m.machine.managing) { await claim(m) }
   guardUpdate(m)
   const approvals = records(m)
@@ -311,10 +311,10 @@ export async function snapshotServices(m: Manifest, backup: string, options: str
 }
 
 export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnType<typeof snapshotServices>>,
-  rollback: boolean, options: string[]) {
+  rollback: boolean, options: Array<string>) {
   if (m.machine.managing) { await claim(m) }
   const approvals = records(m)
-  const pending: string[] = []
+  const pending: Array<string> = []
   for (const [id, old] of Object.entries(snapshot.approvals)) {
     const desired = m.services[id]
     const current = approvals[id]

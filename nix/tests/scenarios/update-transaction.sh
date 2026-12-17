@@ -1,0 +1,120 @@
+owner
+cp /src/nix/modules/update/pins.json pins.json
+sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./update.nix ];|' flake.nix
+cat >update.nix <<'NIX'
+{ lib, pkgs, ... }:
+let
+  pin = (builtins.fromJSON (builtins.readFile ./pins.json)).opencode;
+  tool = (pkgs.writeShellScriptBin "fixture" "echo ${pin.version}") // { inherit (pin) version; };
+in {
+  office.tools.opencode = { package = tool; bins = [ "fixture" ]; floors.fixture = "2.5.0"; };
+  office.update = {
+    directory = "/home/dev/office-config";
+    admitCommand = [ "/home/dev/admit" ];
+    preflightCommand = [ "/home/dev/preflight" ];
+  };
+  home.activation.inject = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    if [[ -e /home/dev/fail-all || (-e /home/dev/fail-activation && ${pin.version} != 2.5.1) ]]; then exit 17; fi
+  '';
+}
+NIX
+cat >"$HOME/admit" <<'SH'
+#!/bin/sh
+set -eu
+test "$2" = --json
+test "$1" != "$HOME/office-config"
+test -e "$1/flake.lock"
+test ! -e "$HOME/block"
+echo '{"ok":true}'
+SH
+cat >"$HOME/preflight" <<'SH'
+#!/bin/sh
+set -eu
+test -x "$1/activate"
+test ! -e "$HOME/fail-preflight"
+if test -e "$HOME/change"; then echo owner >>"$HOME/office-config/flake.lock"; fi
+SH
+chmod +x "$HOME"/{admit,preflight}
+# The executable is a version-printing fixture. No packaged release is fetched.
+cat >"$HOME/run.ts" <<'TS'
+import update from "/src/nix/helper/commands/update.ts"
+const m = await Bun.file(process.env.MANIFEST!).json()
+const version = process.argv[2]
+const file = "opencode-linux-x64.tar.gz"
+await update(m, [], async () => [{
+  tag_name: `v${version}`, draft: false, prerelease: false, published_at: "2020-01-01T00:00:00Z",
+  assets: [{ name: file, digest: `sha256:${"a".repeat(64)}`,
+    browser_download_url: `https://github.com/anomalyco/opencode/releases/download/v${version}/${file}` }],
+}])
+TS
+touch unrelated staged
+commit fixture
+activate
+state=$HOME/.local/state/office/personal/updates
+test ! -e "$HOME/.config/systemd/user/office-personal-job-office-update.timer"
+pass "manual mode has no timer"
+echo owner >unrelated
+echo staged >staged
+git add staged
+entry=$(git ls-files -s staged)
+reject() {
+  local status=$1 phase=$2
+  if bun "$HOME/run.ts" 2.5.2 >"$HOME/error" 2>&1; then fail "accepted $status"; fi
+  cat "$HOME/error"
+  readlink -f "$MANIFEST"
+  ls -l "$HOME/.local/state/nix/profiles" || :
+  jq -e --arg status "$status" --arg phase "$phase" '.status == $status and .phase == $phase' "$state/last.json"
+  test "$(fixture)" = 2.5.1
+  git diff --exit-code HEAD -- pins.json
+  test "$(git ls-files -s staged)" = "$entry"
+}
+echo dirty >>flake.lock
+reject conflict baseline
+git restore flake.lock
+touch "$HOME/block"
+reject blocked admission
+rm "$HOME/block"
+echo 'throw "intentional build failure"' >>update.nix
+reject failed build
+git restore update.nix
+touch "$HOME/fail-preflight"
+reject failed preflight
+rm "$HOME/fail-preflight"
+touch "$HOME/change"
+reject conflict preflight
+grep -Fx owner flake.lock
+git restore flake.lock
+rm "$HOME/change"
+touch "$HOME/fail-activation"
+reject 'failed, rolled back' activation
+rm "$HOME/fail-activation"
+pass "dirty lock, refused admission, build, preflight, concurrent edit and failed activation"
+for i in {2..8}; do
+  bun "$HOME/run.ts" "2.5.$i"
+  test "$(fixture)" = "2.5.$i"
+  test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = pins.json
+  test "$(git ls-files -s staged)" = "$entry"
+  grep -Fx owner unrelated
+  eval "gen$i=$(realpath "$(jq -r '.[-1]' "$state/history.json")/candidate")"
+done
+pass "seven switches, pin-only commits, staged and dirty files preserved"
+jq -e 'length == 5' "$state/history.json"
+test "$(find "$state" -name candidate -type l | wc -l)" -eq 5
+for profile in "$HOME/.local/state/nix/profiles/home-manager" /nix/var/nix/profiles/per-user/dev/home-manager "$HOME/.nix-profile"; do
+  if [[ -L $profile ]]; then nix-env --profile "$profile" --delete-generations old; fi
+done
+nix-store --delete "$gen2" "$gen3"
+nix-store --gc --max-freed 1
+for gen in "$gen4" "$gen5" "$gen6" "$gen7" "$gen8"; do
+  test -x "$gen/activate"
+  nix-store --query --roots "$gen" | grep -F "$state/"
+done
+pass "GC removes two obsolete generations and leaves five rooted"
+touch "$HOME/fail-all"
+if bun "$HOME/run.ts" 2.5.9; then fail rollback; fi
+office status | jq -e '.updates.last.status == "rollback failed" and .updates.recoveryRequired'
+dir=$(jq -er .dir "$state/transaction.json")
+test -x "$dir/previous/activate"
+test -x "$dir/candidate/activate"
+if office update --check; then fail interrupted; fi
+pass "rollback failure keeps both roots and blocks further updates"

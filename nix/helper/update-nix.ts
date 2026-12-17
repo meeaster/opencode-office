@@ -1,10 +1,15 @@
 const cache = "https://cache.nixos.org/"
 const key = "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
 
-function settings(options: string[]) {
+function valid(config: unknown): config is Record<string, { value: unknown }> {
+  return config !== null && typeof config === "object" && !Array.isArray(config)
+}
+
+function settings(options: Array<string>) {
   const child = Bun.spawnSync(["nix", ...options, "config", "show", "--json"], { stderr: "ignore" })
   if (!child.success) { throw new Error("cannot verify effective Nix settings") }
-  const config = JSON.parse(child.stdout.toString())
+  const config: unknown = JSON.parse(child.stdout.toString())
+  if (!valid(config)) { throw new Error("invalid effective Nix settings") }
   const urls = config.substituters?.value
   const keys = config["trusted-public-keys"]?.value
   if (!Array.isArray(urls) || urls.length > 1 || urls.some(url => url !== cache && url !== cache.slice(0, -1))) {

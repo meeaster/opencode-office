@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { guardUpdate, reconcileServices, snapshotServices } from "../lifecycle.ts"
-import { discover, github, type Lock, type Office, type Pins } from "../update-discovery.ts"
+import type { Lock, Office, Pins, Seen } from "../update-discovery.ts"
+import { discover, github } from "../update-discovery.ts"
 import { nixOptions } from "../update-nix.ts"
-import { checkout, json, run, write } from "../update-source.ts"
+import { checkout, json, run, write, candidateManifest, sourceLock, sourcePins, observations, generationList } from "../update-source.ts"
 import { secret } from "../runtime.ts"
 
 const manifest = ".local/share/office/current.json"
@@ -20,13 +21,14 @@ function generation(m: Office) {
 
 function admit(m: Office, source: string) {
   const child = Bun.spawnSync([...m.update.admitCommand, source, "--json"], { stderr: "inherit" })
-  if (!child.success || JSON.parse(child.stdout.toString()).ok !== true) {
+  const verdict: unknown = child.success && JSON.parse(child.stdout.toString())
+  if (!verdict || typeof verdict !== "object" || !("ok" in verdict) || verdict.ok !== true) {
     throw new Error("blocked: policy admission refused")
   }
 }
 
+const keys = (value: Office["services"] | Office["jobPrograms"]) => Object.keys(value).sort().join("\0")
 function preflight(m: Office, next: Office, gen: string, pins: Pins) {
-  const keys = (value: object) => Object.keys(value).sort().join("\0")
   if (m.name !== next.name || m.dir !== next.dir || m.stateDir !== next.stateDir ||
       m.machine.managing !== next.machine.managing || keys(m.services) !== keys(next.services) ||
       keys(m.jobPrograms) !== keys(next.jobPrograms) || keys(m.lifecycle) !== keys(next.lifecycle) ||
@@ -35,7 +37,7 @@ function preflight(m: Office, next: Office, gen: string, pins: Pins) {
     if (pins[id] && pins[id].version !== tool.version) { throw new Error("pin not selected by candidate") }
     for (const bin of Object.values(tool.bins)) { run(["test", "-x", bin]) }
   }
-  if (next.opencode && run([next.opencode.executable!, "--version"]) !== next.opencode.version) {
+  if (next.opencode && (!next.opencode.executable || run([next.opencode.executable, "--version"]) !== next.opencode.version)) {
     throw new Error("unexpected OpenCode version")
   }
   if (m.update.preflightCommand.length) { run([...m.update.preflightCommand, gen]) }
@@ -55,9 +57,9 @@ async function transaction(m: Office, state: string, action: string, get: typeof
   const journal = join(state, "transaction.json")
   if (existsSync(journal)) { throw new Error("intervention required: interrupted update or failed rollback") }
   const history = join(state, "history.json")
-  const ledger = join(state, "first-seen.json")
-  const seen = existsSync(ledger) ? json(ledger) : {}
-  const result = { phase: "baseline", changes: [] as string[], deferred: [] as string[], pending: [] as string[],
+  const ledger = join(m.stateDir, "admission", "first-seen.json")
+  const seen: Seen = existsSync(ledger) ? json(ledger, observations) : {}
+  const result = { phase: "baseline", changes: [] as Array<string>, deferred: [] as Array<string>, pending: [] as Array<string>,
     outside: m.claude ? ["owner-installed Claude"] : [] }
   function report(status: string) {
     const record = { ...result, status, at: new Date().toISOString() }
@@ -69,12 +71,15 @@ async function transaction(m: Office, state: string, action: string, get: typeof
   let restore: (() => Promise<void>) | undefined
   try {
     const owner = checkout(u.directory ?? process.cwd(), state)
-    const lock: Lock = json(join(owner.dir, "flake.lock"))
+    const lock: Lock = json(join(owner.dir, "flake.lock"), sourceLock)
     const file = join(owner.dir, "pins.json")
-    const pins: Pins = existsSync(file) ? json(file) : {}
+    const pins: Pins = existsSync(file) ? json(file, sourcePins) : {}
     result.phase = "discovery"
     const plan = await discover(m, lock, pins, seen, Date.now(), get)
-    write(ledger, seen)
+    if (plan.inputs.length || Object.keys(m.update.inputs).length) {
+      mkdirSync(join(m.stateDir, "admission"), { recursive: true, mode: 0o700 })
+      write(ledger, seen)
+    }
     result.changes = plan.changes
     result.deferred = plan.deferred
     if (!plan.changes.length) { return report(plan.deferred.length ? "deferred" : "current") }
@@ -88,7 +93,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     dir = mkdtempSync(join(state, "generation-"))
     const stage = join(dir, "source")
     owner.unchanged(stage)
-    const files: string[] = []
+    const files: Array<string> = []
     if (plan.inputs.length) {
       files.push("flake.lock")
       write(join(stage, "flake.lock"), lock)
@@ -100,13 +105,13 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     result.phase = "admission"
     admit(m, stage)
     const options = nixOptions()
-    const nix = (...args: string[]) => run(["nix", ...options, ...args], stage)
+    const nix = (...args: Array<string>) => run(["nix", ...options, ...args], stage)
     if (plan.inputs.length) {
       for (const id of plan.inputs) {
         const input = lock.nodes[id].locked
         const ref = `github:${input.owner}/${input.repo}/${input.rev}`
-        const data = JSON.parse(nix("flake", "prefetch", "--json", ref))
-        if (!data.hash?.startsWith("sha256-")) { throw new Error("missing flake content hash") }
+        const data: unknown = JSON.parse(nix("flake", "prefetch", "--json", ref))
+        if (!data || typeof data !== "object" || !("hash" in data) || typeof data.hash !== "string" || !data.hash.startsWith("sha256-")) { throw new Error("missing flake content hash") }
         input.narHash = data.hash
       }
       write(join(stage, "flake.lock"), lock)
@@ -118,7 +123,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       `path:${stage}#homeConfigurations.${u.profile}.activationPackage`)
     const gen = realpathSync(candidate)
     result.phase = "preflight"
-    const next: Office = json(join(gen, "home-files", manifest))
+    const next: Office = json(join(gen, "home-files", manifest), candidateManifest)
     preflight(m, next, gen, pins)
     if (next.opencode) { await secret(next.opencode.passwordFile) }
     owner.unchanged()
@@ -130,7 +135,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const snapshot = await snapshotServices(m, backup, options)
     const receipt = { dir, old, gen, snapshot, head: owner.head, baseline: owner.digest, changes: plan.changes }
     write(join(dir, "receipt.json"), receipt)
-    const generations: string[] = existsSync(history) ? json(history) : []
+    const generations: Array<string> = existsSync(history) ? json(history, generationList) : []
     result.phase = "activation"
     const mark = () => write(journal, { ...receipt, phase: result.phase })
     mark()
@@ -176,20 +181,20 @@ async function transaction(m: Office, state: string, action: string, get: typeof
         await restore()
         rmSync(journal)
         status += ", rolled back"
-      } catch (failure) {
+      } catch (error_) {
         retain = true
         report("rollback failed")
-        throw new Error(`rollback failed: ${String(failure)}; original: ${reason}`)
+        throw new Error(`rollback failed: ${String(error_)}; original: ${reason}`, { cause: error_ })
       }
     }
     report(status)
-    throw new Error(`${status} (${result.phase}): ${reason}`)
+    throw new Error(`${status} (${result.phase}): ${reason}`, { cause: error })
   } finally {
     if (dir && !retain) { rmSync(dir, { recursive: true, force: true }) }
   }
 }
 
-export default async function update(m: Office, args: string[], get = github) {
+export default async function update(m: Office, args: Array<string>, get = github) {
   const [action = "apply"] = args
   if (args.length > 1 || (args.length && !["--timer", "--check"].includes(action))) {
     throw new Error("usage: office update [--check]")
@@ -208,7 +213,7 @@ export default async function update(m: Office, args: string[], get = github) {
     }
     await transaction(m, state, action, get)
   } finally {
-    lock.stdin.end()
+    await lock.stdin.end()
     await lock.exited
   }
 }

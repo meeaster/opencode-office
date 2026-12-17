@@ -10,11 +10,11 @@ export interface Office extends Manifest {
     commit: boolean
     path: string
     inputs: Record<string, string>
-    notifyCommand: string[]
-    admitCommand: string[]
-    preflightCommand: string[]
+    notifyCommand: Array<string>
+    admitCommand: Array<string>
+    preflightCommand: Array<string>
   }
-  policy: { minimumReleaseAgeHours: number; ages: Record<string, number> }
+  policy: { minimumReleaseAgeHours: number; ages: Record<string, number>; sources?: { flakes: Array<string> } }
   tools: Record<string, Manifest["tools"][string] & { hold?: string; floors: Record<string, string> }>
   claude?: unknown
 }
@@ -42,13 +42,13 @@ export interface Lock {
   nodes: Record<string, { inputs: Record<string, string>; original: Revision; locked: Revision }>
 }
 export type Pins = Record<string, Pin>
-export type Seen = Record<string, number>
+export type Seen = Record<string, { kind: string; time: string; metadata: string }>
 type Release = {
   draft: boolean
   prerelease: boolean
   tag_name: string
   published_at: string
-  assets: { name: string; digest: string; browser_download_url: string }[]
+  assets: Array<{ name: string; digest: string; browser_download_url: string }>
 }
 type Commit = { sha: string; commit: { committer: { date: string } } }
 const api = "https://api.github.com/repos/"
@@ -64,17 +64,34 @@ function date(value: string) {
   return Date.parse(value)
 }
 
-export async function github(url: string): Promise<unknown> {
-  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30000) })
+function record(value: unknown): value is { tag_name?: unknown; draft?: unknown; prerelease?: unknown; assets?: unknown; name?: unknown; sha?: unknown; commit?: unknown; committer?: unknown; date?: unknown } {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+function release(value: unknown): value is Release {
+  return record(value) && typeof value.tag_name === "string" && typeof value.draft === "boolean" &&
+    typeof value.prerelease === "boolean" && Array.isArray(value.assets) &&
+    value.assets.every((file: unknown) => record(file) && typeof file.name === "string")
+}
+function commit(value: unknown): value is Commit {
+  return record(value) && typeof value.sha === "string" && record(value.commit) &&
+    record(value.commit.committer) && typeof value.commit.committer.date === "string"
+}
+
+export async function github(url: string): Promise<Array<Release> | Array<Commit> | Commit> {
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) })
   if (!response.ok) { throw new Error(`GitHub metadata: HTTP ${response.status}`) }
-  return response.json()
+  const data: unknown = await response.json()
+  if (Array.isArray(data) && data.every(release)) { return data }
+  if (Array.isArray(data) && data.every(commit)) { return data }
+  if (commit(data)) { return data }
+  throw new Error("invalid GitHub metadata")
 }
 
 // Only metadata is read here. Even a perfectly valid Git date is NOT an age witness.
 export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, now = Date.now(), get = github) {
-  const changes: string[] = []
-  const deferred: string[] = []
-  const inputs: string[] = []
+  const changes: Array<string> = []
+  const deferred: Array<string> = []
+  const inputs: Array<string> = []
   const hours = Math.max(72, m.policy.minimumReleaseAgeHours)
   for (const [id, pin] of Object.entries(pins)) {
     if (id !== "opencode" || pin.recipe !== "github-release" || pin.source !== "upstream-release" ||
@@ -86,14 +103,15 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, no
     if (!tool || tool.hold) { continue }
     if (tool.version !== pin.version) { throw new Error("conflict: applied OpenCode differs from pins.json") }
     const minimum = Math.max(hours, ...Object.keys(tool.floors).map(key => m.policy.ages[key] ?? 0))
-    const releases = await get(`${api}${repo}/releases?per_page=100`) as Release[]
+    const releases = await get(`${api}${repo}/releases?per_page=100`)
+    if (!Array.isArray(releases) || !releases.every(release)) { throw new Error("invalid releases") }
     let best = pin
     for (const release of releases) {
       const tag = release.tag_name
       const version = tag.slice(1)
       if (release.draft !== false || release.prerelease !== false || !tag.startsWith("v") || !stable.test(version) ||
           Bun.semver.order(version, best.version) <= 0) { continue }
-      if (date(release.published_at) > now - minimum * 3600000) {
+      if (date(release.published_at) > now - minimum * 3_600_000) {
         deferred.push(`${id} ${version}: younger than ${minimum}h`)
         continue
       }
@@ -113,21 +131,30 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, no
   for (const [id, source] of Object.entries(m.update.inputs)) {
     const key = lock.nodes[lock.root].inputs[id]
     const node = typeof key === "string" && lock.nodes[key]
-    if (!node || !/^[\w.-]+$/.test(id) || !/^[\w.-]+\/[\w.-]+$/.test(source) ||
+    if (!node || !m.policy.sources?.flakes.includes("github:" + source) || !/^[\w.-]+$/.test(id) || !/^[\w.-]+\/[\w.-]+$/.test(source) ||
         ![node.locked, node.original].every(r => r.type === "github" && `${r.owner}/${r.repo}` === source) ||
         !/^[0-9a-f]{40}$/.test(node.locked.rev ?? "")) { throw new Error("blocked: unexpected flake source") }
     if (node.original.rev) { continue }
     const ref = node.original.ref ? `&sha=${encodeURIComponent(node.original.ref)}` : ""
-    const commits = await get(`${api}${source}/commits?per_page=100${ref}`) as Commit[]
+    const commits = await get(`${api}${source}/commits?per_page=100${ref}`)
+    if (!Array.isArray(commits) || !commits.every(commit)) { throw new Error("invalid commits") }
     const current = commits.findIndex(c => c.sha === node.locked.rev)
     if (current < 0) { throw new Error(`blocked: ${id} baseline outside GitHub history window`) }
     let selected: Commit | undefined
     for (const c of commits.slice(0, current)) {
       if (!/^[0-9a-f]{40}$/.test(c.sha)) { throw new Error("blocked: invalid GitHub revision") }
       const identity = `github:${source}/${c.sha}`
-      const first = seen[identity] ??= now
+      const url = `${api}${source}/commits/${c.sha}`
+      if (!seen[identity] && c === commits[0]) {
+        const observed = await get(url)
+        if (Array.isArray(observed) || observed.sha !== c.sha) { throw new Error("blocked: GitHub revision mismatch") }
+        seen[identity] = { kind: "first-seen", time: new Date(now).toISOString(), metadata: url }
+      }
+      const evidence = seen[identity]
+      if (!evidence || evidence.kind !== "first-seen" || evidence.metadata !== url) { continue }
+      const first = Date.parse(evidence.time)
       if (!Number.isSafeInteger(first) || first <= 0) { throw new Error("blocked: invalid first-seen ledger") }
-      if (first <= now - hours * 3600000) { selected = c; break }
+      if (first <= now - hours * 3_600_000) { selected = c; break }
     }
     if (selected) {
       node.locked.rev = selected.sha
