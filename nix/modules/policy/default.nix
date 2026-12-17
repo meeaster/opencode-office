@@ -46,7 +46,10 @@ in {
         (gitEvidence."${gitSource p}/${p.rev}".narHash or p.narHash) == p.narHash;
       message = "office.policy: unapproved or unlocked flake input ${id}";
     }) inputs ++ lib.mapAttrsToList (id: t: {
-      assertion = approved t.provenance && t.provenance.version == lib.getVersion t.package;
+      assertion = t.provenance.version == lib.getVersion t.package &&
+        (if t.provenance.source or "" == "local" then
+          inputs ? ${id} && builtins.attrNames t.provenance == [ "source" "version" ]
+         else approved t.provenance);
       message = "office.policy: unapproved source, missing hash or incomplete provenance for ${id}";
     }) o.tools ++ lib.mapAttrsToList (id: pin: {
       assertion = approved pin;

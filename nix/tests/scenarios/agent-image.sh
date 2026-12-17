@@ -16,6 +16,7 @@ cat >bot.nix <<'NIX'
   home.stateVersion = "26.11";
   office = {
     name = "bot";
+    policy.sources.flakes = [ "file:///src" ];
     opencode.server = { stateDir = "/home/dev/state"; passwordSecret = "password"; };
     secrets.password.path = "/run/password";
     scratch.enable = true;

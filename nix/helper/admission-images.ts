@@ -11,7 +11,8 @@ export function admitImage(m: Images, image: string, now = Date.now()) {
   }
   const registry = image.split("/")[0]
   const record = m.imageLedger?.[image]
-  if (!m.policy.sources.registries.includes(registry) || !record || !record.metadata.startsWith("https://")) {
+  if ((!registry.includes(".") && !registry.includes(":") && registry !== "localhost") ||
+      !m.policy.sources.registries.includes(registry) || !record || new URL(record.metadata).protocol !== "https:") {
     throw new Error("blocked: unadmitted Compose registry or image digest")
   }
   age(record.releaseDate, m.policy.minimumReleaseAgeHours, now)

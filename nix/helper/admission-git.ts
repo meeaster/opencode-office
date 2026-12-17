@@ -1,5 +1,6 @@
 import { object, parse, string } from "./admission-json.ts"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
+import { atomic } from "./commands/secrets.ts"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { age, metadata } from "./admission-packages.ts"
@@ -61,8 +62,11 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
       if (commit.sha !== rev) { throw new Error("forge revision mismatch") }
     }
     evidence = { kind: "first-seen", time: new Date(now).toISOString(), metadata: url }
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileSync(path, JSON.stringify({ ...seen, [key]: evidence }, null, 2) + "\n", { mode: 0o600 })
+    // Other references can finish their forge requests while this one is in flight.
+    const latest = existsSync(path) ? parse(readFileSync(path, "utf8")) : {}
+    if (!Object.hasOwn(latest, key)) {
+      atomic(path, JSON.stringify({ ...latest, [key]: evidence }, null, 2) + "\n")
+    }
   }
   if (!evidence) { throw new Error("missing independent Git age evidence") }
   if (evidence.kind === "forge-event") {

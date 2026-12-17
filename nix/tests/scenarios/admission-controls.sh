@@ -88,6 +88,8 @@ jq '.nodes.nixpkgs.locked.owner = "unapproved"' /src/flake.lock >candidate/flake
 deny "unapproved Git source" offline policy admit candidate --json
 jq '.nodes.nixpkgs.locked.narHash = .nodes["home-manager"].locked.narHash' /src/flake.lock >candidate/flake.lock
 deny "changed input narHash" offline policy admit candidate --json
+jq 'del(.nodes.nixpkgs)' /src/flake.lock >candidate/flake.lock
+deny "missing flake input lock" offline policy admit candidate --json
 cp /src/flake.lock candidate/
 jq '{sfw:.}' /src/nix/policy/sfw.json >candidate/pins.json
 office policy admit candidate --json >report

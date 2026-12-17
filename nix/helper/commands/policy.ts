@@ -54,7 +54,16 @@ function readInputs(path: string) {
   const lock = parse(readFileSync(path, "utf8"))
   const nodes = object(lock.nodes)
   const inputs: Record<string, Lock> = {}
-  if (lock.version !== 7 || !object(nodes[string(lock.root)]).inputs) { throw new Error("invalid flake.lock") }
+  const roots = object(object(nodes[string(lock.root)]).inputs)
+  if (lock.version !== 7 || !Object.keys(roots).length) { throw new Error("invalid flake.lock") }
+  for (const entry of Object.values(nodes)) {
+    for (const target of Object.values(object(object(entry).inputs ?? {}))) {
+      if (Array.isArray(target) && target.every(part => typeof part === "string")) { continue }
+      if (typeof target !== "string" || !Object.hasOwn(nodes, target) || target === lock.root) {
+        throw new Error("missing flake input lock")
+      }
+    }
+  }
   for (const [id, entry] of Object.entries(nodes)) {
     if (id === lock.root) { continue }
     const p = object(object(entry).locked)
@@ -77,7 +86,7 @@ const knownBlocks = [
 
 function releaseURL(m: Admission, pin: Pin) {
   const url = new URL(pin.url)
-  if (url.protocol !== "https:" || url.href !== pin.url || url.username || url.password || url.search || url.hash ||
+  if (url.protocol !== "https:" || url.href !== pin.url || url.username || url.password || url.search || url.hash || pin.url.includes("%") ||
       !m.policy.sources.releases.some(p => p.endsWith("/") && pin.url.startsWith(p))) {
     throw new Error("unapproved release URL")
   }
@@ -140,6 +149,15 @@ export default async function policy(m: Admission, args: Array<string>) {
   async function pin(id: string, p: Pin, floor: number) {
     await check(id, async () => {
       const label = `${id} ${p.version} (${p.source}) ${p.url ?? ""}`
+      if (p.source === "local" && !admit && !p.url && !hash(p)) {
+        const lock = m.lockedInputs[id]
+        if (!lock) { throw new Error("missing local tool input") }
+        const repo = source(lock)
+        const policy = { ...m.policy, minimumReleaseAgeHours: floor }
+        const evidence = await gitAge({ ...m, policy }, repo, lock.rev, false, false, now)
+        row(label, classes, { ...evidence, repo, rev: lock.rev })
+        return
+      }
       if (p.source === "nixpkgs") {
         if (p.url || hash(p)) { throw new Error("external pin cannot claim nixpkgs provenance") }
         row(label, ["signed-cache"])
@@ -198,16 +216,17 @@ export default async function policy(m: Admission, args: Array<string>) {
         if (!m.admissionBin || !pins.length) { throw new Error("enable office.policy.screening and declare packages") }
       } else if (pins.length || existsSync(file)) {
         const data = existing ?? readFileSync(file, "utf8")
-        ledger = parseLedger(data)
+        const candidate = parseLedger(data)
         if (pins.length && digest(data) !== readFileSync(seal, "utf8").trim()) { throw new Error("modified admission ledger") }
         const trusted = parseLedger(readFileSync(m.admissionLedger, "utf8"))
         for (const a of pins) {
-          const r = covered(a, ledger, candidateAge, now)
+          const r = covered(a, candidate, candidateAge, now)
           const encoded = JSON.stringify(r)
           if (JSON.stringify(trusted[a.url]) !== encoded && !existsSync(join(receipts, digest(encoded)))) {
             throw new Error(`modified or untrusted receipt: ${a.name}@${a.version}; run --screen`)
           }
           if (verify && await publication(a) !== r.releaseDate) { throw new Error("registry metadata mismatch") }
+          ledger[a.url] = r
           row(a.url, [...classes, "screened"], { kind: "registry-publish-time", ...r })
         }
       }

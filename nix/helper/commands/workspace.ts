@@ -143,7 +143,7 @@ export async function checkouts(m: Workspace, groups: Array<Group>, check = fals
       }
       const common = metadata(bin, root, dir)
       origin(bin, m.dir, dir, url, group)
-      if (entry.usage === "executable" && (git(bin, dir, "rev-parse", "HEAD") !== ref ||
+      if (entry.usage === "executable" && ((check && git(bin, dir, "rev-parse", "HEAD") !== ref) ||
           git(bin, dir, "status", "--porcelain", "--ignored") !== "")) {
         throw new Error("executable reference differs from its admitted revision")
       }

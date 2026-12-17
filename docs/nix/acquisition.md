@@ -56,6 +56,9 @@ by the **exact** image string, with `releaseDate` (UTC RFC3339) and `metadata`
 (HTTPS publication record). Review that record against the digest; Office checks
 its presence and age, not a registry signature. Build dates aren't publication dates.
 
+For an input building its own tool, `{ source = "local"; inherit version; }`
+requires a same-name locked flake input and inherits its Git checks.
+
 GitHub Actions run creation and PR merge times in [git.json](../../nix/policy/git.json)
 are forge assertions for the exact revision, not cryptographic proof of publication.
 For a new revision, admission queries the approved repository's commit API (or the local object store for an explicitly listed file URL) and
