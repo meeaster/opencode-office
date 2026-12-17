@@ -23,6 +23,7 @@ if [[ $1 == prepare ]]; then
   chown -R 1000:1000 /nix
   exit
 fi
+if [[ $1 == update-input ]]; then echo "127.0.0.1 api.github.com github.com codeload.github.com static.rust-lang.org" >>/etc/hosts; fi
 boot=${BOOT:?missing prepared tools}
 chown -R 1000:1000 /src /home/dev
 exec "$boot/bin/setpriv" --reuid=1000 --regid=1000 --clear-groups --reset-env \
