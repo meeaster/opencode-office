@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs"
 
-const [folder, id, output] = process.argv.slice(2)
+const [folder, prefix, id, output] = process.argv.slice(2)
 const read = file => readFileSync(file, "utf8")
 const lock = globalThis.Bun.YAML.parse(read("pnpm-lock.yaml"))
 // All non-builtin runtime imports of the collection's plugin graph are
@@ -34,7 +34,8 @@ if (folder === "packages/office")
 
 writeFileSync("entry.js", `import plugin from "./${folder}/plugin/index.ts";
 export * from "./${folder}/plugin/index.ts";
-export default { ...plugin, id: ${JSON.stringify(id)} };`)
+if (plugin.id !== ${JSON.stringify(id)}) throw new Error("Declared OpenCode ID differs from plugin.id in " + ${JSON.stringify(folder)});
+export default { ...plugin, id: ${JSON.stringify(prefix)} + plugin.id };`)
 const result = await globalThis.Bun.build({
   entrypoints: ["./entry.js"], target: "bun", env: "disable", macros: false,
   external: ["effect", "effect/*", "@opencode/plugin", "@opencode/plugin/*"],

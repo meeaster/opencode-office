@@ -17,7 +17,10 @@ let
 in {
   options.office.office.enable = lib.mkEnableOption "workspace guidance";
   config = lib.mkIf o.office.enable {
-    office.opencode.bundles = lib.mkIf o.opencode.enable { office.settings = { inherit text; }; };
+    office.opencode.bundles.office = lib.mkIf o.opencode.enable {
+      settings = { inherit text; };
+      source = ./.;
+    };
     home.packages = [ (pkgs.writeShellScriptBin "office-instructions" ''
       root=${lib.escapeShellArg o.dir}
       case "$(${pkgs.coreutils}/bin/realpath -m -- "''${1:-$root}")/" in

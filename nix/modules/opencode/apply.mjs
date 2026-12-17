@@ -29,9 +29,16 @@ function regular(path) {
   return readFileSync(path, "utf8")
 }
 
+function privateFile(path) {
+  const info = stat(path)
+  if (!info?.isFile() || info.uid !== process.getuid() || info.mode & 0o077)
+    { throw new Error("Expected owner-only regular file: " + path) }
+  return regular(path)
+}
+
 function publish(path, content) {
   if (stat(path)) {
-    const previous = regular(path)
+    const previous = privateFile(path)
     if (previous === content) { return }
     if (checking) { throw new Error("Drift at " + path) }
   } else if (checking) { throw new Error("Missing " + path) }
@@ -47,10 +54,9 @@ function record(value) {
 function overlay() {
   const path = join(dir, "office.local.json")
   if (!stat(path)) { return {} }
-  if (stat(path).uid !== process.getuid() || stat(path).mode & 0o077)
-    { throw new Error("Expected owner-only office.local.json") }
+  const text = privateFile(path)
   try {
-    const data = JSON.parse(regular(path))
+    const data = JSON.parse(text)
     if (record(data) && Object.values(data).every(record)) { return data }
   } catch { /* Never quote input from private settings. */ }
   throw new Error("Expected office.local.json to map package names to settings objects")
@@ -67,14 +73,16 @@ const local = overlay()
 const packages = Object.fromEntries(Object.entries(plugins).map(([key, plugin]) =>
   [key, merge(plugin.settings, local[key] ?? {})]))
 const snapshot = JSON.stringify({ name, generation, packages })
-const previous = stat(receipt) && JSON.parse(regular(receipt))
-if (stat(current) && (!previous || regular(current) !== regular(join(applied, previous.generation, "settings.json"))))
+const previous = stat(receipt) && JSON.parse(privateFile(receipt))
+if (previous && !/^[a-z0-9]{32}-office-plugins\.json$/.test(previous.generation))
+  { throw new Error("Invalid plugin generation receipt") }
+if (stat(current) && (!previous || privateFile(current) !== privateFile(join(applied, previous.generation, "settings.json"))))
   { throw new Error("Unowned or changed applied settings: " + current) }
 
 function materialize(root, create) {
   function put(path, data) {
     if (create) { writeFileSync(path, data, { mode: 0o600, flag: "wx" }) }
-    else if (regular(path) !== data)
+    else if (privateFile(path) !== data)
       { throw new Error("Retained delivery differs at " + path + "; for private settings changes increment office.opencode.overlayRevision") }
   }
   directory(root)

@@ -1,0 +1,82 @@
+# Agent delivery
+
+In the template's `office.nix`, add this alongside `office.name`:
+
+```nix
+office.opencode = { enable = true; integration.enable = true; };
+office.office.enable = true;
+office.skills.enable = true;
+office.workflows.enable = true;
+office.knowledge.enable = true;
+office.fanout.enable = true;
+office.scratch.enable = true;
+office.worktrees.enable = true;
+```
+
+Follow [the frozen build and switch instructions](README.md). Run `office check` and `office-skills list`. Start `opencode` in the workspace. For a managed server use `office status` and `office ready`. A switch alone need not change a running server. Upgrade from outside the target server.
+
+## Choose consumers
+
+Packages contribute a public directory containing `SKILL.md` via `office.agent.skills.<id>.source`, text via `office.agent.instructions.<key>` and argv via `office.agent.mcp.<id>.command`. Put public variables in `environment`, secret **names** in `secretEnv`. Each enabled consumer gets these independently. `office.agent.plugins."<full-id>".opencode.source` takes an already runnable plugin; its `options` are public. OpenCode plugin hooks, skills and tools run only there.
+
+| Enable | Use |
+|---|---|
+| `office.opencode.enable` | `opencode` selects the generated config. `office.opencode.integration.enable` adds Explore, authoring and session skills and the `ignore_claude_synced_skills` / `ignore_skill_folders` filters. Native overrides go in `office.opencode.settings`; replacing generated arrays such as `plugins` can prevent readiness. |
+| `office.claude.enable` | `office-claude` calls your `claude` with a separate config directory, plugin, instructions and MCP. Inside the office it appends the session hook and supplies instruction discovery settings unless you passed `--settings`. Native `claude` stays available. |
+| `office.codex.enable` | `office-codex` sets `CODEX_HOME` under `~/.local/share/office/<name>/codex` with managed config, skills and AGENTS.md. Native `codex` is also installed. Reviewed nixpkgs updates replace the installer and update timer. |
+
+### Standalone skills
+
+`office.skills.enable` also links selected skills into `<workspace>/.agents/skills` even without OpenCode. Track public local skills in the configuration Git repo. To pin external skills declare a reviewed input in `flake.nix`, e.g. `inputs.guides = { url = "git+file:///absolute/path/to/guides"; flake = false; };`. Pass `inputs` to `mkOffice` and accept it in your module:
+
+```nix
+{ inputs, ... }: {
+  office.skills = {
+    enable = true;
+    sources = {
+      local.source = ./skills/local;
+      review.source = inputs.guides.outPath + "/skills/review";
+      optional = { source = ./skills/optional; enable = false; };
+    };
+  };
+}
+```
+
+Use the actual skill ID as the key. `office-skills list` replaces `office skills list`; `office-skills check` and `office check` detect drift. `nix flake update guides`, review, commit `flake.lock` and switch replaces `skills update` and sync. Check release age and provenance separately: Nix input downloads bypass Socket Firewall. Switching repairs missing links. An owner replacement conflicts while selected and survives withdrawal. Disable or remove an offer to withdraw. A native runtime may discover other skills elsewhere. Visibility is not permission.
+
+## OpenCode plugin authors
+
+```nix
+office.opencode.bundles.notes = {
+  origin = "local";
+  source = ./notes; # plugin/index.ts, skills/, templates/
+  settings = { format = "short"; };
+  assets = [ "skills" "templates" ];
+};
+```
+
+The key is the package name for `readAppliedSettings` and `packageFolderOf`. `id` defaults to that name and must match the original exported ID. The server receives `office.core.<id>` for `origin = "core"` (default, code from the collection), `office.<office-name>.<id>` for `local`, and the unchanged ID for `external`. Keep these stable for plugin storage. Public assets default to `skills` when present. For core plugins, `source` selects assets, not replacement code.
+
+Bun builds offline without macros or environment inlining. The collection's dependencies are local modules, built-ins and the host's `effect` and `@opencode/plugin` externals; the build checks both pins against `pnpm-lock.yaml`. Additional dependencies for local or external packages go in `dependencies` as an already resolved node_modules tree (without @office/core); any fetch needs its own pin, hash, age and screening evidence.
+
+Before activating, ignore `/office.local.json`, `/.office/` and `/.agents/skills/` in the **workspace**, outside the configuration flake. Nix values, input trees and generated configs are readable in the store. An optional `office.local.json` (mode 600) maps bundle names to private **non-secret** settings, e.g. `{"notes":{"format":"long"}}`. Objects merge recursively; arrays and scalars replace. Increment `office.opencode.overlayRevision` on each private edit. Reusing a generation with different bytes fails. Keep the matching overlay separately for rollback. Activation refuses unowned snapshots.
+
+For `office settings get` read the bundle entry in `<workspace>/.office/runtime/settings.json` (current, private). `~/.local/share/office/current.json` names the activated `applied` directory under `<stateDir>/applied/<generation>`. The bound reader sees only that plugin's retained settings and linked assets. The server unit references the public plan to keep its closure alive while approved. Retained directories are not collected automatically. Withdraw by disabling the contributor and switching, then upgrading any held service. This does not erase storage.
+
+`office.opencode.panels.<name>` takes a built GUI CJS file. `office-panels <desktop-command>` sets the native config directory with panel package exports for a local app. The manifest's `panelConfig` points to that directory. This does not edit another machine's settings.
+
+## Package switches
+
+- `office.office.enable`: workspace prompt, Office skills, compact tool and `office-instructions [folder]` (formerly `office instructions`). Select shared tools separately. Tool upgrades are reviewed lock changes.
+- `office.workflows.enable`: live `workflows/<id>/skill/SKILL.md` and `workflows/_shared/<name>/SKILL.md`. Use `workflow_search` for metadata, `workflow_inspect` for permission-checked review and `skill` only for explicit runs. Loading asks by default. Workflow tool code is trusted and imported on discovery. Never expose the workflow directory as standalone skills.
+- `office.knowledge.enable`: editable knowledge seed, prompt index, knowledge-base skill and checker. For daily reviews set `office.knowledge.maintenance.enabled`, `models.{coordinator,investigator,writer}` (`provider/model`), optional `directories`, `schedule` and `timezone`. To retire a schedule, first disable maintenance and reload with the plugin still enabled.
+- `office.fanout.enable`: fanout skill and Code Mode agents. `office.warming.enable`: warming plugin and panel. Select e.g. `office.warming.models."provider/model" = {};`; defaults are `cacheTTL = "5m"` and `window = "30m"`.
+- `office.scratch.enable`: scratch guidance, no deletion. `office.worktrees.enable`: OpenCode worktree directory, guidance and read-only `office-worktrees` diagnostics. Review warnings before removing a checkout.
+- `office.artifact-share = { enable = true; url = "https://example.org/reports"; };`: share-artifact skill, editable artifacts and Pages workflow seeds. `office-artifacts --settings`, `office-artifacts <output>` and `office-artifacts --prepare` replace the settings command and direct renderer invocation. Review the public snapshot and workflow before publishing. Preparation refuses to overwrite a snapshot.
+
+## Not verified here
+
+- Real Claude: from the workspace run `office-claude`, inspect `/mcp` and the skill menu, and check session guidance. Codex: run `office-codex` and inspect `/skills` and `/mcp`. No authenticated model calls were made.
+- Desktop: `office-panels opencode-desktop` on a compatible Linux GUI host, connect and toggle warming on a test session. Windows registration/rendering needs a separate host adapter. Provider pings and scheduled model reviews require an authorized test account; inspect the daily automation after `office up --upgrade`.
+- GitHub Pages: after reviewing the prepared snapshot and pinned actions, run `gh workflow run publish-artifacts.yml` only in an authorized test repository. Local preview does not test deployment.
+- Rehearse rollback with the matching private overlay and retained approved service on a disposable user. Home Manager rollback does not restore external systems.

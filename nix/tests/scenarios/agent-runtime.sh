@@ -3,6 +3,14 @@ third_party
 cp -r "$TESTS/fixtures/agent-probe" probe
 mkdir -p probe/data "$HOME/office/workflows/demo/skill" "$HOME/office/knowledge/articles"
 echo first >probe/data/value
+mkdir -p vendor/plugin deps/example
+echo 'export const id = "vendor.example"' >deps/example/index.js
+cat >vendor/plugin/index.ts <<'TS'
+import { Plugin } from "@opencode/plugin/effect"
+import { Effect } from "effect"
+import { id } from "example"
+export default Plugin.define({ id, effect: () => Effect.void })
+TS
 echo '# Discovery' >"$HOME/office/knowledge/articles/fixture.md"
 printf '%s\n' '---' 'description: Demo fixture.' '---' 'Sample body' >"$HOME/office/workflows/demo/skill/SKILL.md"
 umask 077
@@ -16,6 +24,7 @@ cat > local.nix <<'NIX'
     opencode = {
       enable = true;
       bundles.probe = { source = ./probe; origin = "local"; settings.version = "one"; assets = [ "data" ]; };
+      bundles.vendor = { source = ./vendor; origin = "external"; id = "vendor.example"; dependencies = ./deps; };
       integration.enable = true;
       server = {
         enable = true;
@@ -58,6 +67,7 @@ jq -e '.blocked == "denied" and .allowed and .effect == "ask" and .hidden and
   .entries.scratch and .entries.worktrees' "$HOME/office/contracts.json"
 pass "delivered workflow permission, inspect and search contracts; prompt guidance and knowledge index"
 jq -e '.loaded | (.plugins | index("office.personal.probe")) and (.plugins | index("example.ticker")) and
+  (.plugins | index("vendor.example")) and (.plugins | index("office.core.warming")) and
   (.skills | index("fixture-one-first")) and (.skills | index("write-workflow")) and
   (.skills | index("share-artifact")) and (.skills | index("fanout")) and
   (.skills | index("skill-creator")) and (.skills | index("knowledge-base"))' "$HOME/ready.log"
@@ -86,6 +96,11 @@ else
 fi
 pass "private overlay outside closure, API, logs and process arguments"
 old=$(jq -r .applied "$MANIFEST")
+chmod 644 "$old/probe/settings.json"
+if office check; then fail "accepted world-readable retained settings"; fi
+chmod 600 "$old/probe/settings.json"
+office check
+pass "retained private settings drift is reported"
 sed -i 's/version = "one"/version = "two"/' local.nix
 echo second >probe/data/value
 commit update

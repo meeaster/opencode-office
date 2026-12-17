@@ -1,4 +1,4 @@
-{ pkgs, source, id, name, core ? false, dependencies ? null }:
+{ pkgs, source, prefix, id, name, core ? false, dependencies ? null }:
 let
   # Resolve @office/core via its actual exports, including relative imports
   # outside plugin/. Never take node_modules from the build machine.
@@ -21,5 +21,5 @@ in pkgs.runCommand "office-plugin-${name}" {
     ''}
   ''}
   bun --no-install --no-env-file --config=/dev/null ${./.}/bundle.mjs \
-    ${if core then "packages/${name}" else "extra"} ${pkgs.lib.escapeShellArg id} "$out"
+    ${if core then "packages/${name}" else "extra"} ${pkgs.lib.escapeShellArgs [ prefix id ]} "$out"
 ''

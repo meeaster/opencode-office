@@ -13,7 +13,7 @@ for repo in repos/*; do
   [[ ! -v "seen[$common]" ]] || continue
   seen[$common]=1
   base=$(git -C "$repo" symbolic-ref --quiet refs/remotes/origin/HEAD) || base=
-  branch= path= locked= prunable=
+  branch= path= locked= prunable= main=yes
   while IFS= read -r -d "" field; do
     case "$field" in
       "worktree "*) path=${field#worktree } ;;
@@ -21,16 +21,20 @@ for repo in repos/*; do
       locked*) locked=yes ;;
       prunable*) prunable=yes ;;
       "")
-        if [[ -n $path && $path != "$PWD/repos/"* && ! $locked ]]; then
-          if [[ $prunable && ! -e "$path" ]]; then
-            printf 'Missing %q; inspect git -C %q worktree prune --dry-run\n' "$path" "$repo" >&2
+        if [[ ! $main && -n $path && $path != "$PWD/repos/"* && ! $locked ]]; then
+          if [[ $prunable ]]; then
+            if [[ -e "$path" ]]; then
+              printf 'Inspect unusable worktree %q\n' "$path" >&2
+            else
+              printf 'Missing %q; inspect git -C %q worktree prune --dry-run\n' "$path" "$repo" >&2
+            fi
           elif [[ $branch && $base ]] &&
               git -C "$repo" merge-base --is-ancestor "$branch" "$base" &&
               status=$(git -C "$path" status --porcelain) && [[ -z $status ]]; then
             printf 'Merged into %q; inspect git -C %q worktree remove %q\n' "$base" "$repo" "$path" >&2
           fi
         fi
-        branch= path= locked= prunable=
+        branch= path= locked= prunable= main=
         ;;
     esac
   done < <(git -C "$repo" worktree list --porcelain -z)

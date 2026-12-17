@@ -19,8 +19,8 @@ let
     prefix = { core = "office.core."; local = "office.${o.name}."; external = ""; }.${b.origin};
     id = prefix + b.id;
     entry = import ../../lib/plugin.nix {
-      inherit pkgs name id;
-      inherit (b) source dependencies;
+      inherit pkgs name prefix;
+      inherit (b) source dependencies id;
       core = b.origin == "core";
     };
   in {

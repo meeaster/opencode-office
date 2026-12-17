@@ -34,7 +34,15 @@ in {
       '';
       assets = [ "skills" ];
     };
-    office.seeds.artifacts.source = pkg + "/seed/artifacts";
+    office.seeds.artifacts.source = pkgs.runCommand "artifact-share-seed" {} ''
+      cp -r ${pkg}/seed/artifacts "$out"
+      chmod -R u+w "$out"
+      substituteInPlace "$out/README.md" \
+        --replace-fail 'bun --no-install .office/packages/artifact-share/scripts/build-site.ts' 'office-artifacts' \
+        --replace-fail 'office sync' 'home-manager switch' \
+        --replace-fail 'ArtifactShare' 'office.artifact-share' \
+        --replace-fail 'office.ts' 'office.nix'
+    '';
     office.seeds.".github/workflows/publish-artifacts.yml".source = pkg + "/seed/.github/workflows/publish-artifacts.yml";
     home.packages = [ (pkgs.writeShellScriptBin "office-artifacts" ''
       set -eu
