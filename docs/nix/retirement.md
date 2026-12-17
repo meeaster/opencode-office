@@ -1,8 +1,16 @@
 # Retirement ledger
 
-**This branch deletes no legacy code.** The legacy path is the only one meeting the acquisition policy and it still runs the owner's office. “Replaceable now” is about the Nix execution path; it does not authorize removing dependencies of that live path. First prove screening and release age on a cold acquisition, then the host and integration gates below, then a reversible owner cutover. Only then remove superseded entry points and their dependencies together. Rebuild all bundles and check the installed collection after pruning.
+**This branch deletes no legacy code.** The live owner still relies on the legacy path. Retire it only after a reversible cutover, then prune dependencies and rebuild the installed collection.
 
-## Scope
+## Isolated gates closed
+
+- `services-engine-guest`: real rootless Docker and Compose in an offline guest; restore both volume archives into fresh volumes. A fixture waits for container health before the production probe.
+- `update-manager`: real OpenCode 2.5.0 → 2.5.1, hold, restart and rollback. `update-admission` exercises the real policy gate separately.
+- `windows-desktop-api`: six Desktop adapters, authenticated API and event delivery with fixture providers.
+- `lifecycle-reboot`: two kernel boots, persistent home, missed timer catch-up and retained approval with manually started user managers.
+- [Acquisition](acquisition.md): cold package-manager receipts and independent Git ages. [Tools](tools.md): 35 required from the historical 37; `terminal-control` and `openwiki` intentionally removed.
+
+## Scope (historical phase-one counts)
 
 From the repository root, sum `wc -l` over Git-tracked files (newline counts, including blanks and comments). For example `git ls-files -z nix/modules | xargs -0 wc -l`. The left side counts **all** edition files, separating tests and docs. For code comparisons use only `.nix`, `.ts`, `.mjs` and `.sh` outside tests on that side, versus all `.ts` in `src/`, `sdk/`, `packages/` excluding `test/`, `tests/`, `vendor/`, `*.test.ts` and `*.d.ts`. Count each legacy file once, using the first matching row below. Excludes legacy launch scripts, locks, guides, native UI, data and other languages. No projection of net deletions from these counts.
 
@@ -37,11 +45,11 @@ Paths below exclude retained rows. A check includes porting missing behavior or 
 
 | Legacy paths | Lines | Gate |
 | --- | ---: | --- |
-| `src/{project,launcher}/`, `src/features/{tools,mise-integration,setup,recovery}/`, `src/{runtime-policy,versions,tool,lock-schema}.ts` | 7,451 | Cold bootstrap, update and recovery with enforced screening and 72-hour admission for all fetches and substitutes, including rejected pins |
-| `src/features/compose/`, `src/commands/compose.ts` | 1,180 | Run `nix/tests/scenarios/services-engine.bash` in the disposable rootless VM and restore archived bytes |
+| `src/{project,launcher}/`, `src/features/{tools,mise-integration,setup,recovery}/`, `src/{runtime-policy,versions,tool,lock-schema}.ts` | 7,451 | Trusted bootstrap, full production discovery, interruption recovery and live denial/outage semantics |
+| `src/features/compose/`, `src/commands/compose.ts` | 1,180 | Production cold-start timing, database recovery and provider image admissions |
 | `packages/*/desktop/**`, `packages/{desktop,baku,hex,browser,agent-desktop,atlassian}/` | 3,960 | Real Windows/WSL Desktop pages and APIs, browser pairing, Agent Desktop, Hex capture, HIP render and Jira checks in [Windows](windows.md) |
-| `packages/{executor,design,chatgpt-apps,github,aws,datadog,secrets}/` | 3,196 | Real engine restore, deploy complete apps, link accounts, exercise provider credentials and rotation per [Services](services.md) |
-| `packages/{opencode,claude,codex,systemd,cron,warming,knowledge,skills,fanout,workflows}/` | 10,097 | Two real OpenCode versions through hold/upgrade/rollback, native inspection/pairing, real Claude/Codex discovery and scheduled maintenance |
+| `packages/{executor,design,chatgpt-apps,github,aws,datadog,secrets}/` | 3,196 | Protected app deployment, link accounts, exercise provider credentials and rotation per [Services](services.md) |
+| `packages/{opencode,claude,codex,systemd,cron,warming,knowledge,skills,fanout,workflows}/` | 10,097 | Physical WSL reboot and linger, native inspection/pairing, real Claude/Codex discovery and scheduled maintenance |
 | `packages/{tools,shell,mise-integration,typescript-lint,secret-scanning,commit-hooks}/` | 596 | Screened tool inventory and project-local override rehearsal with approved versions on the target host |
 | **Gated** | **26,480** | |
 

@@ -127,8 +127,12 @@ already-fired jobs. Do not use automatic updates for irreversible migrations.
 ## Verification
 
 ```sh
-NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-discovery update-lock update-transaction update-manager
+NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-admission update-discovery update-lock update-transaction update-manager
 ```
+
+`update-admission` supplies discovery metadata for the reviewed 2.5.1 release,
+rejects an altered digest with the real applied command and exercises the
+default admission, build, activation and commit from 2.5.0.
 
 Discovery uses a loopback metadata fixture and backdated local Git history.
 Lock persistence uses a local Git input, a Nix-generated lock change and

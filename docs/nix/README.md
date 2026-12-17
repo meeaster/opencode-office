@@ -4,7 +4,7 @@ For x86-64 Linux (including WSL), with Git, Nix flakes and a Home Manager user p
 
 ## Start with no agents
 
-First review the collection and its `flake.lock` as files. Even `nix eval` can run untrusted expressions and fetch inputs. Review new modules, build scripts, caches and signing keys before running Nix; never auto-accept a project's Nix settings. A lock verifies content, not publisher trust, release eligibility or Socket Firewall coverage. Nix substitutes, flake downloads, fixed-output fetches and transitive npm/Cargo fetches are **not screened by Office's existing wrappers**. This blocks a policy-equivalent migration.
+First review the collection and its `flake.lock` as files. Even `nix eval` can run untrusted expressions and fetch inputs. Review new modules, build scripts, caches and signing keys before running Nix; never auto-accept a project's Nix settings. A lock verifies content, not publisher trust, release eligibility or Socket Firewall coverage. Use a trusted applied helper to [admit the candidate](acquisition.md) **before** evaluating it. Only reviewed declarations are covered. Nix uses approved sources, independently aged revisions, verified hashes and trusted caches. Office-owned package-manager archives require cold Socket Firewall admission, including transitive packages. The helper cannot bootstrap its own trust: provision a reviewed helper and settings separately.
 
 Use a trusted, committed local checkout while this edition is unpublished. The template names the public repository. Before publication the explicit override below locks its input to your local Git repository; keep that repo available. For sharing, use a reachable, reviewed Git URL in the consumer and regenerate the lock.
 
@@ -14,11 +14,14 @@ mkdir ../my-office-config && cd ../my-office-config
 git init
 nix flake init -t "$collection"
 # Set username, homeDirectory and workspace paths in office.nix and work.nix.
+# For a local collection add its exact "file:///..." URL to
+# office.policy.sources.flakes in both trusted and target profiles.
 git add flake.nix office.nix work.nix .gitignore
 nix flake lock --override-input office "$collection"
 git add flake.lock
 git diff --cached
 git commit -m 'Select office inputs'
+office policy admit . --json || exit 1  # fresh local Git: retry after at least 72 hours
 nix flake check --no-update-lock-file
 nix build --no-update-lock-file .#homeConfigurations.personal.activationPackage
 ```
@@ -91,6 +94,8 @@ The machine claim at `~/.local/state/office/machine.json` identifies the office 
 
 The held server pins the OpenCode launcher, its configuration, coreutils, Bash and Git. Its PATH then searches the stable Home Manager profile bin directory. Other tools **are not held**: a profile switch changes the tools available to new subprocesses without requiring a server upgrade. Plugins should resolve executables through the activated manifest's generation-bound `tools.<id>.bins.<bin>` paths.
 
+The [tool inventory](tools.md) requires **35** of the historical 37 machine tools. `terminal-control` and `openwiki` are intentional removals.
+
 ## Extend the collection
 
 ### Owner example
@@ -160,6 +165,8 @@ See the [independent fixture](../../nix/tests/fixtures/third-party/module.nix) a
 
 ## Area guides
 
+- [Acquisition policy, screening and evidence classes](acquisition.md)
+- [Verified updates, retention and rollback](updates.md)
 - [Tools, versions, screening, Zsh, hooks and TypeScript lint](tools.md)
 - [Held systemd services, server readiness, jobs and rollback](lifecycle.md)
 - [Agent launchers, applied plugins, skills, workflows, knowledge and artifacts](agents.md)
@@ -176,7 +183,8 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 |---|---|
 | `help`, `version`, `--office DIR` | `office` lists helper verbs; consult the area guides for usage. `nix flake metadata .` shows locked inputs. Select a configuration with `--flake DIR#personal`; the helper follows the activated record, not the current directory. |
 | `init`, `install`, `install --resolve` | `nix flake init -t "$collection"`, build frozen, or explicitly `nix flake lock` after changing inputs. |
-| `update [--check]`, `packages update [name]`, `skills update` | For unpublished Office repeat `nix flake update office --override-input office "$collection"`. Otherwise `nix flake update INPUT`. Change fixed revisions in the flake first. Review the lock diff, build, commit and switch. No eligibility-aware updater. |
+| `update [--check]`, `packages update [name]`, `skills update` | `office update --check` discovers eligible changes. `office update` stages, admits, builds, switches and verifies supported floating GitHub inputs and the OpenCode release recipe. Other inputs need manual review and admission. See [updates](updates.md). |
+| Acquisition | `office policy admit DIR --json` checks candidate locks and receipts without evaluating it. `office policy check [--json]` audits applied paths; exits zero only with every required protection, listing blocked operations separately. |
 | `pin`, `bump`, `upgrade-tools`, `tools postinstall` | Review derivations, hashes, exact holds, floors and lock changes; build and switch. No mutable postinstall. `office policy check` reports the activated acquisitions and **fails** while coverage is missing. |
 | `typecheck`, `plan` | `nix flake check --no-update-lock-file`, build, inspect `result` and `result/home-files/.local/share/office/current.json`. Check application code with its own compiler. |
 | `setup [--install-deps]`, `refresh` | Supply prerequisites and provider access separately. Build, switch, initialize selected secrets, sync workspace, start services, onboard apps, then check. No automatic host installer. |
@@ -192,9 +200,9 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 | Claude and Codex installation/update | `office-claude` wraps a separately supplied Claude; `office-codex` uses the selected derivation. Change the package pin and switch to update. |
 | `setup --generate-age-key`, `secrets set/get/remove/list/decrypt` | `office secrets init`, then `office secrets set owner.NAME`, `get owner.NAME`, `remove owner.NAME`, `list`, `decrypt relative/file.enc.json`. Use `office secrets apply`, `clear`, `rekey owner.NAME` for scoped delivery and rotation. No `list --env` export. |
 | Compose-only operations | `office compose up [--upgrade]`, `office compose status`, `office compose check`, `office compose down`. See backup and removal rules in [Services](services.md). |
-| `executor setup`, `executor credentials`, `apps adopt ID`, `apps deploy` | `office apps setup` with `EXECUTOR_OWNER_EMAIL`, `office apps credentials [--password-only]` in the owner's terminal, `office apps rekey`, `office apps adopt ID`, `office apps deploy`, `office apps check`. Finish account consent separately. |
+| `executor setup`, `executor credentials`, `apps adopt ID`, `apps deploy` | `office apps setup` with `EXECUTOR_OWNER_EMAIL`, `office apps credentials [--password-only]` in the owner's terminal, `office apps rekey`, `office apps adopt ID`, `office apps plan`, `office apps check`, `office apps link`. Deployment and catalog installation are blocked. Finish account consent separately. |
 | `desktop build/open/serve/uninstall` | `office-desktop build`, `open`, `serve`, `uninstall`; `office-desktop workspace` prints the Rust workspace and `office-desktop check` probes the API. |
-| Browser installation, Deadbolt and Hex onboarding | Switch, `browse pair`, `office-deadbolt install` / `check`, `office-hex apply` / `check`. Agent Desktop uses `agent-desktop mcp` under WSL. |
+| Browser installation, Deadbolt and Hex onboarding | Switch, `browse pair`, `office-deadbolt register` / `check`, `office-hex apply` / `check` for an already installed model. Agent Desktop uses `agent-desktop mcp` under WSL. |
 | `mise run baku:render`, lint and artifact scripts | `office-baku-render install` then `office-baku-render scene.blend still.png 1`; `typescript-lint PATH…`; `office-artifacts --settings`, `office-artifacts OUTPUT`, `office-artifacts --prepare`. |
 | Rollback | `home-manager generations`, then run the chosen generation's `activate`. Restore its lock and private overlay for reproduction. Review `office status` before `office up --upgrade`: held processes, data, migrations and external accounts do not roll back together. |
 

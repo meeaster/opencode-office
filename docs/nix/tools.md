@@ -3,7 +3,7 @@
 Add this to the template's `office.nix`, inside the existing module:
 
 ```nix
-office.catalog = [ "jq" "ripgrep" "zig" "zig-0_15" ];
+office.catalog = [ "jq" "ripgrep" "zig" ];
 office.tools.jq.hold = "1.8.2";
 office.shell.enable = true;
 office.typescript-lint.enable = true;
@@ -26,13 +26,13 @@ is opt-in. Use the following keys, dropping old `aqua:`, `github:`, `npm:`,
 | Source | Keys (executables) |
 |---|---|
 | Locked nixpkgs | node (node, npm), bun, pnpm, python (python3), uv, go, ripgrep (rg), jq, fd, sqlite (sqlite3), usage, yt-dlp, gdu |
-| Locked nixpkgs | zig, zig-0_15 (zig-0.15), terraform (Business Source License), terragrunt, kind, kubeconform, helm, flux2 (flux), k9s, shfmt, oxfmt, tflint, yamllint, ghui, glow, imagemagick (magick), ffmpeg (ffmpeg, ffprobe), git-filter-repo, wrangler, shadcn |
+| Locked nixpkgs | zig, terraform (Business Source License), terragrunt, kind, kubeconform, helm, flux2 (flux), k9s, shfmt, oxfmt, tflint, yamllint, ghui, glow, imagemagick (magick), ffmpeg (ffmpeg, ffprobe), git-filter-repo, wrangler, shadcn |
 | Locked nixpkgs | sops, age (age, age-keygen), gh, bat, actionlint, shellcheck, zizmor, gitleaks, zstd, pre-commit |
 | [Upstream assets](../../nix/modules/tools/releases.nix) | xurl, act, cargo-xwin, pup, agent-browser, twg, aws-cli (aws), aws-sam-cli (sam) |
 | [Rust components](../../nix/pkgs/rust-windows.nix) | rust (rustc, cargo, rustfmt, cargo-clippy; includes Linux and x86_64-pc-windows-msvc std, no rustup updater) |
-| [Crates](../../nix/modules/tools/cargo.nix) | terminal-control (termctrl, private Zig 0.15.2 build dependency), cargo-fframes |
+| [Crates](../../nix/modules/tools/cargo.nix) | cargo-fframes |
 | [npm assets](../../nix/modules/tools/npm.nix) | oxlint, tsrs (tsrs-lint), aws-cdk (cdk) |
-| [npm lock files](../../nix/modules/tools/locked.nix) | opencode-drive, openwiki (Node 24 privately, only better-sqlite3 rebuilt explicitly) |
+| [npm lock files](../../nix/modules/tools/locked.nix) | opencode-drive |
 
 `office.tools.<id>.package` selects a different derivation. Specify
 `hold = "exact-version";` to reject any drift, including an input update.
@@ -82,8 +82,9 @@ them explicitly in services that do not load a login environment.
 ### Reproduce the comparison
 
 The [baseline](../../nix/modules/tools/baselines.nix) is comparison metadata,
-never a hold, a minimum or an acquisition exception. It describes 37 machine
-tools, with two selections for Zig. Nixpkgs is the default. To see the actual
+never a hold, a minimum or an acquisition exception. It covers 35 required tools from a legacy baseline of 37.
+`terminal-control` (`termctrl`) and `openwiki` are intentional removals, listed in
+`tool-map.json` under `intentionalRemovals`. Nixpkgs is the default. To see the actual
 difference at the reviewed lock, use a dedicated test store and output
 directory as in [the integration harness](README.md#integration-harness):
 
@@ -100,30 +101,21 @@ separate `floors` object for the 22 package-tool minima. `compat-34.json`
 joins the offline results with that evaluation, checking the activated
 versions, provenance source, executable names and absence of exact holds.
 `tools-compat-full` additionally requires admitted npm and Cargo inputs
-and produces `compat-37.json`. A `fixture-pass` covers the behavior in
+and produces `compat-35.json`. A `fixture-pass` covers the behavior in
 [the machine cases](../../nix/modules/tools/machine.bash) and
-[npm](../../nix/modules/tools/npm.bash) and [terminal cases](../../nix/modules/tools/native.bash), not all commands or
+[npm](../../nix/modules/tools/npm.bash), not all commands or
 consumer projects. Internet sockets are denied during the cases. Acquisition
 and building the environment are separate steps.
 
-At this lock, 14 rows match, 22 are older and ImageMagick has a newer
+At this lock, 12 rows match, 22 are older and ImageMagick has a newer
 release revision. In particular, ripgrep 15 vs 16 is checked with JSON
 matches and ignored/globbed file lists, gdu 5 vs 6 with a noninteractive
 directory scan. Rust builds a Windows library with the MSVC standard
-library. Both Zig compilers build objects; the terminal-control build
-checks for Zig 0.15.2 before compiling Ghostty. The full suite also reads
-and writes through openwiki's own rebuilt `better-sqlite3`, runs a local
-Effect with opencode-drive and captures terminal output. The installed `ghui` UI
+library. Zig builds an object. The full suite runs a local Effect with opencode-drive. The installed `ghui` UI
 entry point runs in a PTY against a fixture `gh` (the nixpkgs launcher
 would force its own GitHub client); `kind` and `xurl` generate completions;
 `k9s` resolves its configuration. No cluster, deployment or account is
 needed for these checks.
-
-Openwiki uses a private Node 24 for both node-gyp and the CLI. With the
-machine Node 26, the locked SQLite binding compiled and the CLI printed
-help, but opening a database failed with an undefined V8 symbol. The
-fixture loads the binding inside the actual CLI runtime, writes a row,
-then closes and reopens the database to query it.
 
 ### Project selections
 
@@ -189,8 +181,7 @@ ordered unique subset of `[ "git" "zsh-autosuggestions" "zsh-bat"
 never at startup. WSL uses `wslview` if available.
 
 Set `office.shell.firewallExecutable` to the absolute path of a separately
-approved `sfw` to route interactive npm, npx, pnpm, pip, pip3, uv, uvx and
-cargo through it. The wrappers reassert precedence on directory changes and
+approved `sfw` to route interactive npm, npx, pnpm and cargo through it. The wrappers block pip, pip3, uv and uvx except for version checks. The wrappers reassert precedence on directory changes and
 set npm, pnpm, pip and uv age variables. This does not cover noninteractive
 services, Nix itself, cached artifacts or every project shell.
 
@@ -208,12 +199,8 @@ and node_modules. Add `--effect` for Effect projects.
 
 ## Not verified here
 
-- The full machine suite requires successful admission first:
-  `nix/tests/run.sh tools-compat-full tools-catalog`. In particular the
-  combined generation and the terminal-control PTY case are unverified.
-  The two npm cases passed separately against admitted artifacts.
-- Run `nix/tests/run.sh tools-compat-project` after adding the two direct
-  release sources to the approved set and admitting the pins. It requires
+- `nix/tests/run.sh tools-compat-project` checks exact project Bun and pnpm.
+  The remaining repository install and test require
   a screened offline pnpm store for the frozen repository install before
   `bash bin/test ./src/features/machine/test/host-env.test.ts`. A clean
   container with no admitted store cannot complete this test. Do not
@@ -227,5 +214,3 @@ and node_modules. Add `--effect` for Effect projects.
 - Real Windows linking, WSL browser launch and interactive prompt rendering:
   `cargo xwin build --target x86_64-pc-windows-msvc` in a test project,
   `zsh -ic 'wslview https://example.org'`, then `zsh -i`.
-
-`terminal-control` 1.2.1 uses the pinned crate and Ghostty sources in `nix/modules/tools/cargo.nix`. Its PTY driver tests race at default concurrency; the check phase sets `RUST_TEST_THREADS=1` and runs the full upstream suite.

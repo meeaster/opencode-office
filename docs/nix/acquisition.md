@@ -13,7 +13,7 @@ Admission reads `flake.lock`, top-level `pins.json`, and `nix/policy/` plus the
 Office tool package locks. It does not import candidate Nix code. Its only Nix queries
 are `nix config show --json` without a flake target. `check` reads the applied record.
 Both exit successfully only when required checks pass. JSON has `ok`, `paths`,
-`blocked` (unavailable operations, even if not requested), and `reasons` (failed
+`blocked` (unavailable operations, even if not requested), `traffic` (metadata versus downloads), and `reasons` (failed
 checks). A blocked operation is not a failure for an office that doesn't request it.
 
 ## Evidence by path
@@ -25,10 +25,10 @@ checks). A blocked operation is not a failure for an office that doesn't request
 | Direct releases | `source-approved` HTTPS directory, `locked` SHA-256, `age` from recorded upstream publication metadata | See [release declarations](../../nix/policy/releases.json). GitHub release verification checks the release timestamp and asset URL, age and digest. Unknown or unsupported live authorities fail verification. Nix checks bytes when realizing the derivation. No Socket verdict. |
 | Git archives | Approved codeload path, content hash, independent evidence for full revisions | Commit dates in old pin descriptions aren't used. A missing observation blocks the path. |
 | Office npm and Cargo | `source-approved`, `locked`, `age` from registry publication, `screened` by Socket Firewall at admission for these bytes | [Receipts](../../nix/policy/ledger.json) include transitive lock entries. The Nix fetch of hash-identical bytes isn't a second screening. |
-| Compose `up` | Explicit registry, exact `@sha256:` image and publication record in consumer ledger | Checked on the selected definition including held groups and overrides before hooks or engine. All builds, includes, extensions and unadmitted images refused. `down` still works. |
+| Compose `up` | Explicit registry, exact `@sha256:` image and publication record in consumer ledger | Checked on the selected definition including held groups and overrides before hooks or engine. Only [closed inline builds](services.md) with admitted bases are supported. Includes, extensions and unadmitted images are refused. `down` still works. |
 | Executor | Setup and checking installed apps are separate from deployment | `apps deploy` refuses before the API, including catalog and server-side dependency installs. |
-| Workspace | `usage = "workspace"` for editable content only; existing origin checks, no age requirement | For scripts, hooks, plugins, code built, sourced, placed on PATH or delivered to agents use `usage = "executable"` even when also reading as content. Require an approved HTTPS GitHub reference ending in `.git`, exact 40-hex `ref`, independent age and clean checkout. Mutable executable repos refused. Prefer an admitted flake input for delivery. |
-| Owner-installed applications | `owner-installed`: observe installed Claude and Hex versions, no Office screening claim | Claude launch disables self-update; installer/update commands, Hex model install and Deadbolt installation are blocked. Hex can check an already active model. `office-deadbolt register` can register the bridge when the CLI, browser extension and its native host are already configured; vendor installation stays blocked. No Windows vendor download authorization. |
+| Workspace | `usage = "workspace"` for editable content only; existing origin checks, no age requirement | For scripts, hooks, plugins, code built, sourced, placed on PATH or delivered to agents use `usage = "executable"` or `usage = "both"` when also reading as content. Require an approved HTTPS GitHub reference ending in `.git`, exact 40-hex `ref`, independent age and clean checkout. Mutable executable repos refused. Prefer an admitted flake input for delivery. |
+| Owner-installed applications | `owner-installed`: observe installed Claude, Hex, system Chrome and Deadbolt versions, no Office screening claim | Claude launch disables self-update; installer/update commands, Hex model install and Deadbolt installation are blocked. Hex can check an already active model. `office-deadbolt register` can register the bridge when the CLI, browser extension and its native host are already configured; vendor installation stays blocked. No Windows vendor download authorization. |
 | Python / user package managers | No Office-owned pip lock. Office's interactive firewall wrappers refuse pip, pip3, uv and uvx except for `--version`. | Arbitrary user processes outside the wrappers are outside this boundary. Interactive wrappers aren't Nix build protection. |
 
 `office.policy.minimumReleaseAgeHours` defaults to 72 and cannot be lowered.
@@ -72,7 +72,8 @@ Use an isolated trusted profile with `office.policy.screening = true;`. Its priv
 toolchain includes [sfw 1.16.0](../../nix/policy/sfw.json), auto-patched for Nix,
 npm and Cargo. Review the upstream checksum and release time before bootstrapping.
 Declare direct packages in `nix/policy/packages.json`, published crate locks as
-`nix/policy/NAME.lock`, and npm v3 locks in `nix/modules/tools/NAME/package-lock.json`.
+`nix/policy/NAME.lock`, and npm v3 locks in `nix/modules/tools/NAME/package-lock.json` and `nix/modules/desktop/runtime/package-lock.json`.
+The [35 required machine tools](tools.md) exclude two intentional removals from the legacy 37: `terminal-control` and `openwiki`. Neither has an admission exception or pending observation.
 
 ```sh
 office policy admit ./candidate --screen --json
@@ -124,5 +125,5 @@ Reproduce in a disposable checkout with a dedicated volume:
 ```sh
 export NIX_OFFICE_STORE=nix-office-admission
 export NIX_OFFICE_OUT="$(mktemp -d)"
-nix/tests/run.sh admission-controls admission-evaluation admission-cli admission-screen
+nix/tests/run.sh admission-boundaries admission-controls admission-evaluation admission-cli admission-screen
 ```
