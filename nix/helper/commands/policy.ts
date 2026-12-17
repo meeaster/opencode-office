@@ -33,6 +33,7 @@ type Admission = GitPolicy & Images & {
   policy: { ages: Record<string, number>; sources: { releases: Array<string> } }
   admissionRecipes: ReturnType<typeof object>
   admissionLibrary: string
+  update?: { reviewedLocks?: Array<string> }
   admissionLedger: string
   admissionBin?: string
   lockedInputs: Record<string, Lock>
@@ -246,7 +247,9 @@ export default async function policy(m: Admission, args: Array<string>) {
     let options: Array<string> | undefined
     await check("Nix", () => { options = nixOptions(); row("Nix substituters", ["signed-cache"]) })
     const trees = new Map<string, string>()
-    const inputs = admit ? readInputs(policyPath(root, "flake.lock"), prefetch) : m.lockedInputs
+    const lockFile = admit ? policyPath(root, "flake.lock") : ""
+    const inputs = admit ? readInputs(lockFile, prefetch) : m.lockedInputs
+    const reviewed = profile && m.update?.reviewedLocks?.includes(digest(readFileSync(lockFile, "utf8")))
     if (!Object.keys(inputs).length) { throw new Error("missing consumer lock metadata") }
     for (const [id, lock] of Object.entries(inputs)) {
       await check(`input ${id}`, async () => {
@@ -269,7 +272,7 @@ export default async function policy(m: Admission, args: Array<string>) {
           return
         }
         if (evidence.narHash && evidence.narHash !== lock.narHash) { throw new Error("changed input narHash") }
-        if (profile && !prefetch && !evidence.narHash && !Object.values(m.lockedInputs).some(applied =>
+        if (profile && !prefetch && !reviewed && !evidence.narHash && !Object.values(m.lockedInputs ?? {}).some(applied =>
           applied.rev === lock.rev && applied.narHash === lock.narHash && source(applied) === repo)) {
           throw new Error("no reviewed revision and tree hash binding")
         }
@@ -371,7 +374,7 @@ export default async function policy(m: Admission, args: Array<string>) {
           await check(id, async () => {
             const leaf = matches.get(request.url)
             if (!leaf) { throw new Error("missing selected fixed output") }
-            const evidence = await stage(m, request, hours, leaf.path, settings)
+            const evidence = await stage(m, request, hours, leaf.path, settings, verify)
             row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
           })
           if (reasons.length > start) { tools[id] = refusal(start) }

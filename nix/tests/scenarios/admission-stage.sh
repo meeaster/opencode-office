@@ -54,7 +54,11 @@ jq -n --slurpfile git /src/nix/policy/git.json --slurpfile verified /src/nix/pol
   '{stateDir:"/home/dev/state",admissionLedger:"/src/nix/policy/ledger.json",gitEvidence:$git[0], verified:$verified[0],
     releases:$releases[0],policy:{ages:{},minimumReleaseAgeHours:72,sources:{releases:$sources[0],flakes:["github:NixOS/nixpkgs","github:nix-community/home-manager"]}},
     admissionLibrary:$lib, admissionRecipes:{xurl:$recipe}}' >"$OFFICE_MANIFEST"
-admit() { bun --no-install --no-env-file /src/nix/helper/main.ts policy admit ".#test" --json; }
+admit() {
+  local snapshot
+  snapshot=$(nix-store --add "$PWD")
+  bun --no-install --no-env-file /src/nix/helper/main.ts policy admit "$snapshot#test" --json
+}
 admit >/out/xurl.json || { cat /out/xurl.json; fail "xurl lock"; }
 path=$(jq -er 'select(.ok and .tools.xurl.status=="admitted") | .paths[]|select(.classes|index("staged"))|.evidence.path' /out/xurl.json)
 test "$(nix hash file "$path")" = "$(jq -r '.tools.xurl.systems."x86_64-linux".hash' tools.lock.json)"
@@ -80,8 +84,8 @@ pass "independent publisher evidence must clear the selected consumer age before
 # npm-kind fixture with the real public declaration but no staged receipt or
 # screening toolchain. The static catalog's receipt cannot stand in for one.
 sed -i 's/sha256/sha512/' lib/tool.nix
-sed -i 's/upstream-release/npm/;s/xurl/linux/g;s/github-release/npm/;s|xdevplatform/linux|@tsrs/linux-x64-gnu|;s|v{version}/linux_Linux_x86_64.tar.gz|@tsrs/linux-x64-gnu|' flake.nix
-jq '."@tsrs/linux-x64-gnu" | {version:1, tools:{linux:{published:.releaseDate,version,systems:{"x86_64-linux":{hash:.integrity,url}}}}}' /src/nix/policy/packages.json >tools.lock.json
+sed -i 's/upstream-release/npm/;s/xurl/linux/g;s/github-release/npm/;s|xdevplatform/linux|@oxlint/binding-linux-x64-gnu|;s|v{version}/linux_Linux_x86_64.tar.gz|@oxlint/binding-linux-x64-gnu|' flake.nix
+jq '."@oxlint/binding-linux-x64-gnu" | {version:1, tools:{linux:{published:.releaseDate,version,systems:{"x86_64-linux":{hash:.integrity,url}}}}}' /src/nix/policy/packages.json >tools.lock.json
 jq --arg lib "$(nix eval --offline --no-update-lock-file --raw "path:$PWD#library")" \
    --argjson recipe "$(nix eval --offline --no-update-lock-file --json "path:$PWD#recipe")" \
    '.admissionLibrary=$lib | .admissionRecipes={linux:$recipe}' "$OFFICE_MANIFEST" >"$HOME/npm"

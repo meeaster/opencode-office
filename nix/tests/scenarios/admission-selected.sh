@@ -6,8 +6,8 @@ sed -i '/^      overlays.default/i\
       homeConfigurations = let mk = mod: self.lib.mkOffice { inputs = { inherit self; }; modules = [ ./nix/template/office.nix mod ]; }; in {\
         notes = mk ./nix/presets/notes.nix;\
         aws = mk { office.aws.enable = true; };\
-        cpu = mk { office.baku.enable = true; };\
-        gpu = mk { office.baku = { enable = true; wslHip = true; }; };\
+        cpu = mk ({ config, ... }: { office.baku.enable = true; home.file."style-pack".source = config.office.agent.skills.style-pack.source; });\
+        gpu = mk ({ config, ... }: { office.baku = { enable = true; wslHip = true; }; home.file."style-pack".source = config.office.agent.skills.style-pack.source; });\
         hidden = mk ({ pkgs, ... }: { home.packages = [ (pkgs.runCommand "hidden" { src = pkgs.fetchurl { url = "https://example.invalid/hidden"; hash = "sha256-gfVzwqCs5wz7l6pNAUwXy9YFywTLrQmtvHqvnAl5ro4="; }; } "touch $out") ]; });\
       };' flake.nix
 git init -q; commit reviewed

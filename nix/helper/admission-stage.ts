@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { object, parse, string } from "./admission-json.ts"
-import { artifact, covered, parseLedger, policyPath, screen } from "./admission-packages.ts"
+import { artifact, covered, parseLedger, policyPath, publication, screen } from "./admission-packages.ts"
 import type { Request } from "./admission-profile.ts"
 import { atomic } from "./commands/secrets.ts"
 
@@ -59,7 +59,7 @@ export function npmReceipt(state: string, url: string, hash: string) {
 }
 
 export async function stage(m: { stateDir: string; admissionBin?: string }, request: Request,
-  hours: number, path: string, options: Array<string>) {
+  hours: number, path: string, options: Array<string>, refresh: boolean) {
   const { hash, url } = request
   const recipe = object(request.recipe)
   const pin = object(request.pin)
@@ -72,7 +72,7 @@ export async function stage(m: { stateDir: string; admissionBin?: string }, requ
     if (existsSync(receipt)) {
       const ledger = parseLedger(readFileSync(receipt, "utf8"))
       const r = covered(artifact("npm", string(recipe.feed), string(pin.version), hash, url), ledger, hours, Date.now())
-      if (r.releaseDate !== pin.published) { throw new Error("registry publication mismatch") }
+      if (r.releaseDate !== pin.published || (refresh && await publication(r, undefined, true) !== r.releaseDate)) { throw new Error("registry publication mismatch") }
       return r
     }
   }
