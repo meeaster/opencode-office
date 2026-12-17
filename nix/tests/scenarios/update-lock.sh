@@ -69,7 +69,14 @@ function timed(...args) {
   const child = Bun.spawnSync(["bun","--no-install","--preload","/home/dev/clock.js","--preload","/src/nix/tests/fixtures/admission/observer.mjs","/src/nix/helper/main.ts","policy","admit",dir,"--json",...args])
   return JSON.parse(child.stdout.toString())
 }
-const production = Bun.spawnSync(["bun","--no-install","--preload","/home/dev/clock.js","/src/nix/helper/main.ts","policy","admit",dir,"--json"])\nassert.equal(production.exitCode,1)\nconst refused = JSON.parse(production.stdout.toString())\nassert.equal(refused.ok,false)\nassert.equal(refused.reasons.length,10)\nassert(refused.reasons.every(reason=>reason.startsWith("input office: ") \&\& reason.includes("declared-unverified")))\nassert.equal(refused.paths.filter(p=>p.path.startsWith("input office: ") \&\& p.classes.includes("screened")).length,97)\nconsole.log("PASS: fixture observations: production admission still refuses ten unsupported collection pins")
+const production = Bun.spawnSync(["bun","--no-install","--preload","/home/dev/clock.js","/src/nix/helper/main.ts","policy","admit",dir,"--json"])
+assert.equal(production.exitCode,1)
+const refused = JSON.parse(production.stdout.toString())
+assert.equal(refused.ok,false)
+assert.equal(refused.reasons.length,10)
+assert(refused.reasons.every(reason=>reason.startsWith("input office: ") && reason.includes("declared-unverified")))
+assert.equal(refused.paths.filter(p=>p.path.startsWith("input office: ") && p.classes.includes("screened")).length,97)
+console.log("PASS: fixture observations: production admission still refuses ten unsupported collection pins")
 const hash = lock.nodes.ticker.locked.narHash
 delete lock.nodes.ticker.locked.narHash
 await Bun.write(file, JSON.stringify(lock))
