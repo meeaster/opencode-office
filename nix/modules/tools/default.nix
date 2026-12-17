@@ -23,7 +23,7 @@ in {
     }];
     office.tools = lib.genAttrs cfg.catalog (id:
       let item = catalog.${id}; in {
-        package = lib.mkDefault item.package;
+        stock = lib.mkDefault item.package;
         bins = item.bins;
         floors.catalog = item.minimum or "0";
       });

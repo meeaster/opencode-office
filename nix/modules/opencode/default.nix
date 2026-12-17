@@ -4,6 +4,8 @@ let
   o = config.office;
   inherit (o) agent;
   cfg = o.opencode;
+  inherit (o.tools.opencode) package;
+  floor = "2.5.0";
   inherit (cfg) server;
   json = pkgs.formats.json {};
   plugins = lib.filterAttrs (_: p: p.opencode != null) agent.plugins;
@@ -32,8 +34,8 @@ let
   launcher = (pkgs.writeShellScriptBin "opencode" ''
     ${environment cfg.environment}
     export OPENCODE_CONFIG_DIR=${configDir} OPENCODE_DISABLE_AUTOUPDATE=1
-    exec ${lib.getExe cfg.package} "$@"
-  '') // { version = lib.getVersion cfg.package; };
+    exec ${lib.getExe package} "$@"
+  '') // { version = lib.getVersion package; };
   passwordFile = o.secrets.${toString server.passwordSecret}.path or null;
   privateNames = lib.attrNames server.secretEnv ++ lib.attrNames server.envCommands;
   command = pkgs.writeShellScript "office-${o.name}-opencode" ''
@@ -123,15 +125,17 @@ in {
       office.desktop.pages.opencode = lib.mkIf (o.desktop.enable) ../../../packages/opencode/desktop/ui;
       office.desktop.apis.opencode = lib.mkIf o.desktop.enable (import ./desktop.nix {
         inherit pkgs lib server passwordFile;
-        inherit (cfg) package;
+        inherit package;
         systemd = o.desktop.systemd;
       });
       office.opencode.configDir = configDir;
       office.tools.opencode = {
-        package = launcher;
+        stock = cfg.package;
+        source = lib.mkDefault (if import ../tools/at-least.nix lib (lib.getVersion cfg.package) floor
+          then "nixpkgs" else "upstream");
+        exposed = launcher;
         bins = [ "opencode" ];
-        floors.opencode = "2.5.0";
-        provenance = cfg.package.provenance or { source = "nixpkgs"; version = launcher.version; };
+        floors.opencode = floor;
       };
       office.manifest.opencodeConfig = "${configDir}";
       office.manifest.agent = expect;
@@ -162,7 +166,7 @@ in {
         configDir = "${configDir}";
         inherit passwordFile expect;
         inherit (server) readinessTimeout;
-        executable = lib.getExe cfg.package;
+        executable = lib.getExe package;
       };
     })
   ];

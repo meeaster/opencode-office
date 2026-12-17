@@ -2,7 +2,7 @@
 let
   inherit (config.office) agent stateDir;
   cfg = config.office.claude;
-  package = import ./package.nix { inherit lib pkgs; };
+  package = import ./package.nix { inherit lib pkgs; native = config.office.tools.claude.package; };
   executable = if cfg.provision then "${package}/bin/claude" else "claude";
   json = pkgs.formats.json {};
   configDir = pkgs.linkFarm "office-claude" (lib.mapAttrsToList (id: skill: {
@@ -30,7 +30,11 @@ in {
       message = "office.claude.provision requires explicit office.claude.acceptLicense";
     }];
     office.tools.claude = lib.mkIf cfg.provision {
-      inherit package;
+      stock = (import pkgs.path {
+        inherit (pkgs.stdenv.hostPlatform) system;
+        config.allowUnfreePredicate = p: lib.getName p == "claude-code";
+      }).claude-code;
+      exposed = package;
       bins = [ "claude" ];
       floors.claude = "2.1.331";
     };

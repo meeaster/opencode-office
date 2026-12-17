@@ -2,6 +2,7 @@
 let
   o = config.office;
   cfg = o.codex;
+  inherit (o.tools.codex) package;
   inherit (o) agent;
   base = ".local/share/office/${o.name}/codex";
   home = "${config.home.homeDirectory}/${base}";
@@ -21,8 +22,8 @@ in {
   config = lib.mkIf cfg.enable {
     office.agent.runtimes = [ "codex" ];
     office.manifest.codex.home = home;
-    office.tools.codex = { package = cfg.package; bins = [ "codex" ]; floors.codex = "0"; };
-    office.checks.codex = "${cfg.package}/bin/codex --version";
+    office.tools.codex = { stock = cfg.package; bins = [ "codex" ]; floors.codex = "0"; };
+    office.checks.codex = "${package}/bin/codex --version";
     home.file = {
       "${base}/config.toml".source = native;
     } // lib.optionalAttrs (agent.instructionsFile != null) {
@@ -31,7 +32,7 @@ in {
     home.packages = [ (pkgs.writeShellScriptBin "office-codex" ''
       ${import ../../lib/app-guard.nix "Codex"}
       export CODEX_HOME=${lib.escapeShellArg home}
-      exec ${cfg.package}/bin/codex "$@"
+      exec ${package}/bin/codex "$@"
     '') ];
   };
 }

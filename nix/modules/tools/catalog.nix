@@ -23,6 +23,7 @@ let
   bins = {
     node = [ "node" "npm" ];
     python = [ "python3" ];
+    uv = [ "uv" "uvx" ];
     rust = [ "rustc" "cargo" "rustfmt" "cargo-clippy" ];
     ripgrep = [ "rg" ];
     sqlite = [ "sqlite3" ];
