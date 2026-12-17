@@ -27,7 +27,7 @@ Add `welcome.md` to the flake and Git, then build and activate. Review `office r
 | `office references list` / `update` | Same names, reading the activated inventory. To schedule the old daily refresh, opt in to a job running `office references update` at 06:00. |
 | `office check` | Includes workspace validation; `office workspace check` prints per-item details and worktree warnings. |
 | Package seed declarations, `office seeds diff` / `settle` | `office.seeds."<destination>" = { source = ./file-or-tree; owner = "my-module"; };` (`owner` defaults to `office`). Commands below. |
-| `office up` hook install | `office.workspace.hooks.enable = true;` and switch, or `office workspace hooks` after initializing a Git workspace. Choose one installer per workspace. |
+| `office up` hook install | `office.commit-hooks.enable = true;` and switch, or `office workspace hooks` after initializing a Git workspace. |
 
 **Working repositories.** No URL means local only: create the checkout yourself. With a URL, a missing checkout is cloned at its optional branch or tag. Later syncs fetch remote-tracking branches only. They never reset, pull, switch branches, prune, update tags or recurse into submodules. Linked worktrees sharing metadata take turns fetching. Managed folders must be actual checkout roots with Git metadata under the corresponding workspace directory. Missing or ambiguous origins, mismatches and checkout-local URL redirections stop that item. Git transport output is suppressed to avoid exposing credentials.
 

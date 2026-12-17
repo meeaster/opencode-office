@@ -1,7 +1,8 @@
 { config, lib, pkgs, ... }:
 let
   o = config.office;
-  inherit (o.workspace) repos references hooks;
+  inherit (o.workspace) repos references;
+  hooks = o.commit-hooks;
   helper = pkgs.callPackage ../../pkgs/office.nix {};
   active = repos != {} || references != {} || hooks.enable || o.workspace.checkWorktrees;
   hook = pkgs.writeShellScript "office-${o.name}-pre-commit" ''
@@ -18,7 +19,6 @@ let
 in {
   options.office.workspace = {
     repos = import ./entries.nix { inherit lib; };
-    hooks.enable = lib.mkEnableOption "generation-bound pre-commit hook installation in the workspace Git root";
     checkWorktrees = lib.mkEnableOption "leftover worktree checks even without a repository inventory";
   };
   config = lib.mkMerge [
@@ -29,10 +29,7 @@ in {
     })
     (lib.mkIf active {
       assertions = checkEntries "repos" "[A-Za-z0-9][A-Za-z0-9._-]*" repos ++
-        checkEntries "references" "[a-z0-9][a-z0-9-]*" references ++ [{
-          assertion = !hooks.enable || !(o.commit-hooks.enable or false);
-          message = "Choose one pre-commit hook installer: office.workspace.hooks or office.commit-hooks.";
-        }];
+        checkEntries "references" "[a-z0-9][a-z0-9-]*" references;
       office.manifest.workspace = {
         inherit repos references;
         git = "${pkgs.git}/bin/git";
@@ -40,9 +37,6 @@ in {
         hook = if hooks.enable then "${hook}" else null;
       };
       office.checks.workspace = "exec ${helper}/bin/office workspace check";
-    })
-    (lib.mkIf hooks.enable {
-      office.tools.pre-commit = { bins = [ "pre-commit" ]; floors.workspace = "4.7.0"; };
     })
     {
       home.activation.officeHooks = lib.hm.dag.entryAfter [ "officeSeeds" ] ''

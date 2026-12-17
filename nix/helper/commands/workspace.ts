@@ -193,29 +193,41 @@ function hooks(m: Workspace, check: boolean) {
   const target = ws?.hook
   if (!target && (check || !stat(receipt))) { return }
   const path = join(m.dir, ".git/hooks/pre-commit")
-  const previous: unknown = stat(receipt)?.isFile() ? JSON.parse(readFileSync(receipt, "utf8")) : null
+  const saved: unknown = stat(receipt)?.isFile() ? JSON.parse(readFileSync(receipt, "utf8")) : null
+  if (saved && (typeof saved !== "object" || !("dir" in saved) || typeof saved.dir !== "string" ||
+    !("target" in saved) || typeof saved.target !== "string")) { throw new Error("invalid hook receipt") }
+  const previous = saved ? saved.target : null
+  if (!check && saved && saved.dir !== m.dir) {
+    const old = join(saved.dir, ".git/hooks/pre-commit")
+    if (stat(saved.dir)?.isDirectory() && stat(join(saved.dir, ".git"))?.isDirectory() &&
+      directory(dirname(old)) && stat(old)?.isSymbolicLink() && readlinkSync(old) === previous) { rmSync(old) }
+  }
   const safe = stat(m.dir)?.isDirectory() && stat(join(m.dir, ".git"))?.isDirectory() && directory(dirname(path))
+  function conflict(message: string) {
+    if (check) { throw new Error(message) }
+    warn(message)
+  }
   const owned = safe && stat(path)?.isSymbolicLink() && readlinkSync(path) === previous
   let wanted: string | null = null
   if (ws && target && stat(m.dir)?.isDirectory() && stat(join(m.dir, ".pre-commit-config.yaml"))?.isFile() &&
       stat(join(m.dir, ".git"))?.isDirectory() && git(ws.git, m.dir, "rev-parse", "--show-toplevel") === realpathSync(m.dir)) {
     if (git(ws.git, m.dir, "config", "--get", "core.hooksPath") !== undefined) {
-      warn("core.hooksPath set; pre-commit hook not installed")
+      conflict("core.hooksPath set; pre-commit hook not installed")
     } else if (stat(path) && !owned) {
-      warn("pre-commit: keeping owner hook")
+      conflict("pre-commit: keeping owner hook")
     } else { wanted = target }
   }
   if (check) {
-    if (wanted && (!owned || wanted !== previous)) { warn("run office workspace hooks to install pre-commit") }
+    if (wanted && (!owned || wanted !== previous)) { conflict("run office workspace hooks to install pre-commit") }
     return
   }
   if (wanted && stat(receipt) && !stat(receipt)?.isFile()) { throw new Error("unsafe hook receipt") }
   if (owned && previous !== wanted) { rmSync(path) }
-  if (wanted && (!owned || previous !== wanted)) {
+  if (wanted && (!owned || previous !== wanted || (saved && saved.dir !== m.dir))) {
     mkdirSync(dirname(path), { recursive: true })
     mkdirSync(m.stateDir, { recursive: true })
-    symlinkSync(wanted, path)
-    writeFileSync(receipt, JSON.stringify(wanted), { mode: 0o600 })
+    if (!owned || previous !== wanted) { symlinkSync(wanted, path) }
+    writeFileSync(receipt, JSON.stringify({ dir: m.dir, target: wanted }), { mode: 0o600 })
   } else if (!wanted && previous) { rmSync(receipt) }
 }
 

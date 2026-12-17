@@ -3,6 +3,7 @@ interface Pin {
   version: string
   releaseDate?: string
   hash?: string
+  sha256?: string
   url?: string
   dependencies?: Array<Pin>
 }
@@ -40,9 +41,9 @@ export default function policy(manifest: Admission, args: Array<string>) {
     age(`input ${key}`, (seconds ?? 0) * 1000, minimum)
   }
   function inspect(id: string, pin: Pin, hours: number) {
-    report(`${id} ${pin.version} (${pin.source}): UNSCREENED`)
+    report(`${id} ${pin.version} (${pin.source}): UNSCREENED ${pin.url ?? ""}`)
     if (pin.source !== "nixpkgs") {
-      if (!pin.source || !pin.hash || !pin.url || !pin.version) { errors.push(`${id}: incomplete provenance`) }
+      if (!pin.source || !(pin.hash || pin.sha256) || !pin.url || !pin.version) { errors.push(`${id}: incomplete provenance`) }
       const date = pin.releaseDate ?? ""
       age(id, /^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(date) ? Date.parse(date) : Number.NaN, hours)
     }

@@ -4,7 +4,7 @@ git init -q "$root"
 cp office.nix empty
 sed -i '$d' office.nix
 cat >>office.nix <<'EOF'
-  office.workspace.hooks.enable = true;
+  office.commit-hooks.enable = true;
   office.seeds.".pre-commit-config.yaml".source = ./checks.yaml;
   office.tools.gitleaks = { bins = [ "gitleaks" ]; floors.fixture = "8.30.1"; };
 }

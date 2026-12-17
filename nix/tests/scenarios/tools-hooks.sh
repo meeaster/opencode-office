@@ -8,12 +8,8 @@ gitleaks version
 pass "standalone scanner has no hook"
 sed -i '2i\  office.commit-hooks.enable = true;' office.nix
 activate
-# In a standalone collection the seed writer belongs to the workspace module.
 cfg="$HOME/office/.pre-commit-config.yaml"
-if [[ ! -e $cfg ]]; then
-  install -m644 "$(jq -er '.seeds[".pre-commit-config.yaml"]' "$MANIFEST")" "$cfg"
-  activate
-fi
+test -f "$cfg"
 office check
 (
   cd "$HOME/office"
@@ -32,6 +28,7 @@ office check
 )
 pass "clean commit allowed, staged canary blocked and redacted despite hostile PATH"
 file="$HOME/office/.git/hooks/pre-commit"
+rm "$file"
 echo custom >"$file"
 activate
 grep -Fx custom "$file"
