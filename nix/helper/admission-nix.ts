@@ -29,3 +29,21 @@ export function nixOptions() {
   if (settings(options) !== url) { throw new Error("Nix settings mismatch") }
   return options
 }
+
+// Nix names flake trees by the recursive SHA256 of their NAR and "source".
+// A pending input may already be present (e.g. a local lock just created).
+// Never ask Nix to acquire it while the revision is ineligible.
+export function inputTree(options: Array<string>, repo: string, rev: string, hash: string, pending: boolean) {
+  const path = Bun.spawnSync(["nix-store", ...options, "--print-fixed-path", "--recursive", "sha256", hash, "source"])
+  const root = path.stdout.toString().trim()
+  if (!path.success || !/^\/nix\/store\/[a-z0-9]{32}-source$/.test(root)) { throw new Error("cannot compute locked input path") }
+  const local = Bun.spawnSync(["nix-store", ...options, "--check-validity", root], { stderr: "ignore" })
+  if (local.success) { return root }
+  if (pending) { return }
+  const ref = repo.startsWith("github:") ? `${repo}/${rev}` : `git+${repo}?rev=${rev}`
+  const result = Bun.spawnSync(["nix", ...options, "flake", "prefetch", "--json", ref], { stderr: "inherit" })
+  if (!result.success) { throw new Error("cannot prefetch locked input") }
+  const tree = parse(result.stdout.toString())
+  if (tree.hash !== hash || tree.storePath !== root) { throw new Error("changed input narHash or store path") }
+  return root
+}

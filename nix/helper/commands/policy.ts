@@ -5,12 +5,13 @@ import { createHash } from "node:crypto"
 import { atomic } from "./secrets.ts"
 import { acquisitions } from "./compose.ts"
 import type { Project } from "./compose.ts"
-import { age, artifact, covered, inventory, metadata, parseLedger, publication, screen } from "../admission-packages.ts"
+import { age, artifact, covered, inventory, parseLedger, publication, screen } from "../admission-packages.ts"
 import type { Ledger } from "../admission-packages.ts"
 import { assetEvidence } from "../admission-authority.ts"
 import { eligible, gitAge, observations, observeExact, Pending, source } from "../admission-git.ts"
 import type { GitPolicy, Lock } from "../admission-git.ts"
-import { nixOptions } from "../admission-nix.ts"
+import { observer } from "../admission-observer.ts"
+import { inputTree, nixOptions } from "../admission-nix.ts"
 import { admitImage, observeImage } from "../admission-images.ts"
 import type { Images } from "../admission-images.ts"
 
@@ -54,7 +55,7 @@ function parsePin(data: unknown): Pin {
 function readInputs(path: string, prefetch?: string) {
   const lock = parse(readFileSync(path, "utf8"))
   const nodes = object(lock.nodes)
-  const inputs: Record<string, Lock> = {}
+  const inputs: Record<string, Lock> = Object.create(null)
   const roots = object(object(nodes[string(lock.root)]).inputs)
   if (lock.version !== 7 || !Object.keys(roots).length) { throw new Error("invalid flake.lock") }
   for (const entry of Object.values(nodes)) {
@@ -68,6 +69,7 @@ function readInputs(path: string, prefetch?: string) {
   for (const [id, entry] of Object.entries(nodes)) {
     if (id === lock.root) { continue }
     const p = object(object(entry).locked)
+    if (p.dir !== undefined || p.submodules || p.lfs) { throw new Error(`input ${id}: unsupported flake tree options`) }
     inputs[id] = {
       type: string(p.type), rev: string(p.rev), narHash: id === prefetch && p.narHash === undefined ? "" : string(p.narHash),
       host: p.host === undefined ? undefined : string(p.host),
@@ -127,18 +129,11 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
     age(string(evidence.created), hours, now)
     return evidence
   }
+  const confirm = observer(p.url, hex)
   const key = `${p.url}#sha256=${hex}`
   let evidence = observations(m.stateDir)[key]
   if (observe && (!evidence || verify)) {
-    if (p.url.startsWith("https://static.rust-lang.org/dist/")) {
-      const checksum = await metadata(p.url + ".sha256")
-      if (checksum.split(/\s/)[0] !== hex) { throw new Error("upstream checksum mismatch") }
-    } else if (p.url.startsWith(`https://anoma.ly/release/browse/files/${hex}/`)) {
-      const result = await fetch(p.url, { method: "HEAD", redirect: "error", signal: AbortSignal.timeout(30_000) })
-      if (!result.ok) { throw new Error("content-addressed URL not confirmed") }
-    } else {
-      throw new Error("declared-unverified: no approved source checksum verifier")
-    }
+    await confirm()
     evidence = observeExact(m.stateDir, key, p.url)
   }
   if (!evidence || evidence.metadata !== p.url) { throw new Error("declared-unverified: no verified publication or observation") }
@@ -214,74 +209,92 @@ export default async function policy(m: Admission, args: Array<string>) {
   await check("policy", async () => {
     if (!Number.isInteger(hours) || hours < 72) { throw new Error("minimum age must be at least 72 hours") }
     const root = admit ? resolve(dir) : ""
-    const folder = join(root, "nix/policy")
+    let options: Array<string> | undefined
+    await check("Nix", () => { options = nixOptions(); row("Nix substituters", ["signed-cache"]) })
+    const trees = new Map<string, string>()
     const inputs = admit ? readInputs(join(root, "flake.lock"), prefetch) : m.lockedInputs
     if (!Object.keys(inputs).length) { throw new Error("missing consumer lock metadata") }
     for (const [id, lock] of Object.entries(inputs)) {
       await check(`input ${id}`, async () => {
         if (id !== prefetch && !/^sha256-[A-Za-z0-9+/]{43}=$/.test(lock?.narHash)) { throw new Error("missing input narHash") }
         const repo = source(lock)
-        const evidence = await gitAge(m, repo, lock.rev, admit, verify, Date.now)
+        const tree = (pending: boolean) => {
+          if (!admit || !options || prefetch) { return }
+          const path = inputTree(options, repo, lock.rev, lock.narHash, pending)
+          if (path) { trees.set(id, path) }
+        }
+        const evidence = await gitAge(m, repo, lock.rev, admit, verify, Date.now).catch((error: unknown) => {
+          if (Pending.is(error)) { tree(true) }
+          throw error
+        })
         if (id === prefetch) {
           row(`input ${id}`, ["source-approved", "age"], { ...evidence, repo, rev: lock.rev })
           return
         }
         if (evidence.narHash && evidence.narHash !== lock.narHash) { throw new Error("changed input narHash") }
+        tree(false)
         row(`input ${id}`, classes, { ...evidence, repo, rev: lock.rev, narHash: lock.narHash })
       })
     }
     if (admit) {
-      const pins = inventory(root)
-      const file = join(folder, "ledger.json")
-      const seal = join(folder, "ledger.sha256")
-      const receipts = join(m.stateDir, "admission", "receipts")
       const candidateAge = Math.max(hours, ...Object.values(m.policy.ages))
-      const existing = existsSync(file) ? readFileSync(file, "utf8") : undefined
-      const images = existing ? parse(existing).images : undefined
-      if (existing !== undefined && digest(existing) !== readFileSync(seal, "utf8").trim()) {
-        throw new Error("modified admission ledger")
-      }
-      const records = object(images ?? {})
-      for (const [image, value] of Object.entries(records)) {
-        await check(image, async () => {
-          const r = object(value)
-          const trusted = m.imageLedger?.[image]
-          if (!trusted || Object.keys(r).length !== 2 || trusted.metadata !== r.metadata || trusted.releaseDate !== r.releaseDate) {
-            throw new Error("modified or untrusted image receipt")
-          }
-          row(image, classes, await observeImage(m, image, verify))
-        }, "declared-unverified")
-      }
-      if (Object.keys(m.imageLedger ?? {}).some(image => !Object.hasOwn(records, image))) {
-        throw new Error("missing trusted image receipt")
-      }
-      if (flags.includes("--screen")) {
-        if (realpathSync(folder) !== folder) { throw new Error("refusing symlinked ledger directory") }
-        if (!m.admissionBin || !pins.length) { throw new Error("enable office.policy.screening and declare packages") }
-      } else if (pins.length || existsSync(file)) {
-        const data = existing ?? readFileSync(file, "utf8")
-        const candidate = parseLedger(data)
-        const trusted = parseLedger(readFileSync(m.admissionLedger, "utf8"))
-        for (const a of pins) {
-          const r = covered(a, candidate, candidateAge, now)
-          const encoded = JSON.stringify(r)
-          if (JSON.stringify(trusted[a.url]) !== encoded && (!existsSync(join(receipts, digest(encoded))) ||
-              !readFileSync(join(receipts, digest(encoded))).equals(Buffer.from(encoded)))) {
-            throw new Error(`modified or untrusted receipt: ${a.name}@${a.version}; run --screen`)
-          }
-          if (verify && await publication(a) !== r.releaseDate) { throw new Error("registry metadata mismatch") }
-          ledger[a.url] = r
-          row(a.url, [...classes, "screened"], { kind: "registry-publish-time", ...r })
+      const receipts = join(m.stateDir, "admission", "receipts")
+      const inspect = async (root: string, prefix: string) => {
+        const folder = join(root, "nix/policy")
+        const pins = inventory(root)
+        const file = join(folder, "ledger.json")
+        const seal = join(folder, "ledger.sha256")
+        const existing = existsSync(file) ? readFileSync(file, "utf8") : undefined
+        const images = existing ? parse(existing).images : undefined
+        if (existing !== undefined && digest(existing) !== readFileSync(seal, "utf8").trim()) {
+          throw new Error("modified admission ledger")
         }
-      }
-      for (const f of [join(root, "pins.json"), join(folder, "releases.json")]) {
-        if (!existsSync(f)) { continue }
-        const declared = parse(readFileSync(f, "utf8"))
-        for (const [id, entry] of Object.entries(object(declared.pins ?? declared))) {
-          await pin(id, parsePin(entry), candidateAge)
+        const records = object(images ?? {})
+        for (const [image, value] of Object.entries(records)) {
+          await check(prefix + image, async () => {
+            const r = object(value)
+            const trusted = m.imageLedger?.[image]
+            if (!trusted || Object.keys(r).length !== 2 || trusted.metadata !== r.metadata || trusted.releaseDate !== r.releaseDate) {
+              throw new Error("modified or untrusted image receipt")
+            }
+            row(prefix + image, classes, await observeImage(m, image, verify))
+          }, "declared-unverified")
         }
+        if (!prefix && Object.keys(m.imageLedger ?? {}).some(image => !Object.hasOwn(records, image))) {
+          throw new Error("missing trusted image receipt")
+        }
+        if (!prefix && flags.includes("--screen")) {
+          if (realpathSync(folder) !== folder) { throw new Error("refusing symlinked ledger directory") }
+          if (!m.admissionBin || !pins.length) { throw new Error("enable office.policy.screening and declare packages") }
+        } else if (pins.length || existsSync(file)) {
+          const data = existing ?? readFileSync(file, "utf8")
+          const candidate = parseLedger(data)
+          const trusted = parseLedger(readFileSync(m.admissionLedger, "utf8"))
+          for (const a of pins) {
+            const r = covered(a, candidate, candidateAge, now)
+            const encoded = JSON.stringify(r)
+            if (JSON.stringify(trusted[a.url]) !== encoded && (!existsSync(join(receipts, digest(encoded))) ||
+                !readFileSync(join(receipts, digest(encoded))).equals(Buffer.from(encoded)))) {
+              throw new Error(`modified or untrusted receipt: ${a.name}@${a.version}; run --screen`)
+            }
+            if (verify && await publication(a) !== r.releaseDate) { throw new Error("registry metadata mismatch") }
+            ledger[a.url] = r
+            row(prefix + a.url, [...classes, "screened"], { kind: "registry-publish-time", ...r })
+          }
+        }
+        for (const f of [join(root, "pins.json"), join(folder, "releases.json")]) {
+          if (!existsSync(f)) { continue }
+          const declared = parse(readFileSync(f, "utf8"))
+          for (const [id, entry] of Object.entries(object(declared.pins ?? declared))) {
+            await pin(prefix + id, parsePin(entry), candidateAge)
+          }
+        }
+        return { pins, images, folder, file, seal }
       }
-      await check("Nix", () => { nixOptions(); row("Nix substituters", ["signed-cache"]) })
+      for (const [id, path] of trees) {
+        await check(`input ${id} policy`, async () => { await inspect(path, `input ${id}: `) })
+      }
+      const { pins, images, folder, file, seal } = await inspect(root, "")
       if (!reasons.length && m.admissionBin && flags.includes("--screen")) {
         ledger = await screen(pins, m.admissionBin, candidateAge, undefined, folder)
         const data = JSON.stringify({ ...ledger, images }, null, 2) + "\n"
@@ -295,7 +308,6 @@ export default async function policy(m: Admission, args: Array<string>) {
       }
       return
     }
-    await check("Nix", () => { nixOptions(); row("Nix substituters", ["signed-cache"]) })
     ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
     for (const [id, t] of Object.entries(m.tools)) {
       if (t.provenance.version !== t.version) { reasons.push(`${id}: mismatched version`) }
@@ -347,7 +359,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   const traffic = {
     metadata: "Git observations and publication queries are metadata only, not screened downloads",
     downloads: flags.includes("--screen") ? "cold package downloads via Socket Firewall when eligible" :
-      "no artifact downloads (registry HEAD and checksum queries only); screened records describe exact bytes at admission",
+      admit ? "eligible locked input trees may be prefetched; no release or package downloads" : "no artifact downloads; screened records describe exact bytes at admission",
   }
   const ok = !reasons.length
   if (flags.includes("--json")) {
