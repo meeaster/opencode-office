@@ -55,12 +55,17 @@ export function source(lock: Lock) {
 }
 
 export class Pending extends Error {
+  static is(error: unknown): error is Pending {
+    return error instanceof Error && error.constructor === Pending
+  }
+
   constructor(readonly evidence: GitRecord, readonly eligibleFrom: string, hours: number) {
     super(`younger than ${hours} hours`)
   }
 }
 
 export function eligible(evidence: GitRecord, hours: number, now: number) {
+  if (!Number.isFinite(now)) { throw new Error("invalid admission clock") }
   const start = Date.parse(evidence.time) + Math.max(hours, 72) * 3_600_000
   if (evidence.kind === "first-seen" && start > now) {
     age(evidence.time, hours, start)

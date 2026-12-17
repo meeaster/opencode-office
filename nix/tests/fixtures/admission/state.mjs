@@ -2,10 +2,10 @@
 // Never write the reviewed collection, a candidate ledger or real admission state.
 import { observeExact } from "../../../helper/admission-git.ts"
 const [file, mode] = process.argv.slice(2)
-const m = await Bun.file(file).json()
-if (!m.stateDir.startsWith(process.env.HOME + "/") || !["images", "releases"].includes(mode)) throw Error("fixture state only")
-const first = Date.now() - 73 * 3600000
-console.log(`FIXTURE ONLY: simulated first-seen ${mode} in ${m.stateDir}`)
+const m = await globalThis.Bun.file(file).json()
+if (!m.stateDir.startsWith(process.env.HOME + "/") || !["images", "releases"].includes(mode)) { throw Error("fixture state only") }
+const first = Date.now() - 73 * 3_600_000
+process.stdout.write(`FIXTURE ONLY: simulated first-seen ${mode} in ${m.stateDir}\n`)
 if (mode === "images") {
   for (const image of Object.keys(m.imageLedger)) {
     const [name,digest] = image.split("@")
@@ -15,7 +15,7 @@ if (mode === "images") {
   }
 } else {
   for (const {url,hash} of Object.values(m.releases)) {
-    if (url.startsWith("https://github.com/") || /\/tar\.gz\/[0-9a-f]{40}$/.test(url)) continue
+    if (url.startsWith("https://github.com/") || /\/tar\.gz\/[0-9a-f]{40}$/.test(url)) { continue }
     const hex = hash.startsWith("sha256-") ? Buffer.from(hash.slice(7),"base64").toString("hex") : hash
     observeExact(m.stateDir, `${url}#sha256=${hex}`, url, first)
   }

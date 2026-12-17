@@ -7,6 +7,7 @@ import { discover, github } from "../update-discovery.ts"
 import { observationPath, observations } from "../admission-git.ts"
 import { nixOptions } from "../admission-nix.ts"
 import { checkout, importGraph, json, run, write, candidateManifest, sourceLock, sourcePins, generationList } from "../update-source.ts"
+import { list, object, parse, string } from "../admission-json.ts"
 import { secret } from "../runtime.ts"
 
 const manifest = ".local/share/office/current.json"
@@ -28,15 +29,20 @@ function linkedGeneration(value: unknown): value is { gen: string; profileLink: 
 function admit(m: Office, source: string, beforePrefetch?: string) {
   const args = beforePrefetch ? [`--before-prefetch=${beforePrefetch}`] : []
   const child = Bun.spawnSync([...m.update.admitCommand, source, "--json", ...args], { stderr: "inherit" })
-  const verdict = JSON.parse(child.stdout.toString() || "null")
-  if (child.success && (verdict?.ok === true || (beforePrefetch && verdict?.prefetchAllowed === true))) { return }
-  const pending = verdict?.paths?.filter((p: { evidence?: { kind?: string } }) => p.evidence?.kind === "first-seen-pending")
-  if (pending?.length && pending.length === verdict.reasons?.length) {
-    const dates = pending.map((p: { evidence: { eligibleFrom: string } }) => p.evidence.eligibleFrom)
+  const verdict = parse(child.stdout.toString() || "{}")
+  if (child.success && (verdict.ok === true || (beforePrefetch && verdict.prefetchAllowed === true))) { return }
+  const reasons = list(verdict.reasons ?? []).map(string)
+  const dates = list(verdict.paths ?? []).map(object).flatMap(path => {
+    if (!path.evidence || typeof path.evidence !== "object") { return [] }
+    const evidence = object(path.evidence)
+    return evidence.kind === "first-seen-pending" ? [string(evidence.eligibleFrom)] : []
+  })
+  if (dates.length && dates.length === reasons.length) {
     throw new Error(`deferred: eligible from ${dates.sort().at(-1)}`)
   }
-  throw new Error("policy admission refused: " + (verdict?.reasons?.join("; ") ?? "no verdict"))
+  throw new Error("policy admission refused: " + (reasons.join("; ") || "no verdict"))
 }
+
 const keys = (value: Office["services"] | Office["jobPrograms"]) => Object.keys(value).sort().join("\0")
 function preflight(m: Office, next: Office, gen: string, pins: Pins) {
   if (m.name !== next.name || m.dir !== next.dir || m.stateDir !== next.stateDir ||
@@ -136,7 +142,8 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       }
     }
     for (const id of plan.inputs) {
-      const name = Object.keys(m.update.inputs).find(key => lock.nodes[lock.root].inputs[key] === id)!
+      const name = Object.keys(m.update.inputs).find(key => lock.nodes[lock.root].inputs[key] === id)
+      if (!name) { throw new Error("missing staged input name") }
       const input = lock.nodes[id].locked
       const previous = readFileSync(lockPath)
       try {

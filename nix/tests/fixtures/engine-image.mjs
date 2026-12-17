@@ -11,7 +11,7 @@ if (registry !== "ghcr.io" || repository !== "usefulsoftwareco/executor-selfhost
   {throw Error("Unapproved Executor archive")}
 import { observeExact } from "../../helper/admission-git.ts"
 // Disposable compatibility fixture only; no production age claim.
-observeExact(process.cwd(), ref+"@"+digest, "https://"+registry+"/v2/"+repository+"/manifests/"+digest, Date.now()-73*3600000)
+observeExact(process.cwd(), ref+"@"+digest, "https://"+registry+"/v2/"+repository+"/manifests/"+digest, Date.now()-73*3_600_000)
 admitImage({
   stateDir: process.cwd(),
   policy: { minimumReleaseAgeHours: 72, sources: { registries: ["ghcr.io"] } },

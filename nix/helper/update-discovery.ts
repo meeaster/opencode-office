@@ -44,7 +44,7 @@ interface Revision {
 export interface Lock {
   root: string
   version: number
-  nodes: Record<string, { flake?: boolean; inputs: Record<string, string | string[]>; original: Revision; locked: Revision }>
+  nodes: Record<string, { flake?: boolean; inputs: Record<string, string | Array<string>>; original: Revision; locked: Revision }>
 }
 export type Pins = Record<string, Pin>
 export type Seen = Record<string, GitRecord>

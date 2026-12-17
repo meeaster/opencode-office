@@ -38,7 +38,7 @@ await assert.rejects(gitAge({...m,gitEvidence:{["github:fixture/code/"+rev]:{...
   "github:fixture/code", rev, true, true, now + 72 * hours, async () => JSON.stringify({
     merge_commit_sha:rev, merged_at:event.time, base:{repo:{full_name:"other/code"}}
   })), /forge event mismatch/)
-console.log("PASS: fork-only SHA and Actions event refused; other base repository merge refused")
+process.stdout.write("PASS: fork-only SHA and Actions event refused; other base repository merge refused\n")
 process.stdout.write("PASS: fresh backdated commit deferred until first observation plus 72 hours\n")
 
 const local = "file://" + join(process.cwd(), "fixture")

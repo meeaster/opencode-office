@@ -164,7 +164,7 @@ export default async function policy(m: Admission, args: Array<string>) {
     try { await fn() } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       reasons.push(`${id}: ${reason}`)
-      if (error instanceof Pending) {
+      if (Pending.is(error)) {
         row(id, ["source-approved", "locked"], { ...error.evidence, kind: "first-seen-pending", eligibleFrom: error.eligibleFrom })
       } else {
         row(id, [], { kind, blocked: reason })

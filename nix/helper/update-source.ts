@@ -171,6 +171,8 @@ export function importGraph(lock: Lock, name: string, path: string) {
         return [input, mapped]
       }))
     }
-    if (!root) { Object.defineProperty(lock.nodes, ids.get(key)!, { value: target, configurable: true, writable: true, enumerable: true }) }
+    const targetId = ids.get(key)
+    if (!targetId) { throw new Error("invalid transitive key") }
+    if (!root) { Object.defineProperty(lock.nodes, targetId, { value: target, configurable: true, writable: true, enumerable: true }) }
   }
 }
