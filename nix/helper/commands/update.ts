@@ -44,8 +44,15 @@ function admit(m: Office, stage: string, beforePrefetch?: string) {
       const row = object(tools[id] ?? {})
       if (row.status === "admitted" || (row.status === "held" && tool.hold)) { continue }
       const reason = `${id}: ${row.reason ?? "missing admission result"}`
-      if (row.status === "pending") { pending.push(reason + (row.eligibleAt ? `; eligible from ${row.eligibleAt}` : "")) }
-      else { reasons.push(reason) }
+      if (row.status === "pending") {
+        // Profile admission repeats the same pending failures in the global list.
+        const messages = string(row.reason).split("; ")
+        for (const message of messages) {
+          const index = reasons.indexOf(message)
+          if (index >= 0) { reasons.splice(index, 1) }
+        }
+        pending.push(reason + (row.eligibleAt ? `; eligible from ${row.eligibleAt}` : ""))
+      } else if (!reasons.includes(String(row.reason))) { reasons.push(reason) }
     }
     if (pending.length && !reasons.length) { throw new Error("deferred: " + pending.join("; ")) }
     reasons.push(...pending)

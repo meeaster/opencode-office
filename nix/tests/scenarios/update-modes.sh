@@ -18,6 +18,10 @@ test "$stage" != "$HOME/config"
 jq -e '.tools.opencode.version=="2.5.2" and .tools.mock.version=="1.0.0"' "$stage/tools.lock.json" >/dev/null
 cp "$stage/tools.lock.json" "$HOME/proposed"
 if test -e "$HOME/incomplete"; then echo '{"ok":true}'; exit 0; fi
+if test -e "$HOME/pending"; then
+  echo '{"ok":false,"reasons":["opencode: waiting for evidence"],"tools":{"opencode":{"status":"pending","reason":"opencode: waiting for evidence","eligibleAt":"2099-01-01T00:00:00Z"},"mock":{"status":"held","reason":"explicit hold"}}}'
+  exit 1
+fi
 if test -e "$HOME/allow"; then
   echo '{"ok":true,"tools":{"opencode":{"status":"admitted","reason":"fixture"},"mock":{"status":"held","reason":"explicit hold"}}}'
   exit 0
@@ -108,6 +112,11 @@ touch "$HOME/incomplete"
 if run manual; then fail "accepted incomplete admission"; fi
 status | jq -e '.updates.last.phase=="admission" and (.tools.opencode.reason|contains("missing admission result"))'
 rm "$HOME/incomplete" "$HOME/proposed"
+touch "$HOME/pending"
+run automatic --timer
+status | jq -e '.updates.last.status=="deferred" and (.tools.opencode.reason|contains("eligible from 2099-01-01"))'
+cmp tools.lock.json "$HOME/baseline"
+rm "$HOME/pending" "$HOME/proposed"
 touch "$HOME/allow"
 if run automatic --timer >"$HOME/build-log" 2>&1; then fail "failed build accepted"; fi
 cat "$HOME/build-log"
