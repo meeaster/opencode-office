@@ -60,6 +60,7 @@ in {
     }];
     office.manifest = {
       inherit releases gitEvidence;
+      verified = lib.importJSON ../../policy/verified.json;
       lockedInputs = inputs;
       admissionLedger = "${../../policy/ledger.json}";
       imageLedger = (read "nix/policy/ledger.json" {}).images or {};

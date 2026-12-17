@@ -43,6 +43,15 @@ echo clean >"$root/dummy"
 git -C "$root" add dummy
 noninteractive
 pass "generation-bound pre-commit and gitleaks block dummy and allow clean commit with hostile PATH"
+for change in 's/repo: local/repo: https:\/\/example.invalid\/hooks/' 's/language: unsupported/language: python/'; do
+  sed "$change" checks.yaml >"$root/.pre-commit-config.yaml"
+  git -C "$root" add .pre-commit-config.yaml
+  if noninteractive >"$HOME/result" 2>&1; then fail "unsafe hook accepted"; fi
+  grep -F 'blocked: remote pre-commit hooks and hook environment installation' "$HOME/result"
+done
+cp checks.yaml "$root/.pre-commit-config.yaml"
+git -C "$root" add .pre-commit-config.yaml
+pass "remote and environment-installing hooks refused before pre-commit"
 cp empty office.nix
 activate
 test ! -L "$hook"

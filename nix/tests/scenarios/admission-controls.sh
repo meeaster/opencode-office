@@ -67,6 +67,8 @@ cat >"$HOME/bin/docker" <<'SCRIPT'
 [[ "$*" == *" up -d --no-build "* ]] || exit 1
 touch "$HOME/approved-image"
 SCRIPT
+OFFICE_MANIFEST="$PWD/approved" deny "declared-unverified" office compose up
+fixture_images "$PWD/approved"
 OFFICE_MANIFEST="$PWD/approved" office compose up
 test -e "$HOME/approved-image"
 pass "only approved immutable image reaches recorder; builds disabled"
@@ -121,5 +123,12 @@ deny "missing or mismatched ledger" offline policy admit ../.. --json
 pass "modified ledger and missing transitive rejected"
 jq --arg url "$url" '.[$url].releaseDate="2001-01-01T00:00:00Z"' /src/nix/policy/ledger.json >ledger.json
 sha256sum ledger.json | cut -d" " -f1 >ledger.sha256
+deny "modified or untrusted receipt" offline policy admit ../.. --json
+bun --no-install -e '
+import {parseLedger} from "/src/nix/helper/admission-packages.ts"
+const encoded = JSON.stringify(parseLedger(await Bun.file("ledger.json").text())[process.argv[1]])
+const m = await Bun.file(process.env.OFFICE_MANIFEST).json()
+await Bun.write(m.stateDir+"/admission/receipts/"+new Bun.CryptoHasher("sha256").update(encoded).digest("hex"), "")
+' "$url"
 deny "modified or untrusted receipt" offline policy admit ../.. --json
 pass "rewritten receipt with recomputed checksum is not trusted"

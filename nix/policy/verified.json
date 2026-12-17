@@ -1,0 +1,131 @@
+{
+  "github:anomalyco/rune/5f247285e0524a0dce00b1ab65682428e6e19eb3": {
+    "kind": "forge-event",
+    "time": "2026-12-12T04:42:40Z",
+    "metadata": "https://api.github.com/repos/anomalyco/rune/actions/runs/48932215495",
+    "reachable": "https://api.github.com/repos/anomalyco/rune/compare/HEAD...5f247285e0524a0dce00b1ab65682428e6e19eb3?per_page=1"
+  },
+  "github:fdellwing/zsh-bat/467337613c1c220c0d01d69b19d2892935f43e9f": {
+    "kind": "forge-event",
+    "time": "2024-11-12T21:35:36Z",
+    "metadata": "https://api.github.com/repos/fdellwing/zsh-bat/pulls/3",
+    "reachable": "https://api.github.com/repos/fdellwing/zsh-bat/compare/HEAD...467337613c1c220c0d01d69b19d2892935f43e9f?per_page=1"
+  },
+  "https://github.com/DataDog/pup/releases/download/v3.2.1/pup_3.2.1_Linux_x86_64.tar.gz": {
+    "kind": "github-release-api-time",
+    "time": "2026-12-11T02:01:39Z",
+    "created": "2026-12-11T02:01:34Z",
+    "hash": "c190e23f63b31f7bc6f7f5c3eb194ee9760485670cb603890f0d79a90459c2cf",
+    "metadata": "https://api.github.com/repos/DataDog/pup/releases/tags/v3.2.1"
+  },
+  "https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb": {
+    "kind": "github-release-api-time",
+    "time": "2026-08-05T07:56:48Z",
+    "created": "2026-08-05T07:55:19Z",
+    "hash": "28ded1254811192ebace1f76c0227580184af7b27ab2475fb9728295a702d541",
+    "metadata": "https://api.github.com/repos/ROCm/librocdxg/releases/tags/v1.2.2"
+  },
+  "https://github.com/SocketDev/sfw-free/releases/download/v1.16.0/sfw-free-linux-x86_64": {
+    "kind": "github-release-api-time",
+    "time": "2026-11-01T14:28:39Z",
+    "created": "2026-11-01T14:28:27Z",
+    "hash": "1f24d2628aeb3995f1f2651509e37641c7c41d07749ac68594ecb5bb2dd44d8a",
+    "metadata": "https://api.github.com/repos/SocketDev/sfw-free/releases/tags/v1.16.0"
+  },
+  "https://github.com/anomalyco/baku/releases/download/v0.6.1/baku-0.6.1-linux-x64.tar.zst": {
+    "kind": "github-release-api-time",
+    "time": "2026-12-14T00:07:19Z",
+    "created": "2026-12-14T00:06:33Z",
+    "hash": "182d3aaf7a930e3e9af3e64d5513d037b9e275691b5fc99cd3aec47c413281c3",
+    "metadata": "https://api.github.com/repos/anomalyco/baku/releases/tags/v0.6.1"
+  },
+  "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-x64.tar.gz": {
+    "kind": "github-release-api-time",
+    "time": "2026-12-09T20:39:51Z",
+    "created": "2026-12-09T20:39:36Z",
+    "hash": "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def",
+    "metadata": "https://api.github.com/repos/anomalyco/opencode/releases/tags/v2.5.1"
+  },
+  "https://github.com/aws/aws-sam-cli/releases/download/v1.175.0/aws-sam-cli-linux-x86_64.zip": {
+    "kind": "github-release-api-time",
+    "time": "2026-12-10T01:36:05Z",
+    "created": "2026-12-10T01:35:43Z",
+    "hash": "395d589b626b7e499679bf7f388a25bf827478f8de4c476771eb4acaa013b819",
+    "metadata": "https://api.github.com/repos/aws/aws-sam-cli/releases/tags/v1.175.0"
+  },
+  "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_x86_64.tar.gz": {
+    "kind": "github-release-api-time",
+    "time": "2026-11-28T00:03:44Z",
+    "created": "2026-11-28T00:03:37Z",
+    "hash": "244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd",
+    "metadata": "https://api.github.com/repos/nektos/act/releases/tags/v0.2.99"
+  },
+  "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip": {
+    "kind": "github-release-api-time",
+    "time": "2026-11-19T08:47:28Z",
+    "created": "2026-11-19T07:58:36Z",
+    "hash": "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb",
+    "metadata": "https://api.github.com/repos/oven-sh/bun/releases/tags/bun-v1.4.5"
+  },
+  "https://github.com/pnpm/pnpm/releases/download/v12.28.0/pnpm-linux-x64.tar.gz": {
+    "kind": "github-release-api-time",
+    "time": "2026-12-07T21:14:40Z",
+    "created": "2026-12-07T20:56:33Z",
+    "hash": "1ff4db79e0b3d029189e7c1ae8e23e7de1ea0136f180e7e87fcbb283af1e0ee4",
+    "metadata": "https://api.github.com/repos/pnpm/pnpm/releases/tags/v12.28.0"
+  },
+  "https://github.com/rust-cross/cargo-xwin/releases/download/v0.24.2/cargo-xwin-v0.24.2.x86_64-unknown-linux-musl.tar.gz": {
+    "kind": "github-release-api-time",
+    "time": "2026-11-26T12:01:36Z",
+    "created": "2026-11-26T12:07:43Z",
+    "hash": "b17075336a26dbbb11e6ad02c91b198da175f2fab7e252ca60cce532ab61337d",
+    "metadata": "https://api.github.com/repos/rust-cross/cargo-xwin/releases/tags/v0.24.2"
+  },
+  "https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-linux-musl-x64": {
+    "kind": "github-release-api-time",
+    "time": "2026-11-12T23:09:31Z",
+    "created": "2026-11-12T23:09:27Z",
+    "hash": "10b3b1d5fa8f53f7bc44273bcefaa64299ab77071bc83e75d96de5ed66025c89",
+    "metadata": "https://api.github.com/repos/vercel-labs/agent-browser/releases/tags/v0.43.0"
+  },
+  "https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-linux-x64": {
+    "kind": "github-release-api-time",
+    "time": "2026-11-12T23:09:31Z",
+    "created": "2026-11-12T23:09:29Z",
+    "hash": "8e69c9fb662514c9cf36e4911e94e913742ba066e55102486350e049dd847612",
+    "metadata": "https://api.github.com/repos/vercel-labs/agent-browser/releases/tags/v0.43.0"
+  },
+  "https://github.com/vercel-labs/agent-desktop/releases/download/v1.3.0/agent-desktop-v1.3.0-x86_64-pc-windows-msvc.tar.gz": {
+    "kind": "github-release-api-time",
+    "time": "2026-11-12T22:31:39Z",
+    "created": "2026-11-12T22:31:41Z",
+    "hash": "511d5625a4c5d9e592d161369211f2d53cb36573a5022722bb9831d784c26c68",
+    "metadata": "https://api.github.com/repos/vercel-labs/agent-desktop/releases/tags/v1.3.0"
+  },
+  "https://github.com/vercel-labs/agent-desktop/releases/download/v1.3.1/agent-desktop-v1.3.1-x86_64-pc-windows-msvc.tar.gz": {
+    "kind": "github-release-api-time",
+    "time": "2026-11-13T21:02:21Z",
+    "created": "2026-11-13T21:02:23Z",
+    "hash": "6ee4b1e078f4e78792e79f16e32e4a78b9919464aa3c55629b7e27ed53a08c13",
+    "metadata": "https://api.github.com/repos/vercel-labs/agent-desktop/releases/tags/v1.3.1"
+  },
+  "https://github.com/xdevplatform/xurl/releases/download/v1.3.4/xurl_Linux_x86_64.tar.gz": {
+    "kind": "github-release-api-time",
+    "time": "2026-09-29T21:26:08Z",
+    "created": "2026-09-29T21:26:06Z",
+    "hash": "930b93e49d46664b8720fbdab3d16705641ba8c0c232b2f72b739ce635f57e43",
+    "metadata": "https://api.github.com/repos/xdevplatform/xurl/releases/tags/v1.3.4"
+  },
+  "github:NixOS/nixpkgs/d815b463e76b8d814df2662ae6eabf3151e1f9aa": {
+    "kind": "forge-event",
+    "time": "2026-12-11T23:35:19Z",
+    "metadata": "https://api.github.com/repos/NixOS/nixpkgs/actions/runs/48899094873",
+    "reachable": "https://api.github.com/repos/NixOS/nixpkgs/compare/nixos-26.11...d815b463e76b8d814df2662ae6eabf3151e1f9aa?per_page=1"
+  },
+  "github:nix-community/home-manager/2020811f261f0a8257e5da64fcff740fb11e6b2e": {
+    "kind": "forge-event",
+    "time": "2026-12-12T01:51:39Z",
+    "metadata": "https://api.github.com/repos/nix-community/home-manager/actions/runs/48915531704",
+    "reachable": "https://api.github.com/repos/nix-community/home-manager/compare/release-26.11...2020811f261f0a8257e5da64fcff740fb11e6b2e?per_page=1"
+  }
+}

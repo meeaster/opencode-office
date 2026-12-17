@@ -104,6 +104,10 @@ run() {
     "$@" -e "BOOT=$boot" "${extra[@]}" -v "$store:/nix" -v "$stage/src.tar:/src.tar:ro" -v "$export_dir:/out" \
     "$image" bash -euc 'mkdir -p /src; cd /src; tar xf /src.tar; exec bash nix/tests/container/boot.sh "$@"' bash "$scenario" \
     2>&1 | tee "$log" || status=$?
+  if grep -E 'channels\.nixos\.org|flake-registry\.json|nixexprs\.tar\.' "$log"; then
+    echo "Unpinned registry or channel acquisition in $scenario" >&2
+    status=1
+  fi
   if ((status == 0)); then
     if [[ $scenario == prepare ]]; then
       cp "$export_dir/boot" "$stage/boot" || status=$?

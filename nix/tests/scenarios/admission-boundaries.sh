@@ -53,7 +53,7 @@ echo "$0 $*" >>"$HOME/children"
 case "$*" in
   --version) echo 'version 3.2.1' ;;
   'model list --json') echo '{"status":"models","models":[{"id":"speech","selected":true}]}' ;;
-  --plugin-dir*--mcp-config*--version) [[ $DISABLE_AUTOUPDATER == 1 && $CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC == 1 ]];;
+  --plugin-dir*--mcp-config*--version|*"-p install"|*"--model fixture -p update") [[ $DISABLE_AUTOUPDATER == 1 && $CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC == 1 ]];;
   *) exit 1 ;;
 esac
 SCRIPT
@@ -66,6 +66,8 @@ for pair in "office-deadbolt install" "office-claude install" "office-claude plu
   test ! -e "$HOME/children"
 done
 office-claude --version
+office-claude -p install
+office-claude --model fixture -p update
 office-hex apply
 # Policy fixture with only independently witnessed public inputs and reference.
 jq '.lockedInputs=(input.nodes|del(.root)|map_values(.locked)) |

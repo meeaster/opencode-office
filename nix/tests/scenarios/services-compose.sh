@@ -31,6 +31,7 @@ jq --arg worker "$worker" '
     ($worker):{metadata:"https://example.invalid/worker",releaseDate:"2020-01-01T00:00:00Z"}}}' "$TESTS/fixtures/engine-image.json" >nix/policy/ledger.json
 commit services
 activate
+fixture_images "$MANIFEST"
 state=$(jq -r .stateDir "$MANIFEST")
 workspace=$(jq -r .dir "$MANIFEST")
 mkdir -p "$HOME/fake"

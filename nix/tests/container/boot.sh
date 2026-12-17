@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export NIX_CONFIG=$'experimental-features = nix-command flakes\nbuild-users-group =\nsandbox = false\nwarn-dirty = false'
+export NIX_CONFIG=$'experimental-features = nix-command flakes\nbuild-users-group =\nsandbox = false\nwarn-dirty = false\nflake-registry =\nnix-path =\nuse-registries = false'
 export NIX_CACHE_HOME=/nix/office-cache
 if [[ $1 == prepare || $1 == lock ]]; then
   mkdir -p "$NIX_CACHE_HOME"; chown -R 0:0 "$NIX_CACHE_HOME"

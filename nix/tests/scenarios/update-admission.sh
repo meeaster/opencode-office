@@ -9,6 +9,9 @@ cp "$TESTS/fixtures/update-previous.json" pins.json
 git init -q
 commit old
 activate
+# The self-hosting source includes the entire catalog. Fixture age applies only
+# to the catalog's independently unprovable archives, not either OpenCode pin.
+bun --no-install "$TESTS/fixtures/admission/state.mjs" "$MANIFEST" releases
 jq -e '.tools.opencode.version=="2.5.0" and .update.admitCommand==["office","policy","admit"]' "$MANIFEST"
 # Only discovery is a fixture. The applied CLI authenticates the exact release
 # against the trusted collection and runs the normal frozen build transaction.

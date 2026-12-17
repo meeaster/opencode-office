@@ -20,7 +20,8 @@ function settings(options: Array<string>) {
 export function nixOptions() {
   const url = settings([])
   const options = ["--option", "substituters", url, "--option", "trusted-public-keys", key,
-    "--option", "require-sigs", "true", "--option", "accept-flake-config", "false"]
+    "--option", "require-sigs", "true", "--option", "accept-flake-config", "false",
+    "--option", "flake-registry", "", "--option", "nix-path", "", "--option", "use-registries", "false"]
   if (settings(options) !== url) { throw new Error("Nix settings mismatch") }
   return options
 }

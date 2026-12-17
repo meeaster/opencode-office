@@ -1,3 +1,4 @@
+import { compareURL, forge, reachable } from "./admission-authority.ts"
 import { object, parse, string } from "./admission-json.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { atomic } from "./commands/secrets.ts"
@@ -6,6 +7,7 @@ import { fileURLToPath } from "node:url"
 import { age, metadata } from "./admission-packages.ts"
 
 export interface GitRecord {
+  reachable?: string
   narHash?: string
   kind: "forge-event" | "first-seen"
   time: string
@@ -40,6 +42,7 @@ export interface Lock {
 export interface GitPolicy {
   stateDir: string
   policy: { minimumReleaseAgeHours: number; sources: { flakes: Array<string> } }
+  verified?: Record<string, { kind: string; time: string; metadata: string; reachable?: string; hash?: string; created?: string }>
   gitEvidence: Record<string, GitRecord>
 }
 
@@ -51,43 +54,57 @@ export function source(lock: Lock) {
   throw new Error("unapproved flake input type or host")
 }
 
+export class Pending extends Error {
+  constructor(readonly evidence: GitRecord, readonly eligibleFrom: string, hours: number) {
+    super(`younger than ${hours} hours`)
+  }
+}
+
+export function eligible(evidence: GitRecord, hours: number, now: number) {
+  const start = Date.parse(evidence.time) + Math.max(hours, 72) * 3_600_000
+  if (evidence.kind === "first-seen" && start > now) {
+    age(evidence.time, hours, start)
+    throw new Pending(evidence, new Date(start).toISOString(), hours)
+  }
+  age(evidence.time, hours, now)
+  return evidence
+}
+
+// The observation is made only after the source confirms the identity.
+export function observeExact(state: string, key: string, url: string, now = Date.now()) {
+  const seen = observations(state)
+  if (seen[key]?.metadata !== url) {
+    seen[key] = { kind: "first-seen", time: new Date(now).toISOString(), metadata: url }
+    atomic(observationPath(state), JSON.stringify(seen, null, 2) + "\n")
+  }
+  return seen[key]
+}
+
 export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: boolean, verify: boolean, now: number, query = metadata) {
   if (!m.policy.sources.flakes.includes(repo)) { throw new Error("unapproved Git source") }
   if (!/^[0-9a-f]{40}$/.test(rev)) { throw new Error("missing locked Git revision") }
   const key = `${repo}/${rev}`
-  const api = `https://api.github.com/repos/${repo.slice(7)}`
-  const path = observationPath(m.stateDir)
-  const seen = observations(m.stateDir)
-  let evidence = m.gitEvidence[key] ?? seen[key]
   const local = repo.startsWith("file:///")
-  const url = local ? repo : `${api}/commits/${rev}`
-  if (!evidence && observe) {
+  const url = local ? repo : compareURL(repo, rev)
+  const event = m.gitEvidence[key]
+  const receipt = m.verified?.[key]
+  if (!local && event?.kind === "forge-event") {
+    const checked = verify || !receipt ? await forge(repo, rev, event.metadata, query) : receipt
+    if (checked.kind !== "forge-event" || checked.time !== event.time || checked.metadata !== event.metadata ||
+        checked.reachable !== url) { throw new Error("forge event mismatch") }
+    return eligible({ ...event, reachable: url }, m.policy.minimumReleaseAgeHours, now)
+  }
+  let evidence = observations(m.stateDir)[key]
+  if (observe || verify) {
     if (local) {
-      const result = Bun.spawnSync(["git", "--no-replace-objects", "--no-lazy-fetch", "-C", fileURLToPath(repo), "cat-file", "-t", rev],
+      const result = Bun.spawnSync(["git", "--no-replace-objects", "--no-lazy-fetch", "-C", fileURLToPath(repo), "merge-base", "--is-ancestor", rev, "HEAD"],
         { env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }, stderr: "ignore" })
-      if (!result.success || result.stdout.toString().trim() !== "commit") { throw new Error("local Git revision not present") }
+      if (!result.success) { throw new Error("local Git revision not reachable from HEAD") }
     } else {
-      const commit = parse(await query(url))
-      if (commit.sha !== rev) { throw new Error("forge revision mismatch") }
+      await reachable(repo, rev, query)
     }
-    evidence = { kind: "first-seen", time: new Date(now).toISOString(), metadata: url }
-    // Other references can finish their forge requests while this one is in flight.
-    const latest = existsSync(path) ? parse(readFileSync(path, "utf8")) : {}
-    if (!Object.hasOwn(latest, key)) {
-      atomic(path, JSON.stringify({ ...latest, [key]: evidence }, null, 2) + "\n")
-    }
+    if (observe) { evidence = observeExact(m.stateDir, key, url, query === metadata && !local ? Date.now() : now) }
   }
-  if (!evidence) { throw new Error("missing independent Git age evidence") }
-  if (evidence.kind === "forge-event") {
-    const merge = evidence.metadata.startsWith(`${api}/pulls/`)
-    if (!merge && !evidence.metadata.startsWith(`${api}/actions/runs/`)) { throw new Error("unapproved event authority") }
-    if (verify) {
-      const run = parse(await query(evidence.metadata))
-      if (merge ? run.merge_commit_sha !== rev || run.merged_at !== evidence.time : run.head_sha !== rev || run.created_at !== evidence.time) { throw new Error("forge event mismatch") }
-    }
-  } else if (evidence.kind !== "first-seen" || evidence.metadata !== url) {
-    throw new Error("invalid Git age evidence")
-  }
-  age(evidence.time, m.policy.minimumReleaseAgeHours, now)
-  return evidence
+  if (!evidence || evidence.metadata !== url) { throw new Error("missing independent Git age evidence") }
+  return eligible(evidence, m.policy.minimumReleaseAgeHours, now)
 }

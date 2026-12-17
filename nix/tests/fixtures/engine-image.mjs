@@ -9,11 +9,15 @@ if (registry !== "ghcr.io" || repository !== "usefulsoftwareco/executor-selfhost
     !/^sha256:[a-f0-9]{64}$/.test(digest) || !(Date.now() - Date.parse(releaseDate) >= 72 * 3_600_000) ||
     YAML.parse(await bunFile("/src/packages/executor/compose.yaml").text()).services.executor.image !== ref + "@" + digest)
   {throw Error("Unapproved Executor archive")}
+import { observeExact } from "../../helper/admission-git.ts"
+// Disposable compatibility fixture only; no production age claim.
+observeExact(process.cwd(), ref+"@"+digest, "https://"+registry+"/v2/"+repository+"/manifests/"+digest, Date.now()-73*3600000)
 admitImage({
+  stateDir: process.cwd(),
   policy: { minimumReleaseAgeHours: 72, sources: { registries: ["ghcr.io"] } },
   imageLedger: { [ref + "@" + digest]: pin },
 }, ref + "@" + digest)
-process.stdout.write(["Executor fixture:", ref, digest, "release-api-time:", releaseDate, pin.metadata].join(" ") + "\n")
+process.stdout.write(["Executor fixture:", ref, digest, "fixture first-seen; unverified declaration:", releaseDate, pin.metadata].join(" ") + "\n")
 const base = "https://" + registry
 const grant = await fetch(base + "/token?service=ghcr.io&scope=repository:" + repository + ":pull")
 if (!grant.ok) {throw Error("Anonymous registry read unavailable")}

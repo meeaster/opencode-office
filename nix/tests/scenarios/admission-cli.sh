@@ -20,6 +20,13 @@ jq -e --slurpfile ledger /src/nix/policy/ledger.json '
   .ok and ([.paths[] | select(.classes | index("screened")) | .evidence.url] | sort) == ($ledger[0] | keys)
 ' collection-report
 pass "every public npm and Cargo receipt maps back to a direct or transitive lock"
-office policy admit /src --json >/out/policy-admit.json || { jq .reasons /out/policy-admit.json; fail "collection admission"; }
-jq -e '.ok and (.reasons == []) and any(.paths[]; .path | contains("oven-sh/bun")) and any(.paths[]; .path | contains("pnpm/pnpm"))' /out/policy-admit.json
+if office policy admit /src --json >/out/policy-admit.json; then fail "unverified publication admitted"; fi
+jq -e '(.ok|not) and any(.paths[]; .evidence.kind=="github-release-api-time" and (.classes|index("age"))) and
+  any(.paths[]; .evidence.kind=="first-seen-pending" and .evidence.eligibleFrom and (.classes|index("age")|not)) and
+  any(.paths[]; .evidence.kind=="declared-unverified" and (.path|contains("awscli.amazonaws.com"))) and
+  all(.paths[]|select(.evidence.kind=="declared-unverified"); .classes==[])' /out/policy-admit.json
+cp "$(jq -r .stateDir "$MANIFEST")/admission/first-seen.json" /out/first-seen.json
+pass "real collection distinguishes verified, pending and blocked pins"
+source /src/nix/modules/tools/admit.bash
+jq -e '.ok and (.reasons == []) and any(.paths[]; .path | contains("oven-sh/bun")) and any(.paths[]; .path | contains("pnpm/pnpm"))' "$HOME/admission.json"
 pass "repository admission includes project release pins"

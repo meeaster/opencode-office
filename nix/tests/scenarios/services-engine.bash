@@ -24,6 +24,7 @@ jq -n --slurpfile pin nix/tests/fixtures/engine-image.json --arg name "$name" --
   imageLedger:($pin[0] | {(.registry+"/"+.repository+":"+.version+"@"+.digest):{releaseDate,metadata}}),
   compose:{services:{executor:{source:$source,hook:$hook,environment:{EXECUTOR_PORT:"41440"},secretFiles:{},generated:{},spawnLabel:null}},override:null}
 }' >"$OFFICE_MANIFEST"
+bun --no-install nix/tests/fixtures/admission/state.mjs "$OFFICE_MANIFEST" images
 compose() { bun --no-install --no-env-file --config=/dev/null nix/helper/main.ts compose "$@"; }
 cleanup() {
   if (( $? != 0 )); then

@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { age, artifact, screen, covered } from "../../../helper/admission-packages.ts"
-import { gitAge } from "../../../helper/admission-git.ts"
+import { gitAge, observeExact } from "../../../helper/admission-git.ts"
 import { admitImage } from "../../../helper/admission-images.ts"
 
 const now = Date.parse("2026-12-15T12:00:00Z")
@@ -19,14 +19,26 @@ const rev = "a".repeat(40)
 let queries = 0
 const publication = async () => {
   queries++
-  return JSON.stringify({ sha: rev, commit: { author: { date: "2001-01-01" }, committer: { date: "2001-01-01" } } })
+  return JSON.stringify({ status:"behind", merge_base_commit:{sha:rev}, sha: rev, commit: { author: { date: "2001-01-01" }, committer: { date: "2001-01-01" } } })
 }
 await assert.rejects(gitAge(m, "github:unapproved/code", rev, true, false, now, publication), /unapproved/)
 assert.equal(queries, 0)
 await assert.rejects(gitAge(m, "github:fixture/code", rev, true, false, now, publication), /younger/)
 await assert.rejects(gitAge(m, "github:fixture/code", rev, true, false, now + 72 * hours - 60_000, publication), /younger/)
 assert.equal((await gitAge(m, "github:fixture/code", rev, true, false, now + 72 * hours, publication)).kind, "first-seen")
-assert.equal(queries, 1)
+assert.equal(queries, 3)
+const fork = async (url: string) => JSON.stringify(url.includes("/compare/")
+  ? { status: "diverged", merge_base_commit: { sha: "b".repeat(40) } }
+  : { sha: rev, repository: { full_name: "fixture/code" }, head_sha: rev, created_at: iso(now) })
+await assert.rejects(gitAge(m, "github:fixture/code", rev, true, false, now + 72 * hours, fork), /not reachable/)
+const event = {kind:"forge-event" as const, time:iso(now), metadata:"https://api.github.com/repos/fixture/code/actions/runs/1"}
+const withEvent = {...m, gitEvidence:{["github:fixture/code/"+rev]:event}}
+await assert.rejects(gitAge(withEvent, "github:fixture/code", rev, true, true, now + 72 * hours, fork), /not reachable/)
+await assert.rejects(gitAge({...m,gitEvidence:{["github:fixture/code/"+rev]:{...event,metadata:"https://api.github.com/repos/fixture/code/pulls/1"}}},
+  "github:fixture/code", rev, true, true, now + 72 * hours, async () => JSON.stringify({
+    merge_commit_sha:rev, merged_at:event.time, base:{repo:{full_name:"other/code"}}
+  })), /forge event mismatch/)
+console.log("PASS: fork-only SHA and Actions event refused; other base repository merge refused")
 process.stdout.write("PASS: fresh backdated commit deferred until first observation plus 72 hours\n")
 
 const local = "file://" + join(process.cwd(), "fixture")
@@ -40,9 +52,12 @@ process.stdout.write("PASS: real local Git commit backdated to 2001 waits 72 hou
 
 const image = `example.invalid/worker@sha256:${"0".repeat(64)}`
 const images = {
+  stateDir: process.cwd(),
   policy: { minimumReleaseAgeHours: 72, sources: { registries: ["example.invalid"] } },
   imageLedger: { [image]: { metadata: "https://example.invalid/releases", releaseDate: iso(now - 72 * hours) } },
 }
+assert.throws(() => admitImage(images, image, now), /declared-unverified/)
+observeExact(images.stateDir, image, "https://example.invalid/v2/worker/manifests/sha256:"+"0".repeat(64), now - 72 * hours)
 admitImage(images, image, now)
 assert.throws(() => admitImage(images, image.replace(/0$/, "1"), now), /unadmitted/)
 process.stdout.write("PASS: OCI registry and exact digest age\n")

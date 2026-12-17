@@ -69,6 +69,7 @@ mkdir -p nix/policy
 awk '/image: / {print $2}' design.yaml floci.yaml | jq -Rn '{images:[inputs|{key:.,value:{metadata:"https://example.invalid/release",releaseDate:"2020-01-01T00:00:00Z"}}]|from_entries}' >nix/policy/ledger.json
 commit inline
 activate
+fixture_images "$MANIFEST"
 if office compose up 2>err; then fail "unadmitted base"; fi
 grep 'unadmitted Compose registry or image digest' err
 test ! -e "$HOME/args"
@@ -76,6 +77,7 @@ jq --arg base "$base" '.images[$base]={metadata:"https://example.invalid/base",r
 mv updated nix/policy/ledger.json
 commit admit
 activate
+fixture_images "$MANIFEST"
 AWS_SECRET_ACCESS_KEY=not-a-key office compose up
 grep -F ' up -d --build ' "$HOME/args"
 pass "remote and unadmitted builds refused; admitted inline FROM reaches engine"

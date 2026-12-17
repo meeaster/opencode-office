@@ -7,10 +7,11 @@ import { acquisitions } from "./compose.ts"
 import type { Project } from "./compose.ts"
 import { age, artifact, covered, inventory, metadata, parseLedger, publication, screen } from "../admission-packages.ts"
 import type { Ledger } from "../admission-packages.ts"
-import { gitAge, source } from "../admission-git.ts"
+import { assetEvidence } from "../admission-authority.ts"
+import { eligible, gitAge, observations, observeExact, Pending, source } from "../admission-git.ts"
 import type { GitPolicy, Lock } from "../admission-git.ts"
 import { nixOptions } from "../admission-nix.ts"
-import { admitImage } from "../admission-images.ts"
+import { admitImage, observeImage } from "../admission-images.ts"
 import type { Images } from "../admission-images.ts"
 
 interface Pin {
@@ -80,6 +81,7 @@ function readInputs(path: string) {
 const hash = (p: Pin) => p.hash ?? p.sha256
 const digest = (data: string) => createHash("sha256").update(data).digest("hex")
 const knownBlocks = [
+  "remote pre-commit hooks and hook environment installation",
   "unreviewable Compose builds and unadmitted images", "Executor catalog installs and app dependency deployment",
   "Hex model installation", "vendor installers", "Claude installation and upgrades", "runtime pip/uv acquisition",
 ]
@@ -109,24 +111,38 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
     const policy = { ...m.policy, minimumReleaseAgeHours: hours, sources: { ...sources, flakes: [...sources.flakes, repo] } }
     return gitAge({ ...m, policy }, repo, git[2], observe, verify, now)
   }
-  age(p.releaseDate, hours, now)
   const gh = p.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\//)
-  const authority = gh ? `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}` : known?.metadata
-  if (!authority) { throw new Error("missing approved release metadata authority") }
-  if (gh && gh[2] !== `v${p.version}` && gh[2] !== p.version &&
-      !(gh[1] === "oven-sh/bun" && gh[2] === `bun-v${p.version}`)) { throw new Error("release tag/version mismatch") }
-  if (verify || !known) {
-    if (!gh) { throw new Error("no live verifier for this metadata authority") }
-    const body = parse(await metadata(authority))
-    const asset = list(body.assets).map(object).find(a => a.browser_download_url === p.url)
-    const h = hash(p) ?? ""
-    const hex = h.startsWith("sha256-") ? Buffer.from(h.slice(7), "base64").toString("hex") : h
-    if (body.published_at !== p.releaseDate || asset?.digest !== `sha256:${hex}`) { throw new Error("release metadata mismatch") }
-    age(string(asset.created_at), hours, now)
+  const h = hash(p) ?? ""
+  const hex = h.startsWith("sha256-") ? Buffer.from(h.slice(7), "base64").toString("hex") : h
+  if (gh) {
+    if (gh[2] !== `v${p.version}` && gh[2] !== p.version &&
+        !(gh[1] === "oven-sh/bun" && gh[2] === `bun-v${p.version}`)) { throw new Error("release tag/version mismatch") }
+    const authority = `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}`
+    const receipt = m.verified?.[p.url]
+    const evidence = verify || !receipt ? await assetEvidence(p.url, authority, hex, p.releaseDate) : receipt
+    if (evidence.kind !== "github-release-api-time" || evidence.metadata !== authority ||
+        evidence.hash !== hex || evidence.time !== p.releaseDate) { throw new Error("release metadata mismatch") }
+    age(evidence.time, hours, now)
+    age(string(evidence.created), hours, now)
+    return evidence
   }
-  return { kind: "release-api-time", time: p.releaseDate, metadata: authority }
+  const key = `${p.url}#sha256=${hex}`
+  let evidence = observations(m.stateDir)[key]
+  if (observe && (!evidence || verify)) {
+    if (p.url.startsWith("https://static.rust-lang.org/dist/")) {
+      const checksum = await metadata(p.url + ".sha256")
+      if (checksum.split(/\s/)[0] !== hex) { throw new Error("upstream checksum mismatch") }
+    } else if (p.url.startsWith(`https://anoma.ly/release/browse/files/${hex}/`)) {
+      const result = await fetch(p.url, { method: "HEAD", redirect: "error", signal: AbortSignal.timeout(30_000) })
+      if (!result.ok) { throw new Error("content-addressed URL not confirmed") }
+    } else {
+      throw new Error("declared-unverified: no approved source checksum verifier")
+    }
+    evidence = observeExact(m.stateDir, key, p.url)
+  }
+  if (!evidence || evidence.metadata !== p.url) { throw new Error("declared-unverified: no verified publication or observation") }
+  return { ...eligible(evidence, hours, now), hash: hex }
 }
-
 export default async function policy(m: Admission, args: Array<string>) {
   const [op, dir] = args
   const admit = op === "admit"
@@ -142,18 +158,22 @@ export default async function policy(m: Admission, args: Array<string>) {
   const blocked = [...knownBlocks]
   const reasons: Array<string> = []
   function row(path: string, classes: Array<string>, evidence?: unknown) { paths.push({ path, classes, evidence }) }
-  async function check(id: string, fn: () => Promise<void> | void) {
+  async function check(id: string, fn: () => Promise<void> | void, kind = "blocked") {
     try { await fn() } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       reasons.push(`${id}: ${reason}`)
-      row(id, [], { blocked: reason })
+      if (error instanceof Pending) {
+        row(id, ["source-approved", "locked"], { ...error.evidence, kind: "first-seen-pending", eligibleFrom: error.eligibleFrom })
+      } else {
+        row(id, [], { kind, blocked: reason })
+      }
     }
   }
   let ledger: Ledger = {}
   const classes = ["source-approved", "locked", "age"]
   async function pin(id: string, p: Pin, floor: number) {
-    await check(id, async () => {
-      const label = `${id} ${p.version} (${p.source}) ${p.url ?? ""}`
+    const label = `${id} ${p.version} (${p.source}) ${p.url ?? ""}`
+    await check(p.source === "upstream-release" ? label : id, async () => {
       if (p.source === "local" && !admit && !p.url && !hash(p)) {
         const lock = m.lockedInputs[id]
         if (!lock) { throw new Error("missing local tool input") }
@@ -184,7 +204,7 @@ export default async function policy(m: Admission, args: Array<string>) {
         if (p.source !== "upstream-release") { throw new Error("unapproved acquisition type") }
         row(label, classes, await release(m, p, floor, now, verify, admit))
       }
-    })
+    }, p.source === "upstream-release" ? "declared-unverified" : "blocked")
     for (const [i, child] of (p.dependencies ?? []).entries()) { await pin(`${id} dependency ${i + 1}`, child, floor) }
   }
 
@@ -211,23 +231,35 @@ export default async function policy(m: Admission, args: Array<string>) {
       const candidateAge = Math.max(hours, ...Object.values(m.policy.ages))
       const existing = existsSync(file) ? readFileSync(file, "utf8") : undefined
       const images = existing ? parse(existing).images : undefined
-      for (const [image, value] of Object.entries(object(images ?? {}))) {
-        const r = object(value)
-        const record = { metadata: string(r.metadata), releaseDate: string(r.releaseDate) }
-        row(image, classes, admitImage({ policy: m.policy, imageLedger: { [image]: record } }, image, now))
+      if (existing !== undefined && digest(existing) !== readFileSync(seal, "utf8").trim()) {
+        throw new Error("modified admission ledger")
       }
-      if (flags.includes("--screen")) {
+      const records = object(images ?? {})
+      for (const [image, value] of Object.entries(records)) {
+        await check(image, async () => {
+          const r = object(value)
+          const trusted = m.imageLedger?.[image]
+          if (!trusted || Object.keys(r).length !== 2 || trusted.metadata !== r.metadata || trusted.releaseDate !== r.releaseDate) {
+            throw new Error("modified or untrusted image receipt")
+          }
+          row(image, classes, await observeImage(m, image, verify))
+        }, "declared-unverified")
+      }
+      if (Object.keys(m.imageLedger ?? {}).length && existing && images !== undefined &&
+          Object.keys(m.imageLedger ?? {}).some(image => !Object.hasOwn(records, image))) {
+        throw new Error("missing trusted image receipt")
+      }      if (flags.includes("--screen")) {
         if (realpathSync(folder) !== folder) { throw new Error("refusing symlinked ledger directory") }
         if (!m.admissionBin || !pins.length) { throw new Error("enable office.policy.screening and declare packages") }
       } else if (pins.length || existsSync(file)) {
         const data = existing ?? readFileSync(file, "utf8")
         const candidate = parseLedger(data)
-        if (pins.length && digest(data) !== readFileSync(seal, "utf8").trim()) { throw new Error("modified admission ledger") }
         const trusted = parseLedger(readFileSync(m.admissionLedger, "utf8"))
         for (const a of pins) {
           const r = covered(a, candidate, candidateAge, now)
           const encoded = JSON.stringify(r)
-          if (JSON.stringify(trusted[a.url]) !== encoded && !existsSync(join(receipts, digest(encoded)))) {
+          if (JSON.stringify(trusted[a.url]) !== encoded && (!existsSync(join(receipts, digest(encoded))) ||
+              !readFileSync(join(receipts, digest(encoded))).equals(Buffer.from(encoded)))) {
             throw new Error(`modified or untrusted receipt: ${a.name}@${a.version}; run --screen`)
           }
           if (verify && await publication(a) !== r.releaseDate) { throw new Error("registry metadata mismatch") }
@@ -308,7 +340,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   const traffic = {
     metadata: "Git observations and publication queries are metadata only, not screened downloads",
     downloads: flags.includes("--screen") ? "cold package downloads via Socket Firewall when eligible" :
-      "no artifact downloads; screened records describe exact bytes at admission",
+      "no artifact downloads (registry HEAD and checksum queries only); screened records describe exact bytes at admission",
   }
   const ok = !reasons.length
   if (flags.includes("--json")) {

@@ -14,6 +14,10 @@ no_removed_tools() {
   done
   pass "neither intentionally removed tool is delivered"
 }
+# Disposable scenario HOME only. Never exported to the collection ledger.
+fixture_images() {
+  bun --no-install "$TESTS/fixtures/admission/state.mjs" "$1" images
+}
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 commit() { git add -A; git commit -qm "$1"; }

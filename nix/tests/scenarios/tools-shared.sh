@@ -20,10 +20,12 @@ in pkgs.mkShell {
   packages = [ (pkgs.writeShellScriptBin "bat" "echo project") ];
 }
 EOF
-nix develop --impure --expr "$(cat project.nix)" --command bash -ec '
+nix config show --json | jq -e '.["flake-registry"].value == "" and .["nix-path"].value == []'
+nix print-dev-env --impure --expr "$(cat project.nix)" >project.env
+(source project.env; bash -ec '
   test "$(bat)" = project
   "$1" --version | grep 0.26.1
-' bash "$bin"
+' bash "$bin")
 pass "project dev shell overrides the interactive tool but not the applied executable"
 sed -i 's/0.25/0.27/' office.nix
 if build >error 2>&1; then fail "unsatisfied merged floor"; fi
