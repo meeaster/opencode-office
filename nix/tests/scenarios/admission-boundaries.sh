@@ -73,6 +73,7 @@ office-hex apply
 jq '.lockedInputs=(input.nodes|del(.root)|map_values(.locked)) |
  .policy.sources.flakes+=["github:anomalyco/rune"] |
  .workspace.references.content += {url:"https://github.com/anomalyco/rune.git",ref:"5f247285e0524a0dce00b1ab65682428e6e19eb3"}' "$MANIFEST" /src/flake.lock >trusted
+bun --no-install "$TESTS/fixtures/admission/state.mjs" "$PWD/trusted" releases
 OFFICE_MANIFEST="$PWD/trusted" office policy check --json >report || { jq .reasons report; fail "installed apps"; }
 jq -e '([.paths[]|select(.classes==["owner-installed"] and .evidence.version=="3.2.1")|.path]|sort)==["Claude","Hex","deadbolt"] and
  any(.paths[]; .path=="Git references/content" and .classes==["source-approved","locked","age"])' report
