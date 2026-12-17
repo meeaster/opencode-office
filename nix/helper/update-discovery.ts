@@ -48,7 +48,7 @@ type Release = {
   prerelease: boolean
   tag_name: string
   published_at: string
-  assets: Array<{ name: string; digest: string; browser_download_url: string }>
+  assets: Array<{ name: string; created_at: string; digest: string; browser_download_url: string }>
 }
 type Commit = { sha: string; commit: { committer: { date: string } } }
 const api = "https://api.github.com/repos/"
@@ -119,6 +119,10 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, no
       const file = release.assets.find(a => a.name === asset)
       if (!file || file.browser_download_url !== releaseUrl(version) || !/^sha256:[0-9a-f]{64}$/.test(file.digest)) {
         throw new Error("blocked: invalid OpenCode release asset")
+      }
+      if (date(file.created_at) > now - minimum * 3_600_000) {
+        deferred.push(`${id} ${version}: asset younger than ${minimum}h`)
+        continue
       }
       best = { ...pin, version, releaseDate: release.published_at, url: file.browser_download_url,
         metadata: metadata(version), hash: file.digest.slice(7) }

@@ -1,5 +1,4 @@
-import { existsSync } from "node:fs"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import type { Manifest } from "../runtime.ts"
 import { observe } from "../runtime.ts"
 import { liveUnits, providers, records } from "../lifecycle.ts"

@@ -16,6 +16,7 @@ cat >>office.nix <<'NIX'
     };
   };
   home.packages = [ pkgs.openssl ];
+  systemd.user.services.office-personal-job-office-update.Service.StandardError = "append:/home/dev/timer-errors";
 }
 NIX
 sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./lifecycle-vm.nix ];|' flake.nix

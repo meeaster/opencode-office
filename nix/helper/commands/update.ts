@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { guardUpdate, reconcileServices, snapshotServices } from "../lifecycle.ts"
@@ -10,13 +10,18 @@ import { secret } from "../runtime.ts"
 
 const manifest = ".local/share/office/current.json"
 const active = join(homedir(), manifest)
-function generation(m: Office) {
+function profilePath(m: Office) {
   for (const path of [m.update.profilePath, `/nix/var/nix/profiles/per-user/${process.env.USER}/home-manager`]) {
     if (!existsSync(path)) { continue }
     const gen = realpathSync(path)
-    if (realpathSync(join(gen, "home-files", manifest)) === realpathSync(active)) { return gen }
+    if (realpathSync(join(gen, "home-files", manifest)) === realpathSync(active)) { return path }
   }
   throw new Error("cannot identify active Home Manager generation")
+}
+
+function linkedGeneration(value: unknown): value is { gen: string; profileLink: string } {
+  return value !== null && typeof value === "object" && "gen" in value && typeof value.gen === "string" &&
+    "profileLink" in value && typeof value.profileLink === "string"
 }
 
 function admit(m: Office, source: string) {
@@ -96,13 +101,14 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const files: Array<string> = []
     if (plan.inputs.length) {
       files.push("flake.lock")
-      write(join(stage, "flake.lock"), lock)
     }
     if (plan.changes.length > plan.inputs.length) {
       files.push("pins.json")
       write(join(stage, "pins.json"), pins)
     }
     result.phase = "admission"
+    // Admit the complete base graph before acquiring any newly eligible tree.
+    // A revision has no NAR hash until prefetch. Re-admit the finished lock below.
     admit(m, stage)
     const options = nixOptions()
     const nix = (...args: Array<string>) => run(["nix", ...options, ...args], stage)
@@ -127,7 +133,8 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     preflight(m, next, gen, pins)
     if (next.opencode) { await secret(next.opencode.passwordFile) }
     owner.unchanged()
-    const old = generation(m)
+    const profile = profilePath(m)
+    const old = realpathSync(profile)
     const root = join(dir, "previous")
     run(["nix-store", ...options, "--realise", old, "--add-root", root])
     const backup = join(dir, "approved")
@@ -143,20 +150,26 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       guardUpdate(next)
       activate(old)
       await reconcileServices(m, snapshot, true, options)
-      if (generation(m) !== old) { throw new Error("previous profile not restored") }
+      // A partial HM activation can advance the profile before updating its
+      // current-home marker. Re-activating the old marker then skips the profile.
+      if (realpathSync(profile) === gen && old !== gen) {
+        run(["nix-env", ...options, "--profile", profile, "--set", old])
+      }
+      if (realpathSync(profilePath(m)) !== old) { throw new Error("previous profile not restored") }
     }
     activate(gen)
     result.phase = "readiness"
     mark()
     result.pending = await reconcileServices(next, snapshot, false, options)
-    if (generation(next) !== gen) { throw new Error("candidate profile not active") }
+    if (realpathSync(profilePath(next)) !== gen) { throw new Error("candidate profile not active") }
     result.phase = "persistence"
     mark()
+    const profileLink = readlinkSync(profile)
     const commit = owner.persist(stage, files, u.commit)
     restore = undefined
     retain = true
     result.phase = "retention"
-    write(join(dir, "receipt.json"), { ...receipt, commit, pending: result.pending })
+    write(join(dir, "receipt.json"), { ...receipt, profileLink, commit, pending: result.pending })
     generations.push(dir)
     const keep = generations.slice(-u.keepGenerations)
     write(history, keep)
@@ -164,7 +177,15 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       if (!entry.startsWith(state + "/generation-") || entry.slice(state.length + 1).includes("/")) {
         throw new Error("invalid update history")
       }
-      if (!keep.includes(entry)) { rmSync(entry, { recursive: true }) }
+      if (!keep.includes(entry)) {
+        const saved = json(join(entry, "receipt.json"), linkedGeneration)
+        const number = /^home-manager-([0-9]+)-link$/.exec(saved.profileLink)?.[1]
+        const link = `${profile}-${number}-link`
+        if (number && existsSync(link) && realpathSync(link) === saved.gen && readlinkSync(profile) !== saved.profileLink) {
+          run(["nix-env", ...options, "--profile", profile, "--delete-generations", number])
+        }
+        rmSync(entry, { recursive: true })
+      }
       else if (entry !== dir) {
         rmSync(join(entry, "previous"), { force: true })
         rmSync(join(entry, "approved"), { recursive: true, force: true })
@@ -201,8 +222,8 @@ export default async function update(m: Office, args: Array<string>, get = githu
   }
   if (action === "--timer" && m.update.mode === "manual") { throw new Error("manual updates only") }
   if (process.env.OFFICE_MANIFEST) { throw new Error("update requires the activated profile") }
-  guardUpdate(m)
   process.env.PATH = `${m.update.path}:${process.env.PATH}`
+  guardUpdate(m)
   const state = join(m.stateDir, "updates")
   mkdirSync(state, { recursive: true, mode: 0o700 })
   const lock = Bun.spawn(["flock", "-n", "-E", "75", join(state, "lock"), "sh", "-c", "echo locked; cat >/dev/null"],

@@ -43,7 +43,7 @@ const version = process.argv[2]
 const file = "opencode-linux-x64.tar.gz"
 await update(m, [], async () => [{
   tag_name: `v${version}`, draft: false, prerelease: false, published_at: "2020-01-01T00:00:00Z",
-  assets: [{ name: file, digest: `sha256:${"a".repeat(64)}`,
+  assets: [{ name: file, created_at: "2020-01-01T00:00:00Z", digest: `sha256:${"a".repeat(64)}`,
     browser_download_url: `https://github.com/anomalyco/opencode/releases/download/v${version}/${file}` }],
 }])
 TS

@@ -65,7 +65,7 @@ const pin = (await Bun.file("/tests/new.json").json()).opencode
 Bun.serve({hostname:"127.0.0.1",port:443,tls:{key:Bun.file("key"),cert:Bun.file("cert")},fetch(req) {
   if (!req.url.endsWith("/repos/anomalyco/opencode/releases?per_page=100")) return new Response("",{status:404})
   return Response.json([{tag_name:"v"+pin.version,draft:false,prerelease:false,published_at:pin.releaseDate,
-    assets:[{name:"opencode-linux-x64.tar.gz",browser_download_url:pin.url,digest:"sha256:"+pin.hash}]}])
+    assets:[{name:"opencode-linux-x64.tar.gz",created_at:"2026-12-09T20:39:36Z",browser_download_url:pin.url,digest:"sha256:"+pin.hash}]}])
 }})
 JS
 bun metadata.js &
@@ -78,6 +78,8 @@ old=$(pid)
 v1=$(realpath "$manifest")
 office status | jq -e '.running.version == "2.5.0" and .running.problems == []'
 for _ in {1..75}; do [[ -s messages ]] && break; sleep 1; done
+cat timer-errors || :
+cat "$state/last.json"
 grep -Fx 'Office updates: opencode 2.5.0 -> 2.5.1' messages
 refuse 'already running' office update
 systemctl --user stop "$timer"

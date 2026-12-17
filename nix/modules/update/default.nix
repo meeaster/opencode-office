@@ -42,7 +42,7 @@ in {
       ];
       office.manifest.update = u // {
         profilePath = "${config.home.homeDirectory}/.local/state/nix/profiles/home-manager";
-        path = lib.makeBinPath [ config.home.path pkgs.gitMinimal pkgs.coreutils pkgs.util-linux pkgs.systemd ];
+        path = lib.makeBinPath [ config.home.path pkgs.gitMinimal pkgs.bash pkgs.coreutils pkgs.util-linux pkgs.systemd ];
       };
     }
     (lib.mkIf (pin != null && o.opencode.enable) {

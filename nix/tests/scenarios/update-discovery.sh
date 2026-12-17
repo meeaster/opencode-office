@@ -25,7 +25,7 @@ const pins = await Bun.file("/src/nix/modules/update/pins.json").json()
 const pin = pins.opencode
 const release = {
   tag_name: "v2.5.2", draft: false, prerelease:false, published_at:"2026-12-16T00:00:00Z",
-  assets:[{ name:"opencode-linux-x64.tar.gz", digest:`sha256:${"c".repeat(64)}`, browser_download_url:pin.url.replace("2.5.1","2.5.2") }]
+  assets:[{ name:"opencode-linux-x64.tar.gz", created_at:"2026-12-16T00:00:00Z", digest:`sha256:${"c".repeat(64)}`, browser_download_url:pin.url.replace("2.5.1","2.5.2") }]
 }
 const requests = []
 const server = Bun.serve({hostname:"127.0.0.1",port:0,fetch(req) {
