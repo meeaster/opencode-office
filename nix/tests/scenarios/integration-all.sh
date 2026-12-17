@@ -16,7 +16,7 @@ echo fixture >"$HOME/server-password"
 sed -i '$d' office.nix
 cat >>office.nix <<'NIX'
   office = {
-    catalog = [ "jq" ];
+    catalog = [ "jq" "python" ];
     agent-desktop.enable = true;
     artifact-share = { enable = true; url = "https://example.invalid/reports"; };
     atlassian = { enable = true; jira = { site = "https://example.atlassian.net"; boards = [ 1 ]; }; };
@@ -38,6 +38,10 @@ cat >>office.nix <<'NIX'
     github = { enable = true; executorApp = true; };
     hex.enable = true;
     knowledge.enable = true;
+    knowledge.maintenance = {
+      enabled = true;
+      models = { coordinator = "test/a"; investigator = "test/b"; writer = "test/c"; };
+    };
     office.enable = true;
     opencode = {
       enable = true;
@@ -70,6 +74,7 @@ jq -e '
   (.agent.plugins | contains(["office.core.chatgpt-apps","office.core.github","office.core.design","office.core.executor","office.core.workflows"])) and
   (.agent.skills | contains(["hex","office-desktop","floci","typescript-lint"]))
 ' "$MANIFEST"
+test "$(realpath "$(command -v python3)")" = "$(realpath "$(jq -er .tools.python.bins.python3 "$MANIFEST")")"
 test -x "$HOME/office/.git/hooks/pre-commit"
 test -s "$(jq -r .applied "$MANIFEST")/github/server.js"
 test -f "$HOME/.local/state/office/machine.json"

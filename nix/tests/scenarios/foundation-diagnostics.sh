@@ -30,3 +30,27 @@ echo '{ office.ticker.enable = true; }' >local.nix
 build 2>"$HOME/warning"
 grep 'no runtime enabled' "$HOME/warning"
 pass "optional consumer warns and still builds"
+
+refuse fanout 'office.fanout requires office.opencode.enable' 'fanout.enable = true;'
+refuse warming 'office.warming requires office.opencode.enable' 'warming.enable = true;'
+refuse integration 'office.opencode.integration requires office.opencode.enable' 'opencode.integration.enable = true;'
+refuse maintenance 'knowledge.maintenance requires office.opencode.enable' 'knowledge = { enable = true; maintenance.enabled = true; };'
+cat >local.nix <<'NIX'
+{ office = {
+  claude.enable = true;
+  knowledge.enable = true;
+  scratch.enable = true;
+  worktrees.enable = true;
+  workflows.enable = true;
+  artifact-share = { enable = true; url = "https://example.invalid"; };
+}; }
+NIX
+activate 2>"$HOME/optional"
+for name in scratch knowledge worktrees workflows artifact-share; do
+  grep -F "office.$name: plugin undelivered" "$HOME/optional"
+done
+jq -e '.opencode == null and .checks.worktrees and .checks.workflows' "$MANIFEST"
+test -s "$HOME/office/knowledge/origins.md"
+test -s "$(jq -er .claude.configDir "$MANIFEST")/skills/knowledge-base/SKILL.md"
+office-artifacts --settings | jq -e '.url == "https://example.invalid"'
+pass "Claude-only office keeps standalone contributions and names undelivered plugins"

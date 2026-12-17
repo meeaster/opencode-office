@@ -19,11 +19,18 @@ in {
     };
   };
   config = lib.mkIf cfg.enable {
-    assertions = [{ assertion = !m.enabled || m.models != null;
+    assertions = [{ assertion = !m.enabled || config.office.opencode.enable;
+      message = "knowledge.maintenance requires office.opencode.enable"; }
+      { assertion = !m.enabled || m.models != null;
       message = "knowledge.maintenance requires coordinator, investigator and writer models"; }];
     office.desktop.pages.knowledge = lib.mkIf (config.office.desktop.enable) ../../../packages/knowledge/desktop/ui;
+    office.agent.skills.knowledge-base = lib.mkIf (!config.office.opencode.enable) {
+      source = ../../../packages/knowledge/skills/knowledge-base;
+    };
     office.seeds.knowledge.source = ../../../packages/knowledge/seed/knowledge;
-    office.opencode.bundles.knowledge = {
+    warnings = lib.optional (!config.office.opencode.enable)
+      "office.knowledge: plugin undelivered; enable office.opencode.enable";
+    office.opencode.bundles.knowledge = lib.mkIf config.office.opencode.enable {
       source = pkgs.runCommand "knowledge-assets" {} ''
         mkdir "$out"
         cp -r ${../../../packages/knowledge}/{skills,maintenance} "$out/"
@@ -36,7 +43,11 @@ in {
       settings.maintenance = lib.filterAttrs (_: v: v != null) m;
       assets = [ "skills" "maintenance" ];
     };
-    home.packages = lib.optionals m.enabled [ pkgs.python3 pkgs.bun ];
+    office.catalog = lib.optionals m.enabled [ "python" ];
+    office.tools = lib.mkIf m.enabled {
+      python = { bins = [ "python3" ]; floors.knowledge = "3.11"; };
+      bun = { bins = [ "bun" ]; floors.knowledge = "1"; };
+    };
     office.opencode.settings.experimental = lib.mkIf m.enabled {
       codemode_agents = lib.mkDefault true;
       subagent_depth = lib.mkDefault 2;

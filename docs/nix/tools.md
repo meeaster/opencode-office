@@ -151,3 +151,5 @@ and node_modules. Add `--effect` for Effect projects.
 - Run `NIX_OFFICE_STORE=nix-office-tools nix/tests/run.sh tools-catalog`
   to build the full catalog and exercise executables. A catalog listing alone
   proves neither that every build succeeds nor equality with previous pins.
+
+`terminal-control` 1.2.1 uses the pinned crate and Ghostty sources in `nix/modules/tools/cargo.nix`. Its PTY driver tests race at default concurrency; the check phase sets `RUST_TEST_THREADS=1` and runs the full upstream suite.

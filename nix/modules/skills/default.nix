@@ -32,6 +32,7 @@ in {
       '';
     }
     (lib.mkIf cfg.enable {
+      warnings = lib.optional (!o.opencode.enable) "office.skills: plugin undelivered; enable office.opencode.enable";
       office.agent.skills = lib.mapAttrs (_: v: { inherit (v) source; }) selected;
       office.opencode.bundles = lib.mkIf o.opencode.enable { skills = {}; };
       office.checks.skills = "${run} check";

@@ -17,7 +17,8 @@ in {
     }); default = {}; };
   };
   config = lib.mkIf cfg.enable {
-    assertions = [{ assertion = lib.all (s: builtins.match "[^/#[:space:]]+/[^#[:space:]]+" s != null) (lib.attrNames cfg.models);
+    assertions = [{ assertion = config.office.opencode.enable;
+      message = "office.warming requires office.opencode.enable"; } { assertion = lib.all (s: builtins.match "[^/#[:space:]]+/[^#[:space:]]+" s != null) (lib.attrNames cfg.models);
       message = "warming.models keys must be provider/model"; }];
     office.opencode.bundles.warming.settings = {
       inherit (cfg) cacheTTL window;

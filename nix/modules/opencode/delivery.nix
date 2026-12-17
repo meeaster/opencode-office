@@ -9,6 +9,7 @@ let
       origin = mkOption { type = types.enum [ "core" "local" "external" ]; default = "core"; };
       id = mkOption { type = types.strMatching "[a-zA-Z0-9][a-zA-Z0-9._-]*"; default = name; };
       source = mkOption { type = types.path; default = ../../../packages + "/${name}"; };
+      patch = mkOption { type = types.lines; default = ""; };
       dependencies = mkOption { type = types.nullOr types.path; default = null; };
       settings = mkOption { type = types.attrsOf json.type; default = {}; };
       assets = mkOption { type = types.listOf (types.strMatching "[a-zA-Z0-9_-][a-zA-Z0-9_.-]*");
@@ -20,8 +21,7 @@ let
     id = prefix + b.id;
     entry = import ../../lib/plugin.nix {
       inherit pkgs name prefix;
-      identity = o.secretStore.identity;
-      sops = o.tools.sops.package or pkgs.sops;
+      patch = lib.optionalString (b.origin == "core") (cfg.corePatches.${name} or "") + "\n" + b.patch;
       inherit (b) source dependencies id;
       core = b.origin == "core";
     };
@@ -54,6 +54,7 @@ let
 in {
   options.office.opencode = {
     serviceSettings = mkOption { type = types.attrsOf json.type; default = {}; internal = true; };
+    corePatches = mkOption { type = types.attrsOf types.lines; default = {}; };
     bundles = mkOption { type = types.attrsOf bundle; default = {}; };
     overlayRevision = mkOption { type = types.ints.unsigned; default = 0; };
     panels = mkOption { type = types.attrsOf types.path; default = {}; };
@@ -81,6 +82,8 @@ in {
       '';
     }
     (lib.mkIf cfg.integration.enable {
+      assertions = [{ assertion = cfg.enable;
+        message = "office.opencode.integration requires office.opencode.enable"; }];
       office.opencode.bundles.opencode.settings = {
         inherit (cfg.integration) ignore_claude_synced_skills ignore_skill_folders;
       };

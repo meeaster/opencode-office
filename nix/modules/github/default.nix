@@ -22,24 +22,28 @@ in {
       });
     };
   };
-  config = lib.mkIf cfg.enable (lib.mkMerge [
-    { office.opencode.bundles.github = lib.mkIf o.opencode.enable { inherit settings; }; }
-    {
-      assertions = [{ assertion = lib.length (lib.unique (map (x: lib.toLower x.repository) cfg.jira)) == lib.length cfg.jira; message = "duplicate GitHub Jira mapping"; }];
-      office.desktop.pages.github = lib.mkIf (o.desktop.enable) ../../../packages/github/desktop/ui;
-      office.manifest.github = settings;
-      office.tools = {
-        actionlint = { bins = [ "actionlint" ]; floors.github = "1.7.12"; };
-        shellcheck = { bins = [ "shellcheck" ]; floors.github = "0.11.0"; };
-        zizmor = { bins = [ "zizmor" ]; floors.github = "1.33.1"; };
-        act = lib.mkIf cfg.act { package = lib.mkDefault tools.act; bins = [ "act" ]; floors.github = "0.2.99"; };
-      };
-      office.checks.act = lib.mkIf cfg.act ''docker info >/dev/null 2>&1 || echo "act needs Docker" >&2'';
-      office.executor.apps.github = lib.mkIf cfg.executorApp { source = ../../../packages/github/executor-app; };
-      office.secretStore = lib.mkIf cfg.opencodeMcp {
-        enable = lib.mkDefault true;
-        entries."github.GITHUB_TOKEN".pattern = "^(github_pat_|ghp_|gho_|ghu_|ghs_)|^[a-f0-9]{40}$";
-      };
-    }
-  ]);
+  config = lib.mkMerge [
+    { office.opencode.corePatches.github = lib.mkIf (o.opencode.bundles ? github) (import ../secrets/plugin.nix { inherit o pkgs lib; }); }
+    (lib.mkIf cfg.enable (lib.mkMerge [
+      { warnings = lib.optional (!o.opencode.enable) "office.github: plugin undelivered; enable office.opencode.enable"; }
+      { office.opencode.bundles.github = lib.mkIf o.opencode.enable { inherit settings; }; }
+      {
+        assertions = [{ assertion = lib.length (lib.unique (map (x: lib.toLower x.repository) cfg.jira)) == lib.length cfg.jira; message = "duplicate GitHub Jira mapping"; }];
+        office.desktop.pages.github = lib.mkIf (o.desktop.enable) ../../../packages/github/desktop/ui;
+        office.manifest.github = settings;
+        office.tools = {
+          actionlint = { bins = [ "actionlint" ]; floors.github = "1.7.12"; };
+          shellcheck = { bins = [ "shellcheck" ]; floors.github = "0.11.0"; };
+          zizmor = { bins = [ "zizmor" ]; floors.github = "1.33.1"; };
+          act = lib.mkIf cfg.act { package = lib.mkDefault tools.act; bins = [ "act" ]; floors.github = "0.2.99"; };
+        };
+        office.checks.act = lib.mkIf cfg.act ''docker info >/dev/null 2>&1 || echo "act needs Docker" >&2'';
+        office.executor.apps.github = lib.mkIf cfg.executorApp { source = ../../../packages/github/executor-app; };
+        office.secretStore = lib.mkIf cfg.opencodeMcp {
+          enable = lib.mkDefault true;
+          entries."github.GITHUB_TOKEN".pattern = "^(github_pat_|ghp_|gho_|ghu_|ghs_)|^[a-f0-9]{40}$";
+        };
+      }
+    ]))
+  ];
 }

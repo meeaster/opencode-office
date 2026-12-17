@@ -10,6 +10,7 @@ interface Group {
   environment: Variables
   secretFiles: Variables
   generated: Variables
+  hook: string | null
   spawnLabel: string | null
 }
 export interface Project {
@@ -60,6 +61,7 @@ interface Fields {
   environment?: unknown
   secretFiles?: unknown
   generated?: unknown
+  hook?: unknown
   spawnLabel?: unknown
 }
 function dict(data: unknown): data is Fields {
@@ -95,6 +97,7 @@ function project(data: unknown): data is Project {
         strings(s.environment) &&
         strings(s.secretFiles) &&
         strings(s.generated) &&
+        (s.hook === null || typeof s.hook === "string") &&
         (s.spawnLabel === null || typeof s.spawnLabel === "string"),
     )
   )
@@ -115,35 +118,27 @@ function parse(text: string): Document {
   return doc
 }
 
-function executor(project: Project) {
-  const group = project.services.executor
-  if (!group) {
-    return
-  }
-  const image = parse(group.source).services.executor?.image
-  const version =
-    /^ghcr\.io\/usefulsoftwareco\/executor-selfhost:(\d+\.\d+\.\d+(?:-[\w.-]+)?)@sha256:[a-f0-9]{64}$/.exec(
-      image ?? "",
-    )?.[1]
-  const port = Number(group.environment.EXECUTOR_PORT)
-  if (!version || !Number.isInteger(port) || port < 1 || port > 65_535) {
-    throw new Error("expected pinned Executor image and port")
-  }
-  return { version, url: `http://localhost:${port}` }
+export type HookPhase = "before" | "after" | "check" | "removed"
+export interface HookContext {
+  dir: string
+  stateDir: string
+  services: Document["services"]
+  environment: Variables
+  atomic: typeof atomic
 }
 
-async function healthy(url: string) {
-  for (let i = 0; i < 60; i++) {
-    try {
-      if ((await fetch(`${url}/health`, { redirect: "error", signal: AbortSignal.timeout(1000) })).ok) {
-        return
-      }
-    } catch {
-      /* the listener may not be up yet */
-    }
-    await Bun.sleep(500)
+function isHook(module: unknown): module is { default(phase: HookPhase, context: HookContext): Promise<void> } {
+  return !!module && typeof module === "object" && "default" in module && typeof module.default === "function"
+}
+
+async function hook({ dir, stateDir }: Office, group: Group, phase: HookPhase) {
+  if (!group.hook) { return }
+  const module: unknown = await import(group.hook)
+  if (!isHook(module)) {
+    throw new Error(`invalid Compose hook: ${group.hook}`)
   }
-  throw new Error("Executor health check failed")
+  const context: HookContext = { dir, stateDir, services: parse(group.source).services, environment: group.environment, atomic }
+  await module.default(phase, context)
 }
 
 function sweep(group: Group) {
@@ -185,6 +180,7 @@ function projectFiles(m: Office, project: Project, folder: string) {
   env.OFFICE_STATE = m.stateDir
   const files: Array<string> = []
   const services = new Set<string>()
+  const protectedServices = new Set<string>()
   const scoped = new Map<string, string>()
   for (const [id, group] of Object.entries(project.services)) {
     for (const variable of [...Object.keys(group.generated), ...Object.keys(group.secretFiles)]) {
@@ -206,10 +202,11 @@ function projectFiles(m: Office, project: Project, folder: string) {
   for (const [id, group] of Object.entries(project.services)) {
     const doc = parse(group.source)
     for (const name of Object.keys(doc.services)) {
-      if (services.has(name) || (name === "executor" && id !== "executor")) {
+      if (services.has(name) || (project.services[name]?.hook && id !== name)) {
         throw new Error(`conflicting Compose service ${name}`)
       }
       services.add(name)
+      if (group.hook) { protectedServices.add(name) }
     }
     for (const key of [
       ...Object.keys(group.environment),
@@ -225,8 +222,8 @@ function projectFiles(m: Office, project: Project, folder: string) {
   }
   if (project.override) {
     const doc = parse(project.override)
-    if (doc.services.executor || doc.volumes || Object.keys(doc.services).some((id) => !services.has(id))) {
-      throw new Error("override only existing non-Executor services; declare volumes in their source")
+    if (doc.volumes || Object.keys(doc.services).some((id) => !services.has(id) || protectedServices.has(id))) {
+      throw new Error("override only existing services without a hook; declare volumes in their source")
     }
     add(".override", project.override)
   }
@@ -357,14 +354,11 @@ export default async function (m: Office, args: Array<string>) {
     process.stdout.write(
       `desired: ${Object.keys(desired.services)}; applied: ${Object.keys(old.services)}; running: ${running}\n`,
     )
-    const active = executor(old)
     if (op === "check") {
       if (!compare(old, desired) || [...previous.services].some((name) => !running.includes(name))) {
         throw new Error("Compose pending or stopped")
       }
-      if (active) {
-        await healthy(active.url)
-      }
+      for (const group of Object.values(old.services)) { await hook(m, group, "check") }
     }
     return
   }
@@ -375,14 +369,7 @@ export default async function (m: Office, args: Array<string>) {
       next.services[id] = old.services[id]
     }
   }
-  const active = executor(next)
-  const highest = join(m.stateDir, "data/executor/highest-version")
-  if (active && existsSync(highest)) {
-    const version = (await Bun.file(highest).text()).trim()
-    if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version) || Bun.semver.order(active.version, version) < 0) {
-      throw new Error(`refusing Executor downgrade from ${version} to ${active.version}`)
-    }
-  }
+  for (const group of Object.values(next.services)) { await hook(m, group, "before") }
   const selected = projectFiles(m, next, join(root, "selected"))
   const { runtime, paths } = await delivery(m, next, root)
   if (upgrade && changed.length) {
@@ -403,17 +390,8 @@ export default async function (m: Office, args: Array<string>) {
     selected.run(["up", "-d", "--build", "--remove-orphans"], runtime)
   }
   prune(root, paths)
-  if (active) {
-    await healthy(active.url)
-    atomic(highest, active.version)
-    atomic(
-      join(m.dir, ".office/executor/connection.json"),
-      JSON.stringify({
-        url: active.url,
-        envFile: join(m.stateDir, "data/executor/office-executor.env"),
-      }),
-    )
-  } else if (old.services.executor) {
-    rmSync(join(m.dir, ".office/executor/connection.json"), { force: true })
+  for (const [id, group] of Object.entries(old.services)) {
+    if (!next.services[id]?.hook) { await hook(m, group, "removed") }
   }
+  for (const group of Object.values(next.services)) { await hook(m, group, "after") }
 }

@@ -33,6 +33,7 @@ in {
       nativeBuildInputs = [ pkgs.pkg-config pkgs.rustPlatform.bindgenHook ];
       # portable-pty starts the test command in HOME.
       preCheck = ''
+        export RUST_TEST_THREADS=1
         export HOME="$TMPDIR/home"
         mkdir -p "$HOME"
       '';

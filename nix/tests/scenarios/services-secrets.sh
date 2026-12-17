@@ -64,3 +64,11 @@ OFFICE_MANIFEST=$HOME/withdrawn office secrets remove test.OTHER
 jq '.secretStore.identity = (.dir + "/wrong")' "$MANIFEST" >"$HOME/bad"
 if OFFICE_MANIFEST=$HOME/bad office secrets init; then fail identity; fi
 pass "withdrawn secret remains removable and workspace identity refused"
+
+printf 'retained' | office secrets set test.KEY
+test -s "$file"
+office release
+test ! -e "$file"
+test -s "$key"
+test "$(office secrets get test.KEY)" = retained
+pass "release clears derived plaintext but preserves the encrypted store and identity"

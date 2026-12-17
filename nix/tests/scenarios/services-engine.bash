@@ -16,9 +16,9 @@ export HOME="$tmp" OFFICE_MANIFEST=$tmp/current.json
 mkdir "$tmp/work"
 sourcefile=$tmp/executor.yaml
 cp packages/executor/compose.yaml "$sourcefile"
-jq -n --arg name "$name" --arg root "$tmp" --arg source "$sourcefile" '{
+jq -n --arg name "$name" --arg root "$tmp" --arg source "$sourcefile" --arg hook "$PWD/nix/modules/executor/compose.ts" '{
   name:$name, dir:($root+"/work"), stateDir:($root+"/state"),
-  compose:{services:{executor:{source:$source,environment:{EXECUTOR_PORT:"41440"},secretFiles:{},generated:{},spawnLabel:null}},override:null}
+  compose:{services:{executor:{source:$source,hook:$hook,environment:{EXECUTOR_PORT:"41440"},secretFiles:{},generated:{},spawnLabel:null}},override:null}
 }' >"$OFFICE_MANIFEST"
 compose() { bun --no-install --no-env-file --config=/dev/null nix/helper/main.ts compose "$@"; }
 cleanup() {

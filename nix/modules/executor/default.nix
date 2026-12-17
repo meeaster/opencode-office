@@ -29,12 +29,14 @@ in {
       { assertion = lib.unique cfg.catalogApps == cfg.catalogApps; message = "office.executor.catalogApps must be unique"; }
     ]; }
     (lib.mkIf cfg.enable (lib.mkMerge [
+      { warnings = lib.optional (!o.opencode.enable) "office.executor: plugin undelivered; enable office.opencode.enable"; }
       { office.opencode.bundles.executor = lib.mkIf o.opencode.enable { inherit settings; }; }
       {
         office.secretStore.enable = lib.mkDefault true;
         office.compose.enable = lib.mkDefault true;
         office.compose.services.executor = {
           source = ../../../packages/executor/compose.yaml;
+          hook = ./compose.ts;
           environment.EXECUTOR_PORT = toString cfg.port;
         };
         office.executor.apps.opencode = lib.mkIf cfg.opencodeApp { source = ../../../packages/opencode/executor-app; };

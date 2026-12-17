@@ -24,7 +24,7 @@ Add `welcome.md` to the flake and Git, then build and activate. Review `office r
 | Repos / References `entries`, package-added references | `office.workspace.repos.<name>` / `references.<name>`; a contributing module sets `owner` to identify itself. Each name has one definition. |
 | `office sync --packages` | Home Manager switch. Publishes the inventory in `current.json`, applies seeds and reconciles the hook. No Git network operations. |
 | Full `office sync` | Switch, then `office workspace sync`. A failed checkout doesn't stop peers. The command fails if any failed. |
-| `office references list` / `update` | Same names, reading the activated inventory. To schedule the old daily refresh, opt in to a job running `office references update` at 06:00. |
+| `office references list` / `update` | Same names, reading the activated inventory. With at least one reference, set `office.references.refresh.enable = true;` to run `office references update` daily at 06:00 UTC. Override `office.jobs.references-update.schedule` to change it. |
 | `office check` | Includes workspace validation; `office workspace check` prints per-item details and worktree warnings. |
 | Package seed declarations, `office seeds diff` / `settle` | `office.seeds."<destination>" = { source = ./file-or-tree; owner = "my-module"; };` (`owner` defaults to `office`). Commands below. |
 | `office up` hook install | `office.commit-hooks.enable = true;` and switch, or `office workspace hooks` after initializing a Git workspace. |
@@ -48,5 +48,5 @@ The workspace module adds only nixpkgs tools. Git clone/fetch and any remote env
 ## Not verified here
 
 - Provider authentication and remote transport: in a disposable authorized workspace with a public remote, run `office workspace sync && office references update && office workspace check`.
-- Scheduled user timer execution: after configuring a daily job, run `office run-job references-update` and inspect its next firing with `systemctl --user list-timers`.
+- Scheduled user timer execution: after enabling refresh, switching and running `office up`, run `office run-job references-update` and inspect its next firing with `systemctl --user list-timers`.
 - Live agent inventory reload, concurrent independent Office processes, interruption recovery and Windows filesystems. Workspace instructions are a generation snapshot, not a live Git status feed.

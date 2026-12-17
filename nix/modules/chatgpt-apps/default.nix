@@ -41,30 +41,37 @@ in {
     connectors = mkOption { type = types.listOf types.nonEmptyStr; default = []; };
     showUnselectedConnectors = lib.mkEnableOption "other linked connectors in the MCP picker";
   };
-  config = lib.mkIf cfg.enable (lib.mkMerge [
-    { office.opencode.bundles.chatgpt-apps = lib.mkIf o.opencode.enable { inherit settings; }; }
-    {
-      assertions = [{ assertion = lib.unique cfg.connectors == cfg.connectors; message = "office.chatgpt-apps.connectors must be unique"; }];
-      office.executor.apps.chatgpt-apps = lib.mkIf cfg.executorApp { source = ../../../packages/chatgpt-apps/executor-app; inherit settings; };
-      office.secretStore.enable = lib.mkDefault true;
-      office.secretStore.entries = {
-        "chatgpt-apps.CHATGPT_APPS_BRIDGE_KEY".generate = "hex";
-        "chatgpt-apps.CHATGPT_APPS_OPENCODE_KEY".generate = "hex";
-      };
-      office.opencode.serviceSettings.chatgpt-apps = settings;
-      office.services.chatgpt-apps.unit = "${pkgs.writeText "chatgpt-apps.service" ''
-        [Unit]
-        Description=ChatGPT connector MCP service
-        [Service]
-        Type=exec
-        UMask=0077
-        ExecStart=${start}
-        Restart=on-failure
-        RestartSec=5
-        [Install]
-        WantedBy=default.target
-      ''}";
-      office.checks.chatgpt-apps = "${pkgs.bun}/bin/bun --no-env-file --no-install --config=/dev/null ${probe}";
-    }
-  ]);
+  config = lib.mkMerge [
+    { office.opencode.corePatches.chatgpt-apps = lib.mkIf (o.opencode.bundles ? chatgpt-apps) (''
+      substituteInPlace packages/chatgpt-apps/plugin/credential.ts \
+        --replace-fail 'execFile("office"' 'execFile("${helper}/bin/office"'
+    ''); }
+    (lib.mkIf cfg.enable (lib.mkMerge [
+      { warnings = lib.optional (!o.opencode.enable) "office.chatgpt-apps: plugin undelivered; enable office.opencode.enable"; }
+      { office.opencode.bundles.chatgpt-apps = lib.mkIf o.opencode.enable { inherit settings; }; }
+      {
+        assertions = [{ assertion = lib.unique cfg.connectors == cfg.connectors; message = "office.chatgpt-apps.connectors must be unique"; }];
+        office.executor.apps.chatgpt-apps = lib.mkIf cfg.executorApp { source = ../../../packages/chatgpt-apps/executor-app; inherit settings; };
+        office.secretStore.enable = lib.mkDefault true;
+        office.secretStore.entries = {
+          "chatgpt-apps.CHATGPT_APPS_BRIDGE_KEY".generate = "hex";
+          "chatgpt-apps.CHATGPT_APPS_OPENCODE_KEY".generate = "hex";
+        };
+        office.opencode.serviceSettings.chatgpt-apps = settings;
+        office.services.chatgpt-apps.unit = "${pkgs.writeText "chatgpt-apps.service" ''
+          [Unit]
+          Description=ChatGPT connector MCP service
+          [Service]
+          Type=exec
+          UMask=0077
+          ExecStart=${start}
+          Restart=on-failure
+          RestartSec=5
+          [Install]
+          WantedBy=default.target
+        ''}";
+        office.checks.chatgpt-apps = "${pkgs.bun}/bin/bun --no-env-file --no-install --config=/dev/null ${probe}";
+      }
+    ]))
+  ];
 }

@@ -45,7 +45,7 @@ let
       test -s style-pack/references/anatomy.md
       test -s baku/SKILL.md
       # The upstream description contains a colon followed by a space.
-      sed -i 's/^description: /description: >-\n  /' style-pack/SKILL.md
+      substituteInPlace style-pack/SKILL.md --replace-fail $'\ndescription: ' $'\ndescription: >-\n  '
     '';
   };
   probe = pkgs.writeShellScript "baku-probe" ''

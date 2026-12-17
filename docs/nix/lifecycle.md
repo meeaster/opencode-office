@@ -101,7 +101,8 @@ units. The old manifest is available through `OFFICE_MANIFEST` on withdrawal.
 Use the normal current manifest when that variable is unset. Stop from receipts
 without opening the source checkout. Standard output from `status` appears in
 `.providers.<id>`; exit nonzero on failure and explain it on stderr.
-`office release` runs shutdown before removing the matching claim.
+`office release` runs shutdown and clears delivered secret files before removing the matching claim.
+Restart activation follows plugin, seed, skill, shell and Home Manager file-change steps. A failed readiness check leaves the new unit unverified and retains the previous GC root until successful verification by `office up` or shutdown.
 
 ## Jobs
 

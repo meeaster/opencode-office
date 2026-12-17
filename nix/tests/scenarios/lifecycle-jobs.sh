@@ -2,6 +2,10 @@ owner
 cp "$TESTS/fixtures/lifecycle-office.nix" office.nix
 cp -r "$TESTS/fixtures/third-party/skill" .
 sed -i '/jobs.sample = {/i\    jobs.failure = { schedule = "daily"; command = "exit 23"; };' office.nix
+git init -q --bare "$HOME/source.git"
+git init -q "$HOME/upstream"
+(cd "$HOME/upstream"; touch entry; commit entry; git push "$HOME/source.git" main)
+sed -i '/jobs.failure =/a\    workspace.references.demo.url = "/home/dev/source.git"; references.refresh.enable = true;' office.nix
 commit jobs
 mkdir -p "$HOME/office"
 activate
@@ -10,6 +14,10 @@ unit=$HOME/.config/systemd/user/office-personal-job-sample
 grep -Fx 'Persistent=true' "$unit.timer"
 grep -Fx 'OnCalendar=*-*-* *:*:00/15' "$unit.timer"
 grep -F " run-job sample --timer $program" "$unit.service"
+grep -Fx 'OnCalendar=*-*-* 06:00:00 UTC' "$HOME/.config/systemd/user/office-personal-job-references-update.timer"
+office run-job references-update
+test -f "$HOME/office/references/demo/entry"
+pass "opt-in reference refresh installs the daily timer and runs manually"
 office run-job sample
 test "$(wc -l <"$HOME/office/runs")" = 1
 rc=0

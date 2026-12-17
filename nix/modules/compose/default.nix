@@ -16,6 +16,7 @@ in {
           environment = strings;
           secretFiles = strings;
           generated = strings;
+          hook = mkOption { type = types.nullOr types.path; default = null; };
           spawnLabel = mkOption { type = types.nullOr types.str; default = null; };
         };
       });
@@ -39,7 +40,10 @@ in {
     (lib.mkIf cfg.enable {
       office.machine.manage = true;
       office.manifest.compose = {
-        services = lib.mapAttrs (_: s: s // { source = "${s.source}"; }) cfg.services;
+        services = lib.mapAttrs (_: s: s // {
+          source = "${s.source}";
+          hook = if s.hook == null then null else "${s.hook}";
+        }) cfg.services;
         override = if cfg.override == null then null else "${cfg.override}";
       };
       office.lifecycle.compose = "${pkgs.writeShellScript "office-compose" ''

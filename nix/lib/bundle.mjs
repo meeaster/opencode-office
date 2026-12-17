@@ -29,9 +29,6 @@ for (const [before, after] of [
   code = code.replace(before, after)
 }
 writeFileSync(reader, code)
-if (folder === "packages/office")
-  { writeFileSync("packages/office/plugin/instructions.ts", read(import.meta.dir + "/guidance.mjs")) }
-
 writeFileSync("entry.js", `import plugin from "./${folder}/plugin/index.ts";
 export * from "./${folder}/plugin/index.ts";
 if (plugin.id !== ${JSON.stringify(id)}) throw new Error("Declared OpenCode ID differs from plugin.id in " + ${JSON.stringify(folder)});

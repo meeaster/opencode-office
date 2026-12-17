@@ -7,6 +7,7 @@ import { takeover, protectCaller } from "./takeover.ts"
 
 type Approval = {
   unit: string
+  retained?: Array<string>
   server?: Server
   verified?: { pid: number; invocation: string }
 }
@@ -46,14 +47,18 @@ export async function claim(m: Manifest) {
   }
 }
 
-function object(value: unknown): value is { name?: unknown; stateDir?: unknown; dir?: unknown; unit?: unknown; services?: unknown; lifecycle?: unknown; jobPrograms?: unknown } {
+function object(value: unknown): value is { name?: unknown; stateDir?: unknown; dir?: unknown; unit?: unknown; retained?: unknown; services?: unknown; lifecycle?: unknown; jobPrograms?: unknown } {
   return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function unitPath(path: unknown): path is string {
+  return typeof path === "string" && /^\/nix\/store\/[a-z0-9]{32}-[^/]+$/.test(path)
 }
 
 function valid(value: unknown): value is Records {
   return object(value) && Object.entries(value).every(([key, a]) =>
     /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(key) && object(a) &&
-    typeof a.unit === "string" && /^\/nix\/store\/[a-z0-9]{32}-[^/]+$/.test(a.unit))
+    unitPath(a.unit) && (a.retained === undefined || (Array.isArray(a.retained) && a.retained.every(unitPath))))
 }
 
 export function records(m: Manifest): Records {
@@ -127,6 +132,14 @@ export function providers(m: Manifest, action: "up" | "down" | "status" | "check
   return results
 }
 
+function releaseRoots(m: Manifest, approvals: Records, units: Array<string>) {
+  for (const unit of units) {
+    if (!Object.values(approvals).some(a => a.unit === unit || a.retained?.includes(unit))) {
+      rmSync(root(m, unit), { force: true })
+    }
+  }
+}
+
 export async function up(m: Manifest, mode?: string) {
   if (!m.machine.managing) { return }
   await claim(m)
@@ -150,6 +163,7 @@ export async function up(m: Manifest, mode?: string) {
     if (replace) {
       run("nix-store", "--realise", target.unit, "--add-root", root(m, target.unit))
       write(join(directory, unit), readFileSync(target.unit, "utf8"))
+      if (old) { target.retained = [...(old.retained ?? []), old.unit] }
       approvals[id] = target
       save(m, approvals)
       ctl("daemon-reload")
@@ -157,11 +171,11 @@ export async function up(m: Manifest, mode?: string) {
       ctl("enable", unit)
     }
     if (!active || replace) { ctl(active ? "restart" : "start", unit) }
-    if (replace && old && !Object.values(approvals).some(a => a.unit === old.unit)) {
-      rmSync(root(m, old.unit))
-    }
     target.verified = await verify(m, id, target, active && replace ? before.InvocationID : undefined)
+    const retained = target.retained ?? []
+    delete target.retained
     save(m, approvals)
+    releaseRoots(m, approvals, retained)
     process.stdout.write(`${unit}: ${target.unit === desired.unit ? "verified" : "held; run office up --upgrade"}\n`)
   }
   if (timers(m).length && (mode !== "--activation" || existsSync(marker(m)))) {
@@ -265,7 +279,7 @@ export async function down(m: Manifest, next?: Withdrawal) {
       ctl("daemon-reload")
       delete approvals[id]
       save(m, approvals)
-      if (!Object.values(approvals).some(a => a.unit === approved.unit)) { rmSync(root(m, approved.unit)) }
+      releaseRoots(m, approvals, [approved.unit, ...(approved.retained ?? [])])
     } catch (error) { failures.push(String(error)) }
   }
   if (failures.length) { throw new Error(failures.join("; ")) }

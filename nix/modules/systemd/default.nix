@@ -18,7 +18,7 @@ in {
     '';
     home.activation.officeRestart = lib.mkIf (lib.any (s: s.afterUpgrade == "restart") (lib.attrValues o.services)
       || lib.any (job: job.enable) (lib.attrValues o.jobs))
-      (lib.hm.dag.entryAfter [ "officeClaim" "linkGeneration" "reloadSystemd" ] ''
+      (lib.hm.dag.entryAfter [ "officeClaim" "linkGeneration" "reloadSystemd" "officeSkills" "officeShell" "onFilesChange" "officePlugins" "officeSeeds" ] ''
         run ${pkgs.coreutils}/bin/env PATH="${pkgs.systemd}/bin:$PATH" OFFICE_MANIFEST=${o.manifestFile} ${helper}/bin/office up --activation
       '');
   };

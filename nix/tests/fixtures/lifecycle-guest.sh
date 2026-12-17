@@ -165,8 +165,10 @@ test ! -e "$HOME/.config/systemd/user/$timer"
 if systemctl --user is-active --quiet "$timer"; then fail "withdrawn timer active"; fi
 refuse "stale or disabled" office run-job sample
 pass "one schedule across switches; disabled job withdrawn"
+previous=$(jq -er .opencode.unit "$approved/receipt.json")
 refuse 'missing skills: absent' office up --upgrade
 jq -e '.opencode.verified == null' "$approved/receipt.json"
+test -L "$approved/$(basename "$previous")"
 pass "unloaded skill prevents verification of the new invocation"
 printf '# owner edit\n' >> "$path"
 refuse "edited, shadowed or stale unit" office release
@@ -177,6 +179,7 @@ cat "$(jq -r .opencode.unit "$approved/receipt.json")" > "$path"
 systemctl --user daemon-reload
 pass "release refuses edited units and keeps the claim"
 office down
+test ! -L "$approved/$(basename "$previous")"
 test ! -e "$path"
 test ! -e "$approved/receipt.json"
 test -e "$HOME/.local/state/office/machine.json"
