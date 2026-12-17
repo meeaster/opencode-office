@@ -49,6 +49,7 @@ workspace-diagnostics
 # tools-shared            shared tool activation
 # tools-shell             shell generation and startup
 # tools-upstream         synthetic staged assets and ELF adapters
+# native-examples        template and personal profile evaluation
 # native-releases        real publisher discovery, admission, offline builds and replay
 # update-admission        staged admission checks
 # update-input            TLS forge and activation
