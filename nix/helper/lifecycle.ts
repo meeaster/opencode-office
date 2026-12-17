@@ -1,0 +1,233 @@
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, join } from "node:path"
+import type { Manifest, Server } from "./runtime.ts"
+import { ready } from "./runtime.ts"
+import { takeover, protectCaller } from "./takeover.ts"
+
+type Approval = {
+  unit: string
+  server?: Server
+  verified?: { pid: number; invocation: string }
+}
+type Records = Record<string, Approval>
+const base = (m: Manifest) => join(m.stateDir, "approved")
+const receipt = (m: Manifest) => join(base(m), "receipt.json")
+const directory = join(homedir(), ".config/systemd/user")
+const name = (m: Manifest, id: string) => `office-${m.name}-${id}.service`
+const root = (m: Manifest, unit: string) => join(base(m), basename(unit))
+const marker = (m: Manifest) => join(base(m), "jobs")
+const timers = (m: Pick<Manifest, "name"> & { jobPrograms?: Record<string, string> }) =>
+  Object.keys(m.jobPrograms ?? {}).map(id => `office-${m.name}-job-${id}.timer`)
+
+function run(...cmd: Array<string>) {
+  const result = Bun.spawnSync(cmd, { stderr: "inherit" })
+  if (!result.success) { throw new Error(`failed: ${cmd.join(" ")}`) }
+  return result.stdout.toString().trim()
+}
+const ctl = (...args: Array<string>) => run("systemctl", "--user", ...args)
+function show(unit: string) {
+  const keys = "FragmentPath,ActiveState,MainPID,InvocationID,DropInPaths,NeedDaemonReload,LoadState"
+  const values = ctl("show", `--property=${keys}`, unit)
+  const fields: Record<string, string> = {}
+  for (const line of values.split("\n")) {
+    const i = line.indexOf("=")
+    fields[line.slice(0, i)] = line.slice(i + 1)
+  }
+  return fields
+}
+
+export async function claim(m: Manifest) {
+  const file = Bun.file(m.machine.claim)
+  if (!await file.exists()) { throw new Error("no machine claim; activate the office first") }
+  const owner: unknown = await file.json()
+  if (!object(owner) || owner.name !== m.name || owner.stateDir !== m.stateDir || owner.dir !== m.dir) {
+    throw new Error(`another office owns ${m.machine.claim}`)
+  }
+}
+
+function object(value: unknown): value is { name?: unknown; stateDir?: unknown; dir?: unknown; unit?: unknown; services?: unknown; jobPrograms?: unknown } {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function valid(value: unknown): value is Records {
+  return object(value) && Object.entries(value).every(([key, a]) =>
+    /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(key) && object(a) &&
+    typeof a.unit === "string" && /^\/nix\/store\/[a-z0-9]{32}-[^/]+$/.test(a.unit))
+}
+
+function records(m: Manifest): Records {
+  if (!existsSync(receipt(m))) { return {} }
+  const saved: unknown = JSON.parse(readFileSync(receipt(m), "utf8"))
+  if (!valid(saved)) { throw new Error("invalid service receipt") }
+  return saved
+}
+
+function write(path: string, text: string) {
+  const temp = `${path}.${process.pid}`
+  writeFileSync(temp, text, { mode: 0o600, flag: "wx" })
+  renameSync(temp, path)
+}
+
+function save(m: Manifest, approvals: Records) {
+  if (Object.keys(approvals).length) { write(receipt(m), JSON.stringify(approvals)) }
+  else { rmSync(receipt(m), { force: true }) }
+}
+
+function inspect(m: Manifest, id: string, approved?: Approval) {
+  const unit = name(m, id)
+  const path = join(directory, unit)
+  const state = show(unit)
+  const file = lstatSync(path, { throwIfNoEntry: false })
+  if (!approved) {
+    if (file || state.LoadState !== "not-found" || state.ActiveState !== "inactive" || state.DropInPaths) {
+      throw new Error(`${unit}: refusing to replace an unmanaged unit`)
+    }
+  } else if (!file?.isFile() || state.FragmentPath !== path || state.DropInPaths ||
+    state.NeedDaemonReload !== "no" || state.LoadState !== "loaded" ||
+    readlinkSync(root(m, approved.unit)) !== approved.unit ||
+    !readFileSync(path).equals(readFileSync(approved.unit))) {
+    throw new Error(`${unit}: edited, shadowed or stale unit; inspect systemctl --user cat ${unit}`)
+  }
+  return state
+}
+
+async function verify(m: Manifest, id: string, approved: Approval, previous?: string) {
+  const before = inspect(m, id, approved)
+  const pid = Number(before.MainPID)
+  const invocation = before.InvocationID
+  if (before.ActiveState !== "active" || !(pid > 1) || !invocation || invocation === previous) {
+    throw new Error(`${id}: no new active invocation`)
+  }
+  if (approved.server && (await ready(approved.server)).pid !== pid) {
+    throw new Error(`${id}: answering PID differs from MainPID`)
+  }
+  const after = inspect(m, id, approved)
+  if (after.ActiveState !== "active" || after.MainPID !== before.MainPID || after.InvocationID !== invocation) {
+    throw new Error(`${id}: invocation changed during readiness`)
+  }
+  return { pid, invocation }
+}
+
+export async function up(m: Manifest, mode?: string) {
+  if (!m.machine.managing) { return }
+  await claim(m)
+  const approvals = records(m)
+  mkdirSync(base(m), { recursive: true, mode: 0o700 })
+  mkdirSync(directory, { recursive: true })
+  for (const [id, desired] of Object.entries(m.services)) {
+    const old = approvals[id]
+    if (mode === "--activation" && (!old || desired.afterUpgrade !== "restart" || old.unit === desired.unit)) { continue }
+    const before = inspect(m, id, old)
+    const active = before.ActiveState === "active"
+    if (mode === "--activation" && !active) { continue }
+    const replace = !old || (mode && old.unit !== desired.unit)
+    const unit = name(m, id)
+    if (active && replace) { protectCaller(Number(before.MainPID), unit, before.InvocationID) }
+    const target: Approval = replace ? { unit: desired.unit, server: id === "opencode" ? m.opencode : undefined } : old
+    if (target.server && (!active || old?.server?.url !== target.server.url)) {
+      await takeover(target.server)
+    }
+    if (replace) {
+      run("nix-store", "--realise", target.unit, "--add-root", root(m, target.unit))
+      write(join(directory, unit), readFileSync(target.unit, "utf8"))
+      approvals[id] = target
+      save(m, approvals)
+      ctl("daemon-reload")
+      inspect(m, id, target)
+      ctl("enable", unit)
+    }
+    if (!active || replace) { ctl(active ? "restart" : "start", unit) }
+    if (replace && old && !Object.values(approvals).some(a => a.unit === old.unit)) {
+      rmSync(root(m, old.unit))
+    }
+    target.verified = await verify(m, id, target, active && replace ? before.InvocationID : undefined)
+    save(m, approvals)
+    process.stdout.write(`${unit}: ${target.unit === desired.unit ? "verified" : "held; run office up --upgrade"}\n`)
+  }
+  if (mode !== "--activation" && timers(m).length) {
+    ctl("daemon-reload")
+    write(marker(m), JSON.stringify(timers(m)))
+    ctl("start", ...timers(m))
+    checkTimers(m)
+  }
+}
+
+function checkTimers(m: Manifest) {
+  for (const timer of timers(m)) {
+    for (const unit of [timer, timer.replace(/\.timer$/, ".service")]) {
+      const state = show(unit)
+      if (state.LoadState !== "loaded" || state.NeedDaemonReload !== "no" || state.DropInPaths ||
+          realpathSync(state.FragmentPath) !== realpathSync(join(directory, unit)) ||
+          (unit === timer && state.ActiveState !== "active")) {
+        throw new Error(`${unit}: missing, stale or inactive`)
+      }
+    }
+  }
+}
+
+export function liveUnits(m: Manifest) {
+  const live: Record<string, { state: string; pid: number; invocation: string } | { unavailable: string }> = {}
+  for (const [id, approved] of Object.entries(records(m))) {
+    try {
+      const state = inspect(m, id, approved)
+      live[id] = { state: state.ActiveState, pid: Number(state.MainPID), invocation: state.InvocationID }
+    } catch (error) {
+      live[id] = { unavailable: String(error) }
+    }
+  }
+  return live
+}
+
+export async function check(m: Manifest) {
+  const approvals = records(m)
+  for (const [id, approved] of Object.entries(approvals)) {
+    if (approved.unit !== m.services[id]?.unit) { throw new Error(`${id}: pending upgrade`) }
+    await verify(m, id, approved)
+  }
+  checkTimers(m)
+}
+
+type Withdrawal = Pick<Manifest, "stateDir" | "name" | "services"> & { jobPrograms: Record<string, string> }
+
+export function withdrawal(input: unknown): input is Withdrawal {
+  return object(input) && typeof input.stateDir === "string" && typeof input.name === "string" &&
+    object(input.services) && object(input.jobPrograms)
+}
+
+export async function down(m: Manifest, next?: Withdrawal) {
+  const approvals = records(m)
+  const same = next?.stateDir === m.stateDir && next.name === m.name
+  if (!Object.keys(approvals).length && !existsSync(marker(m))) { return }
+  await claim(m)
+  const failures: Array<string> = []
+  if (existsSync(marker(m))) {
+    const previous: unknown = JSON.parse(readFileSync(marker(m), "utf8"))
+    if (!Array.isArray(previous) || !previous.every((t: unknown): t is string =>
+      typeof t === "string" && timers(m).includes(t))) { throw new Error("invalid timer receipt") }
+    const keep = same ? timers(next) : []
+    for (const timer of previous.filter(t => !keep.includes(t))) {
+      try { ctl("stop", timer, timer.replace(/\.timer$/, ".service")) }
+      catch (error) { failures.push(String(error)) }
+    }
+    if (!failures.length) {
+      if (keep.length) { write(marker(m), JSON.stringify(keep)) }
+      else { rmSync(marker(m)) }
+    }
+  }
+  for (const [id, approved] of Object.entries(approvals)) {
+    if (same && Object.hasOwn(next.services, id)) { continue }
+    try {
+      const unit = name(m, id)
+      const state = inspect(m, id, approved)
+      protectCaller(Number(state.MainPID), unit, state.InvocationID)
+      ctl("disable", "--now", unit)
+      rmSync(join(directory, unit))
+      ctl("daemon-reload")
+      delete approvals[id]
+      save(m, approvals)
+      if (!Object.values(approvals).some(a => a.unit === approved.unit)) { rmSync(root(m, approved.unit)) }
+    } catch (error) { failures.push(String(error)) }
+  }
+  if (failures.length) { throw new Error(failures.join("; ")) }
+}

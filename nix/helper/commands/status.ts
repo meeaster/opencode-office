@@ -1,5 +1,6 @@
 import type { Manifest } from "../runtime.ts"
 import { observe } from "../runtime.ts"
+import { liveUnits } from "../lifecycle.ts"
 
 export default async function (manifest: Manifest) {
   const { name, stateDir, services, opencode } = manifest
@@ -10,7 +11,8 @@ export default async function (manifest: Manifest) {
     : null
   process.stdout.write(JSON.stringify({
     name,
-    desired: { services: Object.keys(services), version: opencode?.version, configDir: opencode?.configDir },
+    desired: { services: Object.keys(services), units: services, version: opencode?.version, configDir: opencode?.configDir },
+    units: receipt ? liveUnits(manifest) : {},
     approved: receipt,
     running,
   }) + "\n")

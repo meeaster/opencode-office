@@ -1,0 +1,112 @@
+# Services and scheduled jobs
+
+Use this with the [Home Manager template](README.md) on a Linux user account with
+`systemctl --user`, a running user manager and `nix-store` on PATH. Under WSL
+enable systemd first. To run while logged out the account needs lingering.
+Keep the workspace separate from the configuration project. The examples use
+the template's `dev` account and default XDG directories.
+
+Add this to the `office.nix` module body, alongside `office.name`:
+
+```nix
+office.secrets.server.path = "/home/dev/.local/state/server.password";
+office.opencode = {
+  enable = true;
+  server = {
+    enable = true;
+    passwordSecret = "server";
+    port = 4096;
+    afterUpgrade = "hold";
+  };
+};
+office.cron.git = { name = "Office"; email = "jobs@example.invalid"; };
+office.jobs.daily = {
+  schedule = "*-*-* 07:00:00 UTC";
+  command = ''date -u >> daily.log'';
+};
+```
+
+For a disposable account only, provision a fresh credential outside the flake.
+Switch using the [start instructions](README.md), then start from a terminal
+outside the server:
+
+```sh
+mkdir -p "$HOME/office" "$HOME/.local/state"
+(umask 077; set -C; cat /proc/sys/kernel/random/uuid > "$HOME/.local/state/server.password")
+# Switch the Home Manager generation here.
+office up
+office status
+office check
+office run-job daily
+```
+
+## Service ownership
+
+| Previous setting or command | Nix edition |
+| --- | --- |
+| `Systemd()`, package `userUnits.add` | Define `office.services.<id>.unit` as a string pointing to a complete store unit, e.g. `"${pkgs.writeText "demo.service" text}"`. Include `[Install]` with `WantedBy=default.target`, a long-running main PID and a store `ExecStart`. Reserve `job-*` for timers. |
+| `opencode.server.url`, `listen_host`, upgrade policy | `office.opencode.server.port`, `hostname` (default `127.0.0.1`), `afterUpgrade` (`hold` or `restart`). The probe always uses loopback. The server uses `serve` and the declared private password file, not upstream service registration. Use `environment` for public settings only. |
+| `sync`, `opencode upgrade` | Select reviewed package/lock changes and switch. `office status` compares activated **desired**, **approved**, manager invocation (`units`) and OpenCode's response (`running`). Source edits are not visible until activation. There is no native self-updater. |
+| `up`, `up --upgrade` | `office up` approves the first definition and starts approved services; `office up --upgrade` also adopts changed definitions. `afterUpgrade = "restart"` does this for an already-running changed service during activation. |
+| `check` | `office check` compares recorded units with systemd, checks timers and probes desired OpenCode. `office ready [--timeout SECONDS]` checks only the authenticated server, including loaded skills, plugins and MCP. |
+| `down`, `sync --release-machine` | `office down` stops schedules and removes approved services and roots. `office release` does that and drops the matching machine claim. Neither evaluates the owner project. Switch to an empty profile to withdraw Home Manager files, including inactive timer definitions. |
+| `Cron()`, `cron list`, `applied cron run ID` | Define `office.jobs.<id>`, read `.jobs` in `~/.local/share/office/current.json`, inspect `systemctl --user list-timers`, or use `office run-job ID`. |
+
+A generation carries the desired unit as data. Only the helper publishes the
+approved copy under `~/.config/systemd/user/`. It roots the store unit and
+transitive dependencies under `<stateDir>/approved/` and records them in
+`receipt.json`. Crashing or reloading the manager continues to use that copy.
+The server pins its configuration, executable and launch script. A hold does
+not freeze external credentials, workspace, mutable plugin data or profile
+tools. To rotate the password at an unchanged path, stop, rotate and start.
+
+A verified receipt identifies a specific PID and invocation. A crash changes
+the invocation: run `office up` to verify again. OpenCode must report that PID,
+the expected version and loaded configuration and contributions. Default
+readiness budget is 30 seconds (`server.readinessTimeout`). On failure inspect
+`systemctl --user status office-personal-opencode.service` and `office status`.
+An approved definition may lack verification. Correct the problem or roll back
+by activating a known good generation and running `office up --upgrade`.
+Activation under `restart` also applies on rollback. This does not restore data.
+
+`up` refuses alien unit files, pending reloads, drop-ins, a restart from the
+service itself and unrecognized listeners. It can stop a standalone IPv4
+OpenCode listener on the same port only when its executable matches the
+selected binary, its socket owner and authenticated API PID agree, and it is
+outside another service. Stop any other supervisor explicitly first.
+
+## Jobs
+
+Home Manager owns the persistent timer and oneshot. An activation can switch
+the schedule of an already started office. `office up` enables scheduling after
+service checks. `office down` clears the scheduling marker. Persistent timers
+can catch up for missed time; manual runs are independent of the schedule.
+
+`command` is Bash source, stored publicly. Both triggers use the active
+generation's PATH, `OFFICE_STATE`, `OFFICE_CRON_COMMAND`, optional Git author
+and committer identity, and the workspace as working directory. For a mutable
+script use e.g. `command = "exec bash scripts/daily.sh";`. Return codes pass
+through on manual runs. Override defaults with `enable = false` or `schedule`
+(systemd `OnCalendar`, not a crontab expression). Remove overrides with the
+defining package. An old service referencing a withdrawn or changed program
+fails rather than running it.
+
+## Verification
+
+Run `NIX_OFFICE_STORE=nix-office-test nix/tests/run.sh lifecycle-jobs lifecycle-manager`.
+The second scenario boots an offline Linux guest using QEMU software emulation
+inside the unprivileged harness. Guest root initializes its own cgroups and
+drops privileges. A real `systemd --user` runs as `dev`. The guest sees the
+fixture store read-only underneath a disposable memory overlay. No KVM,
+host manager, host cgroups or extra container capabilities are needed.
+
+## Not verified here
+
+- WSL login, reboot and lingering: in a disposable WSL account run `office up`,
+  restart the distribution, then run `office status`, `office check` and
+  `systemctl --user list-timers`.
+- A version-to-version OpenCode binary update: change `office.opencode.package`
+  to a second reviewed release, switch, compare `office status` before and
+  after `office up --upgrade`, and run `office check`.
+- The legacy Desktop cron score page, native service registration and mutable
+  upstream update timer are not provided by these modules.

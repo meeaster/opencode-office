@@ -1,0 +1,129 @@
+set -euo pipefail
+cd "$HOME"
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+dbus-daemon --config-file="$vm/share/dbus-1/session.conf" --address="$DBUS_SESSION_BUS_ADDRESS" --fork --nopidfile
+sd=$(dirname "$(dirname "$(readlink -f "$vm/bin/systemctl")")")
+SYSTEMD_UNIT_PATH="$sd/example/systemd/user:" "$sd/lib/systemd/systemd" --user &
+for i in {1..50}; do
+  state=$(systemctl --user is-system-running 2>/dev/null || :)
+  [[ $state == running || $state == degraded ]] && break
+  sleep .2
+done
+systemctl --user status --no-pager || :
+umask 077
+cat /proc/sys/kernel/random/uuid >password
+export PATH=$HOME/.nix-profile/bin:$PATH
+export SYSTEMD_COLORS=0
+unit=office-personal-opencode.service
+timer=office-personal-job-sample.timer
+manifest=$HOME/.local/share/office/current.json
+approved=$HOME/.local/state/office/personal/approved
+pid() { systemctl --user show -p MainPID --value "$unit"; }
+invocation() { systemctl --user show -p InvocationID --value "$unit"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+pass() { echo "PASS: $*"; }
+refuse() {
+  local text=$1
+  shift
+  if "$@" >refusal 2>&1; then fail "accepted: $*"; fi
+  grep -F "$text" refusal || { cat refusal; fail "expected $text"; }
+}
+"$gen/activate"
+v1unit=$(jq -r .services.opencode.unit "$manifest")
+v1manifest=$(realpath "$manifest")
+start=$(sed -n 's/^ExecStart=//p' "$v1unit")
+path=$HOME/.config/systemd/user/$unit
+test ! -e "$path"
+if systemctl --user is-active --quiet "$timer"; then fail "timer started before up"; fi
+cp "$v1unit" "$path"
+refuse 'unmanaged unit' office up
+cmp "$v1unit" "$path"
+rm -f "$path"
+systemctl --user daemon-reload
+pass "pre-existing service refused; timers wait for up"
+
+"$start" >unmanaged.log 2>&1 &
+standalone=$!
+office ready --timeout 150 | jq -e --argjson pid "$standalone" '.pid == $pid'
+mv password good
+cat /proc/sys/kernel/random/uuid >password
+refuse 'HTTP 401' office up
+kill -0 "$standalone"
+mv good password
+office up
+if kill -0 "$standalone" 2>/dev/null; then fail "unmanaged listener survived"; fi
+first=$(pid)
+initial=$(invocation)
+office status | jq -e --argjson pid "$first" --arg inv "$initial" '
+  .units.opencode.pid == $pid and .running.pid == $pid and
+  .approved.opencode.verified.invocation == $inv and .running.version == "2.5.1" and
+  (.running.loaded.skills | index("ticker")) != null'
+test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/api/info)" = 401
+nix-store --query --roots "$v1unit" | grep -F "$approved/"
+pass "authenticated guarded takeover, identity receipt, loaded skills and GC root"
+
+systemctl --user is-active "$timer"
+test "$(systemctl --user show "$timer" -p Persistent --value)" = yes
+for _ in {1..45}; do [[ -s office/runs ]] && break; sleep 1; done
+test -s office/runs
+systemctl --user stop "$timer"
+systemctl --user stop "${timer%.timer}.service"
+count=$(wc -l <office/runs)
+office run-job sample
+test "$(wc -l <office/runs)" = "$((count + 1))"
+sleep 16
+test "$(wc -l <office/runs)" = "$((count + 1))"
+systemctl --user start "$timer"
+for _ in {1..12}; do
+  [[ $(wc -l <office/runs) -gt $((count + 1)) ]] && break
+  sleep 1
+done
+test "$(wc -l <office/runs)" -gt "$((count + 1))"
+pass "manual run and persistent calendar catch-up"
+"$v2/activate"
+office up
+test "$(pid)" = "$first"
+cmp "$v1unit" "$path"
+office status | jq -e '.approved.opencode.unit != .desired.units.opencode.unit'
+refuse "pending upgrade" office check
+touch office/attempt
+kill -9 "$first"
+OFFICE_MANIFEST=$v1manifest office ready --timeout 150 | jq -e --argjson old "$first" '
+  .pid != $old and (.loaded.skills | index("ticker")) != null'
+grep 'refusing to restart the calling service' office/attempt-result
+rm office/attempt
+crashed=$(invocation)
+test "$initial" != "$crashed"
+cmp "$v1unit" "$path"
+pass "held definition survives SIGKILL and in-server upgrade is refused"
+office up --upgrade
+test "$(invocation)" != "$crashed"
+second=$(pid)
+office ready | jq -e '.loaded.skills | index("signal") != null and index("ticker") == null'
+test ! -e "$approved/${v1unit##*/}"
+pass "verified explicit upgrade and old root withdrawn"
+"$gen/activate"
+test "$(pid)" = "$second"
+office up --upgrade
+office ready | jq -e '.loaded.skills | index("ticker") != null'
+rolled=$(pid)
+test "$rolled" != "$second"
+"$restart/activate"
+test "$(pid)" != "$rolled"
+office ready | jq -e '.loaded.skills | index("signal") != null'
+office check
+pass "rollback remains pending until upgrade; restart policy activates changed server"
+test "$(systemctl --user list-timers --all --no-legend "$timer" | wc -l)" = 1
+"$disabled/activate"
+test ! -e "$HOME/.config/systemd/user/$timer"
+if systemctl --user is-active --quiet "$timer"; then fail "withdrawn timer active"; fi
+refuse "stale or disabled" office run-job sample
+pass "one schedule across switches; disabled job withdrawn"
+office down
+test ! -e "$path"
+test ! -e "$approved/receipt.json"
+test -e "$HOME/.local/state/office/machine.json"
+office release
+test ! -e "$HOME/.local/state/office/machine.json"
+test -s office/runs
+pass "down and release retain mutable job data"

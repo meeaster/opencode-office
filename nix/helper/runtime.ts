@@ -6,6 +6,7 @@ export interface Server {
   version: string
   configDir: string
   passwordFile: string
+  readinessTimeout?: number
   expect: Contributions
 }
 
@@ -73,7 +74,7 @@ export async function observe(server: Server) {
     const response = await fetch(`${server.url}/api/${route}`, {
       headers: { authorization },
       redirect: "error",
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(Math.max(3000, (server.readinessTimeout ?? 30) * 100)),
     })
     if (!response.ok) { throw new Error(`OpenCode ${route}: HTTP ${response.status}`) }
     return parse(await response.json())
@@ -107,7 +108,7 @@ export async function observe(server: Server) {
   return { version, pid, directories, loaded, problems }
 }
 
-export async function ready(server: Server, seconds = 30) {
+export async function ready(server: Server, seconds = server.readinessTimeout ?? 30) {
   const deadline = Date.now() + seconds * 1000
   for (;;) {
     try {

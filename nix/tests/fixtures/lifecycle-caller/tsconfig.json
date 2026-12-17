@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "module": "preserve",
+    "target": "esnext",
+    "types": ["bun"],
+    "noEmit": true
+  }
+}

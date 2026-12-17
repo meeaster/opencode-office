@@ -67,6 +67,8 @@ in {
       hostname = mkOption { type = types.enum [ "127.0.0.1" "0.0.0.0" ]; default = "127.0.0.1"; };
       port = mkOption { type = types.port; default = 4096; };
       environment = mkOption { type = types.attrsOf types.str; default = {}; };
+      readinessTimeout = mkOption { type = types.ints.between 1 600; default = 30; };
+      afterUpgrade = mkOption { type = types.enum [ "hold" "restart" ]; default = "hold"; };
       passwordSecret = mkOption { type = types.nullOr types.str; default = null; };
       stateDir = mkOption { type = types.nullOr types.str; default = null; };
       command = mkOption { type = types.package; readOnly = true; };
@@ -80,6 +82,8 @@ in {
             (lib.attrNames (cfg.environment // server.environment));
           message = "office.opencode: use valid environment variable names";
         }
+        { assertion = !server.enable || !(lib.any (key: lib.elem key [ "OPENCODE_SERVER_PASSWORD" "OPENCODE_SERVER_USERNAME" "OPENCODE_CONFIG_DIR" "OPENCODE_DISABLE_AUTOUPDATE" "HOME" "PATH" ]) (lib.attrNames (cfg.environment // server.environment)));
+          message = "office.opencode: reserved server environment variable"; }
         { assertion = server.port > 0; message = "office.opencode.server.port must be positive"; }
         { assertion = !server.enable || cfg.enable; message = "office.opencode.server requires office.opencode.enable"; }
         { assertion = !server.enable || passwordFile != null; message = "set office.opencode.server.passwordSecret to a declared office.secrets name"; }
@@ -99,13 +103,20 @@ in {
     })
     (lib.mkIf (cfg.enable && server.enable) {
       office.opencode.server.command = command;
+      office.services.opencode.afterUpgrade = lib.mkDefault server.afterUpgrade;
       office.services.opencode.unit = "${pkgs.writeText "office-${o.name}-opencode.service" ''
         [Unit]
         Description=OpenCode for office ${o.name}
+        StartLimitIntervalSec=30s
+        StartLimitBurst=3
         [Service]
         Type=exec
         ExecStart=${command}
         Restart=on-failure
+        RestartSec=2s
+        UMask=0077
+        KillMode=mixed
+        TimeoutStopSec=10s
         [Install]
         WantedBy=default.target
       ''}";
@@ -114,6 +125,8 @@ in {
         version = launcher.version;
         configDir = "${configDir}";
         inherit passwordFile expect;
+        inherit (server) readinessTimeout;
+        executable = lib.getExe cfg.package;
       };
     })
   ];

@@ -1,3 +1,4 @@
+import { check } from "../lifecycle.ts"
 import type { Manifest } from "../runtime.ts"
 import { ready, secret } from "../runtime.ts"
 
@@ -8,6 +9,7 @@ export default async function (manifest: Manifest) {
     if (await child.exited !== 0) { throw new Error(`check failed: ${name}`) }
     process.stdout.write(`ok: ${name}\n`)
   }
+  await check(manifest)
   if (manifest.opencode) { await ready(manifest.opencode) }
   process.stdout.write(`ok: ${manifest.name}\n`)
 }
