@@ -20,7 +20,7 @@ checks). A blocked operation is not a failure for an office that doesn't request
 
 | Path | Required controls and evidence | Boundary |
 | --- | --- | --- |
-| Flake inputs | `source-approved`, `locked` revision and narHash, `age` from a forge event or first observation | Git author/committer dates and `lastModified` never establish eligibility. Local Git may be explicitly trusted for development evaluation; without independent observation admission still refuses it. |
+| Flake inputs | `source-approved`, `locked` revision and narHash, `age` from a forge event or first observation | Git author/committer dates and `lastModified` never establish eligibility. Local Git must be explicitly approved; first observation checks for the exact commit without lazy fetching. |
 | Nix substitutes | `signed-cache` policy: only `https://cache.nixos.org/`, published cache key, `require-sigs=true`. Empty substituters stay empty. | Inspect ambient and explicit client settings; the system administrator must also enforce daemon policy. Content-addressed paths are exempt from Nix signatures. No per-source age or screening claim for nixpkgs and its own transitive sources. |
 | Direct releases | `source-approved` HTTPS directory, `locked` SHA-256, `age` from recorded upstream publication metadata | See [release declarations](../../nix/policy/releases.json). GitHub release verification checks the release timestamp and asset URL, age and digest. Unknown or unsupported live authorities fail verification. Nix checks bytes when realizing the derivation. No Socket verdict. |
 | Git archives | Approved codeload path, content hash, independent evidence for full revisions | Commit dates in old pin descriptions aren't used. A missing observation blocks the path. |
@@ -32,7 +32,7 @@ checks). A blocked operation is not a failure for an office that doesn't request
 | Python / user package managers | No Office-owned pip lock or managed runtime installer | User-invoked pip/uv and arbitrary commands are outside this boundary. Interactive wrappers aren't Nix build protection. |
 
 `office.policy.minimumReleaseAgeHours` defaults to 72 and cannot be lowered.
-`office.policy.ages` raises the floor for named tool consumers. Extend the
+`office.policy.ages` raises the floor for named tool consumers. Because admission cannot evaluate which consumers a candidate enables, it conservatively applies the strictest configured consumer age to candidate package and direct-release pins. Extend the
 built-in source lists in the **trusted** profile, for example:
 
 ```nix
@@ -58,7 +58,7 @@ its presence and age, not a registry signature. Build dates aren't publication d
 
 GitHub Actions run creation and PR merge times in [git.json](../../nix/policy/git.json)
 are forge assertions for the exact revision, not cryptographic proof of publication.
-For a new revision, admission queries the approved repository's commit API and
+For a new revision, admission queries the approved repository's commit API (or the local object store for an explicitly listed file URL) and
 records the first successful exact-SHA observation under
 `<stateDir>/admission/first-seen.json`. Retry after the minimum interval.
 Losing that record restarts the wait. A trusted clock and protected state are required.
@@ -80,7 +80,9 @@ office policy admit ./candidate --json
 `--screen` is explicit because it downloads packages and writes the candidate
 ledger and checksum. Ordinary admission **rejects** missing or changed receipts.
 Review and commit both files. The checksum catches edits; it is not an independent
-signature. A malicious author can change both, so review the issuer and diff.
+signature. Ordinary admission accepts only receipts matching the applied Office ledger
+or a separate local observation under `<stateDir>/admission/receipts/`. Re-screen
+new pins on a second machine. Protect this state with the same care as the profile.
 
 1. Metadata only: read npm `time` and `dist`, or sparse index `pubtime` and
    `cksum`. Verify every exact identity, time and digest before downloading.
@@ -119,5 +121,5 @@ Reproduce in a disposable checkout with a dedicated volume:
 ```sh
 export NIX_OFFICE_STORE=nix-office-admission
 export NIX_OFFICE_OUT="$(mktemp -d)"
-nix/tests/run.sh admission-controls admission-evaluation admission-screen
+nix/tests/run.sh admission-controls admission-evaluation admission-cli admission-screen
 ```

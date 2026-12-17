@@ -133,6 +133,7 @@ export async function checkouts(m: Workspace, groups: Array<Group>, check = fals
           warn(`${label}: missing; run office workspace sync`)
           return
         }
+        mkdirSync(m.dir, { recursive: true })
         if (git(bin, m.dir, "ls-remote", "--get-url", "--", url) !== url) {
           throw new Error("origin redirected by Git insteadOf")
         }

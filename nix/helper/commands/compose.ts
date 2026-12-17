@@ -161,34 +161,35 @@ async function definitions(project?: Project): Promise<Project> {
   return result
 }
 
+type Acquisition = { path: string; image?: string }
+
 export async function acquisitions(project: Project) {
-  const loaded = await definitions(project)
-  return paths(loaded)
+  return acquisitionPaths(await definitions(project))
 }
 
-function paths(loaded: Project) {
-  const sources = Object.values(loaded.services).map(group => group.source)
-  if (loaded.override) { sources.push(loaded.override) }
-  return sources.flatMap(source => Object.entries(parse(source).services).flatMap(([name, service]) => [
-    ...(service.image ? [`image ${name}: ${service.image}`] : []),
-    ...(service.build ? [`build ${name}: ${typeof service.build === "string" ? service.build : "see Compose build context"}`] : []),
-  ]))
-}
-
-function admit(m: Office, selected: Project) {
+function acquisitionPaths(selected: Project) {
+  const result: Array<Acquisition> = []
   function inspect(text: string, override: boolean) {
     const doc = parse(text)
-    if ("include" in doc || "models" in doc || "provider" in doc) { throw new Error("blocked: external Compose source") }
-    for (const service of Object.values(doc.services)) {
-      if ("build" in service || "extends" in service || "provider" in service || "models" in service ||
-          "volumes" in service && Array.isArray(service.volumes) && service.volumes.some((v: unknown) => dict(v) && "type" in v && v.type === "image")) {
-        throw new Error("blocked: Compose build or external image source")
+    if ("include" in doc || "models" in doc || "provider" in doc) {
+      result.push({ path: "external Compose source" })
+    }
+    for (const [name, service] of Object.entries(doc.services)) {
+      if ("build" in service) {
+        result.push({ path: `build ${name}: ${typeof service.build === "string" ? service.build : "see Compose build context"}` })
       }
-      if (!override || "image" in service) { admitImage(m, service.image ?? "") }
+      if ("extends" in service || "provider" in service || "models" in service ||
+          "volumes" in service && Array.isArray(service.volumes) && service.volumes.some((v: unknown) => dict(v) && "type" in v && v.type === "image")) {
+        result.push({ path: `external image source: ${name}` })
+      }
+      if (service.image || (!override && !("build" in service)) || "image" in service) {
+        result.push({ path: `image ${name}: ${service.image ?? "missing"}`, image: service.image })
+      }
     }
   }
   for (const group of Object.values(selected.services)) { inspect(group.source, false) }
   if (selected.override) { inspect(selected.override, true) }
+  return result
 }
 
 function compare(a: unknown, b: unknown) {
@@ -391,7 +392,10 @@ export default async function (m: Office, args: Array<string>) {
       next.services[id] = old.services[id]
     }
   }
-  admit(m, next)
+  for (const { path, image } of acquisitionPaths(next)) {
+    if (!image) { throw new Error(`blocked: Compose ${path}`) }
+    admitImage(m, image)
+  }
   for (const group of Object.values(next.services)) { await hook(m, group, "before") }
   const selected = projectFiles(m, next, join(root, "selected"))
   const { runtime, paths } = await delivery(m, next, root)

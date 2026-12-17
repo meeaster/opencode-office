@@ -1,7 +1,8 @@
 import { list, object, parse, string } from "../admission-json.ts"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { createHash } from "node:crypto"
+import { atomic } from "./secrets.ts"
 import { acquisitions } from "./compose.ts"
 import type { Project } from "./compose.ts"
 import { age, artifact, covered, inventory, metadata, parseLedger, publication, screen } from "../admission-packages.ts"
@@ -102,6 +103,7 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
   const gh = p.url.match(/^https:\/\/github.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\//)
   const authority = gh ? `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}` : known?.metadata
   if (!authority) { throw new Error("missing approved release metadata authority") }
+  if (gh && gh[2] !== `v${p.version}` && gh[2] !== p.version) { throw new Error("release tag/version mismatch") }
   if (verify || !known) {
     if (!gh) { throw new Error("no live verifier for this metadata authority") }
     const body = parse(await metadata(authority))
@@ -137,7 +139,11 @@ export default async function policy(m: Admission, args: Array<string>) {
   async function pin(id: string, p: Pin, floor: number) {
     await check(id, async () => {
       const label = `${id} ${p.version} (${p.source}) ${p.url ?? ""}`
-      if (p.source === "nixpkgs") { row(label, ["signed-cache"]); return }
+      if (p.source === "nixpkgs") {
+        if (p.url || hash(p)) { throw new Error("external pin cannot claim nixpkgs provenance") }
+        row(label, ["signed-cache"])
+        return
+      }
       if (p.source === "npm" || p.source === "cargo") {
         age(p.releaseDate, floor, now)
         if (!hash(p)) { throw new Error("incomplete provenance") }
@@ -176,14 +182,29 @@ export default async function policy(m: Admission, args: Array<string>) {
       const pins = inventory(root)
       const file = join(folder, "ledger.json")
       const seal = join(folder, "ledger.sha256")
+      const receipts = join(m.stateDir, "admission", "receipts")
+      const candidateAge = Math.max(hours, ...Object.values(m.policy.ages))
+      const existing = existsSync(file) ? readFileSync(file, "utf8") : undefined
+      const images = existing ? parse(existing).images : undefined
+      for (const [image, value] of Object.entries(object(images ?? {}))) {
+        const r = object(value)
+        const record = { metadata: string(r.metadata), releaseDate: string(r.releaseDate) }
+        row(image, classes, admitImage({ policy: m.policy, imageLedger: { [image]: record } }, image, now))
+      }
       if (flags.includes("--screen")) {
+        if (realpathSync(folder) !== folder) { throw new Error("refusing symlinked ledger directory") }
         if (!m.admissionBin || !pins.length) { throw new Error("enable office.policy.screening and declare packages") }
       } else if (pins.length || existsSync(file)) {
-        const data = readFileSync(file, "utf8")
+        const data = existing ?? readFileSync(file, "utf8")
         ledger = parseLedger(data)
         if (pins.length && digest(data) !== readFileSync(seal, "utf8").trim()) { throw new Error("modified admission ledger") }
+        const trusted = parseLedger(readFileSync(m.admissionLedger, "utf8"))
         for (const a of pins) {
-          const r = covered(a, ledger, hours, now)
+          const r = covered(a, ledger, candidateAge, now)
+          const encoded = JSON.stringify(r)
+          if (JSON.stringify(trusted[a.url]) !== encoded && !existsSync(join(receipts, digest(encoded)))) {
+            throw new Error(`modified or untrusted receipt: ${a.name}@${a.version}; run --screen`)
+          }
           if (verify && await publication(a) !== r.releaseDate) { throw new Error("registry metadata mismatch") }
           row(a.url, [...classes, "screened"], { kind: "registry-publish-time", ...r })
         }
@@ -192,15 +213,19 @@ export default async function policy(m: Admission, args: Array<string>) {
         if (!existsSync(f)) { continue }
         const declared = parse(readFileSync(f, "utf8"))
         for (const [id, entry] of Object.entries(object(declared.pins ?? declared))) {
-          await pin(id, parsePin(entry), hours)
+          await pin(id, parsePin(entry), candidateAge)
         }
       }
       await check("Nix", () => { nixOptions(); row("Nix substituters", ["signed-cache"]) })
       if (!reasons.length && m.admissionBin && flags.includes("--screen")) {
-        ledger = await screen(pins, m.admissionBin, hours, undefined, folder)
-        const data = JSON.stringify(ledger, null, 2) + "\n"
-        writeFileSync(file, data)
-        writeFileSync(seal, digest(data) + "\n")
+        ledger = await screen(pins, m.admissionBin, candidateAge, undefined, folder)
+        const data = JSON.stringify({ ...ledger, images }, null, 2) + "\n"
+        for (const r of Object.values(parseLedger(data))) {
+          const encoded = JSON.stringify(r)
+          atomic(join(receipts, digest(encoded)), encoded)
+        }
+        atomic(file, data)
+        atomic(seal, digest(data) + "\n")
         for (const r of Object.values(ledger)) { row(r.url, [...classes, "screened"], { kind: "registry-publish-time", ...r }) }
       }
       return
@@ -224,10 +249,10 @@ export default async function policy(m: Admission, args: Array<string>) {
       }
     }
     if (m.compose) {
-      for (const path of await acquisitions(m.compose)) {
+      for (const { path, image } of await acquisitions(m.compose)) {
         await check(`Compose ${path}`, () => {
-          if (!path.startsWith("image ")) { throw new Error("blocked build") }
-          row(`Compose ${path}`, classes, admitImage(m, path.slice(path.indexOf(": ") + 2)))
+          if (!image) { throw new Error("blocked Compose acquisition") }
+          row(`Compose ${path}`, classes, admitImage(m, image))
         })
       }
     }

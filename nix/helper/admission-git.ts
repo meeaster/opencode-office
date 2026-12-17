@@ -1,6 +1,7 @@
 import { object, parse, string } from "./admission-json.ts"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { age, metadata } from "./admission-packages.ts"
 
 export interface GitRecord {
@@ -47,10 +48,17 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
     }
   }
   let evidence = m.gitEvidence[key] ?? seen[key]
-  if (!evidence && observe && repo.startsWith("github:")) {
-    const url = `${api}/commits/${rev}`
-    const commit = parse(await query(url))
-    if (commit.sha !== rev) { throw new Error("forge revision mismatch") }
+  const local = repo.startsWith("file:///")
+  const url = local ? repo : `${api}/commits/${rev}`
+  if (!evidence && observe) {
+    if (local) {
+      const result = Bun.spawnSync(["git", "--no-replace-objects", "--no-lazy-fetch", "-C", fileURLToPath(repo), "cat-file", "-t", rev],
+        { env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }, stderr: "ignore" })
+      if (!result.success || result.stdout.toString().trim() !== "commit") { throw new Error("local Git revision not present") }
+    } else {
+      const commit = parse(await query(url))
+      if (commit.sha !== rev) { throw new Error("forge revision mismatch") }
+    }
     evidence = { kind: "first-seen", time: new Date(now).toISOString(), metadata: url }
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     writeFileSync(path, JSON.stringify({ ...seen, [key]: evidence }, null, 2) + "\n", { mode: 0o600 })
@@ -63,7 +71,7 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
       const run = parse(await query(evidence.metadata))
       if (merge ? run.merge_commit_sha !== rev || run.merged_at !== evidence.time : run.head_sha !== rev || run.created_at !== evidence.time) { throw new Error("forge event mismatch") }
     }
-  } else if (evidence.kind !== "first-seen" || evidence.metadata !== `${api}/commits/${rev}`) {
+  } else if (evidence.kind !== "first-seen" || evidence.metadata !== url) {
     throw new Error("invalid Git age evidence")
   }
   age(evidence.time, m.policy.minimumReleaseAgeHours, now)

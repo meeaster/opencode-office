@@ -29,6 +29,15 @@ assert.equal((await gitAge(m, "github:fixture/code", rev, true, false, now + 72 
 assert.equal(queries, 1)
 process.stdout.write("PASS: fresh backdated commit deferred until first observation plus 72 hours\n")
 
+const local = "file://" + join(process.cwd(), "fixture")
+const commit = process.env.BACKDATED
+assert.ok(commit)
+m.policy.sources.flakes.push(local)
+await assert.rejects(gitAge(m, local, commit, true, false, now), /younger/)
+await assert.rejects(gitAge(m, local, commit, false, false, now + 72 * hours - 60_000), /younger/)
+assert.equal((await gitAge(m, local, commit, false, false, now + 72 * hours)).time, iso(now))
+process.stdout.write("PASS: real local Git commit backdated to 2001 waits 72 hours from observation\n")
+
 const image = `example.invalid/worker@sha256:${"0".repeat(64)}`
 const images = {
   policy: { minimumReleaseAgeHours: 72, sources: { registries: ["example.invalid"] } },

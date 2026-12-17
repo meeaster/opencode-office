@@ -1,5 +1,11 @@
 mkdir "$HOME/fixtures"
-(cd "$HOME/fixtures"; bun --no-install "$TESTS/fixtures/admission/controls.ts")
+(
+  cd "$HOME/fixtures"
+  git init -q fixture
+  GIT_AUTHOR_DATE=2001-01-01T00:00:00Z GIT_COMMITTER_DATE=2001-01-01T00:00:00Z git -C fixture commit --allow-empty -qm backdated
+  export BACKDATED=$(git -C fixture rev-parse HEAD)
+  bun --no-install "$TESTS/fixtures/admission/controls.ts"
+)
 owner
 sed -i '2i\  office.hex = { enable = true; executable = "/home/dev/bin/hex-fixture"; model = "speech"; opencodeInWsl = false; }; office.claude.enable = true;' office.nix
 activate
@@ -21,7 +27,7 @@ deny() {
   local reason=$1
   shift
   if "$@" >report 2>&1; then fail "accepted $*"; fi
-  grep -F "$reason" report || { cat report; fail "unexpected failure"; }
+  grep -Fq "$reason" report || { cat report; fail "unexpected failure"; }
   test ! -e "$HOME/invoked"
 }
 deny 'blocked: Hex' office-hex apply
@@ -29,6 +35,9 @@ deny 'blocked: Hex' hex model install speech
 deny 'blocked: Claude' office-claude update
 deny 'blocked: Executor' office apps deploy
 pass "blocked runtime installers and deployment before child/API"
+jq --arg git "$HOME/bin/claude" '.workspace={git:$git,repos:{},references:{untrusted:{usage:"executable",url:"https://github.com/example/untrusted.git",ref:("a"*40)}}}' "$MANIFEST" >untrusted
+deny "unapproved Git source" env OFFICE_MANIFEST="$PWD/untrusted" office references update
+pass "executable workspace dependency denied before Git"
 export OFFICE_MANIFEST="$PWD/current"
 jq --arg source "$PWD/compose.yaml" '.compose={override:null,services:{worker:{source:$source,environment:{},generated:{},secretFiles:{},hook:null,spawnLabel:null}}} | .policy.sources.registries=["example.invalid"]' "$MANIFEST" >current
 echo "services: {worker: {image: example.invalid/a@sha256:$(printf '%064d' 1)}}" >compose.yaml
@@ -36,6 +45,17 @@ deny "unadmitted" office compose up
 echo 'services: {worker: {build: .}}' >compose.yaml
 deny "blocked: Compose build" office compose up
 pass "image/build refused before engine"
+image="example.invalid/a@sha256:$(printf '%064d' 1)"
+echo "services: {worker: {image: $image}}" >compose.yaml
+jq --arg image "$image" '.imageLedger[$image]={metadata:"https://example.invalid/releases",releaseDate:"2020-01-01T00:00:00Z"}' current >approved
+cat >"$HOME/bin/docker" <<'SCRIPT'
+#!/usr/bin/env bash
+[[ "$*" == *" up -d --no-build "* ]] || exit 1
+touch "$HOME/approved-image"
+SCRIPT
+OFFICE_MANIFEST="$PWD/approved" office compose up
+test -e "$HOME/approved-image"
+pass "only approved immutable image reaches recorder; builds disabled"
 jq '.lockedInputs = (input.nodes | del(.root) | map_values(.locked))' "$MANIFEST" /src/flake.lock >current
 office policy check --json >report
 jq -e '.ok and ([.paths[] | select(.classes == ["owner-installed"])]|length==2)' report
@@ -56,6 +76,9 @@ deny "unapproved Git source" office policy admit candidate --json
 cp /src/flake.lock candidate/
 jq '{sfw:.}' /src/nix/policy/sfw.json >candidate/pins.json
 office policy admit candidate --json >report
+office policy admit candidate --json --verify-metadata >report || { cat report; fail "metadata"; }
+jq -e ".ok and (.paths|length==4)" report
+pass "live forge run and release API metadata verification"
 jq '.sfw.url="https://example.invalid/app"' candidate/pins.json >bad
 mv bad candidate/pins.json
 deny "unapproved release URL" office policy admit candidate --json
@@ -75,3 +98,7 @@ deny "modified admission ledger" office policy admit ../.. --json
 sha256sum ledger.json | cut -d" " -f1 >ledger.sha256
 deny "missing or mismatched ledger" office policy admit ../.. --json
 pass "modified ledger and missing transitive rejected"
+jq --arg url "$url" '.[$url].releaseDate="2001-01-01T00:00:00Z"' /src/nix/policy/ledger.json >ledger.json
+sha256sum ledger.json | cut -d" " -f1 >ledger.sha256
+deny "modified or untrusted receipt" office policy admit ../.. --json
+pass "rewritten receipt with recomputed checksum is not trusted"
