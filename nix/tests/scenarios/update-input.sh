@@ -31,9 +31,10 @@ set -eu
 dir=${1%#personal}
 test "$dir" != "$1"
 shift
+case ${2:-} in --before-prefetch=*) exec office policy admit "$dir" "$@" ;; esac
 if ! office policy admit "$dir" "$@" >"$HOME/verdict"; then cat "$HOME/verdict"; exit 1; fi
 out=$(nix eval --offline --no-update-lock-file --raw "path:$dir#homeConfigurations.personal.activationPackage.outPath")
-cat "$HOME/verdict" | jq --arg out "$out" '.paths=[{path:"profile personal",evidence:{outPath:$out}}]'
+jq --arg out "$out" '.paths=[{path:"profile personal",evidence:{outPath:$out}}]' "$HOME/verdict"
 SH
 chmod +x "$HOME/graph-admit"
 sed -i '/^  office.name/a\  office.policy.sources.flakes = [ "github:example/ticker" "file:///home/dev/dep" ];\n  office.update = { directory = "/home/dev/config"; mode = "automatic"; admitCommand = [ "/home/dev/graph-admit" ]; inputs.ticker = "example/ticker"; };' office.nix
