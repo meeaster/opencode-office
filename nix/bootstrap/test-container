@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+nix/tests/run.sh --plan bootstrap-recorder
+base=$(jq -r .fixture nix/bootstrap/pins.json)
+[[ $base == docker.io/library/debian:13-slim@sha256:4e401d95de7083948053197a9c3913343cd06b706bf15eb6a0c3ccd26f436a0e ]]
+# Local reviewed test image only. No mount of the checkout, store or host home.
+tar cf - flake.{lock,nix} nix/bootstrap | docker run --rm -i --pull=never --network=none \
+  --read-only --tmpfs /tmp:exec --tmpfs /src:uid=1000,gid=1000,exec \
+  --cap-drop ALL --security-opt=no-new-privileges --user 1000:1000 "$base" \
+  bash -euc 'test ! -e /nix; test ! -w /; if command -v nix; then exit 1; fi; cd /src; tar xf -; exec bash nix/bootstrap/fixture.sh'
