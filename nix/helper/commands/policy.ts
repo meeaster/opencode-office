@@ -255,8 +255,10 @@ export default async function policy(m: Admission, args: Array<string>) {
       })
     }
     if (admit) {
-      if (profile && !prefetch) {
+      if (profile && prefetch) { return }
+      if (profile) {
         if (!options || reasons.length) { return }
+        const settings = options
         const stock = Object.keys(inputs).find(id => source(inputs[id]) === "github:NixOS/nixpkgs")
         const nixpkgs = stock && trees.get(stock)
         if (!nixpkgs) { throw new Error("missing approved locked nixpkgs") }
@@ -317,14 +319,14 @@ export default async function policy(m: Admission, args: Array<string>) {
         }
         const leaves = frontier(selected, nixpkgs, options)
         const matches = matchLeaves(leaves, declared, m.admissionLibrary, nixpkgs, system, options)
-        row(`profile ${profile}`, ["selected-closure"], { drvPath: selected.drvPath, outPath: selected.outPath, leaves })
+        row(`profile ${profile}`, ["selected-closure"], { drvPath: selected.drvPath, outPath: selected.output, leaves })
         if (reasons.length) { return }
         for (const [id, { request, hours }] of upstream) {
           const start = reasons.length
           await check(id, async () => {
             const leaf = matches.get(request.url)
             if (!leaf) { throw new Error("missing selected fixed output") }
-            const evidence = await stage(m, request, hours, leaf.path, options)
+            const evidence = await stage(m, request, hours, leaf.path, settings)
             row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
           })
           if (reasons.length > start) { tools[id] = { status: "refused", reason: reasons[start] } }

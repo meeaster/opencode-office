@@ -25,7 +25,7 @@ export function evaluate(root: string, profile: string, inputs: Record<string, L
       a = c.activationPackage;
       m = c.config.office.manifest;
     in {
-      inherit (a) drvPath outPath system;
+      inherit (a) drvPath system; output = a.outPath;
       inherit (m) tools policy;
       acquisitions = m.acquisitions or {};
       compose = m ? compose;
@@ -88,7 +88,7 @@ export function frontier(result: ReturnType<typeof evaluate>, nixpkgs: string, o
       const drv = object(derivations[path.slice(store.length)])
       if (drv.version !== 4 || drv.system !== system) { throw new Error(`unsupported derivation: ${path}`) }
       const outputs = object(drv.outputs)
-      if (path === root && store + object(outputs.out).path !== result.outPath) { throw new Error("activation output mismatch") }
+      if (path === root && store + object(outputs.out).path !== result.output) { throw new Error("activation output mismatch") }
       if (path === reference.empty) { continue }
       if (Object.values(outputs).some(value => object(value).hash)) {
         const out = object(outputs.out)
@@ -129,7 +129,7 @@ export function matchLeaves(leaves: Array<Leaf>, declared: Map<string, Request>,
       f = if r ? recipe then (import ${library}/tool.nix { inherit pkgs; inherit (r) recipe pin; }).src
           else pkgs.fetchurl ({ inherit (r) url; } // (if pkgs.lib.hasPrefix "sha" r.hash
             then { inherit (r) hash; } else { sha256 = r.hash; }));
-    in { inherit (r) url; inherit (f) drvPath outPath; };
+    in { inherit (r) url; inherit (f) drvPath; output = f.outPath; };
   in map leaf (builtins.fromJSON ${json})`
   const expected = new Map(list(JSON.parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--expr", expression])))
     .map(value => { const item = object(value); return [string(item.drvPath), item] }))
@@ -137,7 +137,7 @@ export function matchLeaves(leaves: Array<Leaf>, declared: Map<string, Request>,
     const entry = expected.get(leaf.drv)
     const url = entry && string(entry.url)
     const pin = url && declared.get(url)
-    if (!entry || !url || !pin || entry.outPath !== leaf.path || sri(pin.hash) !== leaf.hash ||
+    if (!entry || !url || !pin || entry.output !== leaf.path || sri(pin.hash) !== leaf.hash ||
         (pin.recipe ? leaf.url !== undefined : leaf.url !== url)) {
       throw new Error(`undeclared or changed fixed output: ${leaf.drv} ${leaf.url ?? ""}`)
     }
