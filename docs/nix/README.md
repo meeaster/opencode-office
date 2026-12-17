@@ -35,6 +35,58 @@ For serverless OpenCode, add `imports = [ inputs.office.homeModules.ai-dev ];` t
 
 A server additionally needs `office.opencode.server = { enable = true; passwordSecret = "server"; };` and e.g. `office.secrets.server.path = "/run/user/1000/office-password";` pointing to a private, nonempty file. Its unit is **data**, not a Home Manager service. Switching alone does not start or upgrade it. The `cloud-bot` preset is for isolated container networks only. It sets a network listener, `/state/work` and `/state/office` on a writable `/state` volume owned by UID 1000; supply the secret mount at runtime. `office.lib.ociImage pkgs home` returns a Docker image stream script for a `home` produced by `office.lib.mkOffice`. Startup applies seeds, plugin settings and skill links before launching OpenCode, using the host activation steps. Mount `office.secrets` files separately (UID 1000, mode 0400); secretStore, host services, timers, hooks, shell and panels are unsupported. Probe authenticated `/api/info`, `/api/plugin` and `/api/skill` from the isolated network.
 
+### Verify the OCI entrypoint
+
+`nix/tests/run.sh agent-image` builds the image stream and runs the delivery step twice, **without starting the entrypoint**. To prove startup, use a disposable Docker host (Bash, UID 1000, unused `office-bot:office` tag). In a locked `cloud-bot` consumer, keep the preset's state and port defaults. Copy `nix/tests/fixtures/third-party/skill` beside the module, track it and set:
+
+```nix
+office = {
+  name = "bot";
+  catalog = [ "node" ];
+  opencode.server.passwordSecret = "password";
+  secrets.password.path = "/run/password";
+  scratch.enable = true;
+  skills.enable = true;
+  agent.skills.ticker.source = ./skill;
+  seeds."welcome.md".source = ./skill/SKILL.md;
+};
+```
+
+Export `packages.x86_64-linux.image = office.lib.ociImage bot.pkgs bot;` for that Home Manager configuration. Run from the consumer in a fresh shell:
+
+```bash
+set -euo pipefail
+pw=$(mktemp)
+trap 'rm -f "$pw"' EXIT
+cat /proc/sys/kernel/random/uuid >"$pw"
+chmod 400 "$pw"
+"$(nix build --no-update-lock-file --no-link --print-out-paths .#image)" | docker load
+id=$(docker run -d --network none --read-only --cap-drop ALL --security-opt=no-new-privileges \
+  --tmpfs /tmp:mode=1777 -v /state --mount "type=bind,src=$pw,dst=/run/password,readonly" office-bot:office)
+trap 'docker rm -fv "$id"; rm -f "$pw"' EXIT
+docker exec -i "$id" node --input-type=module <<'JS'
+import fs from "node:fs"
+import {setTimeout as delay} from "node:timers/promises"
+const password = fs.readFileSync("/run/password", "utf8").trim()
+const headers = {authorization: "Basic " + Buffer.from("opencode:"+password).toString("base64")}
+const api = async path => (await fetch("http://127.0.0.1:4096/api/"+path, {headers, signal: AbortSignal.timeout(3000)})).json()
+for (let i = 0; i < 60; i++) {
+  try {
+    if ((await api("info")).version &&
+        (await api("plugin")).data.some(p => p.id === "office.core.scratch" && p.state.status === "active") &&
+        (await api("skill")).data.some(s => s.id === "ticker") &&
+        fs.lstatSync("/state/work/.agents/skills/ticker").isSymbolicLink() &&
+        fs.readFileSync("/state/work/welcome.md").equals(fs.readFileSync("/state/work/.agents/skills/ticker/SKILL.md"))) {
+      console.log("Startup and delivery verified")
+      process.exit(0)
+    }
+  } catch { /* still starting */ }
+  await delay(500)
+}
+throw Error("Startup or delivery failed")
+JS
+```
+
 The machine claim at `~/.local/state/office/machine.json` identifies the office by name. Keep that name unique and unchanged when moving the workspace or state directory. Activation records the new paths; move the data yourself. To hand over to a different office, stop the old services and activate the owning office with all machine contributions withdrawn (including `office.machine.manage`). That removes its claim.
 
 The held server pins the OpenCode launcher, its configuration, coreutils, Bash and Git. Its PATH then searches the stable Home Manager profile bin directory. Other tools **are not held**: a profile switch changes the tools available to new subprocesses without requiring a server upgrade. Plugins should resolve executables through the activated manifest's generation-bound `tools.<id>.bins.<bin>` paths.
