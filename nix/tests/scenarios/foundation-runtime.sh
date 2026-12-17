@@ -1,0 +1,85 @@
+owner
+third_party
+cat >local.nix <<'NIX'
+{ inputs, ... }: {
+  imports = [ inputs.office.homeModules.ai-dev ];
+  office = {
+    ticker.enable = true;
+    agent.mcp.ticker.secretEnv.EXAMPLE_TOKEN = "test";
+    secrets.test.path = "/home/dev/password";
+    opencode.server = {
+      enable = true;
+      passwordSecret = "test";
+      environment.OPENCODE_DISABLE_MODELS_FETCH = "1";
+    };
+  };
+}
+NIX
+commit server
+umask 077
+cat /proc/sys/kernel/random/uuid >"$HOME/password"
+generation=$(build)
+activate
+unit=$(jq -r .services.opencode.unit "$MANIFEST")
+test ! -e "$HOME/.config/systemd/user/office-personal-opencode.service"
+test ! -e "$HOME/.config/opencode/opencode.json"
+office status | jq -e '.running.unavailable and .approved == null'
+if office ready --timeout 0; then fail "stopped server ready"; fi
+pass "held definition is data and stopped server is not ready"
+
+mkdir "$HOME/bin"
+cat >"$HOME/bin/claude" <<'SCRIPT'
+#!/usr/bin/env bash
+set -eu
+test "$CLAUDE_CONFIG_DIR" = "$HOME/.local/state/office/personal/claude"
+test "$DISABLE_AUTOUPDATER" = 1
+test "$1" = --plugin-dir
+test -s "$2/skills/ticker/SKILL.md"
+test "$3" = --mcp-config
+jq -e '.mcpServers.ticker.command' "$4"
+test "$5" = --append-system-prompt-file
+grep 'Use ticker' "$6"
+SCRIPT
+chmod +x "$HOME/bin/claude"
+PATH=$HOME/bin:$PATH office-claude
+pass "Claude launcher supplies scoped skills, instructions and MCP to a contract fixture"
+
+start=$(sed -n 's/^ExecStart=//p' "$unit")
+setsid "$start" >"$HOME/server.log" 2>&1 </dev/null &
+pid=$!
+trap 'kill -- -"$pid" 2>/dev/null || :' EXIT
+office ready >"$HOME/ready.log"
+cat "$HOME/ready.log"
+jq -e --argjson pid "$pid" '.pid == $pid and .version == "2.5.1" and
+  (.loaded.skills | index("ticker")) != null and (.loaded.mcp | index("ticker")) != null and
+  (.loaded.plugins | index("example.ticker")) != null' "$HOME/ready.log"
+jq -e --argjson pid "$pid" '.version == "1.0" and .pid == $pid' ticker-loaded.json
+test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/api/info)" = 401
+pass "authenticated real server reports active plugin, connected MCP and loaded skill"
+echo 'throw "untrusted project evaluated"' >flake.nix
+printf 'preload = ["./bad.ts"]\n' >bunfig.toml
+echo 'throw Error("project preload executed")' >bad.ts
+office status >"$HOME/status.log"
+jq -e '.desired.version == .running.version and .running.problems == [] and .approved == null' "$HOME/status.log"
+office check >"$HOME/check.log" 2>&1
+pass "status and checks use recorded generation despite untrusted checkout"
+
+bun --no-env-file --config=/dev/null -e '
+const password = (await Bun.file(process.env.HOME + "/password").text()).trim()
+for (const route of ["config","info","mcp","plugin"]) {
+  const res = await fetch(`http://127.0.0.1:4096/api/${route}`, {
+    headers: { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}` }
+  })
+  if (!res.ok || (await res.text()).includes(password)) process.exit(1)
+}'
+ps axww -o args >"$HOME/args"
+nix-store -qR "$generation" >"$HOME/closure"
+nix-store -qR "$(nix-store -qd "$generation")" >>"$HOME/closure"
+mapfile -t paths < <(sort -u "$HOME/closure")
+test "${#paths[@]}" -gt 1
+if LC_ALL=C grep -raFl -f "$HOME/password" -- "${paths[@]}" "$HOME"/*.log "$HOME/args" "$HOME/.local/share"; then
+  fail "canary leaked"
+else
+  test "$?" = 1
+fi
+pass "no canary in closure, derivation inputs, runtime logs, API or process arguments"

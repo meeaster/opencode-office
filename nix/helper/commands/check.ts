@@ -1,0 +1,13 @@
+import type { Manifest } from "../runtime.ts"
+import { ready, secret } from "../runtime.ts"
+
+export default async function (manifest: Manifest) {
+  for (const path of Object.values(manifest.secrets)) { await secret(path) }
+  for (const [name, program] of Object.entries(manifest.checks)) {
+    const child = Bun.spawn([program], { stdout: "ignore", stderr: "ignore" })
+    if (await child.exited !== 0) { throw new Error(`check failed: ${name}`) }
+    process.stdout.write(`ok: ${name}\n`)
+  }
+  if (manifest.opencode) { await ready(manifest.opencode) }
+  process.stdout.write(`ok: ${manifest.name}\n`)
+}

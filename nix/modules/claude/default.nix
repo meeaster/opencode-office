@@ -1,0 +1,29 @@
+{ config, lib, pkgs, ... }:
+let
+  inherit (config.office) agent stateDir;
+  configDir = pkgs.linkFarm "office-claude" (lib.mapAttrsToList (id: skill: {
+    name = "skills/${id}"; path = skill.source;
+  }) agent.skills ++ lib.optional (agent.instructionsFile != null) {
+    name = "CLAUDE.md"; path = agent.instructionsFile;
+  });
+  mcp = (pkgs.formats.json {}).generate "office-mcp.json" {
+    mcpServers = lib.mapAttrs (_: m: {
+      command = lib.head m.launch;
+      args = lib.tail m.launch;
+      env = m.environment;
+    }) agent.mcp;
+  };
+in {
+  options.office.claude.enable = lib.mkEnableOption "Claude Code delivery (bring your own claude)";
+  config = lib.mkIf config.office.claude.enable {
+    office.agent.runtimes = [ "claude" ];
+    office.manifest.claude = { configDir = "${configDir}"; mcp = "${mcp}"; };
+    home.packages = [ (pkgs.writeShellScriptBin "office-claude" ''
+      set -eu
+      export DISABLE_AUTOUPDATER=1 CLAUDE_CONFIG_DIR=${lib.escapeShellArg "${stateDir}/claude"}
+      mkdir -p "$CLAUDE_CONFIG_DIR"
+      exec claude --plugin-dir ${configDir} --mcp-config ${mcp} \
+        ${lib.optionalString (agent.instructionsFile != null) "--append-system-prompt-file ${agent.instructionsFile}"} "$@"
+    '') ];
+  };
+}

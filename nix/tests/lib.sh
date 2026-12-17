@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$HOME"
+export OFFICE=git+file:///src TESTS=/src/nix/tests
+export PATH="$HOME/.nix-profile/bin:$PATH"
+export MANIFEST="$HOME/.local/share/office/current.json"
+git config --global user.name fixture
+git config --global user.email fixture@example.invalid
+git config --global init.defaultBranch main
+pass() { echo "PASS: $*"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+commit() { git add -A; git commit -qm "$1"; }
+owner() {
+  mkdir "$HOME/office"
+  cd "$HOME/office"
+  nix flake init -t "$OFFICE"
+  git init -q
+  commit template
+  nix flake lock --override-input office "$OFFICE"
+  commit lock
+}
+third_party() {
+  cp -R "$TESTS/fixtures/third-party" "$HOME/ticker"
+  (cd "$HOME/ticker"; git init -q; commit v1)
+  sed -i "2i\\  inputs.ticker.url = \"git+file://$HOME/ticker\";" flake.nix
+  sed -i "s|modules = \\[ ./office.nix \\];|modules = [ ./office.nix inputs.ticker.homeModules.default ./local.nix ];|" flake.nix
+  echo "{ office.ticker.enable = true; }" >local.nix
+  git add -A
+  nix flake lock
+  commit ticker
+}
+build() { nix build --no-update-lock-file --no-link --print-out-paths ".#homeConfigurations.${1:-personal}.activationPackage"; }
+activate() {
+  local gen
+  gen=$(build "${1:-personal}") || return 1
+  "$gen/activate" || return 1
+  hash -r
+}
+hm() { nix run --no-update-lock-file "$OFFICE#home-manager" -- "$@"; }
+if [[ $# != 1 ]]; then fail "expected one scenario"; fi
+source "$TESTS/scenarios/$1.sh"
+echo "PASS scenario $1"
