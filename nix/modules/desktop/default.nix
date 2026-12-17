@@ -37,7 +37,7 @@ let
     }) o.tools;
     apis = lib.mapAttrs (_: path: "${path}") cfg.apis;
   };
-  bun = "${pkgs.bun}/bin/bun --no-env-file --config=/dev/null";
+  bun = "${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null";
   serve = pkgs.writeShellScript "office-desktop-serve" ''
     set -eu
     umask 077
@@ -90,6 +90,7 @@ let
 in {
   options.office.desktop = {
     enable = lib.mkEnableOption "Office Desktop";
+    systemd = mkOption { type = types.package; default = pkgs.systemd; };
     port = mkOption { type = types.ints.between 1 65535; default = 47831; };
     runeSource = mkOption { type = types.nullOr types.path; default = null; };
     pages = contribution;

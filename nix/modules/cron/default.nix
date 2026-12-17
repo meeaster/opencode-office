@@ -35,6 +35,15 @@ in {
       message = "office.jobs.${id}: use a simple unit id and one systemd calendar expression";
     }) o.jobs;
     office.desktop.pages.cron = lib.mkIf (o.desktop.enable && jobs != {}) ../../../packages/cron/desktop/ui;
+    office.desktop.apis.cron = lib.mkIf (o.desktop.enable && jobs != {}) (import ../desktop/adapt.nix {
+      inherit pkgs;
+      name = "cron";
+      settings = {
+        jobs = lib.mapAttrs (_: job: job.schedule) jobs;
+        units = "${config.xdg.configHome}/systemd/user";
+        systemd = "${o.desktop.systemd}";
+      };
+    });
     office.manifest.jobPrograms = lib.mapAttrs (id: job: "${program id job}") jobs;
     systemd.user.services = units (id: _: {
       Unit = {

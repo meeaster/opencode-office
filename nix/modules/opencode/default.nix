@@ -121,6 +121,11 @@ in {
     (lib.mkIf cfg.enable {
       office.agent.runtimes = [ "opencode" ];
       office.desktop.pages.opencode = lib.mkIf (o.desktop.enable) ../../../packages/opencode/desktop/ui;
+      office.desktop.apis.opencode = lib.mkIf o.desktop.enable (import ./desktop.nix {
+        inherit pkgs lib server passwordFile;
+        inherit (cfg) package;
+        systemd = o.desktop.systemd;
+      });
       office.opencode.configDir = configDir;
       office.tools.opencode = {
         package = launcher;

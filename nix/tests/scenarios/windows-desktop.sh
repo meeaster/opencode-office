@@ -75,7 +75,7 @@ for (let i=0; i<2; i++) {
   const reader = (await check("/events",200)).body.getReader()
   let text = ""
   while (!text.includes("updated")) text += new TextDecoder().decode((await reader.read()).value)
-  if (!text.includes("\"ready\":[\"fixture\"]") || !text.includes("\"owner\":\"fixture\"")) throw Error("incorrect events")
+  if (!text.includes("\"ready\":[\"fixture\",\"opencode\"]") || !text.includes("\"owner\":\"fixture\"")) throw Error("incorrect events")
   await reader.cancel()
 }'
 }

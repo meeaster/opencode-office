@@ -8,6 +8,11 @@ in {
   options.office.workflows.enable = lib.mkEnableOption "Office workflows";
   config = lib.mkIf config.office.workflows.enable {
     office.desktop.pages.workflows = lib.mkIf (config.office.desktop.enable) ../../../packages/workflows/desktop/ui;
+    office.desktop.apis.workflows = lib.mkIf (config.office.desktop.enable) (import ../desktop/adapt.nix {
+      inherit pkgs;
+      name = "workflows";
+      prepare = "cp ${../../../packages/workflows/workflow.ts} workflow.ts";
+    });
     warnings = lib.optional (!config.office.opencode.enable)
       "office.workflows: plugin undelivered; enable office.opencode.enable";
     office.opencode.bundles.workflows = lib.mkIf config.office.opencode.enable {};

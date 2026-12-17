@@ -24,6 +24,11 @@ in {
       { assertion = !m.enabled || m.models != null;
       message = "knowledge.maintenance requires coordinator, investigator and writer models"; }];
     office.desktop.pages.knowledge = lib.mkIf (config.office.desktop.enable) ../../../packages/knowledge/desktop/ui;
+    office.desktop.apis.knowledge = lib.mkIf (config.office.desktop.enable) (import ../desktop/adapt.nix {
+      inherit pkgs;
+      name = "knowledge";
+      settings = m;
+    });
     office.agent.skills.knowledge-base = lib.mkIf (!config.office.opencode.enable) {
       source = ../../../packages/knowledge/skills/knowledge-base;
     };

@@ -27,6 +27,14 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [{ assertion = cfg.jira == null || lib.unique cfg.jira.boards == cfg.jira.boards; message = "office.atlassian.jira.boards must be unique"; }];
     office.desktop.pages.atlassian = lib.mkIf (config.office.desktop.enable && cfg.twg) ../../../packages/atlassian/desktop/ui;
+    office.desktop.apis.atlassian = lib.mkIf (config.office.desktop.enable && cfg.twg) (import ../desktop/adapt.nix {
+      inherit pkgs;
+      name = "atlassian";
+      settings = { inherit (cfg) jira; twg = "${config.office.tools.twg.package}/bin/twg"; };
+      prepare = ''
+        substituteInPlace desktop/twg.ts --replace-fail '@office/core/tools/applied' '../effect.mjs'
+      '';
+    });
     office.manifest.atlassian = { inherit (cfg) jira; };
     office.tools.twg = lib.mkIf cfg.twg { package = lib.mkDefault tools.twg; bins = [ "twg" ]; floors.atlassian = "1.5.0"; };
     office.agent.skills = lib.mkIf (cfg.twg && cfg.skills) (lib.genAttrs [ "twg" "twg-jira" "twg-confluence" ]
