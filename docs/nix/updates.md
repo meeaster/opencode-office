@@ -16,12 +16,7 @@ profile). Generate a proposal **outside the checkout**:
 
 ```sh
 stage=$(mktemp -d)
-nix eval --offline --no-update-lock-file --json .#homeConfigurations.personal.config.office \
-  --apply 'o: {
-    inherit (o) policy;
-    update = { inherit (o.manifest.update) recipes system; };
-    tools = builtins.mapAttrs (_: t: { inherit (t) source recipe hold floors; }) o.tools;
-  }' >"$stage/profile.json" &&
+nix eval --offline --no-update-lock-file --json .#officeSelections.personal >"$stage/profile.json" &&
 OFFICE_MANIFEST="$stage/profile.json" office update --lock >"$stage/tools.lock.json"
 ```
 
@@ -142,7 +137,7 @@ and must exit successfully with `ok: true` and a positive verdict for each
 upstream selection. [Admission](acquisition.md) checks the selected closure,
 independent artifact age, source approval, integrity and required screening
 before staging payloads. Review pending or refused reasons in status.
-The frozen build runs offline on the same store snapshot. A missing input or
+The frozen build runs offline on the same store snapshot. Before activation the updater compares its output with the single `profile <name>` row’s `evidence.outPath`; missing or mismatched results fail closed. A missing input or
 build dependency can still fail the build; prepare the approved store first.
 
 Preflight checks identity, service/job topology, tool executables, pin

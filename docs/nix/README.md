@@ -6,9 +6,9 @@ For x86-64 Linux (including WSL), with Git, Nix flakes and a Home Manager user p
 
 ## Start with no agents
 
-First review the collection and its `flake.lock` as files. Even `nix eval` can run untrusted expressions and fetch inputs. Review new modules, build scripts, caches and signing keys before running Nix; never auto-accept a project's Nix settings. A lock verifies content, not publisher trust, release eligibility or Socket Firewall coverage. Use a trusted applied helper to [admit the candidate](acquisition.md) **before** evaluating it. Only reviewed declarations are covered. Nix uses approved sources, independently aged revisions, verified hashes and trusted caches. Office-owned package-manager archives require cold Socket Firewall admission, including transitive packages. The helper cannot bootstrap its own trust: provision a reviewed helper and settings separately.
+First review the collection and its `flake.lock` as files. Even `nix eval` can run untrusted expressions and fetch inputs. Review new modules, build scripts, caches and signing keys before running Nix; never auto-accept a project's Nix settings. A lock verifies content, not publisher trust, release eligibility or Socket Firewall coverage. Use a trusted applied helper to [admit the candidate](acquisition.md) before building. The profile gate checks the locked inputs before evaluating the selection. Only reviewed declarations are covered. Nix uses approved sources, independently aged revisions, verified hashes and trusted caches. Office-owned package-manager archives require cold Socket Firewall admission, including transitive packages. The helper cannot bootstrap its own trust: provision a reviewed helper and settings separately.
 
-Use a trusted, committed local checkout while this edition is unpublished. The template names the public repository. Before publication the explicit override below locks its input to your local Git repository; keep that repo available. For sharing, use a reachable, reviewed Git URL in the consumer and regenerate the lock.
+Use a trusted, committed local checkout while this edition is unpublished. The template names the public repository. Before publication the explicit override below locks its input to your local Git repository; keep that repo available. For sharing, use a reachable, reviewed Git URL in the consumer and regenerate the lock. Start with approved, eligible inputs in a verified store. For a local collection, independently review the exact revision, contents and resulting lock. Bind that lock’s SHA-256 in `office.update.reviewedLocks` of the **trusted controller** unless its applied inputs already bind that tree. A fresh local revision also needs 72 hours from genuine observation; rerun admission when eligible. A new seed alone does not authorize a consumer.
 
 ```sh
 collection="git+file://$(pwd -P)"  # from the collection checkout
@@ -31,12 +31,12 @@ nix build --no-update-lock-file .#homeConfigurations.personal.activationPackage
 `personal` starts empty; `work` adds `notes` (ripgrep, no agent). Choose **one profile per user**. An empty office installs the helper and manifest but takes no Office machine claim. Switching a Home Manager configuration still manages the user's Home Manager profile. Integrate into an existing configuration by importing `office.homeModules.default` rather than replacing unrelated Home Manager settings. On a clean user, after reviewing the generation:
 
 ```sh
-nix run --no-update-lock-file "$collection#home-manager" -- switch --flake .#personal --no-update-lock-file
+./result/activate
 office status
 office check
 ```
 
-For serverless OpenCode, add `imports = [ inputs.office.homeModules.ai-dev ];` to `office.nix`, accepting `inputs` alongside `lib` in its arguments. Override `office.claude.enable = false;` if desired. `opencode` uses the generation's config directory and disables auto-update. The pinned x64 [2.5.1 release](https://github.com/anomalyco/opencode/releases/tag/v2.5.1) was published 2026-12-09 20:39:51 UTC; the derivation pins its release-asset SHA-256. `office-claude` passes a plugin directory, MCP config and instructions to a [provisioned or owner-installed Claude](agents.md#provision-claude-code) with a separate writable config directory. Its argument contract is tested with a fixture; real Claude consumption remains unverified.
+For serverless OpenCode, add `imports = [ inputs.office.homeModules.ai-dev ];` to `office.nix`, accepting `inputs` alongside `lib` in its arguments. Override `office.claude.enable = false;` if desired. `opencode` uses the generation's config directory and disables auto-update. Set `office.toolsLock = ./tools.lock.json;` and [generate and admit the lock](updates.md#first-lock-or-changed-selection) before building: stock OpenCode is below the required floor. `office-claude` passes a plugin directory, MCP config and instructions to a [provisioned or owner-installed Claude](agents.md#provision-claude-code) with a separate writable config directory. Its argument contract is tested with a fixture; real Claude consumption remains unverified.
 
 A server additionally needs `office.opencode.server = { enable = true; passwordSecret = "server"; };` and e.g. `office.secrets.server.path = "/run/user/1000/office-password";` pointing to a private, nonempty file. Its unit is **data**, not a Home Manager service. Switching alone does not start or upgrade it. The `cloud-bot` preset is for isolated container networks only. It sets a network listener, `/state/work` and `/state/office` on a writable `/state` volume owned by UID 1000; supply the secret mount at runtime. `office.lib.ociImage pkgs home` returns a Docker image stream script for a `home` produced by `office.lib.mkOffice`. Startup applies seeds, plugin settings and skill links before launching OpenCode, using the host activation steps. Mount `office.secrets` files separately (UID 1000, mode 0400); secretStore, host services, timers, hooks, shell and panels are unsupported. Probe authenticated `/api/info`, `/api/plugin` and `/api/skill` from the isolated network.
 
@@ -46,7 +46,7 @@ A server additionally needs `office.opencode.server = { enable = true; passwordS
 
 ```nix
 office = {
-  name = "bot";
+  name = "bot";\n  toolsLock = ./tools.lock.json;
   catalog = [ "node" ];
   opencode.server.passwordSecret = "password";
   secrets.password.path = "/run/password";
@@ -102,21 +102,18 @@ The [tool inventory](tools.md) requires **35** of the historical 37 machine tool
 
 ### Owner example
 
-Replace the template's `office.nix` with this small profile, changing the user and home. `mkOffice` already imports the full option collection. The preset chooses defaults and the owner decides what to enable. The template also imports this file for work: use a separate file for work if you want it to stay agent-free.
+Start with the [minimal template](../../nix/template). For a personal development office, copy [office.nix](../../nix/examples/personal/office.nix) and its [packages/](../../nix/examples/personal/packages) directory over the template, adjust the account and configuration path, and track both with Git. The template shares `office.nix` with `work`; give `work` its own base module if keeping both. The example:
 
-```nix
-{ inputs, lib, ... }: {
-  imports = [ inputs.office.homeModules.ai-dev ];
-  home = { username = "dev"; homeDirectory = "/home/dev"; stateVersion = "26.11"; };
-  office = {
-    name = lib.mkDefault "personal";
-    dir = lib.mkDefault "/home/dev/studio";
-    claude.enable = false;
-    catalog = [ "jq" ];
-    workspace.repos.notes.description = "My local notes";
-  };
-}
-```
+- Enables the AI development preset but disables Claude; OpenCode is serverless and held at 2.5.1.
+- Tracks the latest eligible uv release. Remove its `source` override to use stock; remove both the override and catalog entry to withdraw it.
+- Uses a local jq recipe over locked nixpkgs and adds Git through native `home.packages`.
+- Selects daily automatic updates with five generations. Choose `manual` before switching if you do not want the timer.
+
+Follow [first lock](updates.md#first-lock-or-changed-selection) before building this profile. Review and commit `tools.lock.json` alongside `flake.lock`. See [Native release tools](tools.md#track-a-publisher-release) for the seven publishers, command names and npm screening requirements.
+
+### Migrating a configuration
+
+Keep the old checkout and generation rooted. In a separate public-only Git configuration, port selections to Home Manager modules, retain actual holds and consumer floors, and inventory executable names with the [tool map](tools.md). Existing Nix consumers should copy the template’s shared `profiles` mapping, adding `officeSelections` beside `homeConfigurations` with the same inputs, modules and arguments. Remove the former consumer `pins.json`, declare any desired OpenCode hold and regenerate the tool lock; the old file cannot authorize a release. Replace mutable postinstalls with reviewed recipes. Preserve secret **references** and private overlays outside the flake. Rehearse [cutover and restore](bootstrap.md#consumer-cutover-and-restore) separately from the first working profile.
 
 ### Local module
 
@@ -196,8 +193,8 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 |---|---|
 | `help`, `version`, `--office DIR` | `office` lists helper verbs; consult the area guides for usage. `nix flake metadata .` shows locked inputs. Select a configuration with `--flake DIR#personal`; the helper follows the activated record, not the current directory. |
 | `init`, `install`, `install --resolve` | `nix flake init -t "$collection"`, build frozen, or explicitly `nix flake lock` after changing inputs. |
-| `update [--check]`, `packages update [name]`, `skills update` | `office update --check` discovers eligible changes. `office update` stages, admits, builds, switches and verifies supported floating GitHub inputs and the OpenCode release recipe. Other inputs need manual review and admission. See [updates](updates.md). |
-| Acquisition | `office policy admit DIR --json` checks candidate locks and receipts without evaluating it, records first observations and reports pending `eligibleFrom` times. The updater alone uses its preliminary `--before-prefetch=NODE` gate. `office policy check [--json]` audits applied paths; exits zero only with every required protection, listing blocked operations separately. |
+| `update [--check]`, `packages update [name]`, `skills update` | `office update --lock` proposes a first lock; `office update --check` discovers eligible changes. `office update` stages, admits, builds, switches and verifies supported floating GitHub inputs and selected upstream recipes. Other inputs need manual review and admission. See [updates](updates.md). |
+| Acquisition | `office policy admit DIR#PROFILE --json` checks selected activation derivations and stages verified upstream bytes. `office policy admit DIR --json` is a conservative author audit: it checks candidate locks and receipts without evaluating it, records first observations and reports pending `eligibleFrom` times. The updater alone uses its preliminary `--before-prefetch=NODE` gate. `office policy check [--json]` audits applied paths; exits zero only with every required protection, listing blocked operations separately. |
 | `pin`, `bump`, `upgrade-tools`, `tools postinstall` | Review derivations, hashes, exact holds, floors and lock changes; build and switch. No mutable postinstall. `office policy check` reports the activated acquisitions and **fails** while coverage is missing. |
 | `typecheck`, `plan` | `nix flake check --no-update-lock-file`, build, inspect `result` and `result/home-files/.local/share/office/current.json`. Check application code with its own compiler. |
 | `setup [--install-deps]`, `refresh` | Supply prerequisites and provider access separately. Build, switch, initialize selected secrets, sync workspace, start services, onboard apps, then check. No automatic host installer. |
@@ -210,7 +207,7 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 | `skills list`, `instructions [folder]` | `office-skills list`, `office-skills check`, `office-instructions [folder]`. `office-workflows-check` checks discovery metadata. |
 | `opencode upgrade`, `opencode withdraw` | Change the reviewed derivation, switch, then `office up --upgrade` outside the service. To withdraw, disable dependents and OpenCode, then switch. No native updater. |
 | `opencode inspect`, `opencode context [probe]`, `opencode instructions --session`, `opencode pair`, `opencode gui dev` | Inspect `jq -r .opencodeConfig "$m"` and run `office ready [--timeout SECONDS]` for the live server. `office-panels COMMAND` launches with built panels. No full source inventory, context profiling, stored instruction viewer, pairing or panel watcher yet. |
-| Claude and Codex installation/update | `office-claude` uses screened Claude with `provision` and `acceptLicense`, otherwise an installed Claude; `office-codex` uses the selected derivation. Change the package pin and switch to update. |
+| Claude and Codex installation/update | `office-claude` uses generation-owned Claude with `provision` and `acceptLicense`, otherwise an installed Claude; `office-codex` uses the selected derivation. Change the package pin and switch to update. |
 | `setup --generate-age-key`, `secrets set/get/remove/list/decrypt` | `office secrets init`, then `office secrets set owner.NAME`, `get owner.NAME`, `remove owner.NAME`, `list`, `decrypt relative/file.enc.json`. Use `office secrets apply`, `clear`, `rekey owner.NAME` for scoped delivery and rotation. No `list --env` export. |
 | Compose-only operations | `office compose up [--upgrade]`, `office compose status`, `office compose check`, `office compose down`. See backup and removal rules in [Services](services.md). |
 | `executor setup`, `executor credentials`, `apps adopt ID`, `apps deploy` | `office apps setup` with `EXECUTOR_OWNER_EMAIL`, `office apps credentials [--password-only]` in the owner's terminal, `office apps rekey`, `office apps adopt ID`, `office apps plan`, `office apps check`, `office apps link`. Deployment and catalog installation are blocked. Finish account consent separately. |
@@ -238,13 +235,13 @@ NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh --jobs 2 'workspace-*'
 
 Preflight each command with `--list` (alias `--plan`) before launching any. It validates selectors including `extra:name` against `$NIX_OFFICE_EXTRA/name.sh` and prints tier, step and last recorded duration in `$NIX_OFFICE_OUT/runs.jsonl` (`-` if unknown). Quote a trailing `*` to select a prefix. Unknown and duplicate selections fail.
 
-Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast](../../nix/tests/fast.txt) covers evaluation, refusals, the bootstrap recorder and seed checks, and local updater logic. It is development feedback, **not release evidence**: no real systemd, engine, reboot, version-to-version upgrade or large catalog. Every other `scenarios/*.sh`, including new ones, defaults to slow. `eval`, `lock` and consumer scripts are separate.
+Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast](../../nix/tests/fast.txt) covers evaluation, refusals, the bootstrap recorder and seed checks, and local updater logic. It is development feedback, **not release evidence**: no real systemd, engine, reboot, version-to-version upgrade or large catalog. Every other `scenarios/*.sh`, including new ones, defaults to slow. `eval`, `lock` and consumer scripts are separate. `native-examples` exercises the template, first-lock metadata and local package. `native-releases` uses real discovery and profile admission, including cold Socket Firewall for npm, then builds and replays each selected executable offline; inspect its per-tool JSON and any `REAL REFUSAL` lines. `tools-upstream` uses synthetic payloads.
 
 | Change under `nix/` | First check | Escalate to |
 |---|---|---|
 | `helper/commands/workspace.ts`, `seeds.ts` | `workspace-git` or `workspace-seeds` | `'workspace-*'` for shared behavior |
 | `modules/*` options | `eval`, then `foundation-diagnostics` or `workspace-diagnostics` | affected activation scenario; `integration-all` for shared defaults |
-| `policy/`, `helper/commands/policy.ts` | `admission-evaluation` | cold `'admission-*'`, `tools-policy`, `update-admission` |
+| `policy/`, `helper/commands/policy.ts` | `admission-evaluation` | `admission-selected`, `admission-stage`, `native-releases`, `tools-policy`, `update-admission` |
 | `helper/update-*.ts`, `modules/update` | `update-discovery`, `update-lock`, `update-input` | `update-transaction`, `update-manager` for switching or recovery |
 | `modules/systemd`, helper up/down/ready | `lifecycle-jobs` for jobs, `foundation-runtime` for readiness | `lifecycle-manager`, `lifecycle-reboot`, `services-engine-guest` for engine changes |
 | `bootstrap/` | `bootstrap-recorder`, `bootstrap-seed` | `nix/bootstrap/test-container` for administrator lifecycle; queue `bootstrap-build` for full seed |

@@ -36,7 +36,7 @@ build_tool() {
   nix build --offline --option substitute false --no-link --print-out-paths --no-update-lock-file \
     "path:$snapshot#homeConfigurations.$id.config.office.tools.$id.exposed"
 }
-for id in codex claude opencode uv pnpm ghui terragrunt; do
+for id in opencode codex claude uv pnpm ghui terragrunt; do
   echo "REAL: $id"
   rm -f tools.lock.json
   nix eval --offline --no-update-lock-file --json ".#officeSelections.$id" >"$HOME/selection"

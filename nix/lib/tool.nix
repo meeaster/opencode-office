@@ -66,7 +66,10 @@ else pkgs.stdenvNoCC.mkDerivation {
   '';
   doInstallCheck = true;
   installCheckPhase = ''
-    export HOME="$TMPDIR" DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1
+    # OpenCode creates $TMPDIR/opencode; the archive also extracts a file of that name.
+    export TMPDIR="$TMPDIR/smoke" DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1
+    mkdir -p "$TMPDIR"
+    export HOME="$TMPDIR"
     result=$(timeout 30 "$out/bin/${lib.head smoke}" ${lib.escapeShellArgs (lib.tail smoke)})
     echo "$result"
     grep -Eq "(^|[[:space:]])v?''${version//./[.]}([[:space:]]|$)" <<<"$result"
