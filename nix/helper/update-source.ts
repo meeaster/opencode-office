@@ -1,6 +1,6 @@
-import type { Lock, Office, Pins } from "./update-discovery.ts"
+import type { Lock, Office } from "./update-discovery.ts"
 import { createHash } from "node:crypto"
-import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 
 export function run(cmd: Array<string>, cwd?: string) {
@@ -22,7 +22,7 @@ export function write(path: string, value: unknown) {
 export function checkout(directory: string, state: string) {
   const dir = realpathSync(directory)
   const git = (...args: Array<string>) => run(["git", "--no-optional-locks", ...args], dir)
-  const owned = ["flake.lock", "pins.json"]
+  const owned = ["flake.lock", "tools.lock.json"]
   if (git("rev-parse", "--show-toplevel") !== dir || realpathSync(state).startsWith(dir + "/")) {
     throw new Error("use a Git configuration root separate from update state")
   }
@@ -36,7 +36,7 @@ export function checkout(directory: string, state: string) {
     const head = git("rev-parse", "HEAD")
     const index = git("ls-files", "-s", "-z")
     const paths = git("ls-files", "-z").split("\0").filter(Boolean)
-    if (!paths.includes("flake.lock") || (existsSync(join(dir, "pins.json")) && !paths.includes("pins.json")) ||
+    if (!paths.includes("flake.lock") || (existsSync(join(dir, "tools.lock.json")) && !paths.includes("tools.lock.json")) ||
         git("status", "--porcelain", "--", ...owned)) { throw new Error("conflict: dirty or untracked update files") }
     const hash = createHash("sha256")
     for (const file of paths) {
@@ -107,10 +107,6 @@ export function sourceLock(value: unknown): value is Lock {
     Object.hasOwn(value.nodes, value.root)
 }
 
-export function sourcePins(value: unknown): value is Pins {
-  return record(value) && Object.values(value).every(pin => record(pin) && typeof pin.version === "string")
-}
-
 export function generationList(value: unknown): value is Array<string> {
   return Array.isArray(value) && value.every((dir: unknown) => typeof dir === "string")
 }
@@ -174,5 +170,25 @@ export function importGraph(lock: Lock, name: string, path: string) {
     const targetId = ids.get(key)
     if (!targetId) { throw new Error("invalid transitive key") }
     if (!root) { Object.defineProperty(lock.nodes, targetId, { value: target, configurable: true, writable: true, enumerable: true }) }
+  }
+}
+
+// Git-tracked checkout bytes must match the source retained by the reviewed generation.
+// Compare in both directions, including the executable bit that Nix preserves in the NAR.
+export function reviewed(stage: string, source: string | null) {
+  function same(a: string, b: string): boolean {
+    const names = readdirSync(a)
+    return names.length === readdirSync(b).length && names.every(name => {
+      const x = join(a, name)
+      const y = join(b, name)
+      const left = lstatSync(x)
+      const right = lstatSync(y, { throwIfNoEntry: false })
+      if (left.isDirectory()) { return !!right?.isDirectory() && same(x, y) }
+      return left.isFile() && !!right?.isFile() && (left.mode & 0o100) === (right.mode & 0o100) &&
+        readFileSync(x).equals(readFileSync(y))
+    })
+  }
+  if (!source || !same(stage, source)) {
+    throw new Error("blocked: local configuration needs review; switch the reviewed profile before automatic updates")
   }
 }

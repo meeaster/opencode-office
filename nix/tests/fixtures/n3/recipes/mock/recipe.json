@@ -1,0 +1,19 @@
+{
+  "id": "mock",
+  "kind": "npm",
+  "feed": "@fixture/mock-linux",
+  "systems": {
+    "x86_64-linux": {
+      "asset": "@fixture/mock-linux",
+      "format": "tgz",
+      "member": "mock"
+    }
+  },
+  "bins": [
+    "mock"
+  ],
+  "smoke": [
+    "mock",
+    "--version"
+  ]
+}
