@@ -1,42 +1,87 @@
 # Acquisition controls
 
-Run the **trusted, applied** `office` before running Nix on a new candidate. Review code
-and pins as files first. A lock, a signature and a malware verdict answer different questions.
+Use the **trusted, applied** `office` and a reviewed, public-only candidate
+snapshot. Run admission before building. A profile selects one Home Manager
+activation; a directory alone asks for the conservative author audit.
 
 ```sh
+office policy admit ./candidate#personal --json
+office policy admit ./candidate#personal --verify-metadata
 office policy admit ./candidate --json
-office policy admit ./candidate --verify-metadata
 office policy check
 ```
 
-Admission parses the consumer's `flake.lock` without importing candidate code.
-It checks `pins.json`, `nix/policy/` release and ledger data and the Office tool
-locks in the consumer **and in every locked input**, including third-party
-modules, transitive nodes and non-flake sources. Diagnostics name the lock node.
-`check` instead reads the applied record.
+## Profile admission
 
-After checking effective Nix settings and Git identity, the helper computes the
-standard `source` store path from the recursive SHA-256 (`narHash`) and checks
-local store validity. It can report the contents of an already local tree even
-when Git age is pending; this never grants eligibility. Only for an eligible
-revision missing locally does it run `nix flake prefetch --json` on the exact
-revision, requiring the returned hash and store path to match. Neither operation
-evaluates outputs or builds the candidate. It rejects linked policy paths and
-unsupported input subdirectories, submodules and LFS. The store and daemon
-are trusted. The gate covers the declared formats below, not arbitrary downloads
-hidden in code. Listing a third-party flake in `sources.flakes` trusts its own
-Nix fetches: without Office policy files those fetches are not inspected.
-Collection releases must match `nix/policy/releases.json` at evaluation,
-including dependencies. Only a consumer's exact `pins.json` OpenCode recipe
-can introduce a new release outside this list. `--screen` writes only the root ledger; screen changed module
-locks separately before consuming them.
+1. Check effective Nix settings, approved Git sources, independent age and
+   exact revision/NAR hash bindings for **every** `flake.lock` input before
+   importing candidate code. A new tree without a binding in the trusted
+   helper's Git evidence, applied lock or reviewed lock digests needs review, even when cached.
+   This includes unused flake inputs: keep optional release assets out of
+   the evaluation input graph.
+2. Evaluate `homeConfigurations.<profile>.activationPackage` and its Office
+   selection with restricted, pure, offline Nix, no import from derivation
+   and no lock changes. Use a Git root or a clean staged directory. All
+   files in a non-Git directory can enter the store. Inspection uses Nix
+   2.36 derivation JSON v4 on Linux.
+3. Walk the activation's build dependencies. Stop at exact ordinary stock
+   derivations independently evaluated from approved nixpkgs without
+   candidate overlays. A stock label, a cache hit or an output hash alone
+   is insufficient. Compare fixed-output recipes against the trusted
+   library or a reconstructed `fetchurl`, including the exact derivation
+   and output path. Unknown and unsupported edges fail closed, even if
+   hidden in `home.packages` or already in the store. A native package
+   outside the recognized stock set can require extending the independent
+   stock evaluation. No substitute availability or build success is implied.
+4. Check selected release evidence and screened package records, including
+   declared dependencies. When Compose is enabled also check the sealed
+   consumer image ledger as a group. The runtime checks still apply.
+   Neither disabled HIP nor unused AWS catalog entries veto notes.
+5. For each selected upstream recipe, bind `tools.lock.json` to the trusted
+   publisher, system, evaluated version and fixed-output edge. GitHub
+   releases require exact asset evidence before download. Standalone npm
+   recipes require `office.policy.screening = true` in the trusted profile
+   for cold staging. Validate registry publication, identity and integrity
+   before `sfw --verbose npm pack --ignore-scripts` in a fresh cache. Refuse
+   dependency-bearing registry entries; use a screened package lock for
+   those. Hash the exact bytes and import with `nix-store --add-fixed`;
+   recheck the store path and bytes. A warm npm file also needs its own
+   trusted receipt. Evidence lives under `<stateDir>/admission/{assets,npm}`,
+   outside the lock. Only these upstream lock entries are staged here.
+   Existing collection `fetchurl` recipes still use the Nix fetch path
+   after evidence checks.
 
-Selection depends on arbitrary Nix expressions. Admission therefore requires
-**the entire input** to pass, even for a consumer that disables every affected
-tool. This conservative refusal applies to automatic updates too.
-Both exit successfully only when required checks pass. JSON has `ok`, `paths`,
-`blocked` (unavailable operations, even if not requested), `traffic` (metadata versus downloads), and `reasons` (failed
-checks). A blocked operation is not a failure for an office that doesn't request it.
+JSON includes `ok`, `paths` (including the activation derivation, output and
+fixed-output edges), `reasons`, `blocked` (unavailable operations, even when
+not requested), `traffic` and `tools`. Each selected tool reports `status`
+(`stock`, `admitted`, `held`, `pending` or `refused`), `reason` and, when
+known for a delay, `eligibleAt`. Input or evaluation errors can prevent
+selection entirely. Require both exit zero and `ok: true`. Re-admit if the
+snapshot, system, trusted policy or profile changes.
+
+Admission is **not** a network sandbox, permission to run unreviewed code,
+a blanket approval of arbitrary source paths or a substitute for a trusted
+store. The URI restriction, `--offline` and derivation inspection do not
+confine builders, a daemon or activation scripts. Use an independently
+network-denied build environment and enforce cache and store controls
+separately. Host confinement on WSL remains unverified.
+
+## Author audit and applied check
+
+Without `#profile`, admission parses the lock as data and checks declared
+release and package inventories in the root and every locked input without
+evaluating candidate outputs. `--screen` writes only the root ledger. This
+audit can fail on unused catalog entries. It does not stage `tools.lock.json`
+or authorize any particular profile. `check` reads the applied record.
+
+The helper computes the standard `source` store path from the recursive
+SHA-256 (`narHash`) and checks local store validity. The author audit can
+report an already local tree even when Git age is pending. Only for an
+eligible revision missing locally does it run `nix flake prefetch --json`
+on the exact revision, requiring the returned hash and store path to match.
+Linked policy paths and unsupported input subdirectories, submodules and
+LFS are refused. Trust the verifier, reviewed inputs, local clock, private
+admission state, store and daemon. A hash does not establish screening.
 
 ## Evidence by path
 
@@ -55,7 +100,7 @@ checks). A blocked operation is not a failure for an office that doesn't request
 | Python / user package managers | No Office-owned pip lock. Office's interactive firewall wrappers refuse pip, pip3, uv and uvx except for `--version`. | Arbitrary user processes outside the wrappers are outside this boundary. Interactive wrappers aren't Nix build protection. |
 
 `office.policy.minimumReleaseAgeHours` defaults to 72 and cannot be lowered.
-`office.policy.ages` raises the floor for named tool consumers. Because admission cannot evaluate which consumers a candidate enables, it conservatively applies the strictest configured consumer age to candidate package and direct-release pins. Extend the
+`office.policy.ages` raises the floor for named tool consumers. Profile admission takes the maximum of the trusted and candidate floors for the selected consumers. The directory audit applies the strictest configured consumer age to all package and direct-release pins. Extend the
 built-in source lists in the **trusted** profile, for example:
 
 ```nix
@@ -125,8 +170,7 @@ evidence, not a mutable tag or a Socket verdict.
 
 **35 machine tools are required; 34 are individually admissible today**
 with the reviewed evidence. Rust awaits its six first-seen clocks. AWS CLI
-is a separate provider requirement, outside those 35, blocked pending the
-owner’s decision on its 2.40.4 floor. A functional pass for AWS CLI or ROCm
+is a separate provider requirement, outside those 35, blocked for lack of independent release evidence at its required 2.40.4 floor. A functional pass for AWS CLI or ROCm
 is fixture evidence only. The harness labels the exact files it realizes
 under simulated authority; no such pass admits the collection.
 
@@ -139,8 +183,7 @@ verifier. The [ROCm verifier](amd.md) covers comgr, hip-runtime-amd,
 hsa-rocr, rocm-core, rocminfo and rocprofiler-register, but refuses all six
 until the AMD signing key is independently validated. No ROCm clock starts
 while the key is untrusted. Browse and the six Rust archives start pending.
-These seven unsupported and seven pending pins block **every consumer of this
-collection**, even after the consumer's Git and image waits finish. Only the
+These seven unsupported and seven pending pins block the **whole-collection audit** and affect profiles that select them. Only the
 seven pending pins can mature with the current trust policy. Unsupported URLs
 remain blocked even with an old first-seen record. `admission-cli` exports the
 real `policy-admit.json` refusal and checks that distinction. `integration-all`
@@ -219,5 +262,7 @@ Reproduce in a disposable checkout with a dedicated volume:
 ```sh
 export NIX_OFFICE_STORE=nix-office-admission
 export NIX_OFFICE_OUT="$(mktemp -d)"
+nix/tests/run.sh --plan admission-selected admission-stage
+nix/tests/run.sh --jobs 1 admission-selected admission-stage
 nix/tests/run.sh admission-boundaries admission-controls admission-evaluation admission-cli admission-screen
 ```

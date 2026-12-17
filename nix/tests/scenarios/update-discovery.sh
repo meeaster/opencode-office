@@ -18,11 +18,12 @@ const commits = (await Bun.file("commits").text()).trim().split("\n").map(line =
 })
 const repo = { type: "github", owner: "example", repo: "test" }
 const lock = {root:"root",nodes:{root:{inputs:{test:"test"}},test:{original:repo,locked:{...repo,rev:commits[1].sha}}}}
-const m = {update:{inputs:{test:"example/test"}},policy:{minimumReleaseAgeHours:72,ages:{},sources:{flakes:["github:example/test"]}},tools:{opencode:{version:"2.5.1",floors:{test:"2.5.0"}}}}
+const m = {update:{recipes:"/src/nix/tests/fixtures/n3/recipes",system:"x86_64-linux",inputs:{test:"example/test"}},policy:{minimumReleaseAgeHours:72,ages:{},sources:{flakes:["github:example/test"]}},tools:{opencode:{source:"upstream",recipe:"opencode",version:"2.5.1",floors:{test:"2.5.0"}}}}
 const seen = {}
 const now = Date.parse("2026-12-16T00:00:00Z")
-const pins = await Bun.file("/src/nix/modules/update/pins.json").json()
-const pin = pins.opencode
+const pins = await Bun.file("/src/nix/tests/fixtures/n3/new.json").json()
+const pin = pins.tools.opencode.systems["x86_64-linux"]
+pin.url = pin.url.replace("anomalyco/opencode","fixture/cli")
 const release = {
   tag_name: "v2.5.2", draft: false, prerelease:false, published_at:"2026-12-16T00:00:00Z",
   assets:[{ name:"opencode-linux-x64.tar.gz", created_at:"2026-12-16T00:00:00Z", digest:`sha256:${"c".repeat(64)}`, browser_download_url:pin.url.replace("2.5.1","2.5.2") }]
@@ -37,10 +38,12 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,fetch(req) {
   return new Response("no download", {status:403})
 }})
 const get = url => github(url.replace("https://api.github.com", server.url.origin))
-const check = time => discover(m, structuredClone(lock), structuredClone(pins), seen, () => time, get)
+const check = time => discover(m, structuredClone(lock), structuredClone(pins.tools), seen, () => time, get)
 assert.equal((await check(now)).deferred.length,2)
 assert.equal((await check(now + 72*3600000 - 60000)).changes.length,0)
-assert.equal((await check(now + 72*3600000)).changes.length,2)
+const eligible = await check(now + 72*3600000)
+assert.equal(eligible.changes.length,2)
+assert.equal(eligible.candidates.opencode.version,"2.5.2")
 assert.equal(requests.length,7)
 console.log("PASS: fixture observations: backdated commit and release deferred at 71h59m, eligible at 72h from first sight/publication; metadata only")
 m.tools.opencode.hold = "2.5.1"
@@ -63,12 +66,12 @@ m.policy.sources.flakes = ["github:example/test"]
 console.log("PASS: stricter consumer age, floor, replacement asset age and unapproved source")
 release.assets[0].digest = "bad"
 const other = await check(now+72*3600000)
-assert.match(other.outcomes["pin opencode"], /blocked: invalid OpenCode release asset/)
+assert.match(other.outcomes["pin opencode"], /blocked: invalid opencode release asset/)
 assert.deepEqual(other.changes, ["test -> "+commits[0].sha])
-delete release.published_at
+release.published_at = "invalid"
 assert.match((await check(now)).outcomes["pin opencode"], /invalid metadata date/)
-pins.opencode.url = "https://example.invalid/"
-assert.match((await check(now)).outcomes["pin opencode"], /invalid pins.json/)
+pin.url = "https://example.invalid/"
+assert.match((await check(now)).outcomes["pin opencode"], /invalid tools.lock.json/)
 console.log("PASS: exact hold, rejected hash, date and provenance")
 server.stop()
 const busy = Array.from({length:207}, (_,i) => ({...commits[0],sha:(i+1).toString(16).padStart(40,"0")}))

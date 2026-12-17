@@ -21,7 +21,18 @@ mkdir config
 cd config
 cp -R /src/{flake.nix,flake.lock,nix,packages} .
 cp nix/template/office.nix .
-sed -i '/^  office.name/a\  office.policy.sources.flakes = [ "github:example/ticker" "file:///home/dev/dep" ];\n  office.update = { directory = "/home/dev/config"; mode = "automatic"; inputs.ticker = "example/ticker"; };' office.nix
+# This forge exercises the legacy graph gate (including declared module pins).
+# Fixture adapter only: production profile admission needs reviewed tree bindings.
+cat >"$HOME/graph-admit" <<'SH'
+#!/bin/sh
+set -eu
+dir=${1%#personal}
+test "$dir" != "$1"
+shift
+exec office policy admit "$dir" "$@"
+SH
+chmod +x "$HOME/graph-admit"
+sed -i '/^  office.name/a\  office.policy.sources.flakes = [ "github:example/ticker" "file:///home/dev/dep" ];\n  office.update = { directory = "/home/dev/config"; mode = "automatic"; admitCommand = [ "/home/dev/graph-admit" ]; inputs.ticker = "example/ticker"; };' office.nix
 sed -i '/^  inputs = {/a\    ticker.url = "github:example/ticker";
 s/outputs = { self,/outputs = inputs@{ ticker, self,/
  /^      overlays.default/i\      homeConfigurations.personal = self.lib.mkOffice { inherit inputs; modules = [ ./office.nix { home.file."ticker".text = ticker.version; office.claude = { enable = true; provision = ticker.version == "two"; acceptLicense = true; }; } ]; };' flake.nix
@@ -73,7 +84,11 @@ observe() {
 )
 bad=$(git -C "$HOME/upstream" rev-parse HEAD)
 observe
-if office update --timer; then fail "admitted blocked input"; fi
+if office update --timer; then fail "activated unreviewed input"; fi
+jq -e '.phase=="admission" and .status=="blocked" and (.outcomes["input ticker"]|contains("needs review"))' "$last"
+unchanged
+if grep -Fx "full $bad" "$HOME/events"; then fail "passed unreviewed input to full admission"; fi
+if office update; then fail "admitted blocked input"; fi
 jq -e '.phase=="admission" and .status=="blocked" and (.outcomes["input ticker"]|contains("input ticker: blocked") and contains("declared-unverified"))' "$last"
 unchanged
 grep -Fx -- "--before-prefetch=ticker $bad" "$HOME/events"
@@ -100,6 +115,14 @@ good=$(git -C "$HOME/upstream" rev-parse HEAD)
 if office update --timer; then fail "accepted previous blocked tip"; fi
 unchanged
 advance "$day3"
+if office update --timer; then fail "activated changed transitive graph without review"; fi
+hash=$(jq -er '.outcomes["input ticker"]|capture("sha256 (?<hash>[a-f0-9]{64})").hash' "$last")
+unchanged
+# Fixture approval of this exact generated graph; the real profile gate also
+# needs reviewed revision/contents evidence for each new locked input.
+sed -i "/^  office.name/a\\  office.update.reviewedLocks = [ \"$hash\" ];" office.nix
+commit approved
+activate
 office update --timer
 jq -e '.status=="deferred" and .phase=="admission" and (.outcomes["input ticker"]|startswith("deferred: eligible from ") and contains("input ticker: pending") and contains("input dep: younger"))' "$last"
 jq -e 'any(keys[]; startswith("file:///home/dev/dep/")) and any(keys[]; startswith("https://static.rust-lang.org/dist/fixture#"))' "$state/admission/first-seen.json"
@@ -113,11 +136,12 @@ office update --timer
 jq -e '.status=="updated" and .outcomes["input ticker"]=="updated"' "$last"
 jq -e --arg rev "$good" --arg dep "$(git -C "$HOME/dep" rev-parse HEAD)" '.nodes.ticker.locked.rev==$rev and .nodes[.nodes.ticker.inputs.dep].locked.rev==$dep' flake.lock
 test "$(cat "$HOME/ticker")" = two
-jq -e '.tools.claude.version=="2.1.331" and .claude.executable==.tools.claude.bins.claude' "$MANIFEST"
+expected=$(nix eval --raw --no-update-lock-file .#homeConfigurations.personal.config.office.tools.claude.package.version)
+jq -e --arg expected "$expected" '.tools.claude.version==$expected and .claude.executable==.tools.claude.bins.claude' "$MANIFEST"
 test -x "$(jq -er .claude.executable "$MANIFEST")"
 pass "fixture observations: aged input stages screened Claude; a younger input leaves it absent"
 test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = flake.lock
 git diff --exit-code HEAD -- flake.lock
-grep -E -- "^(--before-prefetch=ticker|archive|full) $good" "$HOME/events" | head -3 >actual
+grep -E -- "^(--before-prefetch=ticker|archive|full) $good" "$HOME/events" | awk '!seen[$0]++' >actual
 printf '%s\n' "--before-prefetch=ticker $good" "archive $good" "full $good" | diff -u - actual
 pass "fixture observations: automatic input prefetch, transitive and release wait, frozen build, activation and lock commit"

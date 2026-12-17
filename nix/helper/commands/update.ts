@@ -1,13 +1,16 @@
-import { copyFileSync, readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { guardUpdate, reconcileServices, snapshotServices } from "../lifecycle.ts"
-import type { Lock, Office, Pins, Seen } from "../update-discovery.ts"
+import type { Lock, Office, Seen } from "../update-discovery.ts"
 import { discover, github } from "../update-discovery.ts"
 import { observationPath, observations } from "../admission-git.ts"
 import { nixOptions } from "../admission-nix.ts"
-import { checkout, importGraph, json, run, write, candidateManifest, sourceLock, sourcePins, generationList } from "../update-source.ts"
+import { checkout, importGraph, json, run, write, candidateManifest, sourceLock, reviewed, generationList } from "../update-source.ts"
 import { list, object, parse, string } from "../admission-json.ts"
+import type { Pins } from "../update-tools.ts"
+import { lockText, readPins, select } from "../update-tools.ts"
 import { secret } from "../runtime.ts"
 
 const manifest = ".local/share/office/current.json"
@@ -26,12 +29,35 @@ function linkedGeneration(value: unknown): value is { gen: string; profileLink: 
     "profileLink" in value && typeof value.profileLink === "string"
 }
 
-function admit(m: Office, source: string, beforePrefetch?: string) {
+function admit(m: Office, stage: string, beforePrefetch?: string) {
   const args = beforePrefetch ? [`--before-prefetch=${beforePrefetch}`] : []
+  const source = `${stage}#${m.update.profile}`
   const child = Bun.spawnSync([...m.update.admitCommand, source, "--json", ...args], { stderr: "inherit" })
   const verdict = parse(child.stdout.toString() || "{}")
-  if (child.success && (verdict.ok === true || (beforePrefetch && verdict.prefetchAllowed === true))) { return }
+  if (beforePrefetch && child.success && verdict.prefetchAllowed === true) { return }
   const reasons = list(verdict.reasons ?? []).map(string)
+  const tools = object(verdict.tools ?? {})
+  const pending: Array<string> = []
+  if (!beforePrefetch) {
+    for (const [id, tool] of Object.entries(m.tools)) {
+      if (tool.source !== "upstream") { continue }
+      const row = object(tools[id] ?? {})
+      if (row.status === "admitted" || (row.status === "held" && tool.hold)) { continue }
+      const reason = `${id}: ${row.reason ?? "missing admission result"}`
+      if (row.status === "pending") {
+        // Profile admission repeats the same pending failures in the global list.
+        const messages = string(row.reason).split("; ")
+        for (const message of messages) {
+          const index = reasons.indexOf(message)
+          if (index >= 0) { reasons.splice(index, 1) }
+        }
+        pending.push(reason + (row.eligibleAt ? `; eligible from ${row.eligibleAt}` : ""))
+      } else if (!reasons.includes(String(row.reason))) { reasons.push(reason) }
+    }
+    if (pending.length && !reasons.length) { throw new Error("deferred: " + pending.join("; ")) }
+    reasons.push(...pending)
+    if (child.success && verdict.ok === true && !reasons.length) { return }
+  }
   const dates = list(verdict.paths ?? []).map(object).flatMap(path => {
     if (!path.evidence || typeof path.evidence !== "object") { return [] }
     const evidence = object(path.evidence)
@@ -50,8 +76,15 @@ function preflight(m: Office, next: Office, gen: string, pins: Pins) {
       keys(m.jobPrograms) !== keys(next.jobPrograms) || keys(m.lifecycle) !== keys(next.lifecycle) ||
       m.opencode?.url !== next.opencode?.url) { throw new Error("identity, listener or service topology changed; switch manually") }
   for (const [id, tool] of Object.entries(next.tools)) {
-    if (pins[id] && pins[id].version !== tool.version) { throw new Error("pin not selected by candidate") }
+    if (tool.source === "upstream" && (!tool.recipe || pins[tool.recipe]?.version !== tool.version)) {
+      throw new Error(`${id}: lock not selected by candidate`)
+    }
     for (const bin of Object.values(tool.bins)) { run(["test", "-x", bin]) }
+  }
+  for (const [id, tool] of Object.entries(m.tools)) {
+    if (tool.source === "upstream" && next.tools[id]?.recipe !== tool.recipe) {
+      throw new Error(`${id}: recipe selection changed; switch manually`)
+    }
   }
   if (next.opencode && (!next.opencode.executable || run([next.opencode.executable, "--version"]) !== `opencode v${next.opencode.version}`)) {
     throw new Error("unexpected OpenCode version")
@@ -75,7 +108,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
   const history = join(state, "history.json")
   const ledger = observationPath(m.stateDir)
   const seen: Seen = observations(m.stateDir)
-  const result = { outcomes: {} as Record<string, string>, phase: "baseline", changes: [] as Array<string>, deferred: [] as Array<string>, pending: [] as Array<string>,
+  const result = { reason: "", latestEligible: {} as Record<string, string>, outcomes: {} as Record<string, string>, phase: "baseline", changes: [] as Array<string>, deferred: [] as Array<string>, pending: [] as Array<string>,
     outside: m.claude && !m.claude.provision ? ["owner-installed Claude"] : [] }
   function report(status: string) {
     const record = { ...result, status, at: new Date().toISOString() }
@@ -88,8 +121,8 @@ async function transaction(m: Office, state: string, action: string, get: typeof
   try {
     const owner = checkout(u.directory ?? process.cwd(), state)
     const lock: Lock = json(join(owner.dir, "flake.lock"), sourceLock)
-    const file = join(owner.dir, "pins.json")
-    const pins: Pins = existsSync(file) ? json(file, sourcePins) : {}
+    const file = join(owner.dir, "tools.lock.json")
+    const pins: Pins = existsSync(file) ? readPins(file) : {}
     result.phase = "discovery"
     const plan = await discover(m, lock, pins, seen, Date.now, get)
     if (plan.inputs.length || Object.keys(m.update.inputs).length) {
@@ -98,6 +131,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       const latest = observations(m.stateDir)
       write(ledger, { ...seen, ...latest })
     }
+    result.latestEligible = plan.latestEligible
     result.outcomes = plan.outcomes
     result.changes = plan.changes
     result.deferred = plan.deferred
@@ -115,11 +149,21 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     dir = mkdtempSync(join(state, "generation-"))
     const stage = join(dir, "source")
     owner.unchanged(stage)
+    if (action === "--timer") { reviewed(stage, u.reviewedSource) }
     result.phase = "admission"
     const options = nixOptions()
     const nix = (...args: Array<string>) => run(["nix", ...options, ...args], stage)
     const lockPath = join(stage, "flake.lock")
-    const pinPath = join(stage, "pins.json")
+    const pinPath = join(stage, "tools.lock.json")
+    // Keep admission, build and persistence on one immutable snapshot even
+    // when a later input fails and its staging edits have to be discarded.
+    let admitted: string | undefined
+    function approve() {
+      const snapshot = run(["nix-store", ...options, "--add", stage])
+      if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(snapshot)) { throw new Error("invalid staged source") }
+      admit(m, snapshot)
+      admitted = snapshot
+    }
     const files: Array<string> = []
     const accepted: Array<string> = []
     const reject = (label: string, error: unknown) => {
@@ -129,16 +173,23 @@ async function transaction(m: Office, state: string, action: string, get: typeof
         plan.outcomes[label] = message
       } else { plan.outcomes[label] = "blocked: " + message }
     }
-    if (plan.changes.length > plan.inputs.length) {
-      write(pinPath, pins)
+    if (Object.keys(plan.candidates).length) {
+      const original = readFileSync(pinPath)
+      const proposed = { ...pins, ...plan.candidates }
+      writeFileSync(pinPath, lockText(proposed))
       try {
-        admit(m, stage)
-        files.push("pins.json")
-        accepted.push(plan.changes[0])
+        approve()
+        files.push("tools.lock.json")
+        accepted.push(...plan.changes.slice(0, plan.changes.length - plan.inputs.length))
+        Object.assign(pins, plan.candidates)
       } catch (error) {
-        reject("pin opencode", error)
-        copyFileSync(file, pinPath)
-        Object.assign(pins, json(file, sourcePins))
+        for (const [id, tool] of Object.entries(m.tools)) {
+          if (tool.recipe && plan.candidates[tool.recipe]) {
+            reject("pin " + id, error)
+            delete plan.latestEligible[id]
+          }
+        }
+        writeFileSync(pinPath, original)
       }
     }
     for (const id of plan.inputs) {
@@ -160,7 +211,11 @@ async function transaction(m: Office, state: string, action: string, get: typeof
         input.narHash = data.hash
         if (staged.nodes[id].flake !== false) { importGraph(staged, name, data.storePath) }
         write(lockPath, staged)
-        admit(m, stage)
+        if (action === "--timer") {
+          const hash = createHash("sha256").update(readFileSync(lockPath)).digest("hex")
+          if (!u.reviewedLocks.includes(hash)) { throw new Error(`candidate flake.lock needs review (sha256 ${hash})`) }
+        }
+        approve()
         if (!files.includes("flake.lock")) { files.push("flake.lock") }
         accepted.push(`${name} -> ${input.rev}`)
       } catch (error) {
@@ -173,10 +228,11 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: policy admission refused") }
       return report("deferred")
     }
+    if (!admitted) { throw new Error("missing admitted snapshot") }
     result.phase = "build"
     const candidate = join(dir, "candidate")
-    nix("build", "--no-update-lock-file", "--no-write-lock-file", "--out-link", candidate,
-      `path:${stage}#homeConfigurations.${u.profile}.activationPackage`)
+    nix("--offline", "build", "--no-update-lock-file", "--no-write-lock-file", "--out-link", candidate,
+      `path:${admitted}#homeConfigurations.${u.profile}.activationPackage`)
     const gen = realpathSync(candidate)
     result.phase = "preflight"
     const next: Office = json(join(gen, "home-files", manifest), candidateManifest)
@@ -224,7 +280,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     result.phase = "persistence"
     mark()
     const profileLink = readlinkSync(profile)
-    const commit = owner.persist(stage, files, u.commit)
+    const commit = owner.persist(admitted, files, u.commit)
     restore = undefined
     retain = true
     for (const [id, status] of Object.entries(result.outcomes)) {
@@ -253,6 +309,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     report("updated")
   } catch (error) {
     const reason = error instanceof Error ? error.message : "unknown failure"
+    result.reason = reason
     let status = result.phase === "retention" ? "updated, retention failed" : reason.startsWith("conflict:") ? "conflict" : result.phase === "admission" || reason.startsWith("blocked:")
       ? "blocked" : result.phase === "notification" ? "delivery failed" : "failed"
     if (restore) {
@@ -274,9 +331,21 @@ async function transaction(m: Office, state: string, action: string, get: typeof
 }
 
 export default async function update(m: Office, args: Array<string>, get = github) {
+  // Bootstrap from a reviewed, lazily projected profile before any upstream package exists.
+  if (args.length === 1 && args[0] === "--lock") {
+    const pins: Pins = {}
+    const now = Date.now()
+    for (const tool of Object.values(m.tools)) {
+      if (tool.source !== "upstream") { continue }
+      const id = string(tool.recipe)
+      pins[id] = await select(m, tool, undefined, now, get, [])
+    }
+    process.stdout.write(lockText(pins))
+    return
+  }
   const [action = "apply"] = args
   if (args.length > 1 || (args.length && !["--timer", "--check"].includes(action))) {
-    throw new Error("usage: office update [--check]")
+    throw new Error("usage: office update [--check | --lock]")
   }
   if (action === "--timer" && m.update.mode === "manual") { throw new Error("manual updates only") }
   if (process.env.OFFICE_MANIFEST) { throw new Error("update requires the activated profile") }

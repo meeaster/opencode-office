@@ -1,3 +1,6 @@
+import { object } from "./admission-json.ts"
+import type { Metadata, Pins } from "./update-tools.ts"
+import { date, select } from "./update-tools.ts"
 import { approvedBranch, compareURL } from "./admission-authority.ts"
 import type { GitRecord } from "./admission-git.ts"
 import type { Manifest } from "./runtime.ts"
@@ -7,6 +10,10 @@ export interface Office extends Manifest {
     mode: "automatic" | "manual" | "notify"
     directory: string | null
     profile: string
+    recipes: string
+    system: string
+    reviewedSource: string | null
+    reviewedLocks: Array<string>
     profilePath: string
     keepGenerations: number
     commit: boolean
@@ -18,19 +25,10 @@ export interface Office extends Manifest {
     preflightCommand: Array<string>
   }
   policy: { minimumReleaseAgeHours: number; ages: Record<string, number>; sources?: { flakes: Array<string> } }
-  tools: Record<string, Manifest["tools"][string] & { hold?: string; floors: Record<string, string> }>
+  tools: Record<string, Manifest["tools"][string] & { source: string; recipe: string | null; hold: string | null; floors: Record<string, string> }>
   claude?: { provision: boolean }
 }
 
-interface Pin {
-  recipe: string
-  source: string
-  version: string
-  releaseDate: string
-  metadata: string
-  url: string
-  hash: string
-}
 interface Revision {
   type: string
   owner: string
@@ -46,50 +44,22 @@ export interface Lock {
   version: number
   nodes: Record<string, { flake?: boolean; inputs?: Record<string, string | Array<string>>; original: Revision; locked: Revision }>
 }
-export type Pins = Record<string, Pin>
 export type Seen = Record<string, GitRecord>
-type Release = {
-  draft: boolean
-  prerelease: boolean
-  tag_name: string
-  published_at: string
-  assets: Array<{ name: string; created_at: string; digest: string; browser_download_url: string }>
-}
 type Commit = { sha: string; commit: { committer: { date: string } } }
 const api = "https://api.github.com/repos/"
-const repo = "anomalyco/opencode"
-const asset = "opencode-linux-x64.tar.gz"
-const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
-const releaseUrl = (version: string) => `https://github.com/${repo}/releases/download/v${version}/${asset}`
-const metadata = (version: string) => `${api}${repo}/releases/tags/v${version}`
-function date(value: string) {
-  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value) || !Number.isFinite(Date.parse(value))) {
-    throw new Error("blocked: missing or invalid metadata date")
-  }
-  return Date.parse(value)
-}
-
-function record(value: unknown): value is { tag_name?: unknown; draft?: unknown; prerelease?: unknown; assets?: unknown; name?: unknown; sha?: unknown; commit?: unknown; committer?: unknown; date?: unknown } {
+function record(value: unknown): value is { sha?: unknown; commit?: unknown; committer?: unknown; date?: unknown } {
   return value !== null && typeof value === "object" && !Array.isArray(value)
-}
-function release(value: unknown): value is Release {
-  return record(value) && typeof value.tag_name === "string" && typeof value.draft === "boolean" &&
-    typeof value.prerelease === "boolean" && Array.isArray(value.assets) &&
-    value.assets.every((file: unknown) => record(file) && typeof file.name === "string")
 }
 function commit(value: unknown): value is Commit {
   return record(value) && typeof value.sha === "string" && record(value.commit) &&
     record(value.commit.committer) && typeof value.commit.committer.date === "string"
 }
 
-export async function github(url: string): Promise<Array<Release> | Array<Commit> | Commit> {
+export const github: Metadata = async url => {
   const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) })
-  if (!response.ok) { throw new Error(`GitHub metadata: HTTP ${response.status}`) }
-  const data: unknown = await response.json()
-  if (Array.isArray(data) && data.every(release)) { return data }
-  if (Array.isArray(data) && data.every(commit)) { return data }
-  if (commit(data)) { return data }
-  throw new Error("invalid GitHub metadata")
+  if (!response.ok) { throw new Error(`publisher metadata: HTTP ${response.status}`) }
+  const value: unknown = await response.json()
+  return Array.isArray(value) ? value.map(object) : object(value)
 }
 
 // Only metadata is read here. Even a perfectly valid Git date is NOT an age witness.
@@ -104,48 +74,25 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
     const reason = error instanceof Error ? error.message : "metadata query failed"
     outcomes[label] = reason.startsWith("blocked:") ? reason : "blocked: " + reason
   }
-  for (const [id, pin] of Object.entries(pins)) {
+  const candidates: Pins = {}
+  const latestEligible: Record<string, string> = {}
+  for (const [id, tool] of Object.entries(m.tools)) {
+    if (tool.source !== "upstream") { continue }
     const label = "pin " + id
-    outcomes[label] = "current"
     try {
-      if (id !== "opencode" || pin.recipe !== "github-release" || pin.source !== "upstream-release" ||
-          !stable.test(pin.version) || pin.url !== releaseUrl(pin.version) || pin.metadata !== metadata(pin.version) ||
-          !/^[0-9a-f]{64}$/.test(pin.hash) || !date(pin.releaseDate)) {
-        throw new Error("blocked: invalid pins.json release provenance")
-      }
-      const tool = m.tools[id]
-      if (!tool || tool.hold) { outcomes[label] = tool ? "held" : "disabled"; continue }
-      if (tool.version !== pin.version) { throw new Error("conflict: applied OpenCode differs from pins.json") }
-      const minimum = Math.max(hours, ...Object.keys(tool.floors).map(key => m.policy.ages[key] ?? 0))
-      const releases = await get(`${api}${repo}/releases?per_page=100`)
-      if (!Array.isArray(releases) || !releases.every(release)) { throw new Error("invalid releases") }
-      let best = pin
-      for (const release of releases) {
-        const tag = release.tag_name
-        const version = tag.slice(1)
-        if (release.draft !== false || release.prerelease !== false || !tag.startsWith("v") || !stable.test(version) ||
-            Bun.semver.order(version, best.version) <= 0) { continue }
-        if (date(release.published_at) > now - minimum * 3_600_000) {
-          deferred.push(`${id} ${version}: younger than ${minimum}h`)
-          continue
-        }
-        if (Object.values(tool.floors).some(floor => Bun.semver.order(version, floor) < 0)) { continue }
-        const file = release.assets.find(a => a.name === asset)
-        if (!file || file.browser_download_url !== releaseUrl(version) || !/^sha256:[0-9a-f]{64}$/.test(file.digest)) {
-          throw new Error("blocked: invalid OpenCode release asset")
-        }
-        if (date(file.created_at) > now - minimum * 3_600_000) {
-          deferred.push(`${id} ${version}: asset younger than ${minimum}h`)
-          continue
-        }
-        best = { ...pin, version, releaseDate: release.published_at, url: file.browser_download_url,
-          metadata: metadata(version), hash: file.digest.slice(7) }
-      }
+      const key = tool.recipe
+      if (!key || !Object.hasOwn(pins, key)) { throw new Error("missing tools.lock.json entry; run office update --lock") }
+      const pin = pins[key]
+      const start = deferred.length
+      const best = await select(m, tool, pin, now, get, deferred)
+      if (!tool.hold) { latestEligible[id] = best.version }
       if (best !== pin) {
+        candidates[key] = best
         changes.push(`${id} ${pin.version} -> ${best.version}`)
-        pins[id] = best
         outcomes[label] = "available"
-      } else if (deferred.some(d => d.startsWith(id + " "))) { outcomes[label] = "deferred" }
+      } else {
+        outcomes[label] = tool.hold ? `held at ${tool.hold}` : deferred.length > start ? "deferred" : "current"
+      }
     } catch (error) { blocked(label, error) }
   }
   for (const [id, source] of Object.entries(m.update.inputs)) {
@@ -184,7 +131,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
         const url = compareURL(repository, c.sha)
         if (seen[identity]?.metadata !== url && c === history[0]) {
           const observed = await get(`${api}${source}/commits/${c.sha}`)
-          if (Array.isArray(observed) || observed.sha !== c.sha) { throw new Error("blocked: GitHub revision mismatch") }
+          if (!commit(observed) || observed.sha !== c.sha) { throw new Error("blocked: GitHub revision mismatch") }
           // The branch listing, not the object lookup, establishes membership.
           seen[identity] = { kind: "first-seen", time: new Date(clock()).toISOString(), metadata: url }
         }
@@ -209,5 +156,5 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
       }
     } catch (error) { blocked(label, error) }
   }
-  return { changes, deferred, inputs, outcomes }
+  return { changes, deferred, inputs, outcomes, candidates, latestEligible }
 }

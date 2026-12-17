@@ -1,13 +1,14 @@
 owner
-cp /src/nix/modules/update/pins.json pins.json
+sed 's|anomalyco/opencode|fixture/cli|' /src/nix/tests/fixtures/n3/new.json >tools.lock.json
 sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./update.nix ];|' flake.nix
 cat >update.nix <<'NIX'
 { lib, pkgs, ... }:
 let
-  pin = (builtins.fromJSON (builtins.readFile ./pins.json)).opencode;
+  pin = (builtins.fromJSON (builtins.readFile ./tools.lock.json)).tools.opencode;
   tool = (pkgs.writeShellScriptBin "fixture" "echo ${pin.version}") // { inherit (pin) version; };
 in {
   office.tools.opencode = { package = tool; bins = [ "fixture" ]; floors.fixture = "2.5.0"; };
+  office.manifest.tools.opencode = { source = lib.mkForce "upstream"; recipe = lib.mkForce "opencode"; };
   office.update = {
     directory = "/home/dev/office-config";
     admitCommand = [ "/home/dev/admit" ];
@@ -26,9 +27,9 @@ cat >"$HOME/admit" <<'SH'
 set -eu
 test "$2" = --json
 test "$1" != "$HOME/office-config"
-test -e "$1/flake.lock"
+test -e "${1%#personal}/flake.lock"
 test ! -e "$HOME/block"
-echo '{"ok":true}'
+echo '{"ok":true,"tools":{"opencode":{"status":"admitted","reason":"fixture"}}}'
 SH
 cat >"$HOME/preflight" <<'SH'
 #!/bin/sh
@@ -42,12 +43,15 @@ chmod +x "$HOME"/{admit,preflight}
 cat >"$HOME/run.ts" <<'TS'
 import update from "/src/nix/helper/commands/update.ts"
 const m = await Bun.file(process.env.MANIFEST!).json()
+// Fixture selection stands in for the upstream module. The candidate manifest
+// supplies the same selection via the fixture module below.
+m.update.recipes = "/src/nix/tests/fixtures/n3/recipes"
 const version = process.argv[2]
 const file = "opencode-linux-x64.tar.gz"
 await update(m, [], async () => [{
   tag_name: `v${version}`, draft: false, prerelease: false, published_at: "2020-01-01T00:00:00Z",
   assets: [{ name: file, created_at: "2020-01-01T00:00:00Z", digest: `sha256:${"a".repeat(64)}`,
-    browser_download_url: `https://github.com/anomalyco/opencode/releases/download/v${version}/${file}` }],
+    browser_download_url: `https://github.com/fixture/cli/releases/download/v${version}/${file}` }],
 }])
 TS
 touch unrelated staged
@@ -66,7 +70,7 @@ reject() {
   tail -20 "$HOME/error"
   jq -e --arg status "$status" --arg phase "$phase" '.status == $status and .phase == $phase' "$state/last.json"
   test "$(fixture)" = 2.5.1
-  git diff --exit-code HEAD -- pins.json
+  git diff --exit-code HEAD -- tools.lock.json
   test "$(git ls-files -s staged)" = "$entry"
 }
 echo dirty >>flake.lock
@@ -98,7 +102,7 @@ pass "dirty lock, refused admission, build, preflight, concurrent edit and faile
 for i in {2..8}; do
   bun "$HOME/run.ts" "2.5.$i"
   test "$(fixture)" = "2.5.$i"
-  test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = pins.json
+  test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = tools.lock.json
   test "$(git ls-files -s staged)" = "$entry"
   grep -Fx owner unrelated
   eval "gen$i=$(realpath "$(jq -r '.[-1]' "$state/history.json")/candidate")"

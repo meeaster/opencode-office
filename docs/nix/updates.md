@@ -1,10 +1,41 @@
 # Verified updates
 
-Keep the configuration in its own Git repository. Use a committed `flake.lock`
-and a public, tracked `pins.json` next to `flake.nix`. For OpenCode, copy the
-[release recipe](../../nix/modules/update/pins.json) there. The consumer must
-pass `inherit inputs;` to `mkOffice` as in the template. Enable OpenCode
-normally; an explicit `office.opencode.package` overrides the recipe.
+Keep the configuration in its own Git repository. Commit `flake.lock`.
+Locked nixpkgs packages advance with their input. Upstream selections share
+one generated `tools.lock.json` beside `flake.nix`; set
+`office.toolsLock = ./tools.lock.json;` and pass `inherit inputs;` to `mkOffice`.
+Remove the old OpenCode `pins.json` when adopting this format.
+
+### First lock or changed selection
+
+Review the local modules and locked inputs first. From a trusted checkout
+with the reviewed input trees already present, project the selected tools
+without forcing their packages. This works before upstream pins exist. Use
+the reviewed Office helper (for example the one from an installed minimal
+profile). Generate a proposal **outside the checkout**:
+
+```sh
+stage=$(mktemp -d)
+nix eval --offline --no-update-lock-file --json .#homeConfigurations.personal.config.office \
+  --apply 'o: {
+    inherit (o) policy;
+    update = { inherit (o.manifest.update) recipes system; };
+    tools = builtins.mapAttrs (_: t: { inherit (t) source recipe hold floors; }) o.tools;
+  }' >"$stage/profile.json" &&
+OFFICE_MANIFEST="$stage/profile.json" office update --lock >"$stage/tools.lock.json"
+```
+
+`--lock` is metadata-only. It emits a complete proposal for the projected
+profile and system, including exact holds. It neither edits an existing lock
+nor merges selections from other profiles. Use a separate disposable checkout
+for initial admission, testing and review before adopting the lock. Copy the
+proposal there, track it with Git, then run `office policy admit .#personal
+--json` using a trusted helper and full manifest. Only after admission succeeds,
+build the frozen profile and switch. For routine updates use `office update`
+below; it keeps other locked entries, stages changes and verifies the switch
+before writing anything back.
+
+### Scheduling
 
 ```nix
 office.update = {
@@ -40,22 +71,28 @@ office status | jq '.updates, .approved, .running'
 ```
 
 With no configured directory, run manual commands from the configuration
-root. The updater requires the actual active Home Manager profile, not an
-`OFFICE_MANIFEST` override. It refuses calls from a managed service and locks
+root. Applying updates requires the actual active Home Manager profile, not
+an `OFFICE_MANIFEST` override. It refuses calls from a managed service and locks
 per office without waiting. Owner-installed Claude is outside this updater;
-no native agent updater is called. Provisioned Claude moves with the Office
-input. Review the new platform package and dependency set, screen it, and
-trust the exact new receipts in the applied helper or local admission state
-before advancing. A floating Office revision alone cannot authorize new bytes.
+no native agent updater is called.
 
 ## What can advance
 
-* The OpenCode recipe uses GitHub's stable release list, release publication
-  time, asset creation time and asset SHA-256. It selects the highest newer stable version meeting
-  every consumer floor and the strictest applicable age (at least 72 hours).
-  An exact hold prevents selection. Missing publication evidence or an
-  unexpected asset URL or digest blocks the candidate. Approval and hashes
-  are not malware screening.
+* Discovery reads only each selected upstream recipe's `recipe.json` from the
+  applied collection. GitHub release tags and asset names come from its asset
+  template; npm uses registry metadata for the platform package. The helper
+  checks stable versions, consumer floors and holds, publication time and
+  (on GitHub) asset creation time against the strictest applicable age, at
+  least 72 hours. It skips too-young releases and tries older candidates.
+  Missing digests or unexpected publisher URLs block discovery. No payload is
+  fetched here. The sorted lock records versions, publisher times, URLs and
+  SRI hashes, never private observations or screening receipts.
+* `office status --json | jq .tools` shows the applied source, selected and
+  held versions, latest metadata-eligible version when known and reasons.
+  A check or notification is provisional: only admission can authorize the
+  bytes. A refused batch keeps the whole previous tool lock. See
+  `.updates.last.outcomes` for individual inputs and `.updates.last.reason`
+  for failures later in the transaction.
 * List floating **root** GitHub inputs explicitly under `inputs` (input name
   to `owner/repository`). They must match the applied source allow-list,
   original and locked repository. A fixed revision does not advance. The
@@ -72,13 +109,10 @@ before advancing. A floating Office revision alone cannot authorize new bytes.
   Admission checks **every** resulting node. A new approved node without
   independent evidence starts a first-seen wait. The input is deferred until
   the last required `eligibleFrom` time; it is reconsidered on the next run.
-* Today automation covers only the OpenCode recipe and explicitly configured
-  floating GitHub roots on those branches, with their upstream locks. No root
-  floats by default. The collection's own fixed nixpkgs and Home Manager
-  revisions need a reviewed change. Nixpkgs packages move with an advancing
-  input. Other refs, local Git, top-level follows aliases, consumer overrides,
-  missing/unsupported upstream locks, non-GitHub recipes, other custom pins,
-  OCI images and workspace updates require separate owner action.
+* No root floats by default. The collection's fixed nixpkgs and Home Manager
+  revisions need a reviewed change. Other refs, local Git, consumer overrides,
+  missing/unsupported upstream locks, custom derivations, OCI images and
+  workspace updates require separate owner action.
 * `.updates.last.outcomes` lists each requested source independently, including
   fixed, held, current, available, blocked, deferred and updated sources.
   A failed discovery or deferred input does not prevent an unrelated update
@@ -87,28 +121,29 @@ before advancing. A floating Office revision alone cannot authorize new bytes.
 
 ## Transaction and recovery
 
-The updater snapshots Git-tracked working bytes, including unrelated local
-edits, outside the checkout. Keep secrets and private overlays out of Git.
-Linked files, submodules and common private filenames are rejected. The
-default `admitCommand` is `[ "office" "policy" "admit" ]`; it receives the
-staged directory and `--json` and must exit successfully with `ok: true`.
-For a floating input it first sees the **new** revision without a NAR hash,
-with `--before-prefetch=NODE`. This preliminary gate must approve source,
-reachability and age. The default returns `prefetchAllowed: true, ok: false`
-only for this stage. A custom command must explicitly approve that stage.
-Only then does Nix prefetch the exact revision. The updater reads its lock as
-data and merges the subtree without evaluating it or fetching dependencies.
-Full admission, including the new NAR hash, must return `ok: true` before build.
-It reads [the entire locked input policy](acquisition.md), including transitive
-module releases, package locks and image ledgers. Eligible trees missing from
-the store can be prefetched at this point. Pending observations defer an input
-with its path and the latest eligibility time; a hard refusal blocks it and
-restores the preceding staged lock. **The seven unsupported collection pins
-(AWS CLI and six [ROCm packages](amd.md))
-currently prevent every consumer of this revision from advancing**, even a
-pin-only update or a profile with those tools disabled. `--check` does not
-establish that a selected update can pass admission. The build uses explicit signed-cache settings and
-forbids lock changes.
+The updater snapshots Git-tracked working bytes outside the checkout.
+Keep secrets and private overlays out of Git. Linked files, submodules and
+common private filenames are rejected. **Automatic** switches require an exact
+match to the active generation's retained flake source, including content,
+file set, executable bits and both locks. After editing a module, review and
+switch the configuration manually before relying on the timer. Floating
+input changes also require the SHA-256 of the resulting complete `flake.lock`
+in the applied `office.update.reviewedLocks`. A refusal reports the digest;
+review the exact revisions, tree hashes and transitive graph before approving
+it. This approval does not supply missing admission evidence. An explicit
+manual apply can include tracked local edits; review them first.
+
+The default `admitCommand` is `[ "office" "policy" "admit" ]`. For a floating
+input the preliminary `--before-prefetch=NODE` gate checks source, reachability
+and age before Nix can prefetch that exact revision. It must return
+`prefetchAllowed: true`. The helper merges the input's own lock as data.
+Full admission receives the immutable staged source as `DIR#PROFILE --json`
+and must exit successfully with `ok: true` and a positive verdict for each
+upstream selection. [Admission](acquisition.md) checks the selected closure,
+independent artifact age, source approval, integrity and required screening
+before staging payloads. Review pending or refused reasons in status.
+The frozen build runs offline on the same store snapshot. A missing input or
+build dependency can still fail the build; prepare the approved store first.
 
 Preflight checks identity, service/job topology, tool executables, pin
 selection and the OpenCode executable version and password file. Optional
@@ -122,7 +157,7 @@ loaded contributions. A pending hold is visible even after the last update;
 adopt with `office up --upgrade` outside the service.
 
 The updater compares HEAD, index and tracked contents again before writing.
-Only changed updater-owned files (`pins.json` and `flake.lock`) are committed,
+Only changed updater-owned files (`tools.lock.json` and `flake.lock`) are committed,
 using Git's path-limited commit. `commit = false` leaves the verified edits
 for review; commit them yourself before the next run. Keep unrelated local
 edits for reproduction too: the Git commit does not include them. Private
@@ -158,20 +193,24 @@ already-fired jobs. Do not use automatic updates for irreversible migrations.
 ## Verification
 
 ```sh
-NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-admission update-discovery update-input update-lock update-transaction update-manager
+NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-modes update-admission update-discovery update-input update-lock update-transaction update-manager
 ```
 
 `update-admission` supplies discovery metadata for the reviewed 2.5.1 release,
 rejects an altered digest and exercises the default admission command, build,
-activation and commit from 2.5.0. Its disposable helper models the missing
-checksum authorities with fixture observations; neither OpenCode digest is simulated.
+activation and commit from 2.5.0. Both releases require genuine admission before building.
+
+`update-modes` uses fixture GitHub/npm metadata and a refusing admission
+command to exercise generation, replay, modes, review, status and unchanged
+working bytes. It also checks the evaluated automatic policy.
 
 `update-input` runs `office update --timer` against a loopback TLS forge serving
 real Git history and archives. It checks the before-prefetch gate, Nix archive
 fetch, rejected module pin and unchanged checkout, graph import, full admission,
 pending module release and transitive revision at 72 hours minus 1 ms and at
 eligibility, frozen build, activated file contents and sole lock commit. It uses
-fixture observations, a controlled clock and a test checksum endpoint. This
+a fixture adapter to the graph-only gate, fixture observations, a controlled
+clock and a test checksum endpoint. This
 demonstrates the transaction, not live upstream readiness.
 
 Discovery uses a loopback metadata fixture and backdated local Git history.

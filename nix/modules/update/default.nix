@@ -4,10 +4,6 @@ let
   o = config.office;
   u = o.update;
   argv = types.listOf types.nonEmptyStr;
-  file = if args ? inputs.self then "${args.inputs.self.outPath}/pins.json" else null;
-  pins = if file != null && builtins.pathExists file
-    then builtins.fromJSON (builtins.readFile file) else {};
-  pin = pins.opencode or null;
   scheduled = u.mode != "manual";
 in {
   options.office.update = {
@@ -20,6 +16,11 @@ in {
     notifyCommand = mkOption { type = argv; default = []; };
     admitCommand = mkOption { type = argv; default = [ "office" "policy" "admit" ]; };
     preflightCommand = mkOption { type = argv; default = []; };
+    reviewedLocks = mkOption {
+      type = types.listOf (types.strMatching "[0-9a-f]{64}");
+      default = [];
+      description = "Reviewed SHA-256 digests of complete candidate flake.lock files allowed on the automatic timer.";
+    };
     inputs = mkOption {
       type = types.attrsOf (types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
       default = {};
@@ -32,23 +33,16 @@ in {
         { assertion = !scheduled || u.directory != null; message = "office.update.directory is required for scheduled updates"; }
         { assertion = u.mode != "notify" || u.notifyCommand != []; message = "office.update.notifyCommand is required in notify mode"; }
         { assertion = u.admitCommand != []; message = "office.update.admitCommand cannot be empty"; }
-        { assertion = pin == null || !o.opencode.enable || (
-            pin.source == "upstream-release" && pin.recipe == "github-release"
-            && builtins.match "[0-9]+\\.[0-9]+\\.[0-9]+" pin.version != null
-            && pin.url == "https://github.com/anomalyco/opencode/releases/download/v${pin.version}/opencode-linux-x64.tar.gz"
-            && pin.metadata == "https://api.github.com/repos/anomalyco/opencode/releases/tags/v${pin.version}"
-            && builtins.match "[a-f0-9]{64}" pin.hash != null);
-          message = "invalid OpenCode release provenance in pins.json"; }
       ];
       office.manifest.update = u // {
+        recipes = "${../tools}/recipes";
+        system = pkgs.stdenv.hostPlatform.system;
+        reviewedSource = if u.mode == "automatic" && args ? inputs.self then args.inputs.self.outPath else null;
         profilePath = "${config.home.homeDirectory}/.local/state/nix/profiles/home-manager";
         path = lib.makeBinPath [ config.home.path pkgs.gitMinimal pkgs.bash pkgs.coreutils pkgs.util-linux pkgs.systemd ];
         flock = "${pkgs.util-linux}/bin/flock";
       };
     }
-    (lib.mkIf (pin != null && o.opencode.enable) {
-      office.opencode.package = lib.mkDefault (pkgs.callPackage ../../pkgs/opencode.nix { inherit pin; });
-    })
     (lib.mkIf scheduled {
       office.jobs.office-update = {
         inherit (u) schedule;

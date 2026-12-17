@@ -1,6 +1,6 @@
 import { list, object, parse, string } from "./admission-json.ts"
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -19,12 +19,24 @@ export interface Receipt extends Artifact {
 }
 export type Ledger = Record<string, Receipt>
 
+export class TooYoung extends Error {
+  static is(error: unknown): error is TooYoung {
+    return error instanceof Error && error.constructor === TooYoung
+  }
+
+  constructor(readonly eligibleAt: string, hours: number) {
+    super(`younger than ${hours} hours`)
+  }
+}
+
 export function age(time: string, hours: number, now: number) {
   const t = Date.parse(time)
   if (!Number.isFinite(t) || t <= 0 || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(time) ||
       new Date(t).toISOString().slice(0, 19) !== time.slice(0, 19)) { throw new Error("missing or invalid release time") }
   if (t > now) { throw new Error("future time") }
-  if (t > now - Math.max(72, hours) * 3_600_000) { throw new Error(`younger than ${hours} hours`) }
+  const eligible = t + Math.max(72, hours) * 3_600_000
+  if (!Number.isFinite(eligible) || !Number.isFinite(now)) { throw new Error("invalid release clock") }
+  if (eligible > now) { throw new TooYoung(new Date(eligible).toISOString(), hours) }
 }
 
 export function artifact(source: Artifact["source"], name: string, version: string, integrity: string, url?: string): Artifact {
@@ -136,11 +148,18 @@ export async function metadata(url: string) {
   return res.text()
 }
 
-export async function publication(pin: Artifact, query = metadata) {
+export async function publication(pin: Artifact, query = metadata, standalone = false) {
   const { name, version, integrity } = pin
   if (pin.source === "npm") {
     const data = parse(await query(`https://registry.npmjs.org/${name}`))
-    const dist = object(object(object(data.versions)[version]).dist)
+    const release = object(object(data.versions)[version])
+    if (standalone && (data.name !== name || release.name !== name || release.version !== version)) {
+      throw new Error("registry package mismatch")
+    }
+    if (standalone && ["dependencies", "optionalDependencies", "peerDependencies"].some(key => Object.keys(object(release[key] ?? {})).length)) {
+      throw new Error("recipe requires a standalone npm archive; transitive dependencies need a screened lock")
+    }
+    const dist = object(release.dist)
     if (dist.integrity !== integrity || dist.tarball !== pin.url) { throw new Error(`registry mismatch: ${name}`) }
     return string(object(data.time)[version])
   }
@@ -159,10 +178,12 @@ async function parallel<T>(items: Array<T>, fn: (item: T) => Promise<void>) {
   }))
 }
 
-export async function screen(pins: Array<Artifact>, bin: string, hours: number, query = metadata, policyDir?: string) {
+export async function screen(pins: Array<Artifact>, bin: string, hours: number, query = metadata, policyDir?: string,
+  standalone?: { file: string; published: string }) {
   const dates = new Map<string, string>()
   await parallel(pins, async pin => {
-    const date = await publication(pin, query)
+    const date = await publication(pin, query, !!standalone)
+    if (standalone && date !== standalone.published) { throw new Error("registry publication mismatch") }
     age(date, hours, Date.now())
     dates.set(pin.url, date)
   })
@@ -185,6 +206,7 @@ export async function screen(pins: Array<Artifact>, bin: string, hours: number, 
     if (digest !== pin.integrity) { throw new Error(`corrupt archive: ${pin.name}`) }
     const releaseDate = dates.get(pin.url)
     if (!releaseDate) { throw new Error("missing publish time") }
+    if (standalone) { copyFileSync(path, standalone.file) }
     ledger[pin.url] = { ...pin, releaseDate, sfw: "1.16.0", verdict: "allowed", admitted: new Date().toISOString() }
   }
   try {

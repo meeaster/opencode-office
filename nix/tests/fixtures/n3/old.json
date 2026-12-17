@@ -1,0 +1,15 @@
+{
+  "tools": {
+    "opencode": {
+      "published": "2026-12-09T05:18:41Z",
+      "systems": {
+        "x86_64-linux": {
+          "hash": "sha256-L5jM366yMLAs78IIjPVQvTW8TiURjR5N702pU6zT4Sg=",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.0/opencode-linux-x64.tar.gz"
+        }
+      },
+      "version": "2.5.0"
+    }
+  },
+  "version": 1
+}
