@@ -26,6 +26,12 @@ export function checkout(directory: string, state: string) {
   if (git("rev-parse", "--show-toplevel") !== dir || realpathSync(state).startsWith(dir + "/")) {
     throw new Error("use a Git configuration root separate from update state")
   }
+  function committed(file: string, contents: Buffer) {
+    const oid = git("rev-parse", `HEAD:${file}`)
+    const algorithm = oid.length === 64 ? "sha256" : "sha1"
+    const blob = createHash(algorithm).update(`blob ${contents.length}\0`).update(contents).digest("hex")
+    if (oid !== blob) { throw new Error("conflict: edited update file") }
+  }
   function baseline(stage?: string) {
     const head = git("rev-parse", "HEAD")
     const index = git("ls-files", "-s", "-z")
@@ -41,8 +47,7 @@ export function checkout(directory: string, state: string) {
         throw new Error("refusing private, linked or non-regular source")
       }
       const contents = readFileSync(path)
-      if (owned.includes(file) && contents.toString() !== git("show", `HEAD:${file}`) + "\n" &&
-          contents.toString() !== git("show", `HEAD:${file}`)) { throw new Error("conflict: edited update file") }
+      if (owned.includes(file)) { committed(file, contents) }
       hash.update(JSON.stringify([file, stat.mode & 0o111, contents.length])).update(contents)
       if (stage) {
         mkdirSync(dirname(join(stage, file)), { recursive: true })
@@ -63,8 +68,7 @@ export function checkout(directory: string, state: string) {
         const path = join(dir, file)
         const saved = `${path}.office-${crypto.randomUUID()}`
         const expected = readFileSync(path)
-        const original = git("show", `HEAD:${file}`)
-        if (![original, original + "\n"].includes(expected.toString())) { throw new Error("conflict: owner edit") }
+        committed(file, expected)
         renameSync(path, saved)
         backups.set(path, saved)
         if (!readFileSync(saved).equals(expected)) { throw new Error("conflict: concurrent owner edit") }

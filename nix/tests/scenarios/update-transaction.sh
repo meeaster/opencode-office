@@ -14,6 +14,9 @@ in {
     preflightCommand = [ "/home/dev/preflight" ];
   };
   home.activation.inject = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    if [[ -e /home/dev/edit-on-switch && ${pin.version} != 2.5.1 ]]; then
+      echo concurrent >>/home/dev/office-config/flake.lock
+    fi
     if [[ -e /home/dev/fail-all || (-e /home/dev/fail-activation && ${pin.version} != 2.5.1) ]]; then exit 17; fi
   '';
 }
@@ -60,9 +63,7 @@ entry=$(git ls-files -s staged)
 reject() {
   local status=$1 phase=$2
   if bun "$HOME/run.ts" 2.5.2 >"$HOME/error" 2>&1; then fail "accepted $status"; fi
-  cat "$HOME/error"
-  readlink -f "$MANIFEST"
-  ls -l "$HOME/.local/state/nix/profiles" || :
+  tail -20 "$HOME/error"
   jq -e --arg status "$status" --arg phase "$phase" '.status == $status and .phase == $phase' "$state/last.json"
   test "$(fixture)" = 2.5.1
   git diff --exit-code HEAD -- pins.json
@@ -88,6 +89,11 @@ rm "$HOME/change"
 touch "$HOME/fail-activation"
 reject 'failed, rolled back' activation
 rm "$HOME/fail-activation"
+touch "$HOME/edit-on-switch"
+reject 'conflict, rolled back' persistence
+grep -Fx concurrent flake.lock
+git restore flake.lock
+rm "$HOME/edit-on-switch"
 pass "dirty lock, refused admission, build, preflight, concurrent edit and failed activation"
 for i in {2..8}; do
   bun "$HOME/run.ts" "2.5.$i"
@@ -100,6 +106,9 @@ done
 pass "seven switches, pin-only commits, staged and dirty files preserved"
 jq -e 'length == 5' "$state/history.json"
 test "$(find "$state" -name candidate -type l | wc -l)" -eq 5
+for old in "$gen2" "$gen3"; do
+  if nix-store --query --roots "$old" | grep -F '/profiles/home-manager-'; then fail "expired HM root"; fi
+done
 for profile in "$HOME/.local/state/nix/profiles/home-manager" /nix/var/nix/profiles/per-user/dev/home-manager "$HOME/.nix-profile"; do
   if [[ -L $profile ]]; then nix-env --profile "$profile" --delete-generations old; fi
 done

@@ -288,6 +288,7 @@ export async function down(m: Manifest, next?: Withdrawal) {
 }
 
 export function guardUpdate(m: Manifest) {
+  for (const id of Object.keys(m.services)) { protectCaller(process.pid, name(m, id)) }
   for (const [id, approval] of Object.entries(records(m))) {
     const state = inspect(m, id, approval)
     protectCaller(Number(state.MainPID), name(m, id), state.InvocationID)

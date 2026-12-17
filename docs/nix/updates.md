@@ -123,7 +123,7 @@ already-fired jobs. Do not use automatic updates for irreversible migrations.
 ## Verification
 
 ```sh
-NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-discovery update-transaction update-manager
+NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-discovery update-lock update-transaction update-manager
 ```
 
 Discovery uses a loopback metadata fixture and backdated local Git history.
