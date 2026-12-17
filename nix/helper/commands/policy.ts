@@ -176,7 +176,8 @@ export default async function policy(m: Admission, args: Array<string>) {
         if (!/^sha256-[A-Za-z0-9+/]{43}=$/.test(lock?.narHash)) { throw new Error("missing input narHash") }
         const repo = source(lock)
         const evidence = await gitAge(m, repo, lock.rev, admit, verify, now)
-        row(`input ${id}`, classes, { ...evidence, repo, rev: lock.rev })
+        if (evidence.narHash && evidence.narHash !== lock.narHash) { throw new Error("changed input narHash") }
+        row(`input ${id}`, classes, { ...evidence, repo, rev: lock.rev, narHash: lock.narHash })
       })
     }
     if (admit) {

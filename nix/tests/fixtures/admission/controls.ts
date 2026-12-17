@@ -53,11 +53,12 @@ const archive = "fixture"
 const pin = artifact("npm", "fixture", "1.0.0", "sha512-" + new Bun.CryptoHasher("sha512").update(archive).digest("base64"))
 let downloads = 0
 let metadata = 0
+let published = "2020-01-01T00:00:00Z"
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
   if (new URL(req.url).pathname === "/archive") { downloads++; return new Response(archive) }
   metadata++
   return Response.json({ versions: { "1.0.0": { dist: { integrity: pin.integrity, tarball: pin.url } } },
-    time: { "1.0.0": "2020-01-01T00:00:00Z" } })
+    time: { "1.0.0": published } })
 } })
 const query = async () => (await fetch(server.url)).text()
 const sfw = join(bin, "sfw")
@@ -83,5 +84,14 @@ try {
   await assert.rejects(screen([pin], bin, 72, query))
   assert.equal(downloads, 0)
   assert.equal(metadata, 4)
+  firewall("echo invoked > " + join(process.cwd(), "invoked") + "; exit 1")
+  for (const t of ["", iso(Date.now() + hours), iso(Date.now() - 72 * hours + 60_000)]) {
+    published = t
+    await assert.rejects(screen([pin], bin, 72, query), /nonempty|future|younger/)
+  }
+  assert.equal(await Bun.file("invoked").exists(), false)
+  assert.equal(metadata, 7)
+  assert.equal(downloads, 0)
+  process.stdout.write("PASS: missing, future and 71h59m registry times reject before sfw or package downloads\n")
   process.stdout.write("PASS: fixture registry, missing sfw, refusal, reported outage and warm cache: zero artifact requests\n")
 } finally { await server.stop() }

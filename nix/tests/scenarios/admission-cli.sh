@@ -9,3 +9,12 @@ jq -e '.ok and ([.paths[].classes | index("screened") | numbers] | length == 1)'
 office policy admit candidate --json >check
 jq -e '.ok and any(.paths[]; .evidence.sfw == "1.16.0")' check
 pass "admit --screen records an independently trusted receipt accepted on the next admission"
+mkdir -p collection/nix/modules/tools collection/nix/policy
+cp /src/flake.lock collection/
+cp /src/nix/policy/{ledger.json,ledger.sha256,packages.json,*.lock} collection/nix/policy/
+cp -r /src/nix/modules/tools/{opencode-drive,openwiki} collection/nix/modules/tools/
+office policy admit collection --json >collection-report
+jq -e --slurpfile ledger /src/nix/policy/ledger.json '
+  .ok and ([.paths[] | select(.classes | index("screened")) | .evidence.url] | sort) == ($ledger[0] | keys)
+' collection-report
+pass "every public npm and Cargo receipt maps back to a direct or transitive lock"

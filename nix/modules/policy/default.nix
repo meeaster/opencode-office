@@ -10,13 +10,14 @@ let
   lock = read "flake.lock" { nodes = {}; root = "root"; };
   inputs = lib.mapAttrs (_: node: node.locked or {}) (removeAttrs lock.nodes [ lock.root ]);
   releases = lib.importJSON ../../policy/releases.json;
+  gitEvidence = lib.importJSON ../../policy/git.json;
   approved = pin:
     let
       hash = pin.hash or (pin.sha256 or "");
       url = pin.url or "";
       reviewed = releases.${url} or null;
     in pin ? version && pin.version != "" &&
-      (pin.source or "" == "nixpkgs" ||
+      ((pin.source or "" == "nixpkgs" && !(pin ? url) && hash == "") ||
         (builtins.match "([0-9a-f]{64}|sha256-[a-zA-Z0-9+/]{43}=|sha512-[a-zA-Z0-9+/]{86}==)" hash != null &&
          builtins.match "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+([.][0-9]+)?Z" (pin.releaseDate or "") != null &&
          !(lib.hasInfix ".." url) && !(lib.hasInfix "%" url) &&
@@ -41,7 +42,8 @@ in {
     };
     assertions = lib.mapAttrsToList (id: p: {
       assertion = lib.elem (gitSource p) sources.flakes && builtins.match "[a-f0-9]{40}" (p.rev or "") != null &&
-        builtins.match "sha256-[a-zA-Z0-9+/]{43}=" (p.narHash or "") != null;
+        builtins.match "sha256-[a-zA-Z0-9+/]{43}=" (p.narHash or "") != null &&
+        (gitEvidence."${gitSource p}/${p.rev}".narHash or p.narHash) == p.narHash;
       message = "office.policy: unapproved or unlocked flake input ${id}";
     }) inputs ++ lib.mapAttrsToList (id: t: {
       assertion = approved t.provenance && t.provenance.version == lib.getVersion t.package;
@@ -54,9 +56,8 @@ in {
       message = "office.policy.sources.releases: use HTTPS directory prefixes ending in /";
     }];
     office.manifest = {
-      inherit releases;
+      inherit releases gitEvidence;
       lockedInputs = inputs;
-      gitEvidence = lib.importJSON ../../policy/git.json;
       admissionLedger = "${../../policy/ledger.json}";
       imageLedger = (read "nix/policy/ledger.json" {}).images or {};
       admissionBin = lib.mkIf o.policy.screening "${import ../../policy/firewall.nix { inherit pkgs; }}/bin";

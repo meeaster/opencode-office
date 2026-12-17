@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { age, metadata } from "./admission-packages.ts"
 
 export interface GitRecord {
+  narHash?: string
   kind: "forge-event" | "first-seen"
   time: string
   metadata: string

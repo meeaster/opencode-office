@@ -23,6 +23,16 @@ SCRIPT
   sed -i "1c#!$(command -v bash)" "$HOME/bin/$cmd"
   chmod +x "$HOME/bin/$cmd"
 done
+cat >"$HOME/record-network.js" <<'SCRIPT'
+import { appendFileSync } from "node:fs"
+globalThis.fetch = new Proxy(fetch, { apply() {
+  appendFileSync(process.env.HOME + "/invoked", "unexpected metadata or artifact request\n")
+  throw Error("unexpected network")
+} })
+SCRIPT
+offline() {
+  bun --no-install --no-env-file --preload "$HOME/record-network.js" /src/nix/helper/main.ts "$@"
+}
 deny() {
   local reason=$1
   shift
@@ -70,12 +80,14 @@ office policy admit candidate --json >report
 jq -e '.ok and (.paths|length==3)' report
 pass "trusted Git event ages and signed cache without candidate evaluation"
 for setting in 'extra-substituters = https://example.invalid' 'trusted-public-keys =' 'require-sigs = false'; do
-  deny 'Nix' env NIX_CONFIG="$NIX_CONFIG"$'\n'"$setting" office policy admit candidate --json
+  NIX_CONFIG="$NIX_CONFIG"$'\n'"$setting" deny 'Nix' offline policy admit candidate --json
   jq -e '.ok == false' report
 done
 pass "extra cache, missing key and disabled signatures rejected"
 jq '.nodes.nixpkgs.locked.owner = "unapproved"' /src/flake.lock >candidate/flake.lock
-deny "unapproved Git source" office policy admit candidate --json
+deny "unapproved Git source" offline policy admit candidate --json
+jq '.nodes.nixpkgs.locked.narHash = .nodes["home-manager"].locked.narHash' /src/flake.lock >candidate/flake.lock
+deny "changed input narHash" offline policy admit candidate --json
 cp /src/flake.lock candidate/
 jq '{sfw:.}' /src/nix/policy/sfw.json >candidate/pins.json
 office policy admit candidate --json >report
@@ -84,9 +96,9 @@ jq -e ".ok and (.paths|length==4)" report
 pass "live forge run and release API metadata verification"
 jq '.sfw.url="https://example.invalid/app"' candidate/pins.json >bad
 mv bad candidate/pins.json
-deny "unapproved release URL" office policy admit candidate --json
+deny "unapproved release URL" offline policy admit candidate --json
 jq '{sfw:(.hash=("0"*64))}' /src/nix/policy/sfw.json >candidate/pins.json
-deny "changed release hash" office policy admit candidate --json
+deny "changed release hash" offline policy admit candidate --json
 pass "unapproved sources and changed release hash refused"
 rm candidate/pins.json
 mkdir -p candidate/nix/modules/tools candidate/nix/policy
@@ -97,11 +109,11 @@ cd candidate/nix/policy
 url=$(jq -r '.packages["node_modules/@effect/platform-node"].resolved' ../modules/tools/opencode-drive/package-lock.json)
 jq --arg url "$url" 'del(.[$url])' ledger.json >bad
 mv bad ledger.json
-deny "modified admission ledger" office policy admit ../.. --json
+deny "modified admission ledger" offline policy admit ../.. --json
 sha256sum ledger.json | cut -d" " -f1 >ledger.sha256
-deny "missing or mismatched ledger" office policy admit ../.. --json
+deny "missing or mismatched ledger" offline policy admit ../.. --json
 pass "modified ledger and missing transitive rejected"
 jq --arg url "$url" '.[$url].releaseDate="2001-01-01T00:00:00Z"' /src/nix/policy/ledger.json >ledger.json
 sha256sum ledger.json | cut -d" " -f1 >ledger.sha256
-deny "modified or untrusted receipt" office policy admit ../.. --json
+deny "modified or untrusted receipt" offline policy admit ../.. --json
 pass "rewritten receipt with recomputed checksum is not trusted"

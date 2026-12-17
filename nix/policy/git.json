@@ -2,12 +2,14 @@
   "github:NixOS/nixpkgs/d815b463e76b8d814df2662ae6eabf3151e1f9aa": {
     "kind": "forge-event",
     "time": "2026-12-11T23:35:19Z",
-    "metadata": "https://api.github.com/repos/NixOS/nixpkgs/actions/runs/48899094873"
+    "metadata": "https://api.github.com/repos/NixOS/nixpkgs/actions/runs/48899094873",
+    "narHash": "sha256-zizQ5TsX0f7AVoO3/7jmsV0Fq7j55zwU7qXvbhPVx4Q="
   },
   "github:nix-community/home-manager/2020811f261f0a8257e5da64fcff740fb11e6b2e": {
     "kind": "forge-event",
     "time": "2026-12-12T01:51:39Z",
-    "metadata": "https://api.github.com/repos/nix-community/home-manager/actions/runs/48915531704"
+    "metadata": "https://api.github.com/repos/nix-community/home-manager/actions/runs/48915531704",
+    "narHash": "sha256-xM7h7yqLkcKaEeRxS8BCQp1h+CJFV/e7UpSgYVuA8jc="
   },
   "github:anomalyco/rune/5f247285e0524a0dce00b1ab65682428e6e19eb3": {
     "kind": "forge-event",
