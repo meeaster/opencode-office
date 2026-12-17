@@ -1,7 +1,7 @@
 # Historical machine selections for comparison only. Consumers describe fixture scope.
 let tool = baseline: consumers: { inherit baseline consumers; };
 in {
-  node = tool "26.15.0" [ "npm" "openwiki" ];
+  node = tool "26.15.0" [ "npm" "Node scripts" ];
   bun = tool "1.4.5" [ "Office scripts" "OpenCode" ];
   pnpm = tool "12.29.0" [ "JS workspaces" ];
   python = tool "3.15.3" [ "scripts" ];

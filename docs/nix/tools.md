@@ -32,7 +32,7 @@ is opt-in. Use the following keys, dropping old `aqua:`, `github:`, `npm:`,
 | [Rust components](../../nix/pkgs/rust-windows.nix) | rust (rustc, cargo, rustfmt, cargo-clippy; includes Linux and x86_64-pc-windows-msvc std, no rustup updater) |
 | [Crates](../../nix/modules/tools/cargo.nix) | terminal-control (termctrl, private Zig 0.15.2 build dependency), cargo-fframes |
 | [npm assets](../../nix/modules/tools/npm.nix) | oxlint, tsrs (tsrs-lint), aws-cdk (cdk) |
-| [npm lock files](../../nix/modules/tools/locked.nix) | opencode-drive, openwiki (only better-sqlite3 rebuilt explicitly) |
+| [npm lock files](../../nix/modules/tools/locked.nix) | opencode-drive, openwiki (Node 24 privately, only better-sqlite3 rebuilt explicitly) |
 
 `office.tools.<id>.package` selects a different derivation. Specify
 `hold = "exact-version";` to reject any drift, including an input update.
@@ -102,7 +102,7 @@ versions, provenance source, executable names and absence of exact holds.
 `tools-compat-full` additionally requires admitted npm and Cargo inputs
 and produces `compat-37.json`. A `fixture-pass` covers the behavior in
 [the machine cases](../../nix/modules/tools/machine.bash) and
-[native cases](../../nix/modules/tools/native.bash), not all commands or
+[npm](../../nix/modules/tools/npm.bash) and [terminal cases](../../nix/modules/tools/native.bash), not all commands or
 consumer projects. Internet sockets are denied during the cases. Acquisition
 and building the environment are separate steps.
 
@@ -118,6 +118,12 @@ entry point runs in a PTY against a fixture `gh` (the nixpkgs launcher
 would force its own GitHub client); `kind` and `xurl` generate completions;
 `k9s` resolves its configuration. No cluster, deployment or account is
 needed for these checks.
+
+Openwiki uses a private Node 24 for both node-gyp and the CLI. With the
+machine Node 26, the locked SQLite binding compiled and the CLI printed
+help, but opening a database failed with an undefined V8 symbol. The
+fixture loads the binding inside the actual CLI runtime, writes a row,
+then closes and reopens the database to query it.
 
 ### Project selections
 
@@ -204,7 +210,8 @@ and node_modules. Add `--effect` for Effect projects.
 
 - The full machine suite requires successful admission first:
   `nix/tests/run.sh tools-compat-full tools-catalog`. In particular the
-  native npm and Cargo cases are unverified until that succeeds.
+  combined generation and the terminal-control PTY case are unverified.
+  The two npm cases passed separately against admitted artifacts.
 - Run `nix/tests/run.sh tools-compat-project` after adding the two direct
   release sources to the approved set and admitting the pins. It requires
   a screened offline pnpm store for the frozen repository install before
