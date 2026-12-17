@@ -1,4 +1,4 @@
-source /src/nix/modules/tools/admit.bash
+fixture_admit AWS
 owner
 activate
 jq -e '
@@ -87,7 +87,7 @@ test -x "$HOME/office/.git/hooks/pre-commit"
 test -s "$(jq -r .applied "$MANIFEST")/github/server.js"
 test -f "$HOME/.local/state/office/machine.json"
 pass "all public modules build and activate together"
-if office policy check >policy 2>&1; then fail "unscreened inventory passed"; fi
+if office policy check >./policy 2>&1; then fail "unscreened inventory passed"; fi
 cat policy
 cp policy /out/policy-check.txt
 grep 'cargo-xwin dependency 1 .*anomalyco/rune' policy

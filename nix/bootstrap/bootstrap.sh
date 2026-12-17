@@ -9,7 +9,7 @@ store=/nix
 runtime=$state/runtime
 manifest=$state/generation/home-files/.local/share/office/current.json
 action=${1:-}
-yes=no docker=no review=
+yes=no docker=no admin_copy=no review=
 die() { echo "bootstrap: $*" >&2; exit 1; }
 exists() { [[ -e $1 || -L $1 ]]; }
 absent() { ! exists "$1" || die "conflict: $1"; }
@@ -194,11 +194,20 @@ daemon() {
   grep -Ei 'ignor.*(invalid.invalid|substituters)' <<<"$probe" || die "missing cache refusal: $probe"
   grep -Ei 'ignor.*trusted-public-keys' <<<"$probe" || die "missing key refusal: $probe"
 }
+admin_command() {
+  admin_args=("$1" "$USER" "$identity_sum" "$(<"$here/nix.conf")" "$docker" "$hash")
+  copy_command=(sudo -k /usr/bin/env -i /bin/bash /root/admin.sh "${admin_args[@]}")
+}
 admin() {
   local script
   reviewed
+  admin_command "$action"
+  if [[ $admin_copy == yes ]]; then
+    "${copy_command[@]}"
+    return
+  fi
   script=$(git -C "$root" show "$revision:nix/bootstrap/admin.sh")
-  sudo -k /usr/bin/env -i /bin/bash -c "$script" office-admin "$action" "$USER" "$identity_sum" "$(<"$here/nix.conf")" "$docker" "$hash"
+  sudo -k /usr/bin/env -i /bin/bash -c "$script" office-admin "${admin_args[@]}"
 }
 installer() {
   scratch=$(mktemp -d /tmp/office-bootstrap.XXXXXXXX)
@@ -262,6 +271,8 @@ verify_generation() {
 # The daemon updates its own SQLite and lock files. Seal the store entries
 # and dedicated home, not timestamps on those live daemon databases.
 inventory() {
+  # First line is independently reproducible by root without reading user paths.
+  find "$store/store" -mindepth 1 -maxdepth 1 -printf '%f\0' | LC_ALL=C sort -z | sha256sum
   {
     find "$store" -mindepth 1 -maxdepth 1 -printf '%p %y %i %m %U %G %l\0'
     find "$store/store" -mindepth 1 -maxdepth 1 -printf '%p %y %i %m %U %G %l\0'
@@ -270,14 +281,16 @@ inventory() {
   } | LC_ALL=C sort -z | sha256sum
 }
 withdraw() {
+  local recorded=$state/checkpoint
   if exists "$state/installed"; then
+    recorded=$state/inventory
     [[ $(outputs) == "$(<"$state/installed")" ]] || die "changed roots"
     [[ $(inventory) == "$(<"$state/inventory")" ]] || die "store or runtime changed; preserve and review separately"
   else
     [[ -f $state/checkpoint && $(inventory) == "$(<"$state/checkpoint")" ]] || die "incomplete or changed store"
   fi
   consent "Administrator: stop and disable daemon, remove unit, restore account files and optional lingering, delete dedicated /nix and /etc/nix?"
-  admin </dev/null
+  admin <"$recorded"
 }
 uninstall() {
   if ! exists "$state"; then echo "Nothing installed"; return; fi
@@ -288,12 +301,13 @@ uninstall() {
   rmdir "$state"
 }
 main() {
-  [[ $action =~ ^(plan|apply|verify|uninstall)$ ]] || die "usage: install plan|apply|verify|uninstall REV:SHA256 [--rootless-docker] [--yes]"
+  [[ $action =~ ^(plan|apply|verify|uninstall)$ ]] || die "usage: install plan|apply|verify|uninstall REV:SHA256 [--rootless-docker] [--admin-copy] [--yes]"
   review=${2:-}
   [[ $review =~ ^[0-9a-f]{40}:[0-9a-f]{64}$ ]] || die "needs review: provide approved REV:SHA256"
   shift 2
   for option in "$@"; do
     case $option in
+      --admin-copy) admin_copy=yes ;;
       --yes) yes=--yes ;;
       --rootless-docker) docker=yes ;;
       *) die "unexpected option: $option" ;;
@@ -326,7 +340,12 @@ $store (dedicated, including .office-owner)"
   cat "$here/nix.conf"
   echo "User: build locked Home Manager, Office helper and empty personal generation (no switch)."
   case $action in
-    plan) return ;;
+    plan)
+      admin_command apply
+      echo "Alternative --admin-copy (after eligibility; bootstrap supplies verified archive on stdin):"
+      printf '%q ' "${copy_command[@]}"
+      printf '\n'
+      return ;;
     uninstall) uninstall; return ;;
     apply) admit ;;
   esac

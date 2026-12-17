@@ -15,6 +15,11 @@ no_removed_tools() {
   pass "neither intentionally removed tool is delivered"
 }
 # Disposable scenario HOME only. Never exported to the collection ledger.
+fixture_admit() {
+  local -x FIXTURE_REALIZES=$1
+  # shellcheck source=/dev/null
+  source /src/nix/modules/tools/admit.bash
+}
 fixture_images() {
   bun --no-install "$TESTS/fixtures/admission/state.mjs" "$1" images
 }
@@ -55,8 +60,10 @@ if [[ $1 == eval ]]; then
   nix flake check --no-update-lock-file --no-build "$OFFICE"
 elif [[ $1 == extra:* ]]; then
   export NIX_OFFICE_EXTRA=/extra
+  # shellcheck source=/dev/null
   source "/extra/${1#extra:}.sh"
 else
+  # shellcheck source=/dev/null
   source "$TESTS/scenarios/$1.sh"
 fi
 echo "PASS scenario $1"

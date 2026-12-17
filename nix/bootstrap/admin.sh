@@ -113,7 +113,14 @@ UNIT
   stat -c '%d:%i' /nix /nix/store /nix/var/nix/db >"$backup/inodes"
   start
 }
+check_inventory() {
+  local actual
+  actual=$(find /nix/store -mindepth 1 -maxdepth 1 -printf '%f\0' | sort -z | sha256sum)
+  [[ $actual == "$expected" ]] || fail "store paths changed; manual removal required"
+}
 remove_nix() {
+  local expected
+  IFS= read -r expected || fail "missing install inventory"
   owned /etc/nix 755
   owned "$backup" 700
   owned /nix 755
@@ -125,12 +132,14 @@ remove_nix() {
   [[ -L $link && $(readlink -f "$link") == "$unit" ]] || fail "changed unit"
   [[ -z $(find /etc/nix -mindepth 1 -maxdepth 1 ! -name rollback ! -name nix.conf -print -quit) ]] || fail "foreign config"
   [[ -z $(find /nix -mindepth 1 -maxdepth 1 ! -name .office-owner ! -name office ! -name store ! -name var -print -quit) ]] || fail "foreign store data"
+  check_inventory
   if [[ $docker == yes ]]; then
     owned "$linger" 644
     loginctl disable-linger "$account"
     if [[ -f $backup/new-linger-dir && -d /var/lib/systemd/linger ]]; then rmdir /var/lib/systemd/linger; fi
   fi
   stop
+  check_inventory
   rm "$unit"
   systemctl daemon-reload
   for f in "${files[@]}"; do

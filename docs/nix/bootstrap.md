@@ -34,6 +34,17 @@ from the approved Git object, in a clean environment. The archive arrives on
 stdin. No sudoers entry, privileged helper or periodic root setup is installed.
 `--yes` answers the script prompts, not administrator authentication.
 
+The default approval trusts the invoking account: the owner is also the
+administrator. The sudo prompt cannot authenticate the script passed to
+Bash. Alternatively, the administrator can inspect the approved revision’s
+`admin.sh`, save it as `/root/admin.sh` (root-owned, mode 0700, in a
+root-only directory), then use `--admin-copy` on apply and uninstall.
+`plan` prints the exact Bash-quoted sudo command for installation. Compare
+the arguments before approval; let bootstrap supply the verified archive on
+stdin after the wait. Withdrawal uses the same copy with `uninstall` and
+the recorded inventory on stdin. This still trusts the account for the
+request and inventory. Remove the copy separately after withdrawal.
+
 The office account is an untrusted daemon client. It cannot write the store
 or database. `verify` checks ownership, modes, build identities, installed
 config, service state, client trust and both daemon refusals on a real request
@@ -140,7 +151,11 @@ sources have the [Nix trust boundary](acquisition.md#evidence-by-path).
 
 ## Withdrawal
 
-Before activation or other use, with the daemon idle and no concurrent changes:
+**One-step administrator withdrawal is only for an unused installation.**
+Removing `/nix` affects **every account on the machine**, including other
+users’ profiles and garbage-collection roots. Before activation or other
+use, confirm exclusive use of this machine, an idle daemon and no concurrent
+changes, then run:
 
 ```bash
 nix/bootstrap/install uninstall "${args[@]}"
@@ -148,7 +163,10 @@ nix/bootstrap/install uninstall "${args[@]}"
 
 The user checks receipt-listed roots and inventory. One separate administrator
 invocation checks the matching root marker, device/inode identities, account
-file hashes, unit and config. It withdraws optional lingering, stops and
+file hashes, unit and config. It independently compares the store entry names
+against the supplied installation inventory before teardown and again after
+stopping the daemon. This cannot detect another profile using existing paths.
+It withdraws optional lingering, stops and
 disables the daemon, removes its unit, restores account files including ID
 ranges, and removes the dedicated store and system config. Only then does the
 user delete the private runtime profile, generation links and receipts under
@@ -162,6 +180,20 @@ A foreign store, changed account files or changed roots require inspection.
 For interruption inside a mutation or drift, restore the disposable machine
 snapshot. Uninstall is not generation rollback and cannot undo activation,
 system logs, credentials or mutable application data.
+
+### After activation or other use: manual removal
+
+1. Back up mutable data and account settings. Withdraw Compose projects,
+   stop Office services and timers, and revert Home Manager changes for each
+   affected account while the store still works.
+2. Have the administrator inspect all profiles, roots and dependent units.
+   If any account still needs Nix, retain the installation. Otherwise stop
+   and disable the daemon, remove its unit and reload systemd.
+3. Reconcile the dedicated build accounts, group, optional subordinate IDs
+   and lingering against current system settings. Never overwrite intervening
+   account changes with the saved files. Remove the dedicated store and
+   config only after checking backups and confirming no remaining users.
+   Remove obsolete bootstrap links, runtime and receipts in the user account.
 
 ## Optional rootless Docker
 

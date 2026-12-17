@@ -169,7 +169,7 @@ See the [independent fixture](../../nix/tests/fixtures/third-party/module.nix) a
 
 Classify each selected prerequisite before deployment: **(a) provisioned**
 by the generation or [bootstrap](bootstrap.md) (multi-user Nix, Home Manager,
-helper and optional rootless Docker on a prepared host), **(b) automation
+helper; optional rootless Docker: prerequisites provisioned; engine start and connectivity unverified), **(b) automation
 missing** (OS mapping helpers, Windows client), **(c) interaction** (license approval, credentials, pairing,
 first activation) or **(d) blocked distribution** (unsupported pins, models,
 extensions, unreviewed builds). A provisioned tool still needs successful

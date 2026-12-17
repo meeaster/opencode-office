@@ -1,3 +1,4 @@
+fixture_admit AWS
 owner
 sed -i '$d' office.nix
 cat >>office.nix <<'NIX'

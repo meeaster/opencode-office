@@ -21,3 +21,11 @@ mock.module(file, () => ({
   },
 }))
 process.stderr.write("FIXTURE ONLY: simulated checksum authority for seven exact pins\n")
+const family = process.env.FIXTURE_REALIZES
+if (family) {
+  const selected = unsupported.filter(({url}) =>
+    (new URL(url).hostname === "awscli.amazonaws.com" ? "AWS" : "ROCm") === family)
+  if (!selected.length) { throw Error("unknown fixture release family") }
+  const names = selected.map(({url}) => url.split("/").pop()).join(", ")
+  process.stderr.write(`FIXTURE ONLY: realizing ${family === "AWS" ? "AWS CLI" : family} under simulated authority, NOT admission: ${names}\n`)
+}

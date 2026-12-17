@@ -123,6 +123,13 @@ binary must also match the publisher’s SHA-256. Baku’s `style-pack` uses the
 [exact revision](../../nix/modules/baku/style-pack.nix) with forge-event age
 evidence, not a mutable tag or a Socket verdict.
 
+**35 machine tools are required; 34 are individually admissible today**
+with the reviewed evidence. Rust awaits its six first-seen clocks. AWS CLI
+is a separate provider requirement, outside those 35, blocked pending the
+owner’s decision on its 2.40.4 floor. A functional pass for AWS CLI or ROCm
+is fixture evidence only. The harness labels the exact files it realizes
+under simulated authority; no such pass admits the collection.
+
 AWS requires CLI 2.40.4 or newer. The locked `awscli2` is 2.36.31 and
 its Python `awscrt` is 0.36.2, below the 0.38.1 required to build 2.40.4.
 The ZIP’s Last-Modified date is not independent age evidence.

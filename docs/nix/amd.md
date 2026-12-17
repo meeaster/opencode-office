@@ -46,6 +46,23 @@ package, version, architecture, filename, size and pin digest, plus an exact
 redirect-free HEAD with matching length. Nix still checks downloaded bytes.
 Neither signature nor HEAD is a malware scan or an independent publication time.
 
+The owner trusts the account and all writers of
+`<stateDir>/admission/first-seen.json`. This private file is not tamper-evident:
+a matching entry retains its local timestamp even when metadata is rechecked.
+A writer could fabricate elapsed time.
+
+When independent validation succeeds:
+
+1. The owner records the independent binding of the full fingerprint to AMD
+   and sets `independentlyVerified` to `true` in `nix/policy/amd.json` in a
+   reviewed commit. Deploy the trusted helper built from that commit.
+2. Before any admission with that helper, stop concurrent writers and discard
+   every existing `https://repo.radeon.com/` entry from each local first-seen
+   file, preserving unrelated records and private permissions. This is a
+   manual prerequisite; the helper does not reset them automatically.
+3. Only then run the tooling below with the real, accurate system clock.
+   Never copy a timestamp from earlier observations or research.
+
 After trust is established, `office policy admit FLAKE-DIR --verify-metadata --json`
 rechecks metadata and records each successful observation separately in the
 trusted state's `admission/first-seen.json` via `observeExact`. Each key is

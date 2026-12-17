@@ -50,7 +50,9 @@ fetch() {
   if [[ $1 == "$metadata" ]]; then echo "$hash"; else cp fixture.tar.gz "$3"; fi
 }
 admin() {
-  echo "$action $identity_sum" >/bridge/request
+  local inventory=-
+  if [[ $action == uninstall ]]; then IFS= read -r inventory; fi
+  echo "$action $identity_sum $inventory" >/bridge/request
   read -r result </bridge/response
   [[ $result == done ]]
 }
@@ -88,13 +90,24 @@ as_user() {
   tail -3 /bridge/result
 }
 handoff() {
-  local verb identity pid status=0
+  local verb identity inventory pid status=0
   as_user "$1" &
   pid=$!
-  read -rt 15 verb identity <>/bridge/request || { cat /bridge/result; exit 1; }
+  read -rt 15 verb identity inventory <>/bridge/request || { cat /bridge/result; exit 1; }
   [[ $verb == "$1" ]]
   echo "administrator handoff: $verb"
-  /usr/bin/env -i /bin/bash -c "$(cat /bridge/manager nix/bootstrap/admin.sh)" office-admin "$verb" dev "$identity" "$(<nix/bootstrap/nix.conf)" yes "$hash" <fixture.tar.gz
+  local -a command=(/usr/bin/env -i /bin/bash -c "$(cat /bridge/manager nix/bootstrap/admin.sh)" office-admin "$verb" dev "$identity" "$(<nix/bootstrap/nix.conf)" yes "$hash")
+  if [[ $verb == uninstall ]]; then
+    # Add a path after the user check and before the privileged handoff.
+    touch /nix/store/late
+    if "${command[@]}" <<<"$inventory" 2>/bridge/refusal; then exit 1; fi
+    grep -F 'store paths changed' /bridge/refusal
+    test -f /nix/store/late
+    rm /nix/store/late
+    "${command[@]}" <<<"$inventory"
+  else
+    "${command[@]}" <fixture.tar.gz
+  fi
   echo "done" >/bridge/response
   wait "$pid" || status=$?
   [[ $status == "$2" ]]

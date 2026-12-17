@@ -1,3 +1,4 @@
+fixture_admit AWS
 owner
 sed -i '$d' office.nix
 cat >>office.nix <<'EOF'
@@ -29,7 +30,7 @@ probe=$(jq -r '.checks."chatgpt-apps"' "$MANIFEST")
 "$start" >"$HOME/bridge.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
-for i in {1..60}; do
+for _ in {1..60}; do
   if curl -s -o /dev/null http://127.0.0.1:41442/ready; then break; fi
   sleep .2
 done
@@ -47,7 +48,7 @@ kill "$pid"
 wait "$pid" || test "$?" = 143
 "$start" >"$HOME/restart.log" 2>&1 &
 pid=$!
-for i in {1..60}; do
+for _ in {1..60}; do
   if curl -s -o /dev/null http://127.0.0.1:41442/ready; then break; fi
   sleep .2
 done

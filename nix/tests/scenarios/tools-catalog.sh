@@ -1,4 +1,4 @@
-source /src/nix/modules/tools/admit.bash
+fixture_admit AWS
 owner
 sed -i '1s/{ lib, ... }/{ lib, pkgs, inputs, ... }/;2i\  office.catalog = builtins.attrNames (import (inputs.office + "/nix/modules/tools/catalog.nix") { inherit pkgs; });' office.nix
 nix eval --no-update-lock-file --json .#homeConfigurations.personal.config.office.manifest.tools > tools.json

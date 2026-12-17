@@ -85,6 +85,13 @@ them explicitly in services that do not load a login environment.
 
 ### Reproduce the comparison
 
+**35 machine tools are required; 34 are individually admissible today**
+with the reviewed evidence. Rust awaits its six first-seen clocks. AWS CLI
+is a separate provider requirement, outside those 35, blocked pending the
+owner’s decision on its 2.40.4 floor. A functional pass for AWS CLI or ROCm
+is fixture evidence only. The harness labels the exact files it realizes
+under simulated authority; no such pass admits the collection.
+
 The [baseline](../../nix/modules/tools/baselines.nix) is comparison metadata,
 never a hold, a minimum or an acquisition exception. It covers 35 required tools from a legacy baseline of 37.
 `terminal-control` (`termctrl`) and `openwiki` are intentional removals, listed in
@@ -102,6 +109,7 @@ jq -r '.tools | to_entries[] | .key as $tool | .value as $row |
 
 `tool-map.json` comes from evaluation alone: `unrun` for each row, plus a
 separate `floors` object for the 22 package-tool minima. `compat-34.json`
+omits `opencode-drive` (not Rust), so its 34 rows are a different set. It
 joins the offline results with that evaluation, checking the activated
 versions, provenance source, executable names and absence of exact holds.
 The compatibility fixtures use simulated observations for unsupported direct releases. `tools-compat-full` additionally requires admitted npm and Cargo inputs

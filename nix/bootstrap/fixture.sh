@@ -54,6 +54,7 @@ echo 0 >advance
 snapshot >before
 run plan
 grep -F 'Create system group nixbld' result
+grep -F 'sudo -k /usr/bin/env -i /bin/bash /root/admin.sh apply fixture ' result
 snapshot >after
 cmp before after
 mkdir -p "$HOME/.config/nix"
