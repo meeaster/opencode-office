@@ -12,11 +12,12 @@ interface Group {
   generated: Variables
   spawnLabel: string | null
 }
-interface Project {
+export interface Project {
   services: Record<string, Group>
   override: string | null
 }
 interface Service {
+  build?: unknown
   image?: string
   ports?: Array<string | { host_ip?: string }>
 }
@@ -161,6 +162,16 @@ async function definitions(project?: Project): Promise<Project> {
     result.services[name] = { ...group, source: await Bun.file(group.source).text() }
   }
   return result
+}
+
+export async function acquisitions(project: Project) {
+  const loaded = await definitions(project)
+  const sources = Object.values(loaded.services).map(group => group.source)
+  if (loaded.override) { sources.push(loaded.override) }
+  return sources.flatMap(source => Object.entries(parse(source).services).flatMap(([name, service]) => [
+    ...(service.image ? [`image ${name}: ${service.image}`] : []),
+    ...(service.build ? [`build ${name}: ${typeof service.build === "string" ? service.build : "see Compose build context"}`] : []),
+  ]))
 }
 
 function compare(a: unknown, b: unknown) {

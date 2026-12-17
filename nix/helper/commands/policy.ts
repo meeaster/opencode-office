@@ -1,3 +1,6 @@
+import { acquisitions } from "./compose.ts"
+import type { Project } from "./compose.ts"
+
 interface Pin {
   source: string
   version: string
@@ -9,6 +12,9 @@ interface Pin {
 }
 
 interface Admission {
+  compose?: Project
+  workspace?: Record<"repos" | "references", Record<string, { url?: string }>>
+  executor?: { catalogApps: Array<string>; apps: Record<string, unknown> }
   policy: { minimumReleaseAgeHours: number; ages: Record<string, number> }
   inputDates: Record<string, number | null>
   acquisitions?: Record<string, Pin>
@@ -25,7 +31,7 @@ const gaps = [
 
 const report = (message: string) => process.stdout.write(`${message}\n`)
 
-export default function policy(manifest: Admission, args: Array<string>) {
+export default async function policy(manifest: Admission, args: Array<string>) {
   if (args.length !== 1 || args[0] !== "check") { throw new Error("usage: office policy check") }
   const minimum = manifest.policy.minimumReleaseAgeHours
   const now = Date.now()
@@ -57,6 +63,19 @@ export default function policy(manifest: Admission, args: Array<string>) {
     inspect(id, tool.provenance, hours)
   }
   for (const [id, pin] of Object.entries(manifest.acquisitions ?? {})) { inspect(id, pin, minimum) }
+  if (manifest.compose) {
+    for (const path of await acquisitions(manifest.compose)) { report(`UNSCREENED: Compose ${path}`) }
+  }
+  for (const group of ["repos", "references"] as const) {
+    for (const [name, entry] of Object.entries(manifest.workspace?.[group] ?? {})) {
+      if (entry.url) { report(`UNSCREENED: Git ${group}/${name} ${entry.url}`) }
+    }
+  }
+  if (manifest.executor) {
+    for (const name of manifest.executor.catalogApps) { report(`UNSCREENED: Executor catalog ${name}`) }
+    for (const name of Object.keys(manifest.executor.apps)) { report(`UNSCREENED: Executor app ${name} dependencies`) }
+    report("UNSCREENED: Executor workspace uploads and server-side installs")
+  }
   for (const gap of gaps) { report(`UNSCREENED: ${gap}`) }
   for (const error of errors) { report(`REJECT: ${error}`) }
   throw new Error(`cutover blocked: ${errors.length} admission error(s); Socket Firewall coverage missing`)

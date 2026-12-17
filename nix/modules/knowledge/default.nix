@@ -21,6 +21,7 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [{ assertion = !m.enabled || m.models != null;
       message = "knowledge.maintenance requires coordinator, investigator and writer models"; }];
+    office.desktop.pages.knowledge = lib.mkIf (config.office.desktop.enable) ../../../packages/knowledge/desktop/ui;
     office.seeds.knowledge.source = ../../../packages/knowledge/seed/knowledge;
     office.opencode.bundles.knowledge = {
       source = pkgs.runCommand "knowledge-assets" {} ''

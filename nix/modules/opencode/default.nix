@@ -120,6 +120,7 @@ in {
     }
     (lib.mkIf cfg.enable {
       office.agent.runtimes = [ "opencode" ];
+      office.desktop.pages.opencode = lib.mkIf (o.desktop.enable) ../../../packages/opencode/desktop/ui;
       office.opencode.configDir = configDir;
       office.tools.opencode = {
         package = launcher;

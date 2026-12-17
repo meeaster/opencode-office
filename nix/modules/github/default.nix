@@ -26,6 +26,7 @@ in {
     { office.opencode.bundles.github = lib.mkIf o.opencode.enable { inherit settings; }; }
     {
       assertions = [{ assertion = lib.length (lib.unique (map (x: lib.toLower x.repository) cfg.jira)) == lib.length cfg.jira; message = "duplicate GitHub Jira mapping"; }];
+      office.desktop.pages.github = lib.mkIf (o.desktop.enable) ../../../packages/github/desktop/ui;
       office.manifest.github = settings;
       office.tools = {
         actionlint = { bins = [ "actionlint" ]; floors.github = "1.7.12"; };

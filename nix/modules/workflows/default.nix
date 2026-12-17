@@ -7,6 +7,7 @@ let
 in {
   options.office.workflows.enable = lib.mkEnableOption "Office workflows";
   config = lib.mkIf config.office.workflows.enable {
+    office.desktop.pages.workflows = lib.mkIf (config.office.desktop.enable) ../../../packages/workflows/desktop/ui;
     office.opencode.bundles.workflows = {};
     home.packages = [ check ];
     office.checks.workflows = "${check}/bin/office-workflows-check";

@@ -34,6 +34,7 @@ in {
         && builtins.match "[^\n\r%]+" job.schedule != null;
       message = "office.jobs.${id}: use a simple unit id and one systemd calendar expression";
     }) o.jobs;
+    office.desktop.pages.cron = lib.mkIf (o.desktop.enable && jobs != {}) ../../../packages/cron/desktop/ui;
     office.manifest.jobPrograms = lib.mapAttrs (id: job: "${program id job}") jobs;
     systemd.user.services = units (id: _: {
       Unit = {
