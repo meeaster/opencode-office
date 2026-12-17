@@ -155,7 +155,7 @@ grep "run office apps setup first" "$HOME/diagnostic"
 old=$(<"$HOME/current")
 test "$(cat "$state/data/executor/highest-version")" = 2.0.0-beta.90
 test ! -e "$HOME/writes"
-pass "missing prevents start; 0600 file passed to fake Docker; real loopback health before high-water"
+pass "fixture observations: missing prevents start; 0600 file passed to fake Docker; real loopback health before high-water"
 record=$state/compose/applied.json
 cp "$record" "$HOME/old"
 jq '.compose.services.executor.source = "/home/dev/upgrade.yaml" | .opencode.url = "http://127.0.0.1:4096"' "$MANIFEST" >"$HOME/next"
@@ -172,13 +172,13 @@ office up --upgrade
 awk '/ stop executor$/{s=NR} /^volume inspect .*executor-/{if (!s || up) exit 1; n++} /^cp -a/{cp++} / up -d /{if(n!=2||cp!=2)exit 1;up=1} END{exit !(s&&up&&n==2&&cp==2)}' "$HOME/docker.log"
 test "$(find "$state/compose/backups" -name '*.tar' | wc -l)" = 2
 if OFFICE_MANIFEST=$MANIFEST office compose up --upgrade; then fail downgrade; fi
-pass "held; failed inspect preserves receipt; stop, archive both volumes, apply; downgrade refused"
+pass "fixture observations: held; failed inspect preserves receipt; stop, archive both volumes, apply; downgrade refused"
 printf rotated >"$HOME/needle"
 office secrets set worker.PASSWORD <"$HOME/needle"
 office compose up
 test ! -e "$old"
 test "$(<"$HOME/current")" != "$old"
-pass "rotation changes file path and prunes old delivery"
+pass "fixture observations: rotation changes file path and prunes old delivery"
 EXECUTOR_OWNER_EMAIL=owner@example.invalid office apps setup
 envfile=$state/data/executor/office-executor.env
 test "$(stat -c %a "$envfile")" = 600
@@ -272,7 +272,7 @@ test ! -e "$(<"$HOME/current")"
 jq -e '.services | keys == ["executor"]' "$record"
 office compose up
 test -e "$(<"$HOME/current")"
-pass "withdrawn service drops immediately and prunes plaintext; re-enable restores delivery"
+pass "fixture observations: withdrawn service drops immediately and prunes plaintext; re-enable restores delivery"
 rm "$HOME/upgrade.yaml" worker.yaml
 mv "$workspace" "$HOME/offline"
 office down

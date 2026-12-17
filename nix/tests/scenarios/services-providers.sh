@@ -80,7 +80,7 @@ activate
 fixture_images "$MANIFEST"
 AWS_SECRET_ACCESS_KEY=not-a-key office compose up
 grep -F ' up -d --build ' "$HOME/args"
-pass "remote and unadmitted builds refused; admitted inline FROM reaches engine"
+pass "fixture observations: remote and unadmitted builds refused; admitted inline FROM reaches engine"
 office compose check
 test -s "$HOME/seen"
 cp "$HOME/seen" "$HOME/expected"
@@ -93,7 +93,7 @@ if grep -raFl -f "$HOME/expected" -- "$HOME/args" "$state/compose" "$MANIFEST"; 
 else
   test "$?" = 1
 fi
-pass "Doop and Floci Compose delivery, persistent generated values, no ambient provider keys or values in argv/receipts"
+pass "fixture observations: Doop and Floci Compose delivery, persistent generated values, no ambient provider keys or values in argv/receipts"
 sed -i '/office.design/d;/office.aws/d;/office.compose.services/d' office.nix
 commit withdraw
 activate

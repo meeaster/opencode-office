@@ -66,6 +66,10 @@ NIX
 commit inventory
 activate
 no_removed_tools
+jq -e --slurpfile releases /src/nix/policy/releases.json '
+  [.tools[].provenance, .acquisitions[] | .. | objects | select(.source=="upstream-release") | .url] |
+  length > 0 and all(.[]; . as $url | $releases[0] | has($url))
+' "$MANIFEST"
 test ! -e "$HOME/.nix-profile/bin/office-baku-render"
 jq -e '[ .. | strings | select(test("download[.]blender[.]org|blender[.]exe";"i")) ] == []' "$MANIFEST"
 jq -e '

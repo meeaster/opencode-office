@@ -29,6 +29,11 @@ jq -n --arg rev "$rev" --arg hash "$(jq -er .hash prefetch)" '{
     type:"git",url:"file:///home/dev/ticker",rev:$rev,narHash:$hash,lastModified:978307200}}}}' >candidate/flake.lock
 if office policy admit candidate --json >report; then fail "backdated commit"; fi
 jq -e '.ok==false and .reasons==["input ticker: younger than 72 hours"]' report
+mkdir broken-tree
+printf '#!%s\nexit 1\n' "$(command -v bash)" >broken-tree/nix-store
+chmod +x broken-tree/nix-store
+if PATH="$PWD/broken-tree:$PATH" office policy admit candidate --json >report; then fail "pending tree"; fi
+jq -e '.reasons==["input ticker: younger than 72 hours"] and any(.paths[]; .evidence.kind=="first-seen-pending")' report
 ledger=$(jq -r .stateDir "$MANIFEST")/admission/first-seen.json
 first=$(jq -er --arg rev "$rev" '.["file:///home/dev/ticker/"+$rev]|select(.kind=="first-seen")|.time' "$ledger")
 # Controlled future clock for this fixture alone. Never change the observation.
@@ -66,7 +71,7 @@ SCRIPT
   sed -i "1c#!$(command -v bash)" "$exe"
   chmod +x "$exe"
 done
-for pair in "office-deadbolt install" "office-claude install" "office-claude plugin install foo" "hex model install speech"; do
+for pair in "office-deadbolt install" "office-claude -- update" "office-claude -p -- install" "office-claude -- plugin install x" "hex check-for-updates" "office-claude install" "office-claude plugin install foo" "hex model install speech"; do
   if $pair 2>err; then fail "managed installer"; fi
   grep -F 'blocked:' err
   test ! -e "$HOME/children"
@@ -86,7 +91,6 @@ for args in "-p update" "--oss" "--local-provider=ollama"; do
   test ! -e "$HOME/children"
 done
 office-claude --print update
-office-claude -- update
 office-codex -- update
 office-claude --version
 office-claude -p install

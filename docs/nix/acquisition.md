@@ -24,7 +24,11 @@ revision, requiring the returned hash and store path to match. Neither operation
 evaluates outputs or builds the candidate. It rejects linked policy paths and
 unsupported input subdirectories, submodules and LFS. The store and daemon
 are trusted. The gate covers the declared formats below, not arbitrary downloads
-hidden in code. `--screen` writes only the root ledger; screen changed module
+hidden in code. Listing a third-party flake in `sources.flakes` trusts its own
+Nix fetches: without Office policy files those fetches are not inspected.
+Collection releases must match `nix/policy/releases.json` at evaluation,
+including dependencies. Only a consumer's exact `pins.json` OpenCode recipe
+can introduce a new release outside this list. `--screen` writes only the root ledger; screen changed module
 locks separately before consuming them.
 
 Selection depends on arbitrary Nix expressions. Admission therefore requires
@@ -47,7 +51,7 @@ checks). A blocked operation is not a failure for an office that doesn't request
 | Executor | Setup and checking installed apps are separate from deployment | `apps deploy` refuses before the API, including catalog and server-side dependency installs. |
 | Office pre-commit | Only `local` or `meta`, language `system` or `unsupported` (implicit system for built-in meta hooks), no additional dependencies | The dispatcher validates and runs one snapshot. Remote hooks and installing languages are refused before pre-commit runs. Review local commands separately. |
 | Workspace | `usage = "workspace"` for editable content only; existing origin checks, no age requirement | For scripts, hooks, plugins, code built, sourced, placed on PATH or delivered to agents use `usage = "executable"` or `usage = "both"` when also reading as content. Require an approved HTTPS GitHub reference ending in `.git`, exact 40-hex `ref`, independent age and clean checkout. Mutable executable repos refused. Prefer an admitted flake input for delivery. |
-| Owner-installed applications | `owner-installed`: observe installed Claude, Hex, system Chrome and Deadbolt versions, no Office screening claim | Claude launch disables self-update. Claude, Codex and Hex wrappers scan to `--` for installer, update, plugin and download operations, including `--plugin-url`, `--file`, teleport and local model pulls. Only Claude treats a keyword immediately after `-p` or `--print` as prompt text. Deadbolt installation is blocked. Hex can check an already active model. `office-deadbolt register` can register the bridge when the CLI, browser extension and its native host are already configured; vendor installation stays blocked. No Windows vendor download authorization. |
+| Owner-installed applications | `owner-installed`: observe installed Claude, Hex, system Chrome and Deadbolt versions, no Office screening claim | Claude launch disables self-update. Claude, Codex and Hex wrappers scan arguments (Claude continues past `--`; Hex also refuses `check-for-updates`) for installer, update, plugin and download operations, including `--plugin-url`, `--file`, teleport and local model pulls. Only Claude treats a keyword immediately after `-p` or `--print` as prompt text. Deadbolt installation is blocked. Hex can check an already active model. `office-deadbolt register` can register the bridge when the CLI, browser extension and its native host are already configured; vendor installation stays blocked. No Windows vendor download authorization. |
 | Python / user package managers | No Office-owned pip lock. Office's interactive firewall wrappers refuse pip, pip3, uv and uvx except for `--version`. | Arbitrary user processes outside the wrappers are outside this boundary. Interactive wrappers aren't Nix build protection. |
 
 `office.policy.minimumReleaseAgeHours` defaults to 72 and cannot be lowered.

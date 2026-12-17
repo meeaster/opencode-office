@@ -224,7 +224,10 @@ export default async function policy(m: Admission, args: Array<string>) {
           if (path) { trees.set(id, path) }
         }
         const evidence = await gitAge(m, repo, lock.rev, admit, verify, Date.now).catch((error: unknown) => {
-          if (Pending.is(error)) { tree(true) }
+          if (Pending.is(error)) {
+            // Local inspection is optional until the age gate opens.
+            try { tree(true) } catch { throw error }
+          }
           throw error
         })
         if (id === prefetch) {

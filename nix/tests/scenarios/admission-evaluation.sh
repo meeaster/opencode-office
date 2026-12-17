@@ -21,7 +21,12 @@ reject() {
   grep -F 'office.policy: unapproved source' log || { cat log; fail "wrong evaluation failure"; }
 }
 reject
-sed -i 's|https://example.invalid/never|https://github.com/anomalyco/opencode/releases/download/test/asset|; /hash =/d' bad.nix
+sed -i 's|https://example.invalid/never|https://github.com/anomalyco/opencode/releases/download/test/asset|' bad.nix
+reject
+sed -i '/hash =/a\      metadata = "https://example.invalid/metadata";' bad.nix
+reject
+pass "approved GitHub prefix and metadata cannot replace a collection declaration"
+sed -i '/hash =/d' bad.nix
 reject
 sed -i '/releaseDate =/d' bad.nix
 reject

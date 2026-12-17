@@ -11,7 +11,8 @@ let
   inputs = lib.mapAttrs (_: node: node.locked or {}) (removeAttrs lock.nodes [ lock.root ]);
   releases = lib.importJSON ../../policy/releases.json;
   gitEvidence = lib.importJSON ../../policy/git.json;
-  approved = pin:
+  updater = (read "pins.json" {}).opencode or null;
+  approved = id: pin:
     let
       hash = pin.hash or (pin.sha256 or "");
       url = pin.url or "";
@@ -24,9 +25,9 @@ let
          (if builtins.elem (pin.source or "") [ "npm" "cargo" ] then
             (import ../../policy/coverage.nix { inherit lib; }).admitted url hash
           else pin.source or "" == "upstream-release" && lib.any (p: lib.hasPrefix p url) sources.releases &&
-            (if reviewed == null then pin ? metadata || lib.hasPrefix "https://github.com/" url
+            (if reviewed == null then id == "opencode" && o.opencode.enable && pin == updater
              else reviewed.hash == hash && reviewed.releaseDate == pin.releaseDate && reviewed.version == pin.version)))) &&
-      lib.all approved (pin.dependencies or []);
+      lib.all (approved null) (pin.dependencies or []);
   gitSource = p:
     if p.type or "" == "github" && !(p ? host) then "github:${p.owner}/${p.repo}"
     else if p.type or "" == "git" && lib.hasPrefix "file:///" (p.url or "") then p.url else "";
@@ -49,10 +50,10 @@ in {
       assertion = t.provenance.version == lib.getVersion t.package &&
         (if t.provenance.source or "" == "local" then
           inputs ? ${id} && builtins.attrNames t.provenance == [ "source" "version" ]
-         else approved t.provenance);
+         else approved id t.provenance);
       message = "office.policy: unapproved source, missing hash or incomplete provenance for ${id}";
     }) o.tools ++ lib.mapAttrsToList (id: pin: {
-      assertion = approved pin;
+      assertion = approved null pin;
       message = "office.policy: unapproved or incomplete acquisition ${id}";
     }) (o.manifest.acquisitions or {}) ++ [{
       assertion = lib.all (p: lib.hasPrefix "https://" p && lib.hasSuffix "/" p) sources.releases;
