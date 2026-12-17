@@ -34,6 +34,7 @@
         path = ./nix/template;
         description = "An empty office with personal and work profiles";
       };
+      devShells.${system}.default = import ./nix/modules/tools/project.nix { inherit pkgs; };
       packages.${system} = pkgs.officePackages // {
         home-manager = home-manager.packages.${system}.home-manager;
         boot = pkgs.buildEnv {
