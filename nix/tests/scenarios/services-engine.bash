@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host-side only. Run in a disposable Linux VM with an empty rootless engine.
+# Inside a disposable Linux VM only. The engine must be empty and rootless.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 [[ ${B5_DISPOSABLE:-} == yes && $EUID != 0 && ${DOCKER_HOST:-} == unix:///* ]]
@@ -16,8 +16,10 @@ export HOME="$tmp" OFFICE_MANIFEST=$tmp/current.json
 mkdir "$tmp/work"
 sourcefile=$tmp/executor.yaml
 cp packages/executor/compose.yaml "$sourcefile"
-jq -n --arg name "$name" --arg root "$tmp" --arg source "$sourcefile" --arg hook "$PWD/nix/modules/executor/compose.ts" '{
+jq -n --slurpfile pin nix/tests/fixtures/engine-image.json --arg name "$name" --arg root "$tmp" --arg source "$sourcefile" --arg hook "$PWD/nix/modules/executor/compose.ts" '{
   name:$name, dir:($root+"/work"), stateDir:($root+"/state"),
+  policy:{minimumReleaseAgeHours:72,sources:{registries:["ghcr.io"]}},
+  imageLedger:($pin[0] | {(.registry+"/"+.repository+":"+.version+"@"+.digest):{releaseDate,metadata}}),
   compose:{services:{executor:{source:$source,hook:$hook,environment:{EXECUTOR_PORT:"41440"},secretFiles:{},generated:{},spawnLabel:null}},override:null}
 }' >"$OFFICE_MANIFEST"
 compose() { bun --no-install --no-env-file --config=/dev/null nix/helper/main.ts compose "$@"; }
@@ -41,7 +43,8 @@ test -n "$before"
 docker port "$before" 4400 | grep -Fx '127.0.0.1:41440'
 printf '%s\n' "$name" >"$tmp/proof"
 docker cp "$tmp/proof" "$before:/app/data/proof"
-docker cp "$tmp/proof" "$before:/app/motel-data/proof"
+printf '%s-traces\n' "$name" >"$tmp/traces"
+docker cp "$tmp/traces" "$before:/app/motel-data/proof"
 sed -i '/^    init:/a\    labels: {proof: upgraded}' "$sourcefile"
 compose up
 test "$(container)" = "$before"
@@ -57,7 +60,11 @@ for archive in "${archives[@]}"; do
   restore=$(docker create --network=none --pull=never --mount "source=$fresh,target=/restore" "$(awk '/image:/ {print $2}' "$sourcefile")" true)
   docker cp -a - "$restore:/restore" <"$archive"
   docker cp "$restore:/restore/proof" "$tmp/restored"
-  cmp "$tmp/restored" "$tmp/proof"
+  case "$archive" in
+    *executor-data.tar) cmp "$tmp/restored" "$tmp/proof" ;;
+    *executor-traces.tar) cmp "$tmp/restored" "$tmp/traces" ;;
+    *) exit 1 ;;
+  esac
   rm "$tmp/restored"
   docker rm "$restore"
   docker volume rm "$fresh"
@@ -76,6 +83,11 @@ grep -F 'refusing Executor downgrade' "$tmp/out"
 mv "$tmp/version" "$highest"
 test "$(container)" = "$after"
 echo "PASS: downgrade refused before stopping healthy service"
+docker network disconnect "${project}_default" "$after"
+test "$(container)" = "$after"
+if compose check >"$tmp/out" 2>&1; then exit 1; fi
+grep -F 'Executor health check failed' "$tmp/out"
+echo "PASS: running container without reachable health endpoint rejected"
 rm "$sourcefile"
 compose down
 test -z "$(container)"
