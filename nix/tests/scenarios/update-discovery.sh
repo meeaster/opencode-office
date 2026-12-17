@@ -37,7 +37,7 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,fetch(req) {
   return new Response("no download", {status:403})
 }})
 const get = url => github(url.replace("https://api.github.com", server.url.origin))
-const check = time => discover(m, structuredClone(lock), structuredClone(pins), seen, time, get)
+const check = time => discover(m, structuredClone(lock), structuredClone(pins), seen, () => time, get)
 assert.equal((await check(now)).deferred.length,2)
 assert.equal((await check(now + 72*3600000 - 60000)).changes.length,0)
 assert.equal((await check(now + 72*3600000)).changes.length,2)

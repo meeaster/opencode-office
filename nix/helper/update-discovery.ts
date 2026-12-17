@@ -35,6 +35,7 @@ interface Revision {
   repo: string
   rev?: string
   ref?: string
+  host?: string
   narHash?: string
   lastModified?: number
 }
@@ -89,7 +90,8 @@ export async function github(url: string): Promise<Array<Release> | Array<Commit
 }
 
 // Only metadata is read here. Even a perfectly valid Git date is NOT an age witness.
-export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, now = Date.now(), get = github) {
+export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, clock = Date.now, get = github) {
+  const now = clock()
   const changes: Array<string> = []
   const deferred: Array<string> = []
   const inputs: Array<string> = []
@@ -137,7 +139,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, no
     const key = lock.nodes[lock.root].inputs[id]
     const node = typeof key === "string" && lock.nodes[key]
     if (!node || !m.policy.sources?.flakes.includes("github:" + source) || !/^[\w.-]+$/.test(id) || !/^[\w.-]+\/[\w.-]+$/.test(source) ||
-        ![node.locked, node.original].every(r => r.type === "github" && `${r.owner}/${r.repo}` === source) ||
+        ![node.locked, node.original].every(r => r.type === "github" && !r.host && `${r.owner}/${r.repo}` === source) ||
         !/^[0-9a-f]{40}$/.test(node.locked.rev ?? "")) { throw new Error("blocked: unexpected flake source") }
     if (node.original.rev) { continue }
     const ref = node.original.ref ? `&sha=${encodeURIComponent(node.original.ref)}` : ""
@@ -153,7 +155,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, no
       if (!seen[identity] && c === commits[0]) {
         const observed = await get(url)
         if (Array.isArray(observed) || observed.sha !== c.sha) { throw new Error("blocked: GitHub revision mismatch") }
-        seen[identity] = { kind: "first-seen", time: new Date(now).toISOString(), metadata: url }
+        seen[identity] = { kind: "first-seen", time: new Date(clock()).toISOString(), metadata: url }
       }
       const evidence = seen[identity]
       if (!evidence || evidence.kind !== "first-seen" || evidence.metadata !== url) { continue }

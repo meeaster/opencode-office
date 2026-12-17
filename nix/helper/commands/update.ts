@@ -80,10 +80,12 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const file = join(owner.dir, "pins.json")
     const pins: Pins = existsSync(file) ? json(file, sourcePins) : {}
     result.phase = "discovery"
-    const plan = await discover(m, lock, pins, seen, Date.now(), get)
+    const plan = await discover(m, lock, pins, seen, Date.now, get)
     if (plan.inputs.length || Object.keys(m.update.inputs).length) {
       mkdirSync(join(m.stateDir, "admission"), { recursive: true, mode: 0o700 })
-      write(ledger, seen)
+      // Don't drop observations a policy check wrote during network requests.
+      const latest = existsSync(ledger) ? json(ledger, observations) : {}
+      write(ledger, { ...seen, ...latest })
     }
     result.changes = plan.changes
     result.deferred = plan.deferred
