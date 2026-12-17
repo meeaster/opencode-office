@@ -1,0 +1,19 @@
+{
+  "id": "pnpm",
+  "kind": "npm",
+  "feed": "@pnpm/exe.linux-x64",
+  "systems": {
+    "x86_64-linux": {
+      "asset": "@pnpm/exe.linux-x64",
+      "member": "package/pnpm",
+      "format": "tgz"
+    }
+  },
+  "bins": [
+    "pnpm"
+  ],
+  "smoke": [
+    "pnpm",
+    "--version"
+  ]
+}

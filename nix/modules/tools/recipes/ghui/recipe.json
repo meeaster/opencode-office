@@ -1,0 +1,19 @@
+{
+  "id": "ghui",
+  "kind": "github-release",
+  "feed": "kitlangton/ghui",
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/ghui-linux-x64.tar.gz",
+      "member": "ghui",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "ghui"
+  ],
+  "smoke": [
+    "ghui",
+    "--version"
+  ]
+}

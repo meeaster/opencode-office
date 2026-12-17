@@ -1,0 +1,19 @@
+{
+  "id": "codex",
+  "kind": "github-release",
+  "feed": "openai/codex",
+  "systems": {
+    "x86_64-linux": {
+      "asset": "rust-v{version}/codex-x86_64-unknown-linux-musl.tar.gz",
+      "member": "codex-x86_64-unknown-linux-musl",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "codex"
+  ],
+  "smoke": [
+    "codex",
+    "--version"
+  ]
+}

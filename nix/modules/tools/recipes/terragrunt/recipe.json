@@ -1,0 +1,19 @@
+{
+  "id": "terragrunt",
+  "kind": "github-release",
+  "feed": "gruntwork-io/terragrunt",
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/terragrunt_linux_amd64",
+      "member": null,
+      "format": "binary"
+    }
+  },
+  "bins": [
+    "terragrunt"
+  ],
+  "smoke": [
+    "terragrunt",
+    "--version"
+  ]
+}

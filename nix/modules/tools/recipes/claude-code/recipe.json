@@ -1,0 +1,19 @@
+{
+  "id": "claude-code",
+  "kind": "npm",
+  "feed": "@anthropic-ai/claude-code-linux-x64",
+  "systems": {
+    "x86_64-linux": {
+      "asset": "@anthropic-ai/claude-code-linux-x64",
+      "member": "package/claude",
+      "format": "tgz"
+    }
+  },
+  "bins": [
+    "claude"
+  ],
+  "smoke": [
+    "claude",
+    "--version"
+  ]
+}

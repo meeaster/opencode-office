@@ -1,0 +1,20 @@
+{
+  "id": "uv",
+  "kind": "github-release",
+  "feed": "astral-sh/uv",
+  "systems": {
+    "x86_64-linux": {
+      "asset": "{version}/uv-x86_64-unknown-linux-musl.tar.gz",
+      "member": "uv-x86_64-unknown-linux-musl/uv",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "uv",
+    "uvx"
+  ],
+  "smoke": [
+    "uv",
+    "--version"
+  ]
+}

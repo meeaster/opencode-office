@@ -1,0 +1,19 @@
+{
+  "id": "opencode",
+  "kind": "github-release",
+  "feed": "anomalyco/opencode",
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/opencode-linux-x64.tar.gz",
+      "member": "opencode",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "opencode"
+  ],
+  "smoke": [
+    "opencode",
+    "--version"
+  ]
+}
