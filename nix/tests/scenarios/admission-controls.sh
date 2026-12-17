@@ -7,6 +7,7 @@ mkdir "$HOME/fixtures"
   bun --no-install "$TESTS/fixtures/admission/controls.ts"
 )
 owner
+sed -i '2i\  office.shell = { enable = true; firewallExecutable = "/home/dev/bin/claude"; plugins = []; theme = "disabled"; };' office.nix
 sed -i '2i\  office.hex = { enable = true; executable = "/home/dev/bin/hex-fixture"; model = "speech"; opencodeInWsl = false; }; office.claude.enable = true;' office.nix
 activate
 mkdir "$HOME/bin"
@@ -44,6 +45,9 @@ deny 'blocked: Hex' office-hex apply
 deny 'blocked: Hex' hex model install speech
 deny 'blocked: Claude' office-claude update
 deny 'blocked: Executor' office apps deploy
+for cmd in pip pip3 uv uvx; do
+  deny 'blocked: runtime pip/uv' zsh -fic "source ~/.local/share/office/init.zsh; $cmd install example"
+done
 pass "blocked runtime installers and deployment before child/API"
 jq --arg git "$HOME/bin/claude" '.workspace={git:$git,repos:{},references:{untrusted:{usage:"executable",url:"https://github.com/example/untrusted.git",ref:("a"*40)}}}' "$MANIFEST" >untrusted
 deny "unapproved Git source" env OFFICE_MANIFEST="$PWD/untrusted" office references update

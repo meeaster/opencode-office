@@ -7,6 +7,13 @@ let
     mkdir -p "$out/bin"
     for name in npm npx pnpm pip pip3 uv uvx cargo; do
       ln -s ${pkgs.writeShellScript "office-sfw" ''
+        case ''${0##*/} in
+          pip|pip3|uv|uvx)
+            if [[ $# != 1 || $1 != --version ]]; then
+              echo "blocked: runtime pip/uv acquisition; no admitted Python lock" >&2
+              exit 1
+            fi ;;
+        esac
         dir="''${0%/*}"
         rest=":$PATH:"
         while [[ $rest == *":$dir:"* ]]; do
