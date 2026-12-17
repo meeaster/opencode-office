@@ -6,7 +6,8 @@ import type { Office } from "./update-discovery.ts"
 interface Artifact { url: string; hash: string }
 export interface Pin { version: string; published: string; systems: Record<string, Artifact> }
 export type Pins = Record<string, Pin>
-export type Metadata = (url: string) => Promise<unknown>
+type PublisherRecord = ReturnType<typeof object>
+export type Metadata = (url: string) => Promise<PublisherRecord | Array<PublisherRecord>>
 
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const sri = /^(sha256-[A-Za-z0-9+/]{43}=|sha512-[A-Za-z0-9+/]{86}==)$/
@@ -27,8 +28,9 @@ export function lockText(pins: Pins) {
 export function readPins(file: string) {
   const lock = parse(readFileSync(file, "utf8"))
   if (lock.version !== 1) { throw new Error("unsupported tools.lock.json version") }
-  const pins: Pins = Object.create(null)
+  const pins: Pins = {}
   for (const [id, value] of Object.entries(object(lock.tools))) {
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) { throw new Error("invalid tool id") }
     const pin = object(value)
     const version = string(pin.version)
     const published = string(pin.published)
@@ -107,7 +109,7 @@ export async function select(m: Office, tool: Office["tools"][string], previous:
         const entry = object(object(registry.get(asset)?.versions)[version])
         const dist = object(entry.dist)
         const hash = string(dist.integrity)
-        if (entry.name !== asset || entry.version !== version || dist.tarball !== url(asset, version) || !sri.test(hash)) {
+        if (entry.name !== asset || entry.version !== version || dist.tarball !== url(asset, version) || !hash.startsWith("sha512-") || !sri.test(hash)) {
           throw new Error("invalid registry artifact")
         }
         return [system, { url: url(asset, version), hash }]

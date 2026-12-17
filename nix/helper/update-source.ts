@@ -175,19 +175,20 @@ export function importGraph(lock: Lock, name: string, path: string) {
 
 // Git-tracked checkout bytes must match the source retained by the reviewed generation.
 // Compare in both directions, including the executable bit that Nix preserves in the NAR.
+function same(a: string, b: string): boolean {
+  const names = readdirSync(a)
+  return names.length === readdirSync(b).length && names.every(name => {
+    const x = join(a, name)
+    const y = join(b, name)
+    const left = lstatSync(x)
+    const right = lstatSync(y, { throwIfNoEntry: false })
+    if (left.isDirectory()) { return !!right?.isDirectory() && same(x, y) }
+    return left.isFile() && !!right?.isFile() && (left.mode & 0o100) === (right.mode & 0o100) &&
+      readFileSync(x).equals(readFileSync(y))
+  })
+}
+
 export function reviewed(stage: string, source: string | null) {
-  function same(a: string, b: string): boolean {
-    const names = readdirSync(a)
-    return names.length === readdirSync(b).length && names.every(name => {
-      const x = join(a, name)
-      const y = join(b, name)
-      const left = lstatSync(x)
-      const right = lstatSync(y, { throwIfNoEntry: false })
-      if (left.isDirectory()) { return !!right?.isDirectory() && same(x, y) }
-      return left.isFile() && !!right?.isFile() && (left.mode & 0o100) === (right.mode & 0o100) &&
-        readFileSync(x).equals(readFileSync(y))
-    })
-  }
   if (!source || !same(stage, source)) {
     throw new Error("blocked: local configuration needs review; switch the reviewed profile before automatic updates")
   }

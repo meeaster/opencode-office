@@ -1,4 +1,6 @@
-import { date, select, type Metadata, type Pins } from "./update-tools.ts"
+import { object } from "./admission-json.ts"
+import type { Metadata, Pins } from "./update-tools.ts"
+import { date, select } from "./update-tools.ts"
 import { approvedBranch, compareURL } from "./admission-authority.ts"
 import type { GitRecord } from "./admission-git.ts"
 import type { Manifest } from "./runtime.ts"
@@ -45,7 +47,7 @@ export interface Lock {
 export type Seen = Record<string, GitRecord>
 type Commit = { sha: string; commit: { committer: { date: string } } }
 const api = "https://api.github.com/repos/"
-function record(value: unknown): value is { tag_name?: unknown; draft?: unknown; prerelease?: unknown; assets?: unknown; name?: unknown; sha?: unknown; commit?: unknown; committer?: unknown; date?: unknown } {
+function record(value: unknown): value is { sha?: unknown; commit?: unknown; committer?: unknown; date?: unknown } {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 function commit(value: unknown): value is Commit {
@@ -56,7 +58,8 @@ function commit(value: unknown): value is Commit {
 export const github: Metadata = async url => {
   const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) })
   if (!response.ok) { throw new Error(`publisher metadata: HTTP ${response.status}`) }
-  return response.json()
+  const value: unknown = await response.json()
+  return Array.isArray(value) ? value.map(object) : object(value)
 }
 
 // Only metadata is read here. Even a perfectly valid Git date is NOT an age witness.
@@ -71,7 +74,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
     const reason = error instanceof Error ? error.message : "metadata query failed"
     outcomes[label] = reason.startsWith("blocked:") ? reason : "blocked: " + reason
   }
-  const candidates: Pins = Object.create(null)
+  const candidates: Pins = {}
   const latestEligible: Record<string, string> = {}
   for (const [id, tool] of Object.entries(m.tools)) {
     if (tool.source !== "upstream") { continue }

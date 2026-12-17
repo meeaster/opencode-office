@@ -4,13 +4,14 @@ import { liveUnits, providers, records } from "../lifecycle.ts"
 
 import { join } from "node:path"
 import { object, parse } from "../admission-json.ts"
-import { readPins, type Pins } from "../update-tools.ts"
+import type { Pins } from "../update-tools.ts"
+import { readPins } from "../update-tools.ts"
 import type { Office } from "../update-discovery.ts"
 
 function tools(m: Office, last: ReturnType<typeof parse> | null) {
   const outcomes = object(last?.outcomes ?? {})
   const latest = object(last?.latestEligible ?? {})
-  const deferred = Array.isArray(last?.deferred) ? last.deferred : []
+  const deferred: Array<unknown> = Array.isArray(last?.deferred) ? last.deferred : []
   let pins: Pins | undefined
   let problem: string | undefined
   if (m.update?.directory && Object.values(m.tools).some(tool => tool.source === "upstream")) {

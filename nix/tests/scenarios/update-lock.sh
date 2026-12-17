@@ -2,7 +2,7 @@
 # The local remote is a fixture, not a production source approval.
 owner
 third_party
-cp "$TESTS/fixtures/update-previous.json" pins.json
+cp "$TESTS/fixtures/n3/old.json" tools.lock.json
 touch unrelated staged
 commit source
 echo dirty >unrelated
@@ -21,16 +21,16 @@ const source = checkout(process.cwd(), state)
 source.unchanged(stage)
 const child = spawnSync("nix", ["flake", "update", "ticker"], { cwd: stage, stdio:"inherit" })
 assert.equal(child.status, 0)
-const pins = await Bun.file(join(stage, "pins.json")).json()
-pins.opencode = (await Bun.file("/src/nix/modules/update/pins.json").json()).opencode
-await Bun.write(join(stage, "pins.json"), JSON.stringify(pins, null, 2) + "\n")
-source.persist(stage, ["flake.lock", "pins.json"], true)
+const pins = await Bun.file(join(stage, "tools.lock.json")).json()
+pins.tools.opencode = (await Bun.file("/src/nix/tests/fixtures/n3/new.json").json()).tools.opencode
+await Bun.write(join(stage, "tools.lock.json"), JSON.stringify(pins, null, 2) + "\n")
+source.persist(stage, ["flake.lock", "tools.lock.json"], true)
 TS
 (cd "$HOME/ticker"; sed -i 's/"1.0"/"1.1"/' module.nix; commit newer)
 bun "$HOME/lock.ts"
-test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = $'flake.lock\npins.json'
+test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = $'flake.lock\ntools.lock.json'
 cmp "$HOME/state/candidate/flake.lock" flake.lock
-cmp "$HOME/state/candidate/pins.json" pins.json
+cmp "$HOME/state/candidate/tools.lock.json" tools.lock.json
 test "$(git ls-files -s staged)" = "$entry"
 grep -Fx dirty unrelated
 test "$(git -C "$HOME/ticker" rev-parse HEAD)" = "$(jq -r .nodes.ticker.locked.rev flake.lock)"

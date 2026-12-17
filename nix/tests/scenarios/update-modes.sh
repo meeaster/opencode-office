@@ -99,3 +99,21 @@ for mode in manual automatic; do
     (.tools.opencode.reason|contains("fixture digest mismatch")) and (.tools.opencode|has("latestEligible")|not)'
 done
 pass "manual and automatic stage the same lock; fixture refusal in status leaves working bytes intact"
+
+# Check that the actual module binds a scheduled update to the evaluated source.
+owner
+sed -i '/^  office.name/a\  office.update = { directory = "/home/dev/office-config"; mode = "automatic"; };' office.nix
+commit reviewed
+nix eval --no-update-lock-file --json .#homeConfigurations.personal.config.office.manifest.update \
+  --apply 'u: { inherit (u) system reviewedSource keepGenerations schedule; }' >"$HOME/policy"
+jq -e '.system=="x86_64-linux" and .keepGenerations==5 and .schedule=="daily"' "$HOME/policy"
+cat >"$HOME/review.ts" <<'TS'
+import { checkout, reviewed } from "/src/nix/helper/update-source.ts"
+const state = process.env.HOME+"/state"
+const source = checkout(process.cwd(), state)
+const stage = state+"/snapshot"
+source.unchanged(stage)
+reviewed(stage, (await Bun.file(process.env.HOME+"/policy").json()).reviewedSource)
+TS
+bun --no-install "$HOME/review.ts"
+pass "evaluated automatic policy retains the exact tracked source and daily/five defaults"

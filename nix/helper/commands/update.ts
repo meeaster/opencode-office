@@ -9,7 +9,8 @@ import { observationPath, observations } from "../admission-git.ts"
 import { nixOptions } from "../admission-nix.ts"
 import { checkout, importGraph, json, run, write, candidateManifest, sourceLock, reviewed, generationList } from "../update-source.ts"
 import { list, object, parse, string } from "../admission-json.ts"
-import { lockText, readPins, select, type Pins } from "../update-tools.ts"
+import type { Pins } from "../update-tools.ts"
+import { lockText, readPins, select } from "../update-tools.ts"
 import { secret } from "../runtime.ts"
 
 const manifest = ".local/share/office/current.json"
@@ -114,7 +115,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const owner = checkout(u.directory ?? process.cwd(), state)
     const lock: Lock = json(join(owner.dir, "flake.lock"), sourceLock)
     const file = join(owner.dir, "tools.lock.json")
-    const pins: Pins = existsSync(file) ? readPins(file) : Object.create(null)
+    const pins: Pins = existsSync(file) ? readPins(file) : {}
     result.phase = "discovery"
     const plan = await discover(m, lock, pins, seen, Date.now, get)
     if (plan.inputs.length || Object.keys(m.update.inputs).length) {
@@ -147,6 +148,15 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const nix = (...args: Array<string>) => run(["nix", ...options, ...args], stage)
     const lockPath = join(stage, "flake.lock")
     const pinPath = join(stage, "tools.lock.json")
+    // Keep admission, build and persistence on one immutable snapshot even
+    // when a later input fails and its staging edits have to be discarded.
+    let admitted: string | undefined
+    function approve() {
+      const snapshot = run(["nix-store", ...options, "--add", stage])
+      if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(snapshot)) { throw new Error("invalid staged source") }
+      admit(m, snapshot)
+      admitted = snapshot
+    }
     const files: Array<string> = []
     const accepted: Array<string> = []
     const reject = (label: string, error: unknown) => {
@@ -157,10 +167,11 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       } else { plan.outcomes[label] = "blocked: " + message }
     }
     if (Object.keys(plan.candidates).length) {
+      const original = readFileSync(pinPath)
       const proposed = { ...pins, ...plan.candidates }
       writeFileSync(pinPath, lockText(proposed))
       try {
-        admit(m, stage)
+        approve()
         files.push("tools.lock.json")
         accepted.push(...plan.changes.slice(0, plan.changes.length - plan.inputs.length))
         Object.assign(pins, plan.candidates)
@@ -171,7 +182,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
             delete plan.latestEligible[id]
           }
         }
-        writeFileSync(pinPath, readFileSync(file))
+        writeFileSync(pinPath, original)
       }
     }
     for (const id of plan.inputs) {
@@ -197,7 +208,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
           const hash = createHash("sha256").update(readFileSync(lockPath)).digest("hex")
           if (!u.reviewedLocks.includes(hash)) { throw new Error(`candidate flake.lock needs review (sha256 ${hash})`) }
         }
-        admit(m, stage)
+        approve()
         if (!files.includes("flake.lock")) { files.push("flake.lock") }
         accepted.push(`${name} -> ${input.rev}`)
       } catch (error) {
@@ -210,10 +221,11 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: policy admission refused") }
       return report("deferred")
     }
+    if (!admitted) { throw new Error("missing admitted snapshot") }
     result.phase = "build"
     const candidate = join(dir, "candidate")
     nix("--offline", "build", "--no-update-lock-file", "--no-write-lock-file", "--out-link", candidate,
-      `path:${stage}#homeConfigurations.${u.profile}.activationPackage`)
+      `path:${admitted}#homeConfigurations.${u.profile}.activationPackage`)
     const gen = realpathSync(candidate)
     result.phase = "preflight"
     const next: Office = json(join(gen, "home-files", manifest), candidateManifest)
@@ -261,7 +273,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     result.phase = "persistence"
     mark()
     const profileLink = readlinkSync(profile)
-    const commit = owner.persist(stage, files, u.commit)
+    const commit = owner.persist(admitted, files, u.commit)
     restore = undefined
     retain = true
     for (const [id, status] of Object.entries(result.outcomes)) {
@@ -314,7 +326,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
 export default async function update(m: Office, args: Array<string>, get = github) {
   // Bootstrap from a reviewed, lazily projected profile before any upstream package exists.
   if (args.length === 1 && args[0] === "--lock") {
-    const pins: Pins = Object.create(null)
+    const pins: Pins = {}
     const now = Date.now()
     for (const tool of Object.values(m.tools)) {
       if (tool.source !== "upstream") { continue }
