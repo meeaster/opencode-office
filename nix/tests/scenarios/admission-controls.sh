@@ -57,6 +57,9 @@ OFFICE_MANIFEST="$PWD/approved" office compose up
 test -e "$HOME/approved-image"
 pass "only approved immutable image reaches recorder; builds disabled"
 jq '.lockedInputs = (input.nodes | del(.root) | map_values(.locked))' "$MANIFEST" /src/flake.lock >current
+deny "Hex model installation required" office policy check --json
+sed -i 's/"selected":false/"selected":true/' "$HOME/bin/hex-fixture"
+office-hex apply
 office policy check --json >report
 jq -e '.ok and ([.paths[] | select(.classes == ["owner-installed"])]|length==2)' report
 pass "applied protected paths and owner-installed integrations"

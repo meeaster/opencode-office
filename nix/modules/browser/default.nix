@@ -50,13 +50,24 @@ let
     - agent-browser: ${if profiles == "" then "MCP disabled" else "profiles ${profiles}"}; executable ${chrome}.
     - Browse (user Chrome): ${if cfg.browse then "pair once with ${browse}/bin/browse pair" else "disabled"}.
   '');
+  # Registration may compile the bridge locally but must never call the vendor installer.
+  registration = pkgs.runCommand "office-deadbolt-registration" {} ''
+    mkdir "$out"
+    cp ${../../../packages/browser/scripts/DeadboltWsl.cs} "$out/"
+    substitute ${../../../packages/browser/scripts/deadbolt.py} "$out/deadbolt.py" \
+      --replace-fail 'host = native_extension(cli, extension, install)' 'host = native_extension(cli, extension, False)'
+  '';
   bridge = pkgs.writeShellScriptBin "office-deadbolt" ''
-    [[ ''${1:-} == check ]] || { echo "blocked: Windows Deadbolt installer" >&2; exit 1; }
+    case ''${1:-} in
+      check) action=check ;;
+      register) action=install ;;
+      *) echo "blocked: Windows Deadbolt installer; use register with an installed CLI and extension" >&2; exit 1 ;;
+    esac
     set -eu
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.curl pkgs.bash ]}:/usr/bin
     [[ -e /proc/sys/fs/binfmt_misc/WSLInterop ]] || { echo "Deadbolt requires WSL interop" >&2; exit 1; }
     [[ -x "$HOME/.local/bin/deadbolt" ]] || { echo "Install the Windows user's WSL Deadbolt CLI first" >&2; exit 1; }
-    exec ${pkgs.python3}/bin/python3 -I ${../../../packages/browser/scripts}/deadbolt.py "$@"
+    exec ${pkgs.python3}/bin/python3 -I ${registration}/deadbolt.py "$action"
   '';
 in {
   options.office.browser = {
@@ -75,6 +86,10 @@ in {
     };
     office.agent.mcp.browse = lib.mkIf cfg.browse { command = [ "${browse}/bin/browse" "mcp" ]; };
     home.packages = lib.optional cfg.deadbolt bridge;
+    office.manifest.ownerInstalled = {
+      chrome = lib.mkIf cfg.systemChrome chrome;
+      deadbolt = lib.mkIf cfg.deadbolt "${config.home.homeDirectory}/.local/bin/deadbolt";
+    };
     office.checks.browser = ''
       ${agent}/bin/agent-browser --version
       [[ -x ${chrome} ]] || { echo "Missing ${chrome}" >&2; exit 1; }

@@ -2,7 +2,11 @@
 let
   cfg = config.office.hex;
   launcher = pkgs.writeShellScriptBin "hex" ''
-    if [[ ''${1:-} == model && ''${2:-} == install ]]; then echo "blocked: Hex model installation" >&2; exit 1; fi
+    model=false
+    for arg in "$@"; do
+      if [[ $arg == model ]]; then model=true; fi
+      if [[ $model == true && $arg == install ]]; then echo "blocked: Hex model installation" >&2; exit 1; fi
+    done
     export PATH=${pkgs.coreutils}/bin:/usr/bin
     ${if cfg.executable == null then ''
       exec ${pkgs.bash}/bin/bash ${../../../packages/hex/bin/hex} "$@"
@@ -38,7 +42,7 @@ let
         if [[ $1 == apply ]]; then
           echo "blocked: Hex model installation" >&2; exit 1
         else
-          echo "Hex: selected model $selected, expected $model; apply or wait for download" >&2; exit 1
+          echo "Hex: selected model $selected, expected $model; install outside Office first" >&2; exit 1
         fi
       fi
     ''}

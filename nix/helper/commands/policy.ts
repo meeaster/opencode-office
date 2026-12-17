@@ -35,6 +35,7 @@ type Admission = GitPolicy & Images & {
   workspace?: Record<"repos" | "references", Record<string, { usage: string; ref: string; url: string }>>
   compose?: Project
   executor?: { catalogApps: Array<string>; apps: Record<string, { source: string }> }
+  ownerInstalled?: Record<string, string>
   claude?: unknown
   hex?: { executable: string; model?: string }
 }
@@ -260,13 +261,22 @@ export default async function policy(m: Admission, args: Array<string>) {
       for (const id of m.executor.catalogApps) { reasons.push(`blocked: Executor catalog ${id}`) }
       for (const id of Object.keys(m.executor.apps)) { reasons.push(`blocked: Executor app ${id}`) }
     }
-    for (const [id, bin] of [["Claude", m.claude ? "claude" : ""], ["Hex", m.hex?.executable]] as const) {
+    const installed = { ...m.ownerInstalled, Claude: m.claude ? "claude" : "", Hex: m.hex?.executable }
+    for (const [id, bin] of Object.entries(installed)) {
       if (!bin) { continue }
       await check(id, () => {
         const child = Bun.spawnSync([bin, "--version"], { env: { ...process.env, DISABLE_AUTOUPDATER: "1" }, timeout: 5000 })
         const version = child.stdout.toString().match(/\d+\.\d+(?:\.\d+)?/)?.[0]
         if (!child.success || !version) { throw new Error("owner-installed version not observed") }
         row(id, ["owner-installed"], { version })
+        if (id === "Hex" && m.hex?.model) {
+          const result = Bun.spawnSync([bin, "model", "list", "--json"], { timeout: 5000 })
+          const body = parse(result.stdout.toString())
+          if (!result.success || body.status !== "models" ||
+              !list(body.models).map(object).some(model => model.selected === true && model.id === m.hex?.model)) {
+            throw new Error("blocked: Hex model installation required")
+          }
+        }
       })
     }
   })
