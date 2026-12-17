@@ -4,6 +4,8 @@ cd /src
 source nix/bootstrap/bootstrap.sh
 seed
 revision=$(git rev-parse HEAD)
+content=$(git archive --format=tar HEAD | sha256sum)
+review="$revision:${content%% *}"
 mkdir -m700 "$state" "$runtime"
 cp "$here/nix.conf" "$state/nix.conf"
 export HOME="$runtime" NIX_USER_CONF_FILES="$state/nix.conf"

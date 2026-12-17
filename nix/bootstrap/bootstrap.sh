@@ -7,10 +7,9 @@ owner=$HOME
 state=$owner/.office-bootstrap
 store=/nix
 runtime=$state/runtime
-profile=$runtime/.nix-profile
 manifest=$state/generation/home-files/.local/share/office/current.json
 action=${1:-}
-yes=${2:-}
+yes=no docker=no review=
 die() { echo "bootstrap: $*" >&2; exit 1; }
 exists() { [[ -e $1 || -L $1 ]]; }
 absent() { ! exists "$1" || die "conflict: $1"; }
@@ -45,28 +44,30 @@ host() {
 }
 
 platform() {
-  absent /etc/nix
   absent /etc/xdg/nix
   if command -v nix >/dev/null; then die "foreign Nix on PATH"; fi
-  for cmd in git sudo tar xz curl; do command -v "$cmd" >/dev/null || die "base system needs $cmd"; done
+  for cmd in git tar xz curl; do command -v "$cmd" >/dev/null || die "base system needs $cmd"; done
   export USER
   USER=$(id -un)
   [[ $USER =~ ^[a-z_][a-z0-9_-]*$ ]] || die "unsupported account name"
+  reviewed
+}
+reviewed() {
   export GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
   revision=$(git -C "$root" rev-parse --verify HEAD)
   local changes
   changes=$(git -C "$root" status --porcelain --untracked-files=normal)
-  [[ -z $changes ]] || die "use a clean reviewed commit"
-  for path in flake.lock flake.nix; do
-    git -C "$root" show "$revision:$path" | cmp - "$root/$path" || die "commit mismatch: $path"
-  done
+  [[ -z $changes ]] || die "needs review: local changes"
+  local content
+  content=$(git -C "$root" archive --format=tar "$revision" | sha256sum)
+  [[ $review == "$revision:${content%% *}" ]] || die "needs review: collection revision or content mismatch"
 }
 
 # The seed's only two external inputs are sealed by their full lock (including
 # narHashes). Event times and reachability come from the reviewed verifier output.
 seed() {
   check "$here/pins.json" de273b0367ab8385a7663ed64e2b66c163a7309035da1ac0d8e5279e4f24da4c
-  check "$here/nix.conf" b9d1a3789cf0e26648223d75af25e32bc1cb92cf3d112de4124a677c4137a2ed
+  check "$here/nix.conf" 25763e691f4a1cbd714f3be6ea008c26f32a18681510b5312294a12b03aedee3
   check "$root/flake.lock" "$(pin lock)"
   check "$root/flake.nix" "$(pin flake)"
   for key in nixpkgsEvent homeManagerEvent; do
@@ -84,7 +85,7 @@ seed() {
 
 inspect() {
   if ! exists "$state"; then
-    absent "$store"
+    fresh
     [[ $action != verify ]] || die "not installed"
     return
   fi
@@ -95,31 +96,28 @@ inspect() {
   for entry in "$state"/* "$state"/.[!.]* "$state"/..?*; do
     exists "$entry" || continue
     case ${entry##*/} in
-      receipt|seen|nix.conf|runtime|helper|manager|generation|installed|inventory|checkpoint) ;;
+      receipt|seen|runtime|helper|manager|generation|installed|inventory|checkpoint) ;;
       *) die "unowned bootstrap file: $entry" ;;
     esac
   done
-  if exists "$state/nix.conf"; then
-    private "$state/nix.conf" 600
-    cmp -s "$here/nix.conf" "$state/nix.conf" || die "changed nix.conf"
-  fi
   if exists "$store"; then
-    private "$store" 755
-    private "$store/.office-owner" 600
-    cmp -s "$state/receipt" "$store/.office-owner" || die "foreign store"
-  elif exists "$state/installed"; then die "missing store"; fi
-  if exists "$runtime"; then
     private "$runtime" 700
-    if ! exists "$store" && [[ -n $(ls -A "$runtime") ]]; then die "runtime without store"; fi
+    system_files
+  else
+    fresh
+    for entry in installed inventory checkpoint helper manager generation; do absent "$state/$entry"; done
+    if exists "$runtime"; then
+      [[ -z $(ls -A "$runtime") ]] || die "runtime without store"
+    fi
   fi
-  if exists "$state/checkpoint"; then
-    private "$state/checkpoint" 600
-    [[ -d $store && -d $runtime ]] || die "missing checkpoint data"
-  fi
+  if exists "$runtime"; then private "$runtime" 700; fi
+  for entry in installed inventory checkpoint; do
+    if exists "$state/$entry"; then private "$state/$entry" 600; fi
+  done
   if exists "$state/installed"; then
-    private "$state/installed" 600
     private "$state/inventory" 600
-    [[ -f $state/seen && -f $state/nix.conf && -d $runtime ]] || die "incomplete receipt"
+    private "$state/seen" 600
+    private "$runtime" 700
   fi
   if exists "$state/seen"; then
     private "$state/seen" 600
@@ -143,21 +141,71 @@ admit() {
   (( $(clock) >= eligible )) || die "first-seen pending; retry apply at or after eligibleFrom"
 }
 
-reserve() {
-  sudo /bin/mkdir -m 0755 /nix
-  sudo /bin/chown "$UID:$(id -g)" /nix
+fresh() {
+  for path in "$store" /etc/nix /etc/systemd/system/nix-daemon.{service,socket}; do absent "$path"; done
+  if getent group nixbld >/dev/null; then die "conflict: build group"; fi
+  for path in nixbld{1..4}; do
+    if getent passwd "$path" >/dev/null; then die "conflict: $path"; fi
+  done
+}
+system_owned() {
+  [[ ! -L $1 && $(stat -c %u:%a "$1") == "0:$2" ]] || die "unsafe ownership or mode: $1"
+}
+system_files() {
+  system_owned /nix 755
+  system_owned /nix/.office-owner 644
+  [[ $(</nix/.office-owner) == "$identity_sum" ]] || die "foreign store"
+  system_owned /etc/nix 755
+  system_owned /etc/nix/nix.conf 644
+  cmp -s "$here/nix.conf" /etc/nix/nix.conf || die "changed nix.conf"
+  system_owned /nix/store 1775
+  [[ $(stat -c %G /nix/store) == nixbld && ! -w /nix/store ]] || die "unsafe store"
+  [[ -L /nix/office && $(readlink /nix/office) == /nix/store/*-nix-"$version" &&
+     ! -w /nix/office/bin/nix && ! -w /nix/office/bin/nix-daemon ]] || die "unsafe Nix release"
+  system_owned /nix/var 755
+  system_owned /nix/var/nix 755
+  system_owned /nix/var/nix/db 755
+  system_owned /nix/var/nix/db/db.sqlite 644
+  system_owned /etc/systemd/system/nix-daemon.service 644
+  local builder
+  for builder in nixbld{1..4}; do
+    [[ $(id -gn "$builder") == nixbld && $(getent passwd "$builder") == *:/usr/sbin/nologin ]] || die "missing $builder"
+  done
+  [[ " $(id -Gn) " != *" nixbld "* ]] || die "client in build group"
+  [[ $(getent group nixbld) == *:nixbld1,nixbld2,nixbld3,nixbld4 ]] || die "unexpected build group"
+  if [[ $docker == yes ]]; then
+    for path in /etc/subuid /etc/subgid; do grep -Fxq "$USER:1000000:65536" "$path" || die "missing mapping"; done
+    [[ -f /var/lib/systemd/linger/$USER ]] || die "missing lingering"
+  fi
+}
+service() {
+  systemctl is-enabled --quiet nix-daemon.service || die "daemon disabled"
+  systemctl is-active --quiet nix-daemon.service || die "daemon unavailable"
+}
+daemon() {
+  system_files
+  service
+  local ping probe
+  ping=$(nix store info --json)
+  grep -Eq '"trusted":[ ]?(false|0)' <<<"$ping" || die "expected untrusted daemon client: $ping"
+  probe=$(nix --option substituters https://invalid.invalid/ \
+    --option trusted-public-keys invalid:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= \
+    path-info /nix/office 2>&1) || die "daemon probe failed: $probe"
+  grep -Ei 'ignor.*(invalid.invalid|substituters)' <<<"$probe" || die "missing cache refusal: $probe"
+  grep -Ei 'ignor.*trusted-public-keys' <<<"$probe" || die "missing key refusal: $probe"
+}
+admin() {
+  local script
+  reviewed
+  script=$(git -C "$root" show "$revision:nix/bootstrap/admin.sh")
+  sudo -k /usr/bin/env -i /bin/bash -c "$script" office-admin "$action" "$USER" "$identity_sum" "$(<"$here/nix.conf")" "$docker" "$hash"
 }
 installer() {
   scratch=$(mktemp -d /tmp/office-bootstrap.XXXXXXXX)
   trap 'rm -rf -- "$scratch"' EXIT
   fetch "$url" -o "$scratch/nix.tar.xz"
   check "$scratch/nix.tar.xz" "$hash"
-  tar -xJf "$scratch/nix.tar.xz" -C "$scratch"
-  if ! exists "$store"; then
-    reserve
-    cp "$state/receipt" "$store/.office-owner"
-  fi
-  NIX_BECOME=false "$scratch/nix-$version-x86_64-linux/install" --no-daemon --no-channel-add --no-modify-profile
+  admin <"$scratch/nix.tar.xz"
   rm -rf -- "$scratch"
   trap - EXIT
 }
@@ -176,6 +224,7 @@ use-registries = false
 CONF
 }
 build() {
+  reviewed
   local flake="git+file://$root?rev=$revision" drv
   nix build --no-update-lock-file --out-link "$state/helper" "$flake#office"
   nix build --no-update-lock-file --out-link "$state/manager" "$flake#home-manager"
@@ -194,8 +243,9 @@ outputs() {
   done
 }
 verify() {
-  [[ -v eligible && $(clock) -ge $eligible && -f $state/installed && -f $state/nix.conf ]] || die "incomplete installation"
+  [[ -v eligible && $(clock) -ge $eligible && -f $state/installed ]] || die "incomplete installation"
   private "$state/installed" 600
+  daemon
   verify_generation
 }
 verify_generation() {
@@ -209,83 +259,92 @@ verify_generation() {
   echo "Verified seed generation; activation requires separate review."
 }
 
-# Only pristine, dedicated trees can be withdrawn. Include additions, modes,
-# symlink targets and timestamps; don't follow links into other trees.
+# The daemon updates its own SQLite and lock files. Seal the store entries
+# and dedicated home, not timestamps on those live daemon databases.
 inventory() {
-  find "$store" "$runtime" -xdev -printf '%p %y %i %m %U %G %s %T@ %C@ %l\0' | LC_ALL=C sort -z | sha256sum
+  {
+    find "$store" -mindepth 1 -maxdepth 1 -printf '%p %y %i %m %U %G %l\0'
+    find "$store/store" -mindepth 1 -maxdepth 1 -printf '%p %y %i %m %U %G %l\0'
+    find "$runtime" -xdev -type f ! -path "$runtime/.cache/*" -exec sha256sum -z {} +
+    find "$runtime" -xdev -printf '%p %y %i %m %U %G %l\0'
+  } | LC_ALL=C sort -z | sha256sum
 }
-checkpoint() {
-  private "$state/checkpoint" 600
-  local current
-  current=$(inventory)
-  [[ $current == "$(<"$state/checkpoint")" ]] || die "interrupted store changed; review separately"
-  for path in "$state"/{helper,manager,generation,inventory}; do absent "$path"; done
+withdraw() {
+  if exists "$state/installed"; then
+    [[ $(outputs) == "$(<"$state/installed")" ]] || die "changed roots"
+    [[ $(inventory) == "$(<"$state/inventory")" ]] || die "store or runtime changed; preserve and review separately"
+  else
+    [[ -f $state/checkpoint && $(inventory) == "$(<"$state/checkpoint")" ]] || die "incomplete or changed store"
+  fi
+  consent "Administrator: stop and disable daemon, remove unit, restore account files and optional lingering, delete dedicated /nix and /etc/nix?"
+  admin </dev/null
 }
-
 uninstall() {
   if ! exists "$state"; then echo "Nothing installed"; return; fi
-  if exists "$store"; then
-    if exists "$state/installed"; then
-      local current links
-      current=$(inventory)
-      links=$(outputs)
-      [[ $current == "$(<"$state/inventory")" ]] || die "store or runtime changed; preserve and review separately"
-      [[ $links == "$(<"$state/installed")" ]] || die "changed roots"
-    else
-      checkpoint
-    fi
-  fi
-  consent "Remove receipt-listed bootstrap files and pristine dedicated runtime/store only; sudo rmdir /nix."
-  if exists "$store"; then
-    find "$store" "$runtime" -xdev -type d -exec chmod u+w {} +
-    find "$store" "$runtime" -xdev -depth -mindepth 1 -delete
-    sudo /bin/rmdir /nix
-    if exists "$state/installed"; then rm "$state"/{helper,manager,generation,installed,inventory}; fi
-    rm -f "$state/checkpoint"
-  fi
-  if exists "$runtime"; then rmdir "$runtime"; fi
-  rm -f "$state"/{seen,nix.conf,receipt}
+  consent "Remove private receipts, runtime profile and seed generation links?"
+  if exists "$store"; then withdraw; fi
+  rm -f "$state"/{helper,manager,generation,installed,inventory,checkpoint,seen,receipt}
+  rm -rf --one-file-system "$runtime"
   rmdir "$state"
 }
-
 main() {
-  [[ $# -le 2 && $action =~ ^(plan|apply|verify|uninstall)$ && ( -z $yes || $yes == --yes ) ]] ||
-    die "usage: install plan|apply|verify|uninstall [--yes]"
+  [[ $action =~ ^(plan|apply|verify|uninstall)$ ]] || die "usage: install plan|apply|verify|uninstall REV:SHA256 [--rootless-docker] [--yes]"
+  review=${2:-}
+  [[ $review =~ ^[0-9a-f]{40}:[0-9a-f]{64}$ ]] || die "needs review: provide approved REV:SHA256"
+  shift 2
+  for option in "$@"; do
+    case $option in
+      --yes) yes=--yes ;;
+      --rootless-docker) docker=yes ;;
+      *) die "unexpected option: $option" ;;
+    esac
+  done
   host
   seed
   run
 }
-
 run() {
   receipt="Nix $version $url $hash
-$owner $UID $root $revision
-$state/{receipt,seen,nix.conf,runtime,helper,manager,generation,installed,inventory,checkpoint}
+$owner $UID $root $review docker=$docker
+$state/{receipt,seen,runtime,helper,manager,generation,installed,inventory,checkpoint}
 $store (dedicated, including .office-owner)"
+  identity_sum=$(printf '%s\n' "$receipt" | sha256sum)
+  identity_sum=${identity_sum%% *}
   inspect
   echo "$receipt"
-  echo "sudo mkdir/chown /nix; single-user, no daemon, channel or profile edits."
-  echo "Build locked Home Manager, Office helper and empty personal generation (no switch)."
-  echo "Separate consents (not executed): WSL systemd, lingering, daemon units, subuid/subgid, rootless Docker."
+  approvals=(
+    "Create root-owned /nix and /etc/nix; save protected account rollback files."
+    "Create system group nixbld and non-login system users nixbld1 through nixbld4."
+    "Install pinned Nix $version from the verified archive into /nix/store; register database and GC root."
+    "Write root-owned /etc/nix/nix.conf as below."
+    "Write /etc/systemd/system/nix-daemon.service; reload, enable and start it."
+  )
+  if [[ $docker == yes ]]; then
+    approvals+=("Assign $USER 1000000-1065535 in /etc/subuid and /etc/subgid." "Enable lingering for $USER.")
+  fi
+  printf 'Administrator approval: %s\n' "${approvals[@]}"
   cat "$here/nix.conf"
+  echo "User: build locked Home Manager, Office helper and empty personal generation (no switch)."
   case $action in
     plan) return ;;
     uninstall) uninstall; return ;;
     apply) admit ;;
   esac
-  export HOME="$runtime" NIX_USER_CONF_FILES="$state/nix.conf" PATH="$profile/bin:$PATH"
+  export HOME="$runtime" NIX_REMOTE=daemon PATH="/nix/office/bin:$PATH"
   if [[ $action == verify ]] || exists "$state/installed"; then verify; return; fi
-  if exists "$store"; then
-    checkpoint
-    settings
-  else
-    consent "Download verified Nix, write the above config, create /nix with sudo and run the single-user installer?"
-    for path in "$state"/{helper,manager,generation,inventory,checkpoint}; do absent "$path"; done
-    if ! exists "$state/nix.conf"; then cp "$here/nix.conf" "$state/nix.conf"; fi
+  if ! exists "$store"; then
+    for approval in "${approvals[@]}"; do consent "$approval"; done
     if ! exists "$runtime"; then mkdir "$runtime"; fi
     installer
-    settings
+  fi
+  daemon
+  settings
+  if exists "$state/checkpoint"; then
+    [[ $(inventory) == "$(<"$state/checkpoint")" ]] || die "interrupted store changed; review separately"
+  else
     inventory >"$state/checkpoint"
   fi
+  for path in "$state"/{helper,manager,generation,inventory}; do absent "$path"; done
   consent "Trust this exact reviewed seed and build its three roots from the frozen lock?"
   build
   outputs >"$state/installed"
