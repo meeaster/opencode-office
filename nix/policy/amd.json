@@ -1,0 +1,15 @@
+{
+  "fingerprint": "CA8BB4727A47B4D09B4EE8969386B48A1A693C5C",
+  "independentlyVerified": false,
+  "origin": "repo.radeon.com",
+  "suite": "noble",
+  "version": "7.2.4",
+  "packages": {
+    "comgr": { "version": "3.0.0.70204-93~24.04", "size": "58023494" },
+    "hip-runtime-amd": { "version": "7.2.53211.70204-93~24.04", "size": "13391130" },
+    "hsa-rocr": { "version": "1.18.0.70204-93~24.04", "size": "1661210" },
+    "rocm-core": { "version": "7.2.4.70204-93~24.04", "size": "32692" },
+    "rocminfo": { "version": "1.0.0.70204-93~24.04", "size": "28540" },
+    "rocprofiler-register": { "version": "0.6.0.70204-93~24.04", "size": "242888" }
+  }
+}
