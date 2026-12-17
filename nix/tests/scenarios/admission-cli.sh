@@ -24,10 +24,12 @@ if office policy admit /src --json >/out/policy-admit.json; then fail "unverifie
 jq -e '(.ok|not) and any(.paths[]; .evidence.kind=="github-release-api-time" and (.classes|index("age"))) and
   any(.paths[]; .evidence.kind=="first-seen-pending" and .evidence.eligibleFrom and (.classes|index("age")|not)) and
   any(.paths[]; .evidence.kind=="declared-unverified" and (.path|contains("awscli.amazonaws.com"))) and
+  ([.reasons[] | select(startswith("https://repo.radeon.com/") and endswith("declared-unverified: AMD signing key needs independent validation"))] | length == 6) and
   any(.paths[]; .evidence.name=="@atlassian/twg-cli-linux-x64" and (.classes|index("screened"))) and
   any(.paths[]; (.path|contains("anomalyco/baku/tar.gz/")) and .evidence.kind=="forge-event" and (.classes|index("age"))) and
   all(.paths[]|select(.evidence.kind=="declared-unverified"); .classes==[])' /out/policy-admit.json
 cp "$(jq -r .stateDir "$MANIFEST")/admission/first-seen.json" /out/first-seen.json
+jq -e 'all(keys[]; startswith("https://repo.radeon.com/") | not)' /out/first-seen.json
 pass "real collection distinguishes verified, pending and blocked pins"
 source /src/nix/modules/tools/admit.bash
 jq -e '.ok and (.reasons == []) and any(.paths[]; .path | contains("oven-sh/bun")) and any(.paths[]; .path | contains("pnpm/pnpm"))' "$HOME/admission.json"

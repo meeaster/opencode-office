@@ -1,4 +1,16 @@
 {
+  "github:NixOS/nixpkgs/d815b463e76b8d814df2662ae6eabf3151e1f9aa": {
+    "kind": "forge-event",
+    "time": "2026-12-11T23:35:19Z",
+    "metadata": "https://api.github.com/repos/NixOS/nixpkgs/actions/runs/48899094873",
+    "reachable": "https://api.github.com/repos/NixOS/nixpkgs/compare/nixos-26.11...d815b463e76b8d814df2662ae6eabf3151e1f9aa?per_page=1"
+  },
+  "github:nix-community/home-manager/2020811f261f0a8257e5da64fcff740fb11e6b2e": {
+    "kind": "forge-event",
+    "time": "2026-12-12T01:51:39Z",
+    "metadata": "https://api.github.com/repos/nix-community/home-manager/actions/runs/48915531704",
+    "reachable": "https://api.github.com/repos/nix-community/home-manager/compare/release-26.11...2020811f261f0a8257e5da64fcff740fb11e6b2e?per_page=1"
+  },
   "github:anomalyco/rune/5f247285e0524a0dce00b1ab65682428e6e19eb3": {
     "kind": "forge-event",
     "time": "2026-12-12T04:42:40Z",
@@ -10,6 +22,12 @@
     "time": "2024-11-12T21:35:36Z",
     "metadata": "https://api.github.com/repos/fdellwing/zsh-bat/pulls/3",
     "reachable": "https://api.github.com/repos/fdellwing/zsh-bat/compare/HEAD...467337613c1c220c0d01d69b19d2892935f43e9f?per_page=1"
+  },
+  "github:anomalyco/baku/6f66abc372071d192bc8875b97ec1c2caf73a1df": {
+    "kind": "forge-event",
+    "time": "2026-12-13T23:32:18Z",
+    "metadata": "https://api.github.com/repos/anomalyco/baku/actions/runs/49179316962",
+    "reachable": "https://api.github.com/repos/anomalyco/baku/compare/HEAD...6f66abc372071d192bc8875b97ec1c2caf73a1df?per_page=1"
   },
   "https://github.com/DataDog/pup/releases/download/v3.2.1/pup_3.2.1_Linux_x86_64.tar.gz": {
     "kind": "github-release-api-time",
@@ -115,17 +133,5 @@
     "created": "2026-09-29T21:26:06Z",
     "hash": "930b93e49d46664b8720fbdab3d16705641ba8c0c232b2f72b739ce635f57e43",
     "metadata": "https://api.github.com/repos/xdevplatform/xurl/releases/tags/v1.3.4"
-  },
-  "github:NixOS/nixpkgs/d815b463e76b8d814df2662ae6eabf3151e1f9aa": {
-    "kind": "forge-event",
-    "time": "2026-12-11T23:35:19Z",
-    "metadata": "https://api.github.com/repos/NixOS/nixpkgs/actions/runs/48899094873",
-    "reachable": "https://api.github.com/repos/NixOS/nixpkgs/compare/nixos-26.11...d815b463e76b8d814df2662ae6eabf3151e1f9aa?per_page=1"
-  },
-  "github:nix-community/home-manager/2020811f261f0a8257e5da64fcff740fb11e6b2e": {
-    "kind": "forge-event",
-    "time": "2026-12-12T01:51:39Z",
-    "metadata": "https://api.github.com/repos/nix-community/home-manager/actions/runs/48915531704",
-    "reachable": "https://api.github.com/repos/nix-community/home-manager/compare/release-26.11...2020811f261f0a8257e5da64fcff740fb11e6b2e?per_page=1"
   }
 }

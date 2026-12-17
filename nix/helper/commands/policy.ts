@@ -132,7 +132,7 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
   const confirm = observer(p.url, hex)
   const key = `${p.url}#sha256=${hex}`
   let evidence = observations(m.stateDir)[key]
-  if (observe && (!evidence || verify)) {
+  if (observe && (!evidence || verify || confirm.reconfirm)) {
     await confirm()
     evidence = observeExact(m.stateDir, key, p.url)
   }

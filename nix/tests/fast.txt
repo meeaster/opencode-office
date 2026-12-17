@@ -1,5 +1,8 @@
 # Fast allowlist: evaluation, expected refusals and local logic only.
 admission-evaluation
+# Local installer recorder and evaluation of the frozen seed; no installation.
+bootstrap-recorder
+bootstrap-seed
 tools-compat-map
 tools-compat-refusal
 update-discovery
@@ -15,6 +18,7 @@ workspace-diagnostics
 # agent-image             OCI build and startup
 # agent-runtime           live agent readiness
 # agent-skills            skill delivery closure
+# bootstrap-build         realizes the full seed generation
 # foundation              builds and activates multiple profiles
 # foundation-diagnostics  activates standalone contributions
 # foundation-distribution module upgrades and rollback
