@@ -1,0 +1,54 @@
+owner
+export ZDOTDIR="$HOME/zdir" TERM=xterm-256color
+mkdir -p "$ZDOTDIR" "$HOME/office/shell" "$HOME/fake"
+echo 'export FROM_USER=yes' > "$ZDOTDIR/.zshrc"
+cp "$ZDOTDIR/.zshrc" "$HOME/original"
+sed -i '2i\  office.shell.enable = true;' office.nix
+activate
+cmp "$ZDOTDIR/.zshrc" "$HOME/original"
+test ! -e "$HOME/.zshrc"
+pass "no startup edit without consent"
+# With or without the separate seeds module, exercise the actual prompt.
+cp "$(jq -r .seeds.shell "$MANIFEST")/p10k.zsh" "$HOME/office/shell/p10k.zsh"
+echo 'export FROM_SEED=yes' >"$HOME/office/shell/interactive.zsh"
+sed -i '2i\  office.shell.editZshrc = true; office.shell.firewallExecutable = "/home/dev/fake/sfw";' office.nix
+activate
+activate
+test "$(grep -c init.zsh "$ZDOTDIR/.zshrc")" = 1
+test -w "$ZDOTDIR/.zshrc" && test ! -L "$ZDOTDIR/.zshrc"
+pass "consent respects ZDOTDIR and keeps one line"
+for n in curl wget wslview; do
+  printf '#!%s\necho called >> "$HOME/network"; exit 1\n' "$(command -v bash)" >"$HOME/fake/$n"
+  chmod +x "$HOME/fake/$n"
+done
+PATH="$HOME/fake:$PATH" zsh -ic '
+  print -r -- "$plugins"
+  alias gst
+  alias | grep bat
+  print -rl -- ${(k)functions} | grep -E "^(p10k|_zsh_autosuggest_start|-fast-highlight-string-process)$"
+  [[ $FROM_USER = yes && $FROM_SEED = yes && $BROWSER = wslview ]] &&
+  (( $+aliases[gst] && $+functions[p10k] && $+functions[_zsh_autosuggest_start] && $+functions[-fast-highlight-string-process] ))
+' >"$HOME/output" 2>&1 || { cat "$HOME/output"; exit 1; }
+cat "$HOME/output"
+test ! -e "$HOME/network"
+test -s "$HOME/.cache/fast-syntax-highlighting/secondary_theme.zsh"
+printf '#!%s\necho "$@ $pnpm_config_minimum_release_age" > "$HOME/firewall"; exit 39\n' "$(command -v bash)" >"$HOME/fake/sfw"
+chmod +x "$HOME/fake/sfw"
+status=0
+zsh -ic 'path=("$HOME/fake" $path); cd /tmp; npm --version' || status=$?
+test "$status" = 39
+grep -Fx 'npm --version 4320' "$HOME/firewall"
+pass "firewall refusal propagated after changing directory"
+grep -E '^cat=.*/bat$' "$HOME/output"
+pass "real prompt and four plugins, WSL fixture, no curl or wget at startup"
+sed -i '2i\  office.shell.theme = "disabled"; office.shell.plugins = [ "zsh-autosuggestions" "git" ];' office.nix
+activate
+zsh -ic '[[ "$plugins" = "zsh-autosuggestions git" && -z $ZSH_THEME ]] && (( !$+functions[p10k] ))'
+test ! -e "$HOME/.nix-profile/bin/bat"
+pass "plugin order, disabled theme and conditional bat"
+git restore office.nix
+activate
+test ! -e "$HOME/.local/share/office/init.zsh"
+grep FROM_USER "$ZDOTDIR/.zshrc"
+grep FROM_SEED "$HOME/office/shell/interactive.zsh"
+pass "withdrawal keeps personal files"
