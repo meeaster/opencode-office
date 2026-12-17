@@ -3,7 +3,7 @@ mkdir config state
 cd config
 git init -q
 echo '{"version":7,"nodes":{"root":{}},"root":"root"}' >flake.lock
-echo 'throw "must not evaluate this fixture"' >flake.nix
+echo '{ outputs = _: { homeConfigurations.personal.activationPackage = throw "fixture build refused"; }; }' >flake.nix
 cat >"$HOME/notify" <<'SH'
 #!/bin/sh
 echo "$1" >"$HOME/message"
@@ -17,6 +17,11 @@ test "$stage" != "$1"
 test "$stage" != "$HOME/config"
 jq -e '.tools.opencode.version=="2.5.2" and .tools.mock.version=="1.0.0"' "$stage/tools.lock.json" >/dev/null
 cp "$stage/tools.lock.json" "$HOME/proposed"
+if test -e "$HOME/incomplete"; then echo '{"ok":true}'; exit 0; fi
+if test -e "$HOME/allow"; then
+  echo '{"ok":true,"tools":{"opencode":{"status":"admitted","reason":"fixture"},"mock":{"status":"held","reason":"explicit hold"}}}'
+  exit 0
+fi
 echo '{"ok":false,"tools":{"opencode":{"status":"refused","reason":"fixture digest mismatch"},"mock":{"status":"held","reason":"explicit hold"}}}'
 exit 1
 SH
@@ -99,6 +104,17 @@ for mode in manual automatic; do
     (.tools.opencode.reason|contains("fixture digest mismatch")) and (.tools.opencode|has("latestEligible")|not)'
 done
 pass "manual and automatic stage the same lock; fixture refusal in status leaves working bytes intact"
+touch "$HOME/incomplete"
+if run manual; then fail "accepted incomplete admission"; fi
+status | jq -e '.updates.last.phase=="admission" and (.tools.opencode.reason|contains("missing admission result"))'
+rm "$HOME/incomplete"
+touch "$HOME/allow"
+if run automatic --timer >"$HOME/build-log" 2>&1; then fail "failed build accepted"; fi
+grep -F 'fixture build refused' "$HOME/build-log"
+status | jq -e '.updates.last.phase=="build" and .updates.last.status=="failed"'
+cmp tools.lock.json "$HOME/baseline"
+git diff --exit-code HEAD
+pass "missing verdict refused; real offline build failure after fixture approval leaves lock byte-identical"
 
 # Check that the actual module binds a scheduled update to the evaluated source.
 owner
