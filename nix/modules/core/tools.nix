@@ -3,13 +3,20 @@ let
   inherit (lib) mkOption types;
   inherit (config.office) tools toolsLock;
   locked = import ../../lib/locked-tool.nix { inherit pkgs toolsLock; };
-  tool = types.submodule ({ name, config, ... }:
-  let
-    id = if name == "claude" then "claude-code" else name;
-    upstream = config.source == "upstream";
-  in {
+  recipes = builtins.readDir ../tools/recipes;
+  meets = import ../tools/at-least.nix lib;
+  tool = types.submodule ({ name, config, options, ... }:
+    let
+      id = if name == "claude" then "claude-code" else name;
+      upstream = config.source == "upstream";
+      custom = options.package.highestPrio < (lib.mkOptionDefault null).priority;
+      suitable = lib.all (meets (lib.getVersion config.stock)) (lib.attrValues config.floors);
+    in {
     options = {
-      source = mkOption { type = types.enum [ "nixpkgs" "upstream" ]; default = "nixpkgs"; };
+      source = mkOption {
+        type = types.enum [ "nixpkgs" "upstream" ];
+        default = if recipes ? ${id} && !custom && !suitable then "upstream" else "nixpkgs";
+      };
       recipe = mkOption { type = types.nullOr types.str; readOnly = true; default = if upstream then id else null; };
       stock = mkOption {
         type = types.package;
@@ -71,7 +78,7 @@ in {
           message = "office.tools.${id}: select a package matching hold ${toString t.hold} (got ${version})";
         }
       ] ++ lib.mapAttrsToList (who: floor: {
-        assertion = import ../tools/at-least.nix lib version floor;
+        assertion = meets version floor;
         message = "office.tools.${id}: ${who} needs >= ${floor}; got ${version}";
       }) t.floors) tools);
     home.packages = lib.mapAttrsToList verified tools;

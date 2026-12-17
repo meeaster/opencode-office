@@ -69,7 +69,7 @@ else pkgs.stdenvNoCC.mkDerivation {
     export HOME="$TMPDIR" DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1
     result=$(timeout 30 "$out/bin/${lib.head smoke}" ${lib.escapeShellArgs (lib.tail smoke)})
     echo "$result"
-    grep -Fw -- "$version" <<<"''${result//v$version/$version}"
+    grep -Eq "(^|[[:space:]])v?''${version//./[.]}([[:space:]]|$)" <<<"$result"
   '';
   meta = { mainProgram = main; platforms = lib.attrNames recipe.systems; };
 }

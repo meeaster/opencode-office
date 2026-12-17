@@ -5,7 +5,6 @@ let
   inherit (o) agent;
   cfg = o.opencode;
   inherit (o.tools.opencode) package;
-  floor = "2.5.0";
   inherit (cfg) server;
   json = pkgs.formats.json {};
   plugins = lib.filterAttrs (_: p: p.opencode != null) agent.plugins;
@@ -131,11 +130,9 @@ in {
       office.opencode.configDir = configDir;
       office.tools.opencode = {
         stock = cfg.package;
-        source = lib.mkDefault (if import ../tools/at-least.nix lib (lib.getVersion cfg.package) floor
-          then "nixpkgs" else "upstream");
         exposed = launcher;
         bins = [ "opencode" ];
-        floors.opencode = floor;
+        floors.opencode = "2.5.0";
       };
       office.manifest.opencodeConfig = "${configDir}";
       office.manifest.agent = expect;

@@ -60,6 +60,9 @@ cat >>office.nix <<'NIX'
 }
 NIX
 commit fixtures
+sed -i 's/hold = "3.2.1"/hold = "3.2.2"/' office.nix
+reject "matching hold 3.2.2"
+git restore office.nix
 sed -i 's|github.com/astral-sh|example.invalid/astral-sh|' tools.lock.json
 reject 'publisher URL or integrity mismatch'
 git restore tools.lock.json
