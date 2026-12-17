@@ -1,8 +1,9 @@
 import { file as bunFile, serve, sleep } from "bun"
-const output = text => process.stdout.write(text + "\n")
+import { createHash } from "node:crypto"
 import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs"
 import assert from "node:assert/strict"
 
+const output = text => process.stdout.write(text + "\n")
 const home = process.env.HOME
 const { desktop, dir } = await bunFile(process.env.MANIFEST).json()
 const { token, port } = await bunFile(desktop.connection).json()
@@ -99,7 +100,19 @@ assert.deepEqual((await request("/api/knowledge/review")).windows, [])
 output("PASS: knowledge library, source, review and symlink refusal")
 writeFileSync(dir + "/workflows/demo/skill/SKILL.md", "---\nname: Demo\n---\n" + password)
 writeFileSync(config, JSON.stringify({ nested: { apiKey: password } }))
-assert.equal((await get("workflows")).workflows[0].name, "Demo")
+const runs = dir + "/workflows/demo/runs"
+mkdirSync(runs)
+const run = {
+  version: 1, runId: "r1", workflow: "demo", sessionId: session.id, status: "completed",
+  startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:01.000Z", durationMs: 1000,
+  summary: {}, capture: {}, revision: {}, byModel: [], byRole: [], executions: [], requests: [],
+  tools: [], rates: [], compactions: [],
+}
+writeFileSync(runs + "/2026-01-01T00-00-00.000Z_r1.json", JSON.stringify(run))
+const demo = (await get("workflows")).workflows[0]
+assert.equal(demo.name, "Demo")
+assert.equal(demo.latest.runId, "r1")
+assert.deepEqual(await request("/api/workflows/demo/runs/r1"), { ...run, workflowName: "Demo" })
 assert.equal((await request("/api/workflows/demo")).config.nested.apiKey, "[redacted]")
 output("PASS: workflow list, document redaction and no skill body")
 for (let i = 0; i < 2; i++) {
@@ -143,6 +156,10 @@ await request("/api/cron/score", 422)
 assert.equal((await get("opencode")).state, "unverified")
 writeFileSync(config, "{" + password)
 await request("/api/workflows/demo", 500)
+const review = home + "/.local/state/knowledge-maintenance/" + createHash("sha256").update(dir).digest("hex").slice(0, 20)
+mkdirSync(review, { recursive: true })
+writeFileSync(review + "/review.sqlite", password)
+assert.match((await request("/api/knowledge/review")).error, /Cannot read/)
 await request("/api/knowledge/record?path=../password", 404)
 output("PASS: malformed providers, bad workflow JSON and traversal blocked")
 write("mode", "unavailable")

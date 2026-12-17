@@ -53,18 +53,28 @@ The bundled Packages page shows the serving generation's tool inventory. A modul
 
 The crate exports `pub fn page() -> Box<dyn office_ui::Page>`; see `packages/office/desktop/ui`. The Bun module exports `handle({ office, tools, request, path })` returning a Response or Promise, with `/api/notes` removed from `path`. Use `tools.<id>.bins.<name>` for generation-bound commands. For relative imports use `"${./server}/api.mjs"` to include the directory. Optional `events({ office, tools, invalidate })` starts a watcher and calls `invalidate(key)` when the UI should refresh. Subscribers receive the owners on connect and coalesced key lists over `/events`. Legacy Effect handlers need adapters; they are not auto-discovered.
 
-### Desktop integration gaps
+### Built-in read-only APIs
 
-The assembled workspace includes the Office Packages page, plus the GitHub,
-Atlassian (with TWG), Cron (with jobs), Knowledge, OpenCode and Workflows crates
-when their modules are active. **Only the Office inventory has a built-in API**,
-and it lists activated tools rather than the legacy package graph. GitHub
-queries, Jira boards, timer scores, knowledge browsing, OpenCode context and
-workflow history still require adapters for their legacy handlers and change
-events. These pages cannot fetch their data yet. Compare `.desktop.pages`
-and `.desktop.apis` in `~/.local/share/office/current.json` after switching;
-the full-inventory scenario verifies page assembly, not Windows rendering or
-the missing endpoints.
+With Desktop enabled, each page below registers its API under `/api/<owner>`.
+Compare `.desktop.pages` and `.desktop.apis` in the activated manifest. Switch
+and approve the Desktop service with `office up --upgrade` to change its
+settings, handlers or tool versions. The Office page lists activated tools.
+
+| Owner | Selection and data |
+| --- | --- |
+| github | Enable GitHub. The service user's `gh` login supplies pull lists, detail, Jira links and contributions, independently of MCP. |
+| atlassian | Enable Atlassian with TWG. Set `jira.site` and `jira.boards` and log in with `twg` for active sprints, backlog and issue detail. |
+| cron | Enable at least one job. Score uses the service generation's schedules, Home Manager unit files, live user manager and today's journal. |
+| knowledge | Enable Knowledge. Library, source/evidence records and local review history follow workspace and database changes. |
+| workflows | Enable Workflows. Read the catalog, documents and run history. Keep private values outside documents: config redaction recognizes sensitive key names, not secret text. |
+| opencode | Enable OpenCode. For activity, automations and context inspection configure its managed server. The user unit PID, executable, local listener and authenticated API must agree. Context detail can include prompt text. |
+
+The four local pages subscribe to `/events` and refresh on reconnect. GitHub
+and Jira use explicit refresh and the package readers' caches. API delivery
+reuses package decoders and projections with a locked Bun/Effect runtime.
+`nix/tests/run.sh windows-desktop-api` starts the real Linux API with fixture
+GH, TWG, user manager, journal and loopback OpenCode responses; it checks
+access failures, malformed and unavailable data, and live reconnection.
 
 ## Acquisition
 
@@ -88,7 +98,7 @@ Run on a disposable authorized Windows host with the above settings, never in a 
   office-desktop build && office-desktop open
   ```
 
-  Verify the shortcut, page navigation, refresh, theme persistence and window replacement, then close and run `office-desktop uninstall`. The Linux checks cover workspace assembly, API and events. OpenCode, Cron, Workflows, Knowledge, GitHub, Jira and private pages require contributions from their respective modules.
+  Verify the shortcut, page navigation, refresh, theme persistence and window replacement, then close and run `office-desktop uninstall`. The Linux checks cover workspace assembly, API and events. Check the six built-in pages with real data, especially context detail and review/run history. Native rendering, real logins and live provider data are unverified.
 - On an unlocked desktop: `agent-desktop --version && office ready`; in a fresh session call `desktop_status` and snapshot a test window. `hex --version && office-hex apply && office-hex check && office ready`; verify dictation and `list_meetings` with disposable data.
 - `browse pair && browse status`; open a disposable tab through the extension, restart the relay and repeat. With `deadbolt` selected run `office-deadbolt install && office-deadbolt check` and load the printed unpacked extension directory in Windows Chrome.
 - With `systemChrome` selected, provision the [Ubuntu prerequisites and update policy](../../packages/browser/system/google-chrome.toml) with the host administrator. From the collection checkout run `AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable bash packages/browser/scripts/verify-system-chrome.sh` to verify the launched process and a headless page read.

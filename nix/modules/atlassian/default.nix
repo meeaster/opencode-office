@@ -30,7 +30,7 @@ in {
     office.desktop.apis.atlassian = lib.mkIf (config.office.desktop.enable && cfg.twg) (import ../desktop/adapt.nix {
       inherit pkgs;
       name = "atlassian";
-      settings = { inherit (cfg) jira; twg = "${config.office.tools.twg.package}/bin/twg"; };
+      settings = { inherit (cfg) jira; twg = "${lib.getBin config.office.tools.twg.package}/bin/twg"; };
       prepare = ''
         substituteInPlace desktop/twg.ts --replace-fail '@office/core/tools/applied' '../effect.mjs'
       '';

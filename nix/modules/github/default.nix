@@ -33,7 +33,7 @@ in {
         office.desktop.apis.github = lib.mkIf (o.desktop.enable) (import ../desktop/adapt.nix {
           inherit pkgs;
           name = "github";
-          settings = { inherit (cfg) jira; gh = "${o.tools.gh.package}/bin/gh"; };
+          settings = { inherit (cfg) jira; gh = "${lib.getBin o.tools.gh.package}/bin/gh"; };
           prepare = ''
             cp ${../../../packages/github/jira.ts} jira.ts
             substituteInPlace desktop/server/gh.ts --replace-fail '@office/core/tools/applied' '../../effect.mjs'

@@ -19,17 +19,19 @@ let
     dontNpmBuild = true;
     installPhase = "mkdir -p $out; cp -rL node_modules $out/";
   };
-  package = ../../../packages + "/${name}";
+  package = ../../../packages + "/${name}/desktop";
   adapter = ../. + "/${name}/desktop.mjs";
   runtime = pkgs.runCommand "desktop-${name}" {} ''
     mkdir -p "$out/desktop/server"
     cd "$out"
-    ln -s ${deps}/node_modules .
-    cp ${./effect.mjs} effect.mjs
+    ${pkgs.lib.optionalString (name != "cron") ''
+      ln -s ${deps}/node_modules .
+      cp ${./effect.mjs} effect.mjs
+    ''}
     cp ${adapter} index.mjs
     cp ${pkgs.writeText "settings.json" (builtins.toJSON settings)} settings.json
-    ${if name == "atlassian" then "cp ${package}/desktop/*.ts desktop/" else
-      "cp ${package}/desktop/server/*.ts desktop/server/"}
+    ${if name == "cron" then "" else if name == "atlassian" then "cp ${package}/*.ts desktop/" else
+      "cp ${package}/server/*.ts desktop/server/"}
     chmod -R u+w desktop
     ${prepare}
   '';

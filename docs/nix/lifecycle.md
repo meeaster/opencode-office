@@ -131,6 +131,20 @@ drops privileges. A real `systemd --user` runs as `dev`. The guest sees the
 fixture store read-only underneath a disposable memory overlay. No KVM,
 host manager, host cgroups or extra container capabilities are needed.
 
+Run `nix/tests/run.sh lifecycle-reboot` for the two-boot check. A disposable
+ext4 home retains the enabled units, approval and persistent timer stamp.
+QEMU starts at 09:00 and again at 15:00 UTC on the same simulated day.
+The second user manager starts approved A with B pending and catches up
+one missed noon job. Restarting the timer does not fire it again, and
+disabling the job removes the schedule. These are two kernel boots with
+manually started user managers, not a logind login or lingering test.
+
+The [Desktop cron page](windows.md#built-in-read-only-apis) displays UTC
+minutes computed by systemd from each native calendar expression. It groups
+firings in the same minute and refuses schedules requiring more than 8192
+iterations to cover the day. The source is the approved Desktop generation,
+not a pending plan; no legacy package-default comparison is available.
+
 ## Not verified here
 
 - WSL login, reboot and lingering: in a disposable WSL account run `office up`,
@@ -141,5 +155,5 @@ host manager, host cgroups or extra container capabilities are needed.
   `home-manager switch --flake .#personal --no-update-lock-file`, then
   `office status; office up --upgrade && office status && office check`.
   The guest switches real server definitions and loaded skills on one pinned binary.
-- The legacy Desktop cron score page, native service registration and mutable
+- Real journal activity on the Windows cron page, native service registration and mutable
   upstream update timer are not provided by these modules.
