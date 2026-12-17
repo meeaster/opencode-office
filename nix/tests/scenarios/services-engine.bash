@@ -16,7 +16,9 @@ export HOME="$tmp" OFFICE_MANIFEST=$tmp/current.json
 mkdir "$tmp/work"
 sourcefile=$tmp/executor.yaml
 cp packages/executor/compose.yaml "$sourcefile"
-jq -n --slurpfile pin nix/tests/fixtures/engine-image.json --arg name "$name" --arg root "$tmp" --arg source "$sourcefile" --arg hook "$PWD/nix/modules/executor/compose.ts" '{
+hook=$PWD/nix/modules/executor/compose.ts
+if [[ ${ENGINE_TCG:-} == yes ]]; then hook=$PWD/nix/tests/fixtures/engine-ready.mjs; fi
+jq -n --slurpfile pin nix/tests/fixtures/engine-image.json --arg name "$name" --arg root "$tmp" --arg source "$sourcefile" --arg hook "$hook" '{
   name:$name, dir:($root+"/work"), stateDir:($root+"/state"),
   policy:{minimumReleaseAgeHours:72,sources:{registries:["ghcr.io"]}},
   imageLedger:($pin[0] | {(.registry+"/"+.repository+":"+.version+"@"+.digest):{releaseDate,metadata}}),
@@ -24,6 +26,13 @@ jq -n --slurpfile pin nix/tests/fixtures/engine-image.json --arg name "$name" --
 }' >"$OFFICE_MANIFEST"
 compose() { bun --no-install --no-env-file --config=/dev/null nix/helper/main.ts compose "$@"; }
 cleanup() {
+  if (( $? != 0 )); then
+    docker ps -a --filter "label=com.docker.compose.project=$project" --format '{{.ID}} {{.Status}}'
+    for id in $(docker ps -aq --filter "label=com.docker.compose.project=$project"); do
+      docker top "$id" -eo pid,comm,etime || :
+      docker logs "$id" 2>&1 | grep -Eio 'permission denied|operation not permitted|no such file|not supported|fatal|panic|listening|unhealthy|ready|timeout|migration|error|SIG[A-Z]+' | sort | uniq -c || :
+    done
+  fi
   if test -e "$tmp/state/compose/applied.json"; then compose down || return 1; fi
   for suffix in data traces; do
     volume=${project}_executor-$suffix

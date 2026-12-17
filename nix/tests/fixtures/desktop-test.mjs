@@ -24,6 +24,21 @@ const provider = serve({ hostname: "127.0.0.1", port: 4096, fetch(req) {
   if (malformed) {return new Response(password)}
   switch (new URL(req.url).pathname) {
     case "/api/info": return Response.json({ pid: process.pid, version: "2.5.1", password })
+    case "/api/experimental/session/ses_root/context/usage": return json({
+      compactionCount: 0, estimatedTotal: 3, window: { measured: 3, limit: 8192 },
+      cache: { session: { input: 1, cacheRead: 2, cacheWrite: 0 } },
+      prompt: { source: "live", tools: [], system: [
+        { source: "core/model", label: "Model", chars: 12, tokens: 3, text: "Fixture text" },
+      ] },
+      buckets: [], steps: [],
+    })
+    case "/api/experimental/session/ses_root/context/raw": return json({ parts: [{ slot: "system", category: "core", tokens: 3 }] })
+    case "/api/session/ses_outside": return json({ ...session, id: "ses_outside", location: { directory: "/elsewhere" } })
+    case "/api/experimental/session/ses_root/instructions/entries":
+    case "/api/session/ses_root/message":
+    case "/api/plugin":
+    case "/api/mcp":
+    case "/api/skill": return json([])
     case "/api/session/active": return json({ ses_root: { type: "running" } })
     case "/api/session/ses_root": return json(session)
     case "/api/session": return json([session, { ...session, id: "ses_outside", location: { directory: "/elsewhere" } }])
@@ -85,7 +100,15 @@ assert.deepEqual(snapshot.automations.rows, [])
 assert.equal((await request("/api/opencode/activity")).sessions.rows[0].id, session.id)
 const context = await request("/api/opencode/context/sessions")
 assert.deepEqual(context.sessions.map(s => s.id), [session.id])
-output("PASS: authenticated OpenCode snapshot, activity and office-scoped context")
+await request("/api/opencode/context/ses_outside", 404)
+const base = "/api/opencode/context/ses_root"
+const summary = await request(base)
+assert.equal(summary.estimate.total, 3)
+const sections = await request(base + "/sections")
+assert.ok(!JSON.stringify([summary, sections]).includes("Fixture text"))
+const detail = await request(base + "/sections/" + sections.system[0].id)
+assert.equal(detail.text, "Fixture text")
+output("PASS: authenticated OpenCode snapshot, activity, office-scoped context, summary, index and detail")
 for (const path of ["workflows/demo/skill", "knowledge/articles", "knowledge/sources"])
   {mkdirSync(dir + "/" + path, { recursive: true })}
 const article = dir + "/knowledge/articles/test.md"

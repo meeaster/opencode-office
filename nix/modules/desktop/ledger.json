@@ -6,7 +6,9 @@
     "integrity": "sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==",
     "sfw": "1.16.1",
     "admitted": "2026-12-17T14:09:09Z",
-    "verdict": "allowed"
+    "verdict": "allowed",
+    "source": "npm",
+    "name": "@types/ws"
   },
   "https://registry.npmjs.org/ws/-/ws-8.23.1.tgz": {
     "url": "https://registry.npmjs.org/ws/-/ws-8.23.1.tgz",
@@ -15,7 +17,9 @@
     "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==",
     "sfw": "1.16.1",
     "admitted": "2026-12-17T14:09:09Z",
-    "verdict": "allowed"
+    "verdict": "allowed",
+    "source": "npm",
+    "name": "ws"
   },
   "https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz": {
     "url": "https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz",
@@ -24,7 +28,9 @@
     "integrity": "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==",
     "sfw": "1.16.1",
     "admitted": "2026-12-17T14:09:09Z",
-    "verdict": "allowed"
+    "verdict": "allowed",
+    "source": "npm",
+    "name": "undici-types"
   },
   "https://registry.npmjs.org/@effect/platform-node-shared/-/platform-node-shared-4.2.1.tgz": {
     "url": "https://registry.npmjs.org/@effect/platform-node-shared/-/platform-node-shared-4.2.1.tgz",
@@ -33,7 +39,9 @@
     "integrity": "sha512-c2dtjIuXQZ9O5NfizsFnV5ecIDGx/AekcS8dMXT1WVAf+hreBypVyYnpWYjkKqCxaJUqBfFkByJWsm8yruzsMQ==",
     "sfw": "1.16.1",
     "admitted": "2026-12-17T14:09:09Z",
-    "verdict": "allowed"
+    "verdict": "allowed",
+    "source": "npm",
+    "name": "@effect/platform-node-shared"
   },
   "https://registry.npmjs.org/@types/node/-/node-26.6.6.tgz": {
     "url": "https://registry.npmjs.org/@types/node/-/node-26.6.6.tgz",
@@ -42,7 +50,9 @@
     "integrity": "sha512-MzQj+8Kx3XI40OmUAE6Qoh58ZMNstNNMwn2nfd3qWsfe7nDNSqJNzes4njhz6AHwrSHOffSLwXU6yb474Q4aog==",
     "sfw": "1.16.1",
     "admitted": "2026-12-17T14:09:09Z",
-    "verdict": "allowed"
+    "verdict": "allowed",
+    "source": "npm",
+    "name": "@types/node"
   },
   "https://registry.npmjs.org/@effect/platform-bun/-/platform-bun-4.2.1.tgz": {
     "url": "https://registry.npmjs.org/@effect/platform-bun/-/platform-bun-4.2.1.tgz",
@@ -51,7 +61,9 @@
     "integrity": "sha512-Qlb5gRX487De7gpTTcBkpBhkLqbX2LLF9PXkXDXu1Ayz6FQ7pmWc6396aa/6tGbf1rcOl5ETlprzsGQXMOflMw==",
     "sfw": "1.16.1",
     "admitted": "2026-12-17T14:09:09Z",
-    "verdict": "allowed"
+    "verdict": "allowed",
+    "source": "npm",
+    "name": "@effect/platform-bun"
   },
   "https://registry.npmjs.org/effect/-/effect-4.2.1.tgz": {
     "url": "https://registry.npmjs.org/effect/-/effect-4.2.1.tgz",
@@ -60,6 +72,8 @@
     "integrity": "sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw==",
     "sfw": "1.16.1",
     "admitted": "2026-12-17T14:09:09Z",
-    "verdict": "allowed"
+    "verdict": "allowed",
+    "source": "npm",
+    "name": "effect"
   }
 }

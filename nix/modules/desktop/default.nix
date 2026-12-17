@@ -107,6 +107,12 @@ in {
     office.agent.skills.office-desktop.source = ../../../packages/desktop/skills/office-desktop;
     office.agent.instructions.desktop = "Use office-desktop and docs/nix/windows.md for Nix builds, API contributions and paths instead of the legacy package registration instructions.";
     home.packages = [ command ];
+    office.manifest.acquisitions = lib.mkIf
+      (lib.any (name: cfg.apis ? ${name}) [ "github" "atlassian" "knowledge" "workflows" "opencode" ])
+      (lib.mapAttrs' (_: pin: lib.nameValuePair ("desktop-" + pin.name) {
+        inherit (pin) source version url releaseDate;
+        hash = pin.integrity;
+      }) (lib.importJSON ./ledger.json));
     office.manifest.desktop = {
       inherit connection;
       inherit (cfg) port;

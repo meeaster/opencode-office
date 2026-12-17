@@ -21,7 +21,4 @@ tar xf /tests/source.tar
 docker load -i /tests/executor.tar
 ref=$(awk '/image:/ {print $2}' packages/executor/compose.yaml)
 docker image inspect "$ref" --format '{{json .RepoDigests}}'
-mkdir -p /tmp/docker-config/cli-plugins
-ln -s "$(command -v docker-compose)" /tmp/docker-config/cli-plugins/docker-compose
-export DOCKER_CONFIG=/tmp/docker-config
-B5_DISPOSABLE=yes bash nix/tests/scenarios/services-engine.bash
+ENGINE_TCG=yes B5_DISPOSABLE=yes bash nix/tests/scenarios/services-engine.bash

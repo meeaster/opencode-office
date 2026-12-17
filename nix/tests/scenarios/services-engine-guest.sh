@@ -29,5 +29,5 @@ cp "$TESTS/fixtures/engine-manager.bash" "$HOME/guest/manager"
 cp "$TESTS/fixtures/engine-docker.bash" "$HOME/guest/run"
 mkdir "$HOME/archive"
 (cd "$HOME/archive"; bun --no-install "$TESTS/fixtures/engine-image.mjs"; tar cf "$HOME/guest/executor.tar" blobs index.json oci-layout)
-(cd /src; tar cf "$HOME/guest/source.tar" nix/helper nix/tests/fixtures/engine-image.json nix/modules/executor/compose.ts nix/tests/scenarios/services-engine.bash packages/executor/compose.yaml)
+(cd /src; tar cf "$HOME/guest/source.tar" nix/helper nix/tests/fixtures/engine-image.json nix/tests/fixtures/engine-ready.mjs nix/modules/executor/compose.ts nix/tests/scenarios/services-engine.bash packages/executor/compose.yaml)
 boot 2030-01-01T09:00:00

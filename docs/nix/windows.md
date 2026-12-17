@@ -72,6 +72,9 @@ settings, handlers or tool versions. The Office page lists activated tools.
 The four local pages subscribe to `/events` and refresh on reconnect. GitHub
 and Jira use explicit refresh and the package readers' caches. API delivery
 reuses package decoders and projections with a locked Bun/Effect runtime.
+The seven [npm artifacts](../../nix/modules/desktop/runtime/package-lock.json)
+have registry publication times and a [Socket Firewall admission record](../../nix/modules/desktop/ledger.json)
+for those exact bytes; Nix fetches by integrity hash. Runtime auto-install is disabled.
 `nix/tests/run.sh windows-desktop-api` starts the real Linux API with fixture
 GH, TWG, user manager, journal and loopback OpenCode responses; it checks
 access failures, malformed and unavailable data, and live reconnection.
