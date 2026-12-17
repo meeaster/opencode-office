@@ -80,13 +80,13 @@ export function frontier(result: ReturnType<typeof evaluate>, nixpkgs: string, o
   let pending = new Set([root])
   while (pending.size) {
     const batch = [...pending]
+    for (const path of batch) { seen.add(path) }
     pending = new Set()
     if (batch.some(path => !/^\/nix\/store\/[a-z0-9]{32}-[^/]+\.drv$/.test(path))) { throw new Error("invalid derivation path") }
     const graph = parse(run(["nix", ...options, ...offline, "derivation", "show", ...batch]))
     if (graph.version !== 4) { throw new Error("unsupported Nix derivation format") }
     const derivations = object(graph.derivations)
     for (const path of batch) {
-      seen.add(path)
       const drv = object(derivations[path.slice(store.length)])
       if (drv.version !== 4 || drv.system !== system) { throw new Error(`unsupported derivation: ${path}`) }
       const outputs = object(drv.outputs)

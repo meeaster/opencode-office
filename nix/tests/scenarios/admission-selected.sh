@@ -26,7 +26,7 @@ for name in aws gpu hidden; do
   if admit "$name"; then fail "admitted $name"; fi
   jq '.reasons' "/out/$name.json"
 done
-jq -e '.tools["aws-cli"].status=="refused" and any(.reasons[]; contains("awscli.amazonaws.com") and contains("no approved source checksum verifier"))' /out/aws.json
-jq -e '.tools.baku.status=="refused" and ([.reasons[]|select(contains("AMD signing key needs independent validation"))]|length)==6' /out/gpu.json
+jq -e '.tools["aws-cli"].status=="refused" and any(.paths[]; .path=="profile aws" and (.evidence.leaves | length)==1) and any(.reasons[]; contains("awscli.amazonaws.com") and contains("no approved source checksum verifier"))' /out/aws.json
+jq -e '.tools.baku.status=="refused" and any(.paths[]; .path=="profile gpu" and (.evidence.leaves | length)==9) and ([.reasons[]|select(contains("AMD signing key needs independent validation"))]|length)==6' /out/gpu.json
 jq -e 'any(.reasons[]; contains("undeclared or changed fixed output"))' /out/hidden.json
 pass "same lock: AWS and WSL HIP lack authority; undeclared transitive home.packages fetch refused"
