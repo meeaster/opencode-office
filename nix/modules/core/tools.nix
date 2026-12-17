@@ -9,38 +9,39 @@ let
     let
       id = if name == "claude" then "claude-code" else name;
       upstream = config.source == "upstream";
+      # Inspect priority without evaluating the default package, which itself needs source.
       custom = options.package.highestPrio < (lib.mkOptionDefault null).priority;
       suitable = lib.all (meets (lib.getVersion config.stock)) (lib.attrValues config.floors);
     in {
-    options = {
-      source = mkOption {
-        type = types.enum [ "nixpkgs" "upstream" ];
-        default = if recipes ? ${id} && !custom && !suitable then "upstream" else "nixpkgs";
-      };
-      recipe = mkOption { type = types.nullOr types.str; readOnly = true; default = if upstream then id else null; };
-      stock = mkOption {
-        type = types.package;
-        internal = true;
-        default = pkgs.${name} or (throw "office.tools.${name}: set package explicitly");
-      };
-      package = mkOption {
-        type = types.package;
-        default = if upstream then locked id else config.stock;
-      };
-      # Agent launchers must wrap the selected binary, including custom packages.
-      exposed = mkOption { type = types.package; default = config.package; internal = true; };
-      floors = mkOption { type = types.attrsOf types.str; default = {}; };
-      bins = mkOption { type = types.listOf (types.strMatching "[a-zA-Z0-9_+.-]+"); default = []; };
-      hold = mkOption { type = types.nullOr types.str; default = null; };
-      provenance = mkOption {
-        type = (pkgs.formats.json {}).type;
-        default = config.package.provenance or {
-          source = "nixpkgs";
-          version = lib.getVersion config.package;
+      options = {
+        source = mkOption {
+          type = types.enum [ "nixpkgs" "upstream" ];
+          default = if recipes ? ${id} && !custom && !suitable then "upstream" else "nixpkgs";
+        };
+        recipe = mkOption { type = types.nullOr types.str; readOnly = true; default = if upstream then id else null; };
+        stock = mkOption {
+          type = types.package;
+          internal = true;
+          default = pkgs.${name} or (throw "office.tools.${name}: set package explicitly");
+        };
+        package = mkOption {
+          type = types.package;
+          default = if upstream then locked id else config.stock;
+        };
+        # Agent launchers must wrap the selected binary, including custom packages.
+        exposed = mkOption { type = types.package; default = config.package; internal = true; };
+        floors = mkOption { type = types.attrsOf types.str; default = {}; };
+        bins = mkOption { type = types.listOf (types.strMatching "[a-zA-Z0-9_+.-]+"); default = []; };
+        hold = mkOption { type = types.nullOr types.str; default = null; };
+        provenance = mkOption {
+          type = (pkgs.formats.json {}).type;
+          default = config.package.provenance or {
+            source = "nixpkgs";
+            version = lib.getVersion config.package;
+          };
         };
       };
-    };
-  });
+    });
   verified = id: t: pkgs.symlinkJoin {
     name = "office-tool-${lib.strings.sanitizeDerivationName id}";
     paths = [ (lib.getBin t.exposed) ];
