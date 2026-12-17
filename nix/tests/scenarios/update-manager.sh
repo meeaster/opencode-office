@@ -15,7 +15,7 @@ cat >>office.nix <<'NIX'
       admitCommand = [ "/home/dev/admit" ];
     };
   };
-  home.packages = [ pkgs.openssl ];
+  home.packages = [ pkgs.openssl pkgs.jq ];
   systemd.user.services.office-personal-job-office-update.Service.StandardError = "append:/home/dev/timer-errors";
 }
 NIX
@@ -23,6 +23,8 @@ sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./lifecycle-vm.
 cp "$TESTS/fixtures/update-previous.json" pins.json
 commit manager
 gen=$(build)
+sed -i '/schedule =/c\      schedule = "2099-01-01 00:00:00";' office.nix
+quiet=$(build)
 mkdir "$HOME/guest"
 cp pins.json "$HOME/guest/old.json"
 cp /src/nix/modules/update/pins.json pins.json
@@ -33,9 +35,15 @@ sed -i 's/"hold"/"restart"/' office.nix
 restart=$(build)
 sed -i 's|agent.skills.signal.source = ./skill|agent.skills.absent.source = ./lifecycle-caller|;s/readinessTimeout = 150/readinessTimeout = 90/' office.nix
 broken=$(build)
+sed -i 's|agent.skills.absent.source = ./lifecycle-caller|agent.skills.signal.source = ./skill|;s/readinessTimeout = 90/readinessTimeout = 150/;s/"notify"/"automatic"/' office.nix
+sed -i '/schedule =/c\      schedule = "*-*-* *:*:00/45";' office.nix
+automatic=$(build)
+cp "$HOME/guest/old.json" pins.json
+rollback=$(build)
 vm=$(realpath "$gen/home-path")
-printf 'gen=%s\n' "$gen" >"$HOME/guest/inputs"
-for id in hold restart broken; do
+printf 'gen=%s\nquiet=%s\n' "$gen" "$quiet" >"$HOME/guest/inputs"
+printf 'rollback=%s\n' "$rollback" >>"$HOME/guest/inputs"
+for id in hold restart broken automatic; do
   path=${!id}
   drv=$(nix-store -qd "$path")
   cat >"$HOME/guest/$id.nix" <<NIX

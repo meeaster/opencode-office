@@ -59,7 +59,7 @@ chmod +x notify admit
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=api.github.com \
   -addext subjectAltName=DNS:api.github.com -keyout key -out cert 2>/dev/null
 export NODE_EXTRA_CA_CERTS=$HOME/cert
-systemctl --user import-environment NODE_EXTRA_CA_CERTS
+systemctl --user import-environment NODE_EXTRA_CA_CERTS NIX_CONFIG
 cat >metadata.js <<'JS'
 const pin = (await Bun.file("/tests/new.json").json()).opencode
 Bun.serve({hostname:"127.0.0.1",port:443,tls:{key:Bun.file("key"),cert:Bun.file("cert")},fetch(req) {
@@ -100,7 +100,11 @@ test "$(wc -l <messages)" = 2
 for _ in {1..30}; do [[ $(systemctl --user show -p ActiveState --value "${timer%.timer}.service") == inactive ]] && break; sleep 1; done
 test "$(systemctl --user show -p ActiveState --value "${timer%.timer}.service")" = inactive
 test "$(systemctl --user show "$timer" -p Persistent --value)" = yes
+for _ in {1..30}; do [[ $(jq -r .status "$state/last.json") == notified ]] && break; sleep 1; done
+jq -e '.status == "notified"' "$state/last.json"
 pass "single catch-up after missed calendar event"
+# Keep the notification schedule out of the manual failure injections.
+"$quiet/activate"
 office update
 test "$(pid)" = "$old"
 office status | jq -e '.running.version == "2.5.0" and .desired.version == "2.5.1" and .updates.pending == ["opencode"]'
@@ -110,7 +114,7 @@ OFFICE_MANIFEST=$v1 office ready --timeout 150 | jq -e '.version == "2.5.0" and 
 grep 'refusing to restart the calling service' office/attempt-result
 rm office/attempt
 pass "2.5.0 held through crash with 2.5.1 desired and in-unit update refused"
-"$gen/activate"
+"$quiet/activate"
 git -C config revert --no-edit HEAD
 cp /tests/broken.nix config/flake.nix
 refuse 'failed, rolled back' office update
@@ -124,4 +128,24 @@ test "$before" != "$(invocation)"
 office status | jq -e '.running.version == "2.5.1" and .running.problems == [] and
   (.running.loaded.skills | index("signal")) != null and .updates.pending == []'
 pass "verified new invocation, 2.5.1 and loaded contributions"
+# A successful downgrade via Home Manager, then a timer-driven switch back.
+systemctl --user stop "$timer"
+"$rollback/activate"
+office status | jq -e '.running.version == "2.5.0" and .running.problems == []'
+systemctl --user stop "$timer"
+git -C config revert --no-edit HEAD
+cp /tests/automatic.nix config/flake.nix
+before=$(invocation)
+systemctl --user start "$timer"
+for _ in {1..240}; do
+  if cmp -s config/pins.json /tests/new.json && [[ ! -e $state/transaction.json ]]; then break; fi
+  sleep 1
+done
+cat timer-errors
+cat "$state/last.json"
+test "$(invocation)" != "$before"
+cmp config/pins.json /tests/new.json
+git -C config diff --exit-code HEAD -- pins.json
+office status | jq -e '.running.version == "2.5.1" and .running.problems == [] and .updates.recoveryRequired == false'
+pass "2.5.1 to 2.5.0 rollback, then automatic timer builds, switches, verifies and commits 2.5.1"
 office down

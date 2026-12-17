@@ -22,6 +22,10 @@ Switch the reviewed configuration and run `office up` from outside managed
 services. Scheduled modes use the [normal Office job](lifecycle.md#jobs)
 `office-update`, including the persistent Home Manager user timer, machine
 claim, workspace, optional `office.cron.git` identity and `office down`.
+The job starts a transient user service with `systemd-run --collect`.
+Otherwise Home Manager may terminate the updater when replacing its own
+oneshot. The job's exit reports dispatch; use `office status` for the update
+result. Another firing while a switch owns the lock is refused.
 Have Git identity, Nix with flakes, `nix-store` and user systemd available in
 the timer environment. `manual` (default) contributes no timer. `notify` needs
 `office.update.notifyCommand`, for example `[ "/home/dev/bin/notify" ]`.
@@ -44,7 +48,7 @@ no native agent updater is called.
 ## What can advance
 
 * The OpenCode recipe uses GitHub's stable release list, release publication
-  time and asset SHA-256. It selects the highest newer stable version meeting
+  time, asset creation time and asset SHA-256. It selects the highest newer stable version meeting
   every consumer floor and the strictest applicable age (at least 72 hours).
   An exact hold prevents selection. Missing publication evidence or an
   unexpected asset URL or digest blocks the candidate. Approval and hashes
@@ -127,10 +131,15 @@ NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-discovery update
 ```
 
 Discovery uses a loopback metadata fixture and backdated local Git history.
-Transaction tests use a version-printing fixture and fixture admission.
-The offline QEMU guest uses a local TLS metadata authority and prebuilt,
+Lock persistence uses a local Git input, a Nix-generated lock change and
+a frozen rebuild. Transaction tests use a version-printing fixture and
+fixture admission.
+The offline QEMU guest uses fixture admission, a local TLS metadata authority and prebuilt,
 hashed OpenCode 2.5.0 and 2.5.1 Home Manager generations. Its minimal flake
 selects prebuilt outputs; the guest does not fetch releases or use accounts.
+It checks manual and automatic upgrades, a hold through a crash, automatic
+restore on a missing skill, an explicit rollback, timer catch-up, overlap
+refusal and successful and failed notification delivery.
 
 ## Not verified here
 
