@@ -1,3 +1,4 @@
+import { admitImage, type Images } from "../admission-images.ts"
 import { createHmac, randomBytes } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { join } from "node:path"
@@ -26,7 +27,7 @@ interface Document {
   services: Record<string, Service>
   volumes?: Record<string, { name?: string; external?: boolean } | null>
 }
-interface Office extends Vault {
+interface Office extends Vault, Images {
   compose?: Project
 }
 
@@ -161,12 +162,32 @@ async function definitions(project?: Project): Promise<Project> {
 
 export async function acquisitions(project: Project) {
   const loaded = await definitions(project)
+  return paths(loaded)
+}
+
+function paths(loaded: Project) {
   const sources = Object.values(loaded.services).map(group => group.source)
   if (loaded.override) { sources.push(loaded.override) }
   return sources.flatMap(source => Object.entries(parse(source).services).flatMap(([name, service]) => [
     ...(service.image ? [`image ${name}: ${service.image}`] : []),
     ...(service.build ? [`build ${name}: ${typeof service.build === "string" ? service.build : "see Compose build context"}`] : []),
   ]))
+}
+
+function admit(m: Office, selected: Project) {
+  function inspect(text: string, override: boolean) {
+    const doc = parse(text)
+    if ("include" in doc || "models" in doc || "provider" in doc) { throw new Error("blocked: external Compose source") }
+    for (const service of Object.values(doc.services)) {
+      if ("build" in service || "extends" in service || "provider" in service || "models" in service ||
+          "volumes" in service && Array.isArray(service.volumes) && service.volumes.some(v => v?.type === "image")) {
+        throw new Error("blocked: Compose build or external image source")
+      }
+      if (!override || "image" in service) { admitImage(m, service.image ?? "") }
+    }
+  }
+  for (const group of Object.values(selected.services)) { inspect(group.source, false) }
+  if (selected.override) { inspect(selected.override, true) }
 }
 
 function compare(a: unknown, b: unknown) {
@@ -369,6 +390,7 @@ export default async function (m: Office, args: Array<string>) {
       next.services[id] = old.services[id]
     }
   }
+  admit(m, next)
   for (const group of Object.values(next.services)) { await hook(m, group, "before") }
   const selected = projectFiles(m, next, join(root, "selected"))
   const { runtime, paths } = await delivery(m, next, root)
@@ -387,7 +409,7 @@ export default async function (m: Office, args: Array<string>) {
   }
   atomic(receipt, JSON.stringify(next))
   if (selected.services.size) {
-    selected.run(["up", "-d", "--build", "--remove-orphans"], runtime)
+    selected.run(["up", "-d", "--no-build", "--remove-orphans"], runtime)
   }
   prune(root, paths)
   for (const [id, group] of Object.entries(old.services)) {

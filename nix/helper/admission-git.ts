@@ -1,0 +1,62 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { age, metadata } from "./admission-packages.ts"
+
+export interface GitRecord {
+  kind: "forge-event" | "first-seen"
+  time: string
+  metadata: string
+}
+export interface Lock {
+  type: string
+  owner?: string
+  repo?: string
+  rev: string
+  narHash: string
+  host?: string
+  url?: string
+}
+export interface GitPolicy {
+  stateDir: string
+  policy: { minimumReleaseAgeHours: number; sources: { flakes: string[] } }
+  gitEvidence: Record<string, GitRecord>
+}
+
+export function source(lock: Lock) {
+  if (lock.type === "github" && !lock.host && /^[\w.-]+$/.test(lock.owner ?? "") && /^[\w.-]+$/.test(lock.repo ?? "")) {
+    return `github:${lock.owner}/${lock.repo}`
+  }
+  if (lock.type === "git" && lock.url?.startsWith("file:///")) { return lock.url }
+  throw new Error("unapproved flake input type or host")
+}
+
+export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: boolean, verify: boolean, now: number, query = metadata) {
+  if (!m.policy.sources.flakes.includes(repo)) { throw new Error("unapproved Git source") }
+  if (!/^[0-9a-f]{40}$/.test(rev)) { throw new Error("missing locked Git revision") }
+  const key = `${repo}/${rev}`
+  const api = `https://api.github.com/repos/${repo.slice(7)}`
+  const dir = join(m.stateDir, "admission")
+  const path = join(dir, "first-seen.json")
+  const seen: Record<string, GitRecord> = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}
+  let evidence = m.gitEvidence[key] ?? seen[key]
+  if (!evidence && observe && repo.startsWith("github:")) {
+    const url = `${api}/commits/${rev}`
+    const commit = JSON.parse(await query(url))
+    if (commit.sha !== rev) { throw new Error("forge revision mismatch") }
+    evidence = { kind: "first-seen", time: new Date(now).toISOString(), metadata: url }
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileSync(path, JSON.stringify({ ...seen, [key]: evidence }, null, 2) + "\n", { mode: 0o600 })
+  }
+  if (!evidence) { throw new Error("missing independent Git age evidence") }
+  if (evidence.kind === "forge-event") {
+    if (!evidence.metadata.startsWith(`${api}/actions/runs/`)) { throw new Error("unapproved event authority") }
+    if (verify) {
+      const run = JSON.parse(await query(evidence.metadata))
+      if (run.head_sha !== rev || run.created_at !== evidence.time) { throw new Error("forge event mismatch") }
+    }
+  } else if (evidence.kind !== "first-seen" || evidence.metadata !== `${api}/commits/${rev}`) {
+    throw new Error("invalid Git age evidence")
+  }
+  age(evidence.time, m.policy.minimumReleaseAgeHours, now)
+  return evidence
+}

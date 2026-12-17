@@ -22,7 +22,13 @@ in {
     office.manifest.claude = { configDir = "${configDir}"; mcp = "${mcp}"; };
     home.packages = [ (pkgs.writeShellScriptBin "office-claude" ''
       set -eu
-      export DISABLE_AUTOUPDATER=1 CLAUDE_CONFIG_DIR=${lib.escapeShellArg "${stateDir}/claude"}
+      for arg in "$@"; do
+        case "$arg" in
+          update|upgrade|install|plugin|plugins) echo "blocked: Claude runtime installer" >&2; exit 1 ;;
+          --) break ;;
+        esac
+      done
+      export DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CONFIG_DIR=${lib.escapeShellArg "${stateDir}/claude"}
       mkdir -p "$CLAUDE_CONFIG_DIR"
       ${import ../../lib/claude.nix { inherit lib pkgs; inherit (config.office) dir; }}
       exec claude --plugin-dir ${configDir} --mcp-config ${mcp} \

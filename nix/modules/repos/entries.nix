@@ -3,6 +3,11 @@ let
   inherit (lib) mkOption types;
   entry = types.submodule {
     options = {
+      usage = mkOption {
+        type = types.enum [ "workspace" "executable" ];
+        default = "workspace";
+        description = "Use executable for any code consumed by Office, even if also read as content.";
+      };
       url = mkOption ({
         type = if references then types.nonEmptyStr else types.nullOr types.nonEmptyStr;
         description = "Public Git URL; authenticate separately with SSH or a credential helper.";

@@ -1,3 +1,4 @@
+import { gitAge, type GitPolicy } from "../admission-git.ts"
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import type { Manifest } from "../runtime.ts"
@@ -6,9 +7,9 @@ function say(message: string) { process.stdout.write(`${message}\n`) }
 
 function warn(message: string) { process.stderr.write(`${message}\n`) }
 
-type Entry = { url: string | null; ref: string | null; owner: string; description: string }
+type Entry = { usage: "workspace" | "executable"; url: string | null; ref: string | null; owner: string; description: string }
 type Group = "repos" | "references"
-export type Workspace = Manifest & {
+export type Workspace = Manifest & GitPolicy & {
   workspace?: Record<Group, Record<string, Entry>> & { git: string; hook: string | null; checkWorktrees: boolean }
 }
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false })
@@ -52,7 +53,7 @@ function origin(bin: string, office: string, dir: string, url: string, group: Gr
   }
   const actual = git(bin, dir, "ls-remote", "--get-url", "--", "origin")
   const declared = git(bin, office, "ls-remote", "--get-url", "--", url)
-  if (!actual || !declared || location(bin, dir, actual) !== location(bin, base, declared)) {
+  if (!actual || !declared || declared !== url || location(bin, dir, actual) !== location(bin, base, declared)) {
     throw new Error("origin redirected by Git insteadOf")
   }
 }
@@ -77,7 +78,7 @@ async function refresh(bin: string, dir: string, ref: string | null) {
   }
   await run(bin, dir, "fetch", "--depth=1", "--no-tags", "--no-prune", "--recurse-submodules=no", "--refmap=", "--", "origin", ref ?? "HEAD")
   const commit = git(bin, dir, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
-  if (!commit) { throw new Error("fetch did not resolve a commit") }
+  if (!commit || (ref && /^[a-f0-9]{40}$/.test(ref) && ref !== commit)) { throw new Error("fetch did not resolve a commit") }
   await run(bin, dir, "checkout", "--no-overwrite-ignore", "--no-recurse-submodules", "--detach", commit)
 }
 
@@ -110,6 +111,13 @@ export async function checkouts(m: Workspace, groups: Array<Group>, check = fals
     const label = `${group}/${name}`
     const { url, ref } = entry
     try {
+      if (entry.usage === "executable") {
+        const repo = url?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)\.git$/)?.[1]
+        if (!repo || !ref || group !== "references") {
+          throw new Error("executable Git needs a pinned GitHub reference, not a mutable working repository")
+        }
+        await gitAge(m, "github:" + repo, ref, !check, false, Date.now())
+      }
       if (!url) {
         if (check && (!stat(join(dir, ".git")) || git(bin, dir, "rev-parse", "--show-toplevel") !== realpathSync(dir))) {
           warn(`${label}: missing local-only checkout`)
@@ -124,12 +132,19 @@ export async function checkouts(m: Workspace, groups: Array<Group>, check = fals
           warn(`${label}: missing; run office workspace sync`)
           return
         }
+        if (git(bin, m.dir, "ls-remote", "--get-url", "--", url) !== url) {
+          throw new Error("origin redirected by Git insteadOf")
+        }
         await create(bin, m.dir, group, dir, url, ref)
         say(`${label}: cloned`)
         return
       }
       const common = metadata(bin, root, dir)
       origin(bin, m.dir, dir, url, group)
+      if (entry.usage === "executable" && (git(bin, dir, "rev-parse", "HEAD") !== ref ||
+          git(bin, dir, "status", "--porcelain", "--ignored") !== "")) {
+        throw new Error("executable reference differs from its admitted revision")
+      }
       if (check) { return }
       // Shared remote-tracking refs must have a single writer, including linked worktrees.
       const previous = turns.get(common) ?? Promise.resolve()
