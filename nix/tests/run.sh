@@ -4,6 +4,12 @@ cd "$(dirname "$0")/../.."
 image=nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
 store=${NIX_OFFICE_STORE:?set NIX_OFFICE_STORE to a dedicated nix-office-... volume}
 [[ $store =~ ^nix-office-[a-z0-9-]+$ ]] || exit 2
+command -v jq >/dev/null || { echo "Install jq to record test results" >&2; exit 2; }
+started=$(date +%s%3N)
+commit=$(git rev-parse HEAD)
+changes=$(git status --porcelain)
+dirty=false
+if [[ -n $changes ]]; then dirty=true; fi
 id=$(cat /proc/sys/kernel/random/uuid)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -31,37 +37,133 @@ if [[ -n ${NIX_OFFICE_EXTRA:-} ]]; then
   chmod -R a+rX "$stage/extra"
   extra=(-v "$stage/extra:/extra:ro")
 fi
-if [[ ${1:-} == --cold ]]; then
-  shift
-  if docker volume inspect "$store" >/dev/null 2>&1; then
-    echo "Cold run needs a new NIX_OFFICE_STORE volume: $store already exists" >&2
-    exit 2
-  fi
-fi
-if ! docker volume inspect "$store" >/dev/null 2>&1; then
-  docker volume create --label office.store="$store" --label office.run="$id" "$store" >/dev/null
-fi
-[[ $(docker volume inspect -f '{{index .Labels "office.store"}}' "$store") == "$store" ]] || exit 2
-echo "run $id store $store"
-if [[ $# == 0 || $1 == all ]]; then
-  set -- nix/tests/scenarios/*.sh
-fi
+die() { echo "$*" >&2; exit 2; }
+jobs=1
+cold=false
+while (($#)); do
+  case $1 in
+    --cold) cold=true; shift ;;
+    --jobs) [[ ${2:-} =~ ^[12]$ ]] || die "Expected --jobs 1 or --jobs 2"; jobs=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
+if [[ $# == 0 || ($# == 1 && $1 == all) ]]; then set -- nix/tests/scenarios/*.sh; fi
+scenarios=()
 for file in "$@"; do
-  scenario=$(basename "$file" .sh)
-  if [[ $file == extra:* ]]; then
-    [[ $file =~ ^extra:[a-zA-Z0-9_-]+$ && -f "$stage/extra/${file#extra:}.sh" ]] || exit 2
-  else
-    [[ $scenario == lock || -f nix/tests/scenarios/$scenario.sh ]] || exit 2
-  fi
+  case $file in
+    extra:*)
+      [[ $file =~ ^extra:[a-zA-Z0-9_-]+$ && -f "$stage/extra/${file#extra:}.sh" ]] || die "Unknown consumer scenario: $file"
+      matches=("$file") ;;
+    lock) [[ $# == 1 ]] || die "Run lock separately"; matches=(lock) ;;
+    eval) matches=(eval) ;;
+    *\*)
+      [[ $file =~ ^[a-zA-Z0-9_-]+\*$ ]] || die "Expected a prefix like 'tools-*'"
+      matches=(nix/tests/scenarios/"${file%'*'}"*.sh)
+      [[ -f ${matches[0]} ]] || die "No scenarios match $file" ;;
+    *)
+      name=$(basename -- "$file" .sh)
+      [[ -f nix/tests/scenarios/$name.sh ]] || die "Unknown scenario: $file"
+      matches=("$name") ;;
+  esac
+  for match in "${matches[@]}"; do
+    name=${match##*/}
+    name=${name%.sh}
+    [[ " ${scenarios[*]} " != *" $name "* ]] || die "Duplicate scenario: $name"
+    scenarios+=("$name")
+  done
+done
+
+# Reserve the old single-container name across the whole run, including GC.
+guard=$(docker create --name "$store-run" --label office.run="$id" "$image" true)
+trap 'docker rm -v "$guard" >/dev/null; rm -rf "$stage"' EXIT
+kind=cold
+if docker volume inspect "$store" >/dev/null 2>&1; then
+  $cold && die "Cold run needs a new NIX_OFFICE_STORE volume: $store already exists"
+  kind=warm
+else
+  docker volume create --label office.store="$store" --label office.run="$id" "$store" >/dev/null
+  [[ $(docker volume inspect -f '{{index .Labels "office.run"}}' "$store") == "$id" ]] || die "Store was not created by this run"
+fi
+[[ $(docker volume inspect -f '{{index .Labels "office.store"}}' "$store") == "$store" ]] || die "Wrong store label: $store"
+users=$(docker ps -q --filter "volume=$store")
+[[ -z $users ]] || die "Store already in use: $store"
+echo "run $id store $store ($kind) logs $out"
+logs=$out
+if [[ -e $out/runs.jsonl ]]; then logs=$out/$id; mkdir "$logs"; fi
+mkdir "$stage/results"
+boot=
+run() {
+  local scenario=$1 start status=0 artifact export_dir log=$logs/$1.log
+  shift
+  start=$(date +%s%3N)
   echo "== $scenario"
   # Only an empty export directory crosses the host boundary, never earlier evidence.
   export_dir=$(mktemp -d "$stage/exports.XXXXXXXX")
   chmod 777 "$export_dir"
-  docker run --rm --label office.run="$id" --name "$store-run" \
-    "${extra[@]}" -v "$store:/nix" -v "$stage/src.tar:/src.tar:ro" -v "$export_dir:/out" \
+  docker run --rm --label office.run="$id" --name "$id-${scenario/:/-}" \
+    "$@" -e "BOOT=$boot" "${extra[@]}" -v "$store:/nix" -v "$stage/src.tar:/src.tar:ro" -v "$export_dir:/out" \
     "$image" bash -euc 'mkdir -p /src; cd /src; tar xf /src.tar; exec bash nix/tests/container/boot.sh "$@"' bash "$scenario" \
-    2>&1 | tee "$out/$scenario.log"
-  while IFS= read -r -d '' artifact; do
-    cp -- "$artifact" "$out/"
-  done < <(find "$export_dir" -maxdepth 1 -type f -print0)
+    2>&1 | tee "$log" || status=$?
+  if ((status == 0)); then
+    if [[ $scenario == prepare ]]; then
+      cp "$export_dir/boot" "$stage/boot" || status=$?
+    else
+      while IFS= read -r -d '' artifact; do
+        cp -- "$artifact" "$out/" || status=$?
+      done < <(find "$export_dir" -maxdepth 1 -type f -print0)
+    fi
+  fi
+  jq -cn --arg name "$scenario" --arg log "$log" --argjson status "$status" \
+    --argjson ms "$(($(date +%s%3N) - start))" '{name:$name,log:$log,status:$status,ms:$ms}' >"$stage/results/$scenario"
+  return "$status"
+}
+
+# Opt in only reviewed fixtures. Guests, GC, external acquisition, readiness
+# deadlines, heavy tool suites and unknown consumers run alone.
+independent() {
+  case $1 in
+    eval|admission-evaluation|agent-assets|agent-image|agent-skills|foundation|foundation-diagnostics|foundation-distribution|\
+    lifecycle-jobs|services-providers|services-secrets|tools-compat-floors|tools-compat-map|tools-compat-refusal|\
+    tools-hooks|tools-lint|tools-policy|tools-shared|tools-shell|update-discovery|update-lock|\
+    workspace-diagnostics|workspace-git|workspace-hooks|workspace-seeds) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+pids=()
+results=()
+failed=0
+drain() {
+  local pid
+  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  pids=()
+}
+steps=("${scenarios[@]}")
+if [[ ${steps[0]} != lock ]]; then steps=(prepare "${steps[@]}"); fi
+for scenario in "${steps[@]}"; do
+  options=()
+  if ((jobs > 1)) && independent "$scenario"; then
+    # PID-based temp roots and absolute profile/GC links are container-local.
+    options=(--cpus=2 --memory=4g)
+    for path in temproots profiles/per-user gcroots/auto gcroots/per-user; do
+      options+=(--tmpfs "/nix/var/nix/$path:uid=1000,gid=1000")
+    done
+  else
+    drain
+  fi
+  (( ! failed )) || break
+  results+=("$stage/results/$scenario")
+  run "$scenario" "${options[@]}" &
+  pids+=("$!")
+  if ((${#options[@]} == 0 || ${#pids[@]} == jobs)); then drain; fi
+  if [[ $scenario == prepare && $failed == 0 ]]; then boot=$(<"$stage/boot"); fi
 done
+drain
+jq -cs --arg id "$id" --arg commit "$commit" --argjson dirty "$dirty" --arg kind "$kind" \
+  --arg store "$store" --argjson jobs "$jobs" --argjson ms "$(($(date +%s%3N) - started))" \
+  --argjson scenarios "$(jq -cn --args '$ARGS.positional' "${scenarios[@]}")" \
+  '{id:$id,commit:$commit,dirty:$dirty,store:$store,kind:$kind,jobs:$jobs,scenarios:$scenarios,ms:$ms,results:.}' \
+  "${results[@]}" | tee -a "$out/runs.jsonl" | jq -r '
+    (.results[] | "\(if .status == 0 then "PASS" else "FAIL (\(.status))" end) \(.name) \(.ms/1000)s \(.log)"),
+    "Total: \(.ms/1000)s"'
+exit "$failed"
