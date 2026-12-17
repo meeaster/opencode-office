@@ -54,5 +54,13 @@
     "releaseDate": "2026-11-23T18:38:18.017Z",
     "source": "npm",
     "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.331.tgz"
+  },
+  "@atlassian/twg-cli-linux-x64": {
+    "name": "@atlassian/twg-cli-linux-x64",
+    "version": "1.5.0",
+    "integrity": "sha512-d4m1Qg4YNYsDmMXn02WB55+JLiEGSNqwbMRP7HVBTrKJFgeOyF9BpO+oqGR5qaQEe1Tby/na5Wjz4BHgDAktVQ==",
+    "releaseDate": "2026-12-03T04:48:18.853Z",
+    "source": "npm",
+    "url": "https://registry.npmjs.org/@atlassian/twg-cli-linux-x64/-/twg-cli-linux-x64-1.5.0.tgz"
   }
 }

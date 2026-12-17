@@ -20,5 +20,10 @@
     "kind": "forge-event",
     "time": "2024-11-12T21:35:36Z",
     "metadata": "https://api.github.com/repos/fdellwing/zsh-bat/pulls/3"
+  },
+  "github:anomalyco/baku/6f66abc372071d192bc8875b97ec1c2caf73a1df": {
+    "kind": "forge-event",
+    "time": "2026-12-13T23:32:18Z",
+    "metadata": "https://api.github.com/repos/anomalyco/baku/actions/runs/49179316962"
   }
 }
