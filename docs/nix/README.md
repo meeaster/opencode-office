@@ -218,6 +218,8 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 
 ## Integration harness
 
+Development tests belong in repository scripts and tasks, never in the installed `office` helper.
+
 Use Bash, Docker and jq on Linux. The harness disables registry and channel resolution, uses locked inputs for development shells and fails a run that logs an ambient channel or registry download. Give each worker a dedicated Docker volume and each evidence run an empty output directory outside the checkout. No host Nix installation is needed.
 
 ```sh

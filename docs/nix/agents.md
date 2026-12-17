@@ -48,6 +48,7 @@ Office instead uses the [screened Linux npm archive](../../nix/policy/packages.j
 of the same version, directly, without the JS installer. See [updates](updates.md)
 for collection changes. `agent-claude` checks version, consent and recorder
 arguments; `update-input` stages that package via an aged fixture input.
+The Claude update test covers only the move from absent to provisioned. It does not test an upgrade between two Claude versions.
 
 ### Standalone skills
 
