@@ -124,7 +124,7 @@ export function candidateManifest(value: unknown): value is Office {
 // Merge the prefetched input's lock as data. Running `nix flake update` here
 // could fetch a newly introduced transitive input before we've seen its lock.
 export function importGraph(lock: Lock, name: string, path: string) {
-  const id = lock.nodes[lock.root].inputs[name]
+  const id = lock.nodes[lock.root].inputs?.[name]
   if (typeof id !== "string") { throw new Error("invalid root input") }
   const parent = lock.nodes[id]
   const file = join(path, "flake.lock")

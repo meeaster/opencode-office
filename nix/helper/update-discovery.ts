@@ -44,7 +44,7 @@ interface Revision {
 export interface Lock {
   root: string
   version: number
-  nodes: Record<string, { flake?: boolean; inputs: Record<string, string | Array<string>>; original: Revision; locked: Revision }>
+  nodes: Record<string, { flake?: boolean; inputs?: Record<string, string | Array<string>>; original: Revision; locked: Revision }>
 }
 export type Pins = Record<string, Pin>
 export type Seen = Record<string, GitRecord>
@@ -152,7 +152,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
     const label = "input " + id
     outcomes[label] = "current"
     try {
-      const key = lock.nodes[lock.root].inputs[id]
+      const key = lock.nodes[lock.root].inputs?.[id]
       const node = typeof key === "string" && lock.nodes[key]
       if (!node || !m.policy.sources?.flakes.includes("github:" + source) || !/^[\w.-]+$/.test(id) || !/^[\w.-]+\/[\w.-]+$/.test(source) ||
           ![node.locked, node.original].every(r => r.type === "github" && !r.host && `${r.owner}/${r.repo}` === source) ||

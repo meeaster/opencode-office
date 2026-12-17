@@ -142,7 +142,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       }
     }
     for (const id of plan.inputs) {
-      const name = Object.keys(m.update.inputs).find(key => lock.nodes[lock.root].inputs[key] === id)
+      const name = Object.keys(m.update.inputs).find(key => lock.nodes[lock.root].inputs?.[key] === id)
       if (!name) { throw new Error("missing staged input name") }
       const input = lock.nodes[id].locked
       const previous = readFileSync(lockPath)
