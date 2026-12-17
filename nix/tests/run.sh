@@ -170,8 +170,8 @@ run() {
 # deadlines, heavy tool suites and unknown consumers run alone.
 independent() {
   case $1 in
-    eval|admission-evaluation|agent-assets|agent-image|agent-skills|foundation|foundation-diagnostics|foundation-distribution|\
-    lifecycle-jobs|services-providers|services-secrets|tools-compat-floors|tools-compat-map|tools-compat-refusal|\
+    eval|admission-evaluation|agent-skills|foundation|\
+    services-providers|services-secrets|tools-compat-floors|tools-compat-map|tools-compat-refusal|\
     tools-hooks|tools-lint|tools-policy|tools-shared|tools-shell|update-discovery|update-lock|\
     workspace-diagnostics|workspace-git|workspace-hooks|workspace-seeds) return 0 ;;
     *) return 1 ;;

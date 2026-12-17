@@ -257,6 +257,7 @@ The runner builds the test tools once per invocation, then gives each scenario a
 
 - `lifecycle-manager`, `lifecycle-reboot`, `services-engine-guest`, `update-manager` (QEMU/systemd) and `update-transaction` (store deletion and GC).
 - `agent-runtime`, `foundation-runtime`, `services-compose`, `services-plugins`, `services-tools`, `windows-browser`, `windows-desktop*` and `workspace-parallel` (live readiness or concurrency deadlines).
+- `agent-assets`, `agent-image`, `foundation-diagnostics`, `foundation-distribution`, `lifecycle-jobs`, `agent-claude`, `admission-stage` and `native-*` (real release staging or publisher queries).
 - `admission-cli`, `admission-controls`, `admission-screen`, `tools-compat-project` (live acquisition or screening), `tools-catalog`, `tools-compat-{machine,full}`, `windows-baku` and `integration-all` (large closures, overlapping tool exports or runtime probes). `integration-all` activates an empty profile and an all-module fixture without external authentication.
 - `update-input` (loopback forge), `lock`, external consumers and new scenarios until reviewed for independence.
 
