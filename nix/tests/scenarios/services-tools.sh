@@ -37,3 +37,19 @@ kill -0 "$pid" || { cat "$HOME/bridge.log"; fail bridge; }
 test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:41442/ready)" = 401
 "$probe"
 pass "real bridge ExecStart: authenticated MCP initialize for each route; unauthenticated rejected"
+sed -i 's/office.chatgpt-apps = {/office.chatgpt-apps = { bridgePort = 41443;/' office.nix
+commit port
+activate
+next=$(jq -r '.services."chatgpt-apps".unit' "$MANIFEST")
+test "$unit" != "$next"
+"$probe"
+kill "$pid"
+wait "$pid" || test "$?" = 143
+"$start" >"$HOME/restart.log" 2>&1 &
+pid=$!
+for i in {1..60}; do
+  if curl -s -o /dev/null http://127.0.0.1:41442/ready; then break; fi
+  sleep .2
+done
+"$probe"
+pass "changed bridge port produces a new unit; held launch still serves the approved port"

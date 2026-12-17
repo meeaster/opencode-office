@@ -6,7 +6,9 @@ name: settings:
 let
   o = config.office;
   package = ../../../packages + "/${name}";
-  root = "${o.stateDir}/integrations/${name}";
+  # Keep a held bridge (including a crash restart) on its approved listener.
+  root = "${o.stateDir}/integrations/${name}" +
+    lib.optionalString (name == "chatgpt-apps") "-${toString settings.bridge_port}";
   snapshot = pkgs.writeText "${name}-settings.json" (builtins.toJSON { packages.${name} = settings; });
   marker = pkgs.writeText "office-marker.json" ''{"office":{"format":1}}'';
   adapter = pkgs.writeText "settings.ts" ''

@@ -16,7 +16,7 @@ let
     set -eu
     export PATH=${lib.makeBinPath [ helper pkgs.coreutils pkgs.bash ]}:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}:$PATH
     unset BUN_OPTIONS NODE_OPTIONS NODE_PATH
-    cd ${lib.escapeShellArg "${o.stateDir}/integrations/chatgpt-apps"}
+    cd ${lib.escapeShellArg "${o.stateDir}/integrations/chatgpt-apps-${toString cfg.bridgePort}"}
     exec ${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${../../../packages/chatgpt-apps/bridge/dist/main.js}
   '';
   probe = pkgs.writeText "chatgpt-ready.js" ''

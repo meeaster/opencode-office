@@ -13,12 +13,13 @@ in {
     catalogApps = mkOption { type = types.listOf (types.strMatching "[a-z0-9][a-z0-9-]*"); default = []; };
     apps = mkOption {
       default = {};
-      type = types.attrsOf (types.submodule {
+      type = types.attrsOf (types.submodule ({ name, ... }: {
         options = {
+          owner = mkOption { type = types.strMatching "[a-z0-9][a-z0-9-]*"; default = name; };
           source = mkOption { type = types.path; };
           settings = mkOption { type = (pkgs.formats.json {}).type; default = null; };
         };
-      });
+      }));
     };
     opencodeApp = lib.mkEnableOption "starter OpenCode app";
     modules = mkOption { type = types.str; default = "${o.dir}/node_modules"; description = "Screened node_modules containing apps and app dependencies"; };
@@ -40,7 +41,7 @@ in {
         office.executor.apps.opencode = lib.mkIf cfg.opencodeApp { source = ../../../packages/opencode/executor-app; };
         office.manifest.executor = {
           inherit (cfg) port catalogApps modules ownerStore;
-          apps = lib.mapAttrs (_: app: { source = "${app.source}"; inherit (app) settings; }) cfg.apps;
+          apps = lib.mapAttrs (_: app: { source = "${app.source}"; inherit (app) settings owner; }) cfg.apps;
           tsc = "${pkgs.typescript}/bin/tsc";
         };
         office.checks.executor = "office apps check";

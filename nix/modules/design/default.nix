@@ -35,7 +35,7 @@ in {
       office.secretStore.enable = lib.mkDefault true;
       office.secretStore.entries = lib.mapAttrs' (name: v: lib.nameValuePair "design.${name}" v) keys //
         lib.optionalAttrs cfg.opencodeMcp { "design.DOOP_AGENT_KEY".pattern = "^dpk_"; };
-      office.executor.apps.doop = lib.mkIf cfg.executorApp { source = ../../../packages/design/executor-app; inherit settings; };
+      office.executor.apps.doop = lib.mkIf cfg.executorApp { owner = "design"; source = ../../../packages/design/executor-app; inherit settings; };
     }
   ]);
 }

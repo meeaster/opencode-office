@@ -90,6 +90,9 @@ Bun.serve({ hostname: "127.0.0.1", port: 41440, async fetch(req) {
   const [, , id, op] = path.split("/")
   const app = apps.find(a=>a.id===id)
   if (op==="deploy") {
+    const file=name=>body.files.find(f=>f.path===name)?.content
+    if (id==="contributed" && !file("package.ts")?.includes('"port": 1234')) return new Response("",{status:422})
+    if (id==="opencode" && !file("office.ts")?.includes('"host.docker.internal:4096"')) return new Response("",{status:422})
     sources[id]=body.files
     app.activeVersion=crypto.randomUUID()
     if (id==="assistant") app.requirements.accounts.email={scope:"app",provider:"mail"}
@@ -199,6 +202,17 @@ echo 'export const changed = true' >>"$dir/index.ts"
 office apps deploy
 test "$(cat "$HOME/writes")" = /apps/opencode/deploy
 pass "real tsc failure writes nothing; fixture catalog, two apps, link reuse and request; unchanged retry; one change"
+: >"$HOME/writes"
+mkdir "$HOME/contribution"
+echo '{"dependencies":{"apps":"1.0.0"}}' >"$HOME/contribution/package.json"
+echo 'export const settings = {port: "default"}' >"$HOME/contribution/package.ts"
+echo 'import {settings} from "./package.js"; export const port:number = settings.port' >"$HOME/contribution/index.ts"
+jq '.executor.apps.contributed = {source:"/home/dev/contribution", owner:"fixture", settings:{port:1234}}' "$HOME/next" >"$HOME/contributed"
+OFFICE_MANIFEST=$HOME/contributed office apps deploy
+OFFICE_MANIFEST=$HOME/contributed office apps check
+jq -e '.[0] == {slug:"contributed",owner:"fixture"}' "$workspace/.office/executor/contributed.json"
+test "$(grep -c /deploy "$HOME/writes")" = 1
+pass "contributed app sees generated settings during both preflight and upload"
 : >"$HOME/writes"
 office apps adopt whoop
 test -s "$workspace/executor-apps/whoop/.office-catalog"

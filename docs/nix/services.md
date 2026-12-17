@@ -82,7 +82,7 @@ Before deploying changed apps provide **screened**, compatible dependencies unde
 | `datadog.enable` | Independent `pup` and OAuth `opencodeMcp`, `site` and optional `toolsets` list. |
 | `aws.enable` | `aws`, optional `sam`, `cdk`, `emulator`. Floci `port` 4566, `uiPort` 4500, `storage`, `sourceReference` with the workspace module. Use an explicit endpoint; AWS is not redirected. `dockerSocket` defaults **off**. Turning it on gives Floci control of Docker, including spawned services whose upstream port bindings are not all configurable. |
 
-`executorApp` requires `office.executor.enable`. Enable `office.opencode.enable` for OpenCode delivery. Native tool logins remain separate from OAuth MCP, Executor and Desktop. Public plugin settings are copied under `stateDir/integrations/<package>/` for the existing readers.
+`executorApp` requires `office.executor.enable`. Enable `office.opencode.enable` for OpenCode delivery. Native tool logins remain separate from OAuth MCP, Executor and Desktop. Public plugin settings are copied under `stateDir/integrations/<package>/` for the existing readers. ChatGPT uses a port suffix here so a held bridge can restart on the old port until `office up --upgrade`.
 
 ## Acquisition and unverified checks
 
@@ -91,7 +91,7 @@ Nixpkgs, substitutes and the [fixed releases](../../nix/modules/aws/tools.nix) (
 The native files are the source of the complete image digests and Git revision. Public release dates (UTC):
 
 - [Executor](../../packages/executor/compose.yaml) `2.0.0-beta.90`: [2026-12-13](https://github.com/usefulsoftwareco/executor/releases/tag/executor%402.0.0-beta.90).
-- [Doop](../../packages/design/compose.yaml) [v0.15.0](https://github.com/kgoedecke/doop/releases/tag/v0.15.0): 2026-11-16; Postgres `16-alpine` digest's amd64 image `16.16-alpine3.24` built 2026-11-12.
+- [Doop](../../packages/design/compose.yaml) [v0.15.0](https://github.com/kgoedecke/doop/releases/tag/v0.15.0): 2026-11-16; Postgres `16-alpine` digest's amd64 image `16.16-alpine3.24` built 2026-11-12; [index publicly recorded by 2026-11-15](https://github.com/docker-library/repo-info/blob/9624f0796c45a8bd21d31073fe5778ff51373338/repos/postgres/remote/16-alpine.md).
 - [Floci](../../packages/aws/compose.yaml) `2.5.0` 2026-11-15, `floci-ui` `0.7.0` 2026-10-15 (Docker Hub tag timestamps); `alpine/socat:1.8.1.3` digest's amd64 build 2026-11-14. Exact historical publication timestamps for the Postgres and socat indexes remain unverified; do not use build dates as release-age proof.
 
 ### Not verified here

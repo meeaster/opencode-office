@@ -1,0 +1,77 @@
+owner
+sed -i '$d' office.nix
+cat >>office.nix <<'NIX'
+  office.design = { enable = true; executorApp = true; };
+}
+NIX
+commit missing-provider
+if build >"$HOME/eval.log" 2>&1; then fail "missing executor"; fi
+grep -F 'Executor apps require office.executor.enable' "$HOME/eval.log"
+pass "Doop Executor route requires provider"
+sed -i '/office.design/c\  office.atlassian = { enable = true; jira = { site = "https://example.atlassian.net"; boards = [ 2 2 ]; }; };\n  office.datadog = { enable = true; toolsets = [ "core" "core" ]; };' office.nix
+commit invalid
+if build >"$HOME/invalid.log" 2>&1; then fail "duplicate boards and toolsets"; fi
+grep -F 'jira.boards must be unique' "$HOME/invalid.log"
+grep -F 'datadog.toolsets must be unique' "$HOME/invalid.log"
+pass "invalid Jira and Datadog selections diagnosed"
+sed -i '/office.atlassian/d;/office.datadog/d' office.nix
+sed -i '/office.design/d;$d' office.nix
+cat >>office.nix <<'NIX'
+  office.name = "fixture-services";
+  office.design = { enable = true; port = 48100; };
+  office.aws = { enable = true; emulator = true; storage = "persistent"; };
+  office.atlassian = { enable = true; twg = false; opencodeMcp = false; };
+  office.datadog = { enable = true; pup = false; opencodeMcp = false; };
+}
+NIX
+sed -i '/lib.mkDefault "personal"/d' office.nix
+commit services
+activate
+jq -e '.tools | keys == ["age","aws-cli","sops"]' "$MANIFEST"
+mkdir "$HOME/fake"
+export PATH="$HOME/fake:$PATH"
+cat >"$HOME/fake/docker" <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+test "$1" = compose
+test "$5" = office-fixture-services
+if [[ "$*" == *" up -d "* ]]; then
+  [[ $DOOP_PORT == 48100 && $DOOP_OAUTH == true && $DOOP_EXECUTOR_APP == false ]]
+  [[ $DOOP_DB_PASSWORD =~ ^[0-9a-f]{64}$ && $DOOP_BETTER_AUTH_SECRET =~ ^[0-9a-f]{64}$ ]]
+  [[ $DOOP_SECRETS_ENCRYPTION_KEYS =~ ^k1:.{44}$ ]]
+  [[ $FLOCI_PORT == 4566 && $FLOCI_STORAGE == persistent ]]
+  [[ ! -v DOOP_AGENT_KEY && ! -v AWS_SECRET_ACCESS_KEY && ! -v AWS_ENDPOINT_URL ]]
+  printf "%s\n" "$DOOP_DB_PASSWORD" "$DOOP_BETTER_AUTH_SECRET" "$DOOP_SECRETS_ENCRYPTION_KEYS" >"$HOME/seen"
+elif [[ "$*" == *" ps "* ]]; then
+  printf 'doop\ndoop-db\nfloci\nfloci-ui\n'
+elif [[ "$*" != *" down "* ]]; then
+  exit 1
+fi
+printf "%s\n" "$*" >>"$HOME/args"
+SCRIPT
+chmod +x "$HOME/fake/docker"
+umask 077
+office secrets init >/dev/null
+printf 'dpk_%s' "$(< /proc/sys/kernel/random/uuid)" | office secrets set design DOOP_AGENT_KEY
+AWS_SECRET_ACCESS_KEY=not-a-key office compose up
+office compose check
+test -s "$HOME/seen"
+cp "$HOME/seen" "$HOME/expected"
+office compose down
+office compose up
+cmp "$HOME/seen" "$HOME/expected"
+state=$(jq -r .stateDir "$MANIFEST")
+if grep -raFl -f "$HOME/expected" -- "$HOME/args" "$state/compose" "$MANIFEST"; then
+  fail "generated credential leaked"
+else
+  test "$?" = 1
+fi
+pass "Doop and Floci Compose delivery, persistent generated values, no ambient provider keys or values in argv/receipts"
+sed -i '/office.design/d;/office.aws/d' office.nix
+commit withdraw
+activate
+office compose up
+jq -e '(.services | length) == 0' "$state/compose/applied.json"
+jq -e '.tools == {} and .compose == null and .secretStore == null' "$MANIFEST"
+test "$(grep -c ' down --remove-orphans$' "$HOME/args")" = 2
+pass "last group removal uses recorded down and drops the tools"
