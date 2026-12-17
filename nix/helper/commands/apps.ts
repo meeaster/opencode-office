@@ -267,7 +267,7 @@ function localSources(root: string, cfg: Config) {
   return sources
 }
 
-function upload(folder: Source, version: string, adopted: boolean, m: Vault) {
+export function upload(folder: Source, version: string, adopted: boolean, m: Vault) {
   const files: Array<Upload> = []
   function walk(dir: string) {
     for (const entry of readdirSync(join(folder.source, dir), { withFileTypes: true })) {
@@ -451,8 +451,8 @@ export default async function (m: Vault & { executor?: Config }, args: Array<str
   if (!cfg) {
     throw new Error("enable office.executor")
   }
-  if (!["setup", "credentials", "rekey", "check", "deploy", "adopt"].includes(op)) {
-    throw new Error("usage: office apps setup|credentials|rekey|check|deploy|adopt ID")
+  if (!["setup", "credentials", "rekey", "check", "plan", "link", "adopt"].includes(op)) {
+    throw new Error("usage: office apps setup|credentials|rekey|check|plan|link|adopt ID")
   }
   if (op === "credentials" || op === "rekey") {
     const path = join(m.dir, cfg.ownerStore)
@@ -529,44 +529,24 @@ export default async function (m: Vault & { executor?: Config }, args: Array<str
       changed.set(slug, files)
     }
   }
-  if (op === "check") {
-    if (missing.size || changed.size) {
-      throw new Error(`pending apps: ${[...missing.keys(), ...changed.keys()].join(", ")}`)
+  if (op === "plan") {
+    for (const [slug, files] of changed) {
+      await typecheck(cfg, m.stateDir, slug, version, files)
     }
+    process.stdout.write(JSON.stringify({ changed: [...changed.keys()], missing: [...missing.keys()] }) + "\n")
     return
   }
-  for (const [slug, files] of changed) {
-    await typecheck(cfg, m.stateDir, slug, version, files)
+  if (missing.size || changed.size) {
+    throw new Error(`pending apps: ${[...missing.keys(), ...changed.keys()].join(", ")}`)
   }
-  for (const [slug, pkg] of missing) {
-    const app = installedApp(await api(`${base}/apps/install`, "POST", { entry: slug, name: slug }))
-    if (app.slug !== slug || app.copiedFrom?.name !== pkg) {
-      throw new Error(`unexpected catalog installation ${slug}`)
-    }
-    installed.push(app)
-  }
-  for (const [slug, files] of changed) {
-    let app = existing(slug)
-    if (!app) {
-      app = installedApp(await api(`${base}/apps`, "POST", { name: slug, files }))
-      installed.push(app)
-      if (await matches(api, base, app, files)) {
-        continue
-      }
-    }
-    const result = fields(await api(`${base}/apps/${encode(app.id)}/deploy`, "POST", { files }))
-    Object.assign(app, installedApp(result.app))
-  }
+  if (op === "check") { return }
   for (const slug of folders.keys()) {
     const app = existing(slug)
-    if (!app) {
-      throw new Error(`missing ${slug} after deployment`)
-    }
+    if (!app) { throw new Error(`missing installed app ${slug}`) }
     await accounts(api, base, app, installed, m)
   }
   atomic(
     join(m.dir, ".office/executor/contributed.json"),
     JSON.stringify(Object.entries(cfg.apps).map(([slug, app]) => ({ slug, owner: app.owner }))),
   )
-  process.stdout.write(`${changed.size} changed, ${folders.size - changed.size} unchanged, ${missing.size} installed\n`)
 }

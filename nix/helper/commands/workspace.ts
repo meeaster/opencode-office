@@ -8,7 +8,7 @@ function say(message: string) { process.stdout.write(`${message}\n`) }
 
 function warn(message: string) { process.stderr.write(`${message}\n`) }
 
-type Entry = { usage: "workspace" | "executable"; url: string | null; ref: string | null; owner: string; description: string }
+type Entry = { usage: "workspace" | "executable" | "both"; url: string | null; ref: string | null; owner: string; description: string }
 type Group = "repos" | "references"
 export type Workspace = Manifest & GitPolicy & {
   workspace?: Record<Group, Record<string, Entry>> & { git: string; hook: string | null; checkWorktrees: boolean }
@@ -112,7 +112,7 @@ export async function checkouts(m: Workspace, groups: Array<Group>, check = fals
     const label = `${group}/${name}`
     const { url, ref } = entry
     try {
-      if (entry.usage === "executable") {
+      if (entry.usage !== "workspace") {
         const repo = url?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)\.git$/)?.[1]
         if (!repo || !ref || group !== "references") {
           throw new Error("executable Git needs a pinned GitHub reference, not a mutable working repository")
@@ -143,7 +143,7 @@ export async function checkouts(m: Workspace, groups: Array<Group>, check = fals
       }
       const common = metadata(bin, root, dir)
       origin(bin, m.dir, dir, url, group)
-      if (entry.usage === "executable" && ((check && git(bin, dir, "rev-parse", "HEAD") !== ref) ||
+      if (entry.usage !== "workspace" && ((check && git(bin, dir, "rev-parse", "HEAD") !== ref) ||
           git(bin, dir, "status", "--porcelain", "--ignored") !== "")) {
         throw new Error("executable reference differs from its admitted revision")
       }

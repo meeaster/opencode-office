@@ -102,7 +102,7 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
   if (known && (hash(known) !== hash(p) || known.version !== p.version || known.releaseDate !== p.releaseDate)) {
     throw new Error("changed release hash or provenance")
   }
-  const git = p.url.match(/^https:\/\/codeload.github.com\/([^/]+\/[^/]+)\/tar.gz\/([0-9a-f]{40})$/)
+  const git = p.url.match(/^https:\/\/codeload\.github\.com\/([^/]+\/[^/]+)\/tar\.gz\/([0-9a-f]{40})$/)
   if (git) {
     const repo = `github:${git[1]}`
     const sources = m.policy.sources
@@ -110,7 +110,7 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
     return gitAge({ ...m, policy }, repo, git[2], observe, verify, now)
   }
   age(p.releaseDate, hours, now)
-  const gh = p.url.match(/^https:\/\/github.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\//)
+  const gh = p.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\//)
   const authority = gh ? `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}` : known?.metadata
   if (!authority) { throw new Error("missing approved release metadata authority") }
   if (gh && gh[2] !== `v${p.version}` && gh[2] !== p.version &&
@@ -268,7 +268,7 @@ export default async function policy(m: Admission, args: Array<string>) {
         const label = `Git ${group}/${id}`
         if (entry.usage === "workspace") { row(label, [], "workspace content"); continue }
         await check(label, async () => {
-          const repo = entry.url.match(/^https:\/\/github.com\/([\w.-]+\/[\w.-]+?)\.git$/)?.[1]
+          const repo = entry.url.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)\.git$/)?.[1]
           if (!repo || group !== "references") { throw new Error("mutable executable repository") }
           row(label, classes, await gitAge(m, "github:" + repo, entry.ref, false, false, now))
         })

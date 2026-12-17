@@ -161,7 +161,17 @@ async function definitions(project?: Project): Promise<Project> {
   return result
 }
 
-type Acquisition = { path: string; image?: string }
+type Acquisition = { path: string; image?: string; build?: boolean }
+
+// Only a closed inline recipe: no remote context, syntax frontend, arguments,
+// extra stages, RUN, COPY, ADD or implicit pulls of the generated service tag.
+function baseImage(service: Service) {
+  const build = service.build
+  if (service.image || !("pull_policy" in service) || service.pull_policy !== "build" ||
+      !dict(build) || Object.keys(build).length !== 1 || !("dockerfile_inline" in build) ||
+      typeof build.dockerfile_inline !== "string") { return }
+  return /^FROM ([^\s]+)(?:\nLABEL [a-z][a-z0-9.-]*=[a-zA-Z0-9_.-]+)*\n?$/.exec(build.dockerfile_inline)?.[1]
+}
 
 export async function acquisitions(project: Project) {
   return acquisitionPaths(await definitions(project))
@@ -176,6 +186,11 @@ function acquisitionPaths(selected: Project) {
     }
     for (const [name, service] of Object.entries(doc.services)) {
       if ("build" in service) {
+        const base = !override && !selected.override && baseImage(service)
+        if (base) {
+          result.push({ path: `build ${name}: FROM ${base}`, image: base, build: true })
+          continue
+        }
         result.push({ path: `build ${name}: ${typeof service.build === "string" ? service.build : "see Compose build context"}` })
       }
       if ("extends" in service || "provider" in service || "models" in service ||
@@ -392,7 +407,8 @@ export default async function (m: Office, args: Array<string>) {
       next.services[id] = old.services[id]
     }
   }
-  for (const { path, image } of acquisitionPaths(next)) {
+  const pathsToAcquire = acquisitionPaths(next)
+  for (const { path, image } of pathsToAcquire) {
     if (!image) { throw new Error(`blocked: Compose ${path}`) }
     admitImage(m, image)
   }
@@ -414,7 +430,7 @@ export default async function (m: Office, args: Array<string>) {
   }
   atomic(receipt, JSON.stringify(next))
   if (selected.services.size) {
-    selected.run(["up", "-d", "--no-build", "--remove-orphans"], runtime)
+    selected.run(["up", "-d", pathsToAcquire.some(p => p.build) ? "--build" : "--no-build", "--remove-orphans"], runtime)
   }
   prune(root, paths)
   for (const [id, group] of Object.entries(old.services)) {

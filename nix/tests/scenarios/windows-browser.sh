@@ -57,6 +57,7 @@ grep 'WSL interop' err
 pass "absent Hex and Deadbolt reported; Agent Desktop withdrawn"
 cat >"$HOME/hex-fixture" <<'SCRIPT'
 set -eu
+echo "$*" >>"$HOME/hex-invocations"
 case "$*" in
   "labs list") if [[ -f $HOME/labs ]]; then cat "$HOME/labs"; fi ;;
   "labs on opencode-in-wsl") echo "opencode-in-wsl on" >"$HOME/labs" ;;
@@ -95,12 +96,16 @@ echo '{"status":"models","models":[]}' >"$HOME/models"
 if office-hex apply 2>err; then fail "unknown model accepted"; fi
 grep 'no model speech' err
 echo '{"status":"models","models":[{"id":"speech","selected":false}]}' >"$HOME/models"
-office-hex apply
-test -f "$HOME/requested"
+if office-hex apply 2>err; then fail "managed download"; fi
+grep 'blocked: Hex model installation' err
+test ! -e "$HOME/requested"
+if grep 'model install' "$HOME/hex-invocations"; then fail "model installer reached child"; fi
 if office-hex check 2>err; then fail "pending install accepted"; fi
-grep 'wait for download' err
+grep 'install outside Office first' err
 sed -i s/false/true/ "$HOME/models"
+office-hex apply
 office-hex check
+test ! -e "$HOME/requested"
 pass "Labs and model selection reconcile against a Windows contract fixture"
 unit=$(jq -r .services.opencode.unit "$MANIFEST")
 start=$(sed -n 's/^ExecStart=//p' "$unit")

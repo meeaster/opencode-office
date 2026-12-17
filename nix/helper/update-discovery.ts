@@ -1,3 +1,4 @@
+import type { GitRecord } from "./admission-git.ts"
 import type { Manifest } from "./runtime.ts"
 
 export interface Office extends Manifest {
@@ -44,7 +45,7 @@ export interface Lock {
   nodes: Record<string, { inputs: Record<string, string>; original: Revision; locked: Revision }>
 }
 export type Pins = Record<string, Pin>
-export type Seen = Record<string, import("./admission-git.ts").GitRecord>
+export type Seen = Record<string, GitRecord>
 type Release = {
   draft: boolean
   prerelease: boolean

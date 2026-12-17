@@ -5,7 +5,7 @@ let
     model=false
     for arg in "$@"; do
       if [[ $arg == model ]]; then model=true; fi
-      if [[ $model == true && $arg == install ]]; then echo "blocked: Hex model installation" >&2; exit 1; fi
+      if [[ $model == true && ( $arg == install || $arg == download || $arg == pull ) ]]; then echo "blocked: Hex model installation" >&2; exit 1; fi
     done
     export PATH=${pkgs.coreutils}/bin:/usr/bin
     ${if cfg.executable == null then ''

@@ -4,9 +4,9 @@ let
   entry = types.submodule {
     options = {
       usage = mkOption {
-        type = types.enum [ "workspace" "executable" ];
+        type = types.enum [ "workspace" "executable" "both" ];
         default = "workspace";
-        description = "Use executable for any code consumed by Office, even if also read as content.";
+        description = "Use executable for scripts, plugins, hooks, builds, agent delivery or PATH; both applies the same admission when also used as workspace content.";
       };
       url = mkOption ({
         type = if references then types.nonEmptyStr else types.nullOr types.nonEmptyStr;

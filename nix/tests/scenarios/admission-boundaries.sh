@@ -1,0 +1,80 @@
+owner
+git init -q "$HOME/ticker"
+(cd "$HOME/ticker"
+ echo "echo acquired" >hook
+ GIT_AUTHOR_DATE=2001-01-01T00:00:00Z GIT_COMMITTER_DATE=2001-01-01T00:00:00Z commit fresh)
+rev=$(git -C "$HOME/ticker" rev-parse HEAD)
+sed -i '$d' office.nix
+cat >>office.nix <<'NIX'
+  office.workspace.references.content = { url = "/home/dev/ticker"; usage = "workspace"; };
+  office.browser = { enable = true; deadbolt = true; };
+  office.claude.enable = true;
+  office.hex = { enable = true; executable = "/home/dev/bin/fixture-hex"; model = "speech"; opencodeInWsl = false; };
+}
+NIX
+commit boundaries
+activate
+office references update
+test "$(git -C "$HOME/office/references/content" rev-parse HEAD)" = "$rev"
+pass "workspace-only checkout accepts configured origin without software admission"
+mkdir candidate
+# A fresh local Git publication with old author and committer dates.
+nix flake prefetch --json git+file:///home/dev/ticker >prefetch
+jq -n --arg rev "$rev" --arg hash "$(jq -er .hash prefetch)" '{
+  root:"root",version:7,nodes:{root:{inputs:{ticker:"ticker"}},ticker:{locked:{
+    type:"git",url:"file:///home/dev/ticker",rev:$rev,narHash:$hash,lastModified:978307200}}}}' >candidate/flake.lock
+if office policy admit candidate --json >report; then fail "backdated commit"; fi
+jq -e '.ok==false and .reasons==["input ticker: younger than 72 hours"]' report
+ledger=$(jq -r .stateDir "$MANIFEST")/admission/first-seen.json
+first=$(jq -er --arg rev "$rev" '.["file:///home/dev/ticker/"+$rev]|select(.kind=="first-seen")|.time' "$ledger")
+# Controlled future clock for this fixture alone. Never change the observation.
+echo 'Date.now = () => Date.parse(process.env.FIRST) + Number(process.env.ELAPSED)' >clock.js
+fixture_admit() {
+  FIRST="$first" ELAPSED=$1 bun --no-install --preload "$PWD/clock.js" /src/nix/helper/main.ts policy admit candidate --json
+}
+if fixture_admit $((72*3600000-1)) >report; then fail "early admission"; fi
+jq -e '.reasons==["input ticker: younger than 72 hours"]' report
+fixture_admit $((72*3600000)) | jq -e '.ok and any(.paths[]; .evidence.kind=="first-seen")'
+pass "real policy admit defers backdated commit; controlled clock fixture crosses exactly 72 hours"
+for usage in executable both; do
+  sed -i -E "s/usage = \"[a-z]+\"/usage = \"$usage\"/" office.nix
+  activate
+  jq -e --arg usage "$usage" '.workspace.references.content.usage==$usage' "$MANIFEST"
+  if office references update 2>err; then fail "mutable executable"; fi
+  grep -F 'pinned GitHub reference' err
+done
+pass "same reference consumed as code (alone or both) is an acquisition"
+mkdir -p "$HOME/bin" "$HOME/.local/bin"
+export PATH="$HOME/bin:$PATH"
+for exe in "$HOME/bin/claude" "$HOME/bin/fixture-hex" "$HOME/.local/bin/deadbolt"; do
+  cat >"$exe" <<'SCRIPT'
+#!/bin/bash
+echo "$0 $*" >>"$HOME/children"
+case "$*" in
+  --version) echo 'version 3.2.1' ;;
+  'model list --json') echo '{"status":"models","models":[{"id":"speech","selected":true}]}' ;;
+  --plugin-dir*--mcp-config*--version) [[ $DISABLE_AUTOUPDATER == 1 && $CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC == 1 ]];;
+  *) exit 1 ;;
+esac
+SCRIPT
+  sed -i "1c#!$(command -v bash)" "$exe"
+  chmod +x "$exe"
+done
+for pair in "office-deadbolt install" "office-claude install" "office-claude plugin install foo" "hex model install speech"; do
+  if $pair 2>err; then fail "managed installer"; fi
+  grep -F 'blocked:' err
+  test ! -e "$HOME/children"
+done
+office-claude --version
+office-hex apply
+# Policy fixture with only independently witnessed public inputs and reference.
+jq '.lockedInputs=(input.nodes|del(.root)|map_values(.locked)) |
+ .policy.sources.flakes+=["github:anomalyco/rune"] |
+ .workspace.references.content += {url:"https://github.com/anomalyco/rune.git",ref:"5f247285e0524a0dce00b1ab65682428e6e19eb3"}' "$MANIFEST" /src/flake.lock >trusted
+OFFICE_MANIFEST="$PWD/trusted" office policy check --json >report || { jq .reasons report; fail "installed apps"; }
+jq -e '([.paths[]|select(.classes==["owner-installed"] and .evidence.version=="3.2.1")|.path]|sort)==["Claude","Hex","deadbolt"] and
+ any(.paths[]; .path=="Git references/content" and .classes==["source-approved","locked","age"])' report
+grep 'claude --plugin-dir' "$HOME/children"
+grep 'fixture-hex model list --json' "$HOME/children"
+grep 'deadbolt --version' "$HOME/children"
+pass "no installer child; installed Claude launch, Hex model selection, Windows bridge detection and approved dual-use reference"
