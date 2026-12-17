@@ -8,6 +8,11 @@ let
       rust = pkgs.callPackage ../../pkgs/rust-windows.nix {};
       helm = pkgs.kubernetes-helm;
       flux2 = pkgs.fluxcd;
+      # Only selecting Terraform opts into its Business Source License.
+      terraform = (import pkgs.path {
+        inherit (pkgs.stdenv.hostPlatform) system;
+        config.allowUnfreePredicate = p: lib.getName p == "terraform";
+      }).terraform;
       # Two Zig versions cannot own the same profile bin.
       zig-0_15 = (pkgs.writeShellScriptBin "zig-0.15" ''exec ${pkgs.zig_0_15}/bin/zig "$@"'')
         // { version = pkgs.zig_0_15.version; };

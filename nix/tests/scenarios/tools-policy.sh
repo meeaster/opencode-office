@@ -26,3 +26,7 @@ reject bad
 grep -F 'tsrs: missing or invalid' report
 grep -F 'input fixture: missing or invalid' report
 pass "unknown ages rejected"
+jq 'del(.tools.tsrs.provenance.dependencies[0].hash)' old >unhashed
+reject unhashed
+grep -F 'tsrs dependency 1: incomplete provenance' report
+pass "missing native binding integrity rejected"

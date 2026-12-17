@@ -42,3 +42,11 @@ activate
 test ! -e "$file"
 if office check; then fail "hooksPath not diagnosed"; fi
 pass "custom hooks and hooksPath preserved"
+git -C "$HOME/office" config --unset core.hooksPath
+activate
+test -x "$file"
+git restore office.nix
+activate
+test ! -e "$file"
+test -f "$cfg"
+pass "withdrawal removes the unedited dispatcher and preserves editable config"

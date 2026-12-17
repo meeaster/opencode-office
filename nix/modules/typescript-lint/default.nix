@@ -5,6 +5,8 @@ let
   skill = pkgs.runCommand "typescript-lint" {} ''
     cp -r ${../../../packages/typescript-lint/skills/typescript-lint} "$out"
     chmod -R u+w "$out"
+    substituteInPlace "$out/SKILL.md" \
+      --replace-fail 'node <skill-directory>/scripts/typescript-lint.mjs' 'typescript-lint'
     substituteInPlace "$out/scripts/typescript-lint.mjs" \
       --replace-fail 'const statuses = [];' \
       'spawnSync("${pkgs.coreutils}/bin/chmod", ["-R", "u+w", tempDir]); const statuses = [];'

@@ -24,8 +24,5 @@ in {
       '';
     };
   cargo-fframes = crate "cargo-fframes" "1.4.4" "2026-12-07T02:58:01.116317Z"
-    "13aab5d9f761878bfdc8105c6d641857dbe56e00f9c7ee01f157ad48c1f5a748" {
-      nativeBuildInputs = [ pkgs.pkg-config pkgs.rustPlatform.bindgenHook ];
-      buildInputs = [ pkgs.openssl pkgs.alsa-lib pkgs.ffmpeg pkgs.fontconfig ];
-    };
+    "13aab5d9f761878bfdc8105c6d641857dbe56e00f9c7ee01f157ad48c1f5a748" {};
 }

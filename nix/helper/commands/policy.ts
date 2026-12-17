@@ -36,14 +36,16 @@ export default function policy(manifest: Admission, args: Array<string>) {
   }
   if (!Object.keys(manifest.inputDates).length) { errors.push("missing consumer lock metadata") }
   for (const [key, seconds] of Object.entries(manifest.inputDates)) {
+    report(`input ${key}: UNSCREENED`)
     age(`input ${key}`, (seconds ?? 0) * 1000, minimum)
   }
   function inspect(id: string, pin: Pin, hours: number) {
     report(`${id} ${pin.version} (${pin.source}): UNSCREENED`)
-    if (pin.source === "nixpkgs") { return }
-    if (!pin.hash || !pin.url || !pin.version) { errors.push(`${id}: incomplete provenance`) }
-    const date = pin.releaseDate ?? ""
-    age(id, /^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(date) ? Date.parse(date) : Number.NaN, hours)
+    if (pin.source !== "nixpkgs") {
+      if (!pin.source || !pin.hash || !pin.url || !pin.version) { errors.push(`${id}: incomplete provenance`) }
+      const date = pin.releaseDate ?? ""
+      age(id, /^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(date) ? Date.parse(date) : Number.NaN, hours)
+    }
     for (const [i, dependency] of (pin.dependencies ?? []).entries()) {
       inspect(`${id} dependency ${i + 1}`, dependency, hours)
     }

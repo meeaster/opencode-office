@@ -32,6 +32,15 @@ in {
   twg = release "twg" twg.version twg.published twg.sha256.linux-x64
     "https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v${twg.version}"
     ''install -Dm755 "$src" "$out/bin/twg"'';
+  aws-cli = release "aws-cli" "2.40.4" "2026-11-16T20:09:44Z"
+    "sha256-gfVzwqCs5wz7l6pNAUwXy9YFywTLrQmtvHqvnAl5ro4="
+    "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.40.4.zip" ''
+      unzip -q "$src"
+      mkdir -p "$out/bin"
+      mv aws/dist "$out/lib"
+      ln -s "$out/lib/aws" "$out/bin/aws"
+      ln -s "$out/lib/aws_completer" "$out/bin/aws_completer"
+    '';
   aws-sam-cli = release "aws-sam-cli" "1.175.0" "2026-12-10T01:36:05Z"
     "395d589b626b7e499679bf7f388a25bf827478f8de4c476771eb4acaa013b819"
     "https://github.com/aws/aws-sam-cli/releases/download/v1.175.0/aws-sam-cli-linux-x86_64.zip" ''
