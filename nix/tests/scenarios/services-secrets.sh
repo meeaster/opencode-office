@@ -24,6 +24,10 @@ canary=canary-$(cat /proc/sys/kernel/random/uuid)
 printf %s "$canary" >"$HOME/needle"
 printf %s "$canary" | office secrets set test KEY
 office secrets get test.KEY | cmp - "$HOME/needle"
+office secrets decrypt secrets/provided/test.enc.json | jq -jr '.KEY' | cmp - "$HOME/needle"
+office secrets clear
+test ! -e "$file"
+office secrets apply
 test "$(stat -c %a "$file")" = 600
 cmp "$file" "$HOME/needle"
 pass "private identity and verified SOPS round trip"
@@ -53,3 +57,10 @@ office secrets remove test.KEY
 test ! -e "$file"
 if office secrets get test.KEY >/dev/null; then fail removed; fi
 pass "rotate and remove"
+printf 'other' | office secrets set test.OTHER
+jq 'del(.secretStore.entries."test.OTHER")' "$MANIFEST" >"$HOME/withdrawn"
+if OFFICE_MANIFEST=$HOME/withdrawn office secrets get test.OTHER >/dev/null; then fail undeclared; fi
+OFFICE_MANIFEST=$HOME/withdrawn office secrets remove test.OTHER
+jq '.secretStore.identity = (.dir + "/wrong")' "$MANIFEST" >"$HOME/bad"
+if OFFICE_MANIFEST=$HOME/bad office secrets init; then fail identity; fi
+pass "withdrawn secret remains removable and workspace identity refused"

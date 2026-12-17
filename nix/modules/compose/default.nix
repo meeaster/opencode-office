@@ -29,7 +29,8 @@ in {
         assertion = builtins.match "[a-z0-9][a-z0-9-]*" id != null &&
           lib.all (name: builtins.match "[A-Z][A-Z0-9_]*" name != null)
             (lib.attrNames (s.environment // s.secretFiles // s.generated)) &&
-          lib.all (key: o.secretStore.entries ? ${key}) (lib.attrValues s.secretFiles) &&
+          lib.all (key: o.secretStore.entries ? ${key} && lib.hasPrefix "${id}." key) (lib.attrValues s.secretFiles) &&
+          lib.all (key: lib.hasPrefix "${id}." key) (lib.attrValues s.generated) &&
           lib.all (key: (o.secretStore.entries.${key}.generate or null) != null) (lib.attrValues s.generated);
         message = "office.compose.services.${id}: use valid names and declare secretFiles and generated keys under office.secretStore.entries";
       }) cfg.services;

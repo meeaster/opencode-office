@@ -78,7 +78,12 @@ Bun.serve({ hostname: "127.0.0.1", port: 41440, async fetch(req) {
   if (path==="/apps/install" || path==="/apps" && post) {
     const slug=body.name
     const app={slug,id:slug,requirements:{accounts:{opencode:{scope:"app",provider:"shared"}}}}
-    if (body.entry) {app.copiedFrom={name:"@executor.sh/"+slug};linked.add(slug)}
+    if (body.entry) {
+      app.copiedFrom={name:"@executor.sh/"+slug}
+      linked.add(slug)
+      app.activeVersion="from-catalog"
+      sources[slug]=[{path:"index.ts",content:"export const original=true"},{path:"package.json",content:'{"dependencies":{"apps":"1.0.0"}}'}]
+    }
     apps.push(app)
     return json(app)
   }
@@ -114,6 +119,17 @@ test ! -e "$HOME/docker.log"
 cat /proc/sys/kernel/random/uuid >"$HOME/needle"
 truncate -s -1 "$HOME/needle"
 office secrets set worker.PASSWORD <"$HOME/needle"
+cat >"$HOME/bad.yaml" <<'EOF'
+services:
+  other:
+    image: example.invalid/other:v1
+    environment:
+      TOKEN: ${PASSWORD_FILE}
+EOF
+jq '.compose.services.other = (.compose.services.worker | .secretFiles = {} | .source = "/home/dev/bad.yaml")' "$MANIFEST" >"$HOME/bad"
+if OFFICE_MANIFEST=$HOME/bad office compose up; then fail scope; fi
+test ! -e "$HOME/docker.log"
+pass "one service group cannot interpolate another group's private variable"
 office compose up
 office compose check
 old=$(<"$HOME/current")
@@ -183,6 +199,22 @@ echo 'export const changed = true' >>"$dir/index.ts"
 office apps deploy
 test "$(cat "$HOME/writes")" = /apps/opencode/deploy
 pass "real tsc failure writes nothing; fixture catalog, two apps, link reuse and request; unchanged retry; one change"
+: >"$HOME/writes"
+office apps adopt whoop
+test -s "$workspace/executor-apps/whoop/.office-catalog"
+office apps deploy
+test ! -s "$HOME/writes"
+rm "$workspace/executor-apps/whoop/.office-catalog"
+if office apps deploy; then fail collision; fi
+test ! -s "$HOME/writes"
+pass "catalog adoption preserves upload bytes; accidental local replacement refused"
+jq 'del(.compose.services.worker)' "$HOME/next" >"$HOME/withdrawn"
+OFFICE_MANIFEST=$HOME/withdrawn office compose up
+test ! -e "$(<"$HOME/current")"
+jq -e '.services | keys == ["executor"]' "$record"
+office compose up
+test -e "$(<"$HOME/current")"
+pass "withdrawn service drops immediately and prunes plaintext; re-enable restores delivery"
 rm "$HOME/upgrade.yaml" worker.yaml
 mv "$workspace" "$HOME/offline"
 office compose down
