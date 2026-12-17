@@ -12,21 +12,20 @@ let
     let
       url = "https://static.crates.io/crates/${pname}/${pname}-${version}.crate";
       src = pkgs.fetchurl { inherit url; sha256 = hash; name = "${pname}-${version}.tar.gz"; };
-      # Take the dependency pins from the published crate itself.
-      lock = pkgs.runCommand "${pname}-Cargo.lock" {} ''
-        tar xOzf ${src} ${pname}-${version}/Cargo.lock > "$out"
-      '';
-    in pkgs.rustPlatform.buildRustPackage ({
+      lock = (import ../../policy/coverage.nix { inherit (pkgs) lib; }).crate pname version hash;
+    in builtins.seq lock (pkgs.rustPlatform.buildRustPackage ({
       inherit pname version src;
       passthru.provenance = {
         source = "cargo";
+        artifacts = map (p: "https://static.crates.io/crates/${p.name}/${p.name}-${p.version}.crate")
+          (builtins.filter (p: p ? source) (builtins.fromTOML (builtins.readFile lock)).package);
         inherit version releaseDate hash url;
         dependencies = pkgs.lib.optional (pname == "terminal-control") ghostty;
       };
       cargoLock.lockFile = lock;
       nativeBuildInputs = [ pkgs.pkg-config ];
       buildInputs = [ pkgs.openssl ];
-    } // extra);
+    } // extra));
 in {
   terminal-control = crate "terminal-control" "1.2.1" "2026-09-04T15:12:50.029103Z"
     "d5467b4786c3eb69d0aa9668c9aebc4b66e6a20b0605427d45fdeaa4816cedd4" {

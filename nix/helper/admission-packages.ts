@@ -1,0 +1,184 @@
+import { createHash } from "node:crypto"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+export interface Artifact {
+  source: "npm" | "cargo"
+  name: string
+  version: string
+  integrity: string
+  url: string
+}
+export interface Receipt extends Artifact {
+  releaseDate: string
+  sfw: string
+  admitted: string
+  verdict: "allowed"
+}
+export type Ledger = Record<string, Receipt>
+
+export function age(time: string, hours: number, now: number) {
+  const t = Date.parse(time)
+  if (!Number.isFinite(t) || t <= 0 || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(time) ||
+      new Date(t).toISOString().slice(0, 19) !== time.slice(0, 19)) { throw new Error("missing or invalid release time") }
+  if (t > now) { throw new Error("future time") }
+  if (t > now - Math.max(72, hours) * 3_600_000) { throw new Error(`younger than ${hours} hours`) }
+}
+
+export function artifact(source: Artifact["source"], name: string, version: string, integrity: string, url?: string): Artifact {
+  if (!/^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(version)) { throw new Error(`invalid version: ${name}`) }
+  const npm = source === "npm"
+  if (npm ? !/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name) || !/^sha512-[\w+/]{86}==$/.test(integrity)
+    : source !== "cargo" || !/^[\w-]+$/.test(name) || !/^[0-9a-f]{64}$/.test(integrity)) {
+    throw new Error(`invalid package or hash: ${name}`)
+  }
+  const expected = npm ? `https://registry.npmjs.org/${name}/-/${name.split("/").pop()}-${version}.tgz`
+    : `https://static.crates.io/crates/${name}/${name}-${version}.crate`
+  if (url !== undefined && url !== expected) { throw new Error(`unapproved artifact URL: ${name}`) }
+  return { source, name, version, integrity, url: expected }
+}
+
+export function inventory(root: string) {
+  const set = new Map<string, Artifact>()
+  function add(pin: Artifact) {
+    if (set.has(pin.url) && set.get(pin.url)?.integrity !== pin.integrity) { throw new Error("conflicting lock integrity") }
+    set.set(pin.url, pin)
+  }
+  const policy = join(root, "nix/policy")
+  const packages = join(policy, "packages.json")
+  if (existsSync(packages)) {
+    const pins: Record<string, Artifact> = JSON.parse(readFileSync(packages, "utf8"))
+    for (const pin of Object.values(pins)) {
+      add(artifact(pin.source, pin.name, pin.version, pin.integrity, pin.url))
+      if (pin.source !== "cargo") { continue }
+      const lock = Bun.TOML.parse(readFileSync(join(policy, pin.name + ".lock"), "utf8")) as {
+        package: Array<{ name: string; version: string; checksum: string; source?: string }>
+      }
+      for (const p of lock.package) {
+        if (!p.source && p.name === pin.name && p.version === pin.version) { continue }
+        if (p.source !== "registry+https://github.com/rust-lang/crates.io-index") { throw new Error("unapproved crate") }
+        add(artifact("cargo", p.name, p.version, p.checksum))
+      }
+    }
+  }
+  const tools = join(root, "nix/modules/tools")
+  for (const name of existsSync(tools) ? readdirSync(tools) : []) {
+    const file = join(tools, name, "package-lock.json")
+    if (!existsSync(file)) { continue }
+    const lock = JSON.parse(readFileSync(file, "utf8"))
+    if (lock.lockfileVersion !== 3) { throw new Error("unsupported npm lock") }
+    for (const path of Object.keys(lock.packages)) {
+      if (!path) { continue }
+      const p = lock.packages[path]
+      if (!p.resolved) { throw new Error("missing npm URL") }
+      add(artifact("npm", p.name ?? path.split("node_modules/").pop(), p.version, p.integrity, p.resolved))
+    }
+  }
+  return [...set.values()].sort((a, b) => a.url.localeCompare(b.url))
+}
+
+export function covered(pin: Artifact, ledger: Ledger, hours: number, now: number) {
+  const r = ledger[pin.url]
+  if (!r || r.source !== pin.source || r.version !== pin.version || r.name !== pin.name ||
+    r.integrity !== pin.integrity || r.url !== pin.url || r.sfw !== "1.16.0" || r.verdict !== "allowed") {
+    throw new Error(`missing or mismatched ledger entry for ${pin.name}@${pin.version}`)
+  }
+  const time = Date.parse(r.admitted)
+  if (!Number.isFinite(time) || time > now) { throw new Error("invalid admission timestamp") }
+  age(r.releaseDate, 72, time)
+  age(r.releaseDate, hours, now)
+  return r
+}
+
+export async function metadata(url: string) {
+  const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) })
+  if (!res.ok) { throw new Error(`metadata HTTP ${res.status}: ${url}`) }
+  return res.text()
+}
+
+export async function publication(pin: Artifact, query = metadata) {
+  const { name, version, integrity } = pin
+  if (pin.source === "npm") {
+    const data = JSON.parse(await query(`https://registry.npmjs.org/${name}`))
+    const dist = data.versions[version].dist
+    if (dist.integrity !== integrity || dist.tarball !== pin.url) { throw new Error(`registry mismatch: ${name}`) }
+    return String(data.time[version])
+  }
+  const id = name.toLowerCase()
+  const prefix = id.length < 3 ? String(id.length) : id.length === 3 ? `3/${id[0]}` : `${id.slice(0, 2)}/${id.slice(2, 4)}`
+  const text = await query(`https://index.crates.io/${prefix}/${id}`)
+  const p = text.trim().split("\n").map(line => JSON.parse(line)).find(p => p.vers === version)
+  if (p?.cksum !== integrity) { throw new Error(`registry mismatch: ${name}`) }
+  return String(p.pubtime)
+}
+
+async function parallel<T>(items: Array<T>, fn: (item: T) => Promise<void>) {
+  const pending = items.values()
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (const item of pending) { await fn(item) }
+  }))
+}
+
+export async function screen(pins: Array<Artifact>, bin: string, hours: number, query = metadata, policyDir?: string) {
+  const dates = new Map<string, string>()
+  await parallel(pins, async pin => {
+    const date = await publication(pin, query)
+    age(date, hours, Date.now())
+    dates.set(pin.url, date)
+  })
+  const dir = mkdtempSync(join(tmpdir(), "office-admit-"))
+  const env = { HOME: dir, PATH: bin, CARGO_HOME: join(dir, "cargo"), npm_config_cache: join(dir, "npm"),
+    npm_config_update_notifier: "false", CARGO_NET_RETRY: "0" }
+  function run(...args: Array<string>) {
+    const child = Bun.spawnSync([join(bin, "sfw"), ...args], { cwd: dir, env, stdin: "ignore", timeout: 180_000 })
+    const text = child.stdout.toString() + child.stderr.toString()
+    if (!child.success || /blocked|refused|unavailable|failed to|outage|warning:.*socket/i.test(text)) {
+      throw new Error(`sfw refused or unavailable: ${args[1]} ${child.exitCode}: ${text.slice(-350)}`)
+    }
+    return text
+  }
+  const ledger: Ledger = {}
+  function verify(pin: Artifact, path: string) {
+    const bytes = readFileSync(path)
+    const digest = pin.source === "npm" ? "sha512-" + createHash("sha512").update(bytes).digest("base64")
+      : createHash("sha256").update(bytes).digest("hex")
+    if (digest !== pin.integrity) { throw new Error(`corrupt archive: ${pin.name}`) }
+    const releaseDate = dates.get(pin.url)
+    if (!releaseDate) { throw new Error("missing publish time") }
+    ledger[pin.url] = { ...pin, releaseDate, sfw: "1.16.0", verdict: "allowed", admitted: new Date().toISOString() }
+  }
+  try {
+    if (run("--version").trim() !== "Socket Firewall Free, version 1.16.0") { throw new Error("wrong sfw version") }
+    const crates = pins.filter(p => p.source === "cargo")
+    for (const pin of crates) {
+      const lock = policyDir && join(policyDir, pin.name + ".lock")
+      if (!lock || !existsSync(lock)) { continue }
+      const out = run("--verbose", "cargo", "info", "--quiet", "--registry", "crates-io", `${pin.name}@${pin.version}`)
+      if (!out.includes("Protected by Socket Firewall")) { throw new Error("missing sfw protection") }
+      const folder = join(env.CARGO_HOME, "registry/cache")
+      const registry = readdirSync(folder)[0]
+      verify(pin, join(folder, registry, `${pin.name}-${pin.version}.crate`))
+      const root = join(env.CARGO_HOME, "registry/src", registry, `${pin.name}-${pin.version}`)
+      if (!readFileSync(join(root, "Cargo.lock")).equals(readFileSync(lock))) { throw new Error("published Cargo.lock mismatch") }
+      const result = run("--verbose", "cargo", "fetch", "--locked", "--quiet", "--manifest-path", join(root, "Cargo.toml"))
+      if (!result.includes("Protected by Socket Firewall")) { throw new Error("missing sfw protection") }
+    }
+    for (const pin of crates) {
+      const folder = join(env.CARGO_HOME, "registry/cache")
+      verify(pin, join(folder, readdirSync(folder)[0], `${pin.name}-${pin.version}.crate`))
+    }
+    const npm = pins.filter(p => p.source === "npm")
+    for (let i = 0; i < npm.length; i += 32) {
+      const batch = npm.slice(i, i + 32)
+      const out = run("--verbose", "npm", "pack", "--ignore-scripts", "--silent", "--fetch-retries=0", ...batch.map(p => p.url))
+      if (!out.includes("Protected by Socket Firewall")) { throw new Error("missing sfw protection") }
+      for (const pin of batch) {
+        verify(pin, join(dir, `${pin.name.replace(/^@/, "").replace("/", "-")}-${pin.version}.tgz`))
+      }
+    }
+    return ledger
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}

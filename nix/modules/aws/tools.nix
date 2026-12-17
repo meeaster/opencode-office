@@ -1,6 +1,7 @@
 { pkgs, lib }:
 let
   release = name: version: releaseDate: hash: url: extra:
+    assert name != "cdk" || (import ../../policy/coverage.nix { inherit lib; }).admitted url hash;
     pkgs.stdenvNoCC.mkDerivation ({
       pname = name;
       inherit version;
@@ -37,7 +38,7 @@ in {
   sam = release "sam" "1.175.0" "2026-12-10T01:36:05Z"
     "395d589b626b7e499679bf7f388a25bf827478f8de4c476771eb4acaa013b819"
     "https://github.com/aws/aws-sam-cli/releases/download/v1.175.0/aws-sam-cli-linux-x86_64.zip" (aws "sam" ".");
-  cdk = release "cdk" "2.1150.0" "2026-12-10T16:05:30Z"
+  cdk = release "cdk" "2.1150.0" "2026-12-10T16:05:30.618Z"
     "sha512-As5zs8aeIaBmrX3vFroo1C+oKVAPL0fAmupF9A1uc3oBiRPArQbkdTEEnc6ojcpHx0f7J4U/xKO9nqgV1+l6fQ=="
     "https://registry.npmjs.org/aws-cdk/-/aws-cdk-2.1150.0.tgz" {
       nativeBuildInputs = [ pkgs.makeWrapper ];

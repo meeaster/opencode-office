@@ -1,0 +1,330 @@
+{
+  "https://anoma.ly/release/browse/files/794dfc54b686a5f23fdaac9e36e334301335ec9f2ba29f08d4b3eb5ba34bf689/opencode-browse-linux-x64-baseline-musl-0.4.0.tgz": {
+    "source": "upstream-release",
+    "version": "0.4.0",
+    "releaseDate": "2026-12-09T12:43:15Z",
+    "hash": "794dfc54b686a5f23fdaac9e36e334301335ec9f2ba29f08d4b3eb5ba34bf689",
+    "url": "https://anoma.ly/release/browse/files/794dfc54b686a5f23fdaac9e36e334301335ec9f2ba29f08d4b3eb5ba34bf689/opencode-browse-linux-x64-baseline-musl-0.4.0.tgz",
+    "metadata": "https://anoma.ly/release/browse/"
+  },
+  "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.40.4.zip": {
+    "source": "upstream-release",
+    "version": "2.40.4",
+    "releaseDate": "2026-11-16T20:09:44Z",
+    "hash": "sha256-gfVzwqCs5wz7l6pNAUwXy9YFywTLrQmtvHqvnAl5ro4=",
+    "url": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.40.4.zip",
+    "metadata": "https://api.github.com/repos/aws/aws-cli/tags"
+  },
+  "https://codeload.github.com/anomalyco/baku/tar.gz/refs/tags/v0.6.1": {
+    "source": "upstream-release",
+    "version": "0.6.1",
+    "releaseDate": "2026-12-14T00:07:19Z",
+    "hash": "edba0fb02736ac0db3e17f35c3fb97d35c698da873304fd43c7305ba87fdb134",
+    "url": "https://codeload.github.com/anomalyco/baku/tar.gz/refs/tags/v0.6.1",
+    "metadata": "https://api.github.com/repos/anomalyco/baku/releases/tags/v0.6.1"
+  },
+  "https://codeload.github.com/anomalyco/rune/tar.gz/5f247285e0524a0dce00b1ab65682428e6e19eb3": {
+    "source": "upstream-release",
+    "version": "5f247285e0524a0dce00b1ab65682428e6e19eb3",
+    "releaseDate": "2026-12-12T04:42:36Z",
+    "hash": "360bebcb1fb96dff3c435c160cadbfb93129bf5d00388d7ca407bed3b156c016",
+    "url": "https://codeload.github.com/anomalyco/rune/tar.gz/5f247285e0524a0dce00b1ab65682428e6e19eb3",
+    "metadata": "https://api.github.com/repos/anomalyco/rune/commits/5f247285e0524a0dce00b1ab65682428e6e19eb3"
+  },
+  "https://codeload.github.com/fdellwing/zsh-bat/tar.gz/467337613c1c220c0d01d69b19d2892935f43e9f": {
+    "source": "upstream-release",
+    "version": "467337613c1c220c0d01d69b19d2892935f43e9f",
+    "releaseDate": "2024-11-12T21:35:36Z",
+    "hash": "bbc6feb06254c84bae7560232a96626b63041b5222a55ee271d36bd9299f6c24",
+    "url": "https://codeload.github.com/fdellwing/zsh-bat/tar.gz/467337613c1c220c0d01d69b19d2892935f43e9f",
+    "metadata": "https://api.github.com/repos/fdellwing/zsh-bat/commits/467337613c1c220c0d01d69b19d2892935f43e9f"
+  },
+  "https://codeload.github.com/ghostty-org/ghostty/tar.gz/a887df42c56f6de86c0fe6da9c4eeca37931e083": {
+    "source": "upstream-release",
+    "version": "a887df42c56f6de86c0fe6da9c4eeca37931e083",
+    "releaseDate": "2026-07-11T21:47:59Z",
+    "hash": "sha256-+0svn/oK8SWYMEH9vk75TT+nn7ny0iucITwOOEeoZrY=",
+    "url": "https://codeload.github.com/ghostty-org/ghostty/tar.gz/a887df42c56f6de86c0fe6da9c4eeca37931e083",
+    "metadata": "https://api.github.com/repos/ghostty-org/ghostty/commits/a887df42c56f6de86c0fe6da9c4eeca37931e083"
+  },
+  "https://codeload.github.com/ivanstepanovftw/zigimg/tar.gz/d7b7ab0ba0899643831ef042bd73289510b39906": {
+    "source": "upstream-release",
+    "version": "d7b7ab0ba0899643831ef042bd73289510b39906",
+    "releaseDate": "2025-09-18T12:58:59Z",
+    "hash": "sha256-LB7Xa6KzVRRUSwwnyWM+y6fDG+kIDjfnoBDJO1obxVM=",
+    "url": "https://codeload.github.com/ivanstepanovftw/zigimg/tar.gz/d7b7ab0ba0899643831ef042bd73289510b39906",
+    "metadata": "https://api.github.com/repos/ivanstepanovftw/zigimg/commits/d7b7ab0ba0899643831ef042bd73289510b39906"
+  },
+  "https://codeload.github.com/jacobsandlund/uucode/tar.gz/5f05f8f83a75caea201f12cc8ea32a2d82ea9732": {
+    "source": "upstream-release",
+    "version": "5f05f8f83a75caea201f12cc8ea32a2d82ea9732",
+    "releaseDate": "2025-10-10T15:08:59Z",
+    "hash": "sha256-QLkK4IfiZUaleWHECuDK4ZJtlBQFArr9D1Udud5m5io=",
+    "url": "https://codeload.github.com/jacobsandlund/uucode/tar.gz/5f05f8f83a75caea201f12cc8ea32a2d82ea9732",
+    "metadata": "https://api.github.com/repos/jacobsandlund/uucode/commits/5f05f8f83a75caea201f12cc8ea32a2d82ea9732"
+  },
+  "https://deps.files.ghostty.org/ghostty-themes-release-20260629-161812-8c97c3c.tgz": {
+    "source": "upstream-release",
+    "version": "ghostty-themes-release-20260629-161812-8c97c3c",
+    "releaseDate": "2026-07-12T00:25:43Z",
+    "hash": "sha256-quMCPsbVIeLqzIV2okjRDZTKxA6YdkUSYuxmBHf3xMg=",
+    "url": "https://deps.files.ghostty.org/ghostty-themes-release-20260629-161812-8c97c3c.tgz",
+    "metadata": "https://deps.files.ghostty.org/ghostty-themes-release-20260629-161812-8c97c3c.tgz"
+  },
+  "https://deps.files.ghostty.org/libxev-34fa50878aec6e5fa8f532867001ab3c36fae23e.tar.gz": {
+    "source": "upstream-release",
+    "version": "libxev-34fa50878aec6e5fa8f532867001ab3c36fae23e",
+    "releaseDate": "2025-10-03T14:37:36Z",
+    "hash": "sha256-YAPqa5bkpRihKPkyMn15oRvTCZaxO3O66ymRY3lIfdc=",
+    "url": "https://deps.files.ghostty.org/libxev-34fa50878aec6e5fa8f532867001ab3c36fae23e.tar.gz",
+    "metadata": "https://deps.files.ghostty.org/libxev-34fa50878aec6e5fa8f532867001ab3c36fae23e.tar.gz"
+  },
+  "https://deps.files.ghostty.org/uucode-0.2.0-ZZjBPqZVVABQepOqZHR7vV_NcaN-wats0IB6o-Exj6m9.tar.gz": {
+    "source": "upstream-release",
+    "version": "uucode-0.2.0-ZZjBPqZVVABQepOqZHR7vV_NcaN-wats0IB6o-Exj6m9",
+    "releaseDate": "2026-02-22T04:35:32Z",
+    "hash": "sha256-0KvuD0+L1urjwFF3fhbnxC2JZKqqAVWRxOVlcD9GX5U=",
+    "url": "https://deps.files.ghostty.org/uucode-0.2.0-ZZjBPqZVVABQepOqZHR7vV_NcaN-wats0IB6o-Exj6m9.tar.gz",
+    "metadata": "https://deps.files.ghostty.org/uucode-0.2.0-ZZjBPqZVVABQepOqZHR7vV_NcaN-wats0IB6o-Exj6m9.tar.gz"
+  },
+  "https://deps.files.ghostty.org/vaxis-7dbb9fd3122e4ffad262dd7c151d80d863b68558.tar.gz": {
+    "source": "upstream-release",
+    "version": "vaxis-7dbb9fd3122e4ffad262dd7c151d80d863b68558",
+    "releaseDate": "2025-12-13T21:51:32Z",
+    "hash": "sha256-LnIzK8icW1Qexua9SHaeHz+3V8QAbz0a+UC1T5sIjvY=",
+    "url": "https://deps.files.ghostty.org/vaxis-7dbb9fd3122e4ffad262dd7c151d80d863b68558.tar.gz",
+    "metadata": "https://deps.files.ghostty.org/vaxis-7dbb9fd3122e4ffad262dd7c151d80d863b68558.tar.gz"
+  },
+  "https://deps.files.ghostty.org/z2d-0.10.0-j5P_Hu-6FgBsZNgwphIqh17jDnj8_yPtD8yzjO6PpHRQ.tar.gz": {
+    "source": "upstream-release",
+    "version": "z2d-0.10.0-j5P_Hu-6FgBsZNgwphIqh17jDnj8_yPtD8yzjO6PpHRQ",
+    "releaseDate": "2026-02-22T04:35:32Z",
+    "hash": "sha256-afIdou/V7gk3/lXE0J5Ir8T7L5GgHvFnyMJ1rgRnl/c=",
+    "url": "https://deps.files.ghostty.org/z2d-0.10.0-j5P_Hu-6FgBsZNgwphIqh17jDnj8_yPtD8yzjO6PpHRQ.tar.gz",
+    "metadata": "https://deps.files.ghostty.org/z2d-0.10.0-j5P_Hu-6FgBsZNgwphIqh17jDnj8_yPtD8yzjO6PpHRQ.tar.gz"
+  },
+  "https://deps.files.ghostty.org/zf-3c52637b7e937c5ae61fd679717da3e276765b23.tar.gz": {
+    "source": "upstream-release",
+    "version": "zf-3c52637b7e937c5ae61fd679717da3e276765b23",
+    "releaseDate": "2025-12-13T21:51:31Z",
+    "hash": "sha256-OwFdkorwTp4mJyvBXrTbtNmp1GnrbSkKDdrmc7d8RWg=",
+    "url": "https://deps.files.ghostty.org/zf-3c52637b7e937c5ae61fd679717da3e276765b23.tar.gz",
+    "metadata": "https://deps.files.ghostty.org/zf-3c52637b7e937c5ae61fd679717da3e276765b23.tar.gz"
+  },
+  "https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip": {
+    "source": "upstream-release",
+    "version": "5.3.1",
+    "releaseDate": "2026-12-08T10:09:00Z",
+    "hash": "7545c1e6e505297e8ba63d2cd6939daeba6c90c91946a8f6b7ef741e334b8005",
+    "url": "https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip",
+    "metadata": "https://download.blender.org/release/Blender5.3/"
+  },
+  "https://github.com/DataDog/pup/releases/download/v3.2.1/pup_3.2.1_Linux_x86_64.tar.gz": {
+    "source": "upstream-release",
+    "version": "3.2.1",
+    "releaseDate": "2026-12-11T02:01:39Z",
+    "hash": "c190e23f63b31f7bc6f7f5c3eb194ee9760485670cb603890f0d79a90459c2cf",
+    "url": "https://github.com/DataDog/pup/releases/download/v3.2.1/pup_3.2.1_Linux_x86_64.tar.gz",
+    "metadata": "https://api.github.com/repos/DataDog/pup/releases/tags/v3.2.1"
+  },
+  "https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb": {
+    "source": "upstream-release",
+    "version": "1.2.2",
+    "releaseDate": "2026-08-05T07:56:48Z",
+    "hash": "28ded1254811192ebace1f76c0227580184af7b27ab2475fb9728295a702d541",
+    "url": "https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb",
+    "metadata": "https://api.github.com/repos/ROCm/librocdxg/releases/tags/v1.2.2"
+  },
+  "https://github.com/SocketDev/sfw-free/releases/download/v1.16.0/sfw-free-linux-x86_64": {
+    "source": "upstream-release",
+    "version": "1.16.0",
+    "releaseDate": "2026-11-01T14:28:39Z",
+    "metadata": "https://api.github.com/repos/SocketDev/sfw-free/releases/tags/v1.16.0",
+    "url": "https://github.com/SocketDev/sfw-free/releases/download/v1.16.0/sfw-free-linux-x86_64",
+    "hash": "1f24d2628aeb3995f1f2651509e37641c7c41d07749ac68594ecb5bb2dd44d8a"
+  },
+  "https://github.com/anomalyco/baku/releases/download/v0.6.1/baku-0.6.1-linux-x64.tar.zst": {
+    "source": "upstream-release",
+    "version": "0.6.1",
+    "releaseDate": "2026-12-14T00:07:19Z",
+    "hash": "182d3aaf7a930e3e9af3e64d5513d037b9e275691b5fc99cd3aec47c413281c3",
+    "url": "https://github.com/anomalyco/baku/releases/download/v0.6.1/baku-0.6.1-linux-x64.tar.zst",
+    "metadata": "https://api.github.com/repos/anomalyco/baku/releases/tags/v0.6.1"
+  },
+  "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-x64.tar.gz": {
+    "source": "upstream-release",
+    "version": "2.5.1",
+    "releaseDate": "2026-12-09T20:39:51Z",
+    "hash": "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def",
+    "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-x64.tar.gz",
+    "metadata": "https://api.github.com/repos/anomalyco/opencode/releases/tags/v2.5.1"
+  },
+  "https://github.com/aws/aws-sam-cli/releases/download/v1.175.0/aws-sam-cli-linux-x86_64.zip": {
+    "source": "upstream-release",
+    "version": "1.175.0",
+    "releaseDate": "2026-12-10T01:36:05Z",
+    "hash": "395d589b626b7e499679bf7f388a25bf827478f8de4c476771eb4acaa013b819",
+    "url": "https://github.com/aws/aws-sam-cli/releases/download/v1.175.0/aws-sam-cli-linux-x86_64.zip",
+    "metadata": "https://api.github.com/repos/aws/aws-sam-cli/releases/tags/v1.175.0"
+  },
+  "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_x86_64.tar.gz": {
+    "source": "upstream-release",
+    "version": "0.2.99",
+    "releaseDate": "2026-11-28T00:03:44Z",
+    "hash": "244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd",
+    "url": "https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_x86_64.tar.gz",
+    "metadata": "https://api.github.com/repos/nektos/act/releases/tags/v0.2.99"
+  },
+  "https://github.com/rust-cross/cargo-xwin/releases/download/v0.24.2/cargo-xwin-v0.24.2.x86_64-unknown-linux-musl.tar.gz": {
+    "source": "upstream-release",
+    "version": "0.24.2",
+    "releaseDate": "2026-11-26T12:01:36Z",
+    "hash": "b17075336a26dbbb11e6ad02c91b198da175f2fab7e252ca60cce532ab61337d",
+    "url": "https://github.com/rust-cross/cargo-xwin/releases/download/v0.24.2/cargo-xwin-v0.24.2.x86_64-unknown-linux-musl.tar.gz",
+    "metadata": "https://api.github.com/repos/rust-cross/cargo-xwin/releases/tags/v0.24.2"
+  },
+  "https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-linux-musl-x64": {
+    "source": "upstream-release",
+    "version": "0.43.0",
+    "releaseDate": "2026-11-12T23:09:31Z",
+    "hash": "10b3b1d5fa8f53f7bc44273bcefaa64299ab77071bc83e75d96de5ed66025c89",
+    "url": "https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-linux-musl-x64",
+    "metadata": "https://api.github.com/repos/vercel-labs/agent-browser/releases/tags/v0.43.0"
+  },
+  "https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-linux-x64": {
+    "source": "upstream-release",
+    "version": "0.43.0",
+    "releaseDate": "2026-11-12T23:09:31Z",
+    "hash": "8e69c9fb662514c9cf36e4911e94e913742ba066e55102486350e049dd847612",
+    "url": "https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-linux-x64",
+    "metadata": "https://api.github.com/repos/vercel-labs/agent-browser/releases/tags/v0.43.0"
+  },
+  "https://github.com/vercel-labs/agent-desktop/releases/download/v1.3.0/agent-desktop-v1.3.0-x86_64-pc-windows-msvc.tar.gz": {
+    "source": "upstream-release",
+    "version": "1.3.0",
+    "releaseDate": "2026-11-12T22:31:39Z",
+    "hash": "511d5625a4c5d9e592d161369211f2d53cb36573a5022722bb9831d784c26c68",
+    "url": "https://github.com/vercel-labs/agent-desktop/releases/download/v1.3.0/agent-desktop-v1.3.0-x86_64-pc-windows-msvc.tar.gz",
+    "metadata": "https://api.github.com/repos/vercel-labs/agent-desktop/releases/tags/v1.3.0"
+  },
+  "https://github.com/vercel-labs/agent-desktop/releases/download/v1.3.1/agent-desktop-v1.3.1-x86_64-pc-windows-msvc.tar.gz": {
+    "source": "upstream-release",
+    "version": "1.3.1",
+    "releaseDate": "2026-11-13T21:02:21Z",
+    "hash": "6ee4b1e078f4e78792e79f16e32e4a78b9919464aa3c55629b7e27ed53a08c13",
+    "url": "https://github.com/vercel-labs/agent-desktop/releases/download/v1.3.1/agent-desktop-v1.3.1-x86_64-pc-windows-msvc.tar.gz",
+    "metadata": "https://api.github.com/repos/vercel-labs/agent-desktop/releases/tags/v1.3.1"
+  },
+  "https://github.com/xdevplatform/xurl/releases/download/v1.3.4/xurl_Linux_x86_64.tar.gz": {
+    "source": "upstream-release",
+    "version": "1.3.4",
+    "releaseDate": "2026-09-29T21:26:08Z",
+    "hash": "930b93e49d46664b8720fbdab3d16705641ba8c0c232b2f72b739ce635f57e43",
+    "url": "https://github.com/xdevplatform/xurl/releases/download/v1.3.4/xurl_Linux_x86_64.tar.gz",
+    "metadata": "https://api.github.com/repos/xdevplatform/xurl/releases/tags/v1.3.4"
+  },
+  "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/c/comgr/comgr_3.0.0.70204-93~24.04_amd64.deb": {
+    "source": "upstream-release",
+    "version": "7.2.4",
+    "releaseDate": "2026-05-26T01:25:03Z",
+    "hash": "02951341120d23ebf34b066a84ab172e4813cba4a601f910545c6658989bee87",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/c/comgr/comgr_3.0.0.70204-93~24.04_amd64.deb",
+    "metadata": "https://repo.radeon.com/rocm/apt/7.2.4/"
+  },
+  "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/h/hip-runtime-amd/hip-runtime-amd_7.2.53211.70204-93~24.04_amd64.deb": {
+    "source": "upstream-release",
+    "version": "7.2.4",
+    "releaseDate": "2026-05-26T01:25:03Z",
+    "hash": "70961d0f79708148a54f23bdde2ebab5c389d5ab4373170d8df94f3e54d87a0b",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/h/hip-runtime-amd/hip-runtime-amd_7.2.53211.70204-93~24.04_amd64.deb",
+    "metadata": "https://repo.radeon.com/rocm/apt/7.2.4/"
+  },
+  "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/h/hsa-rocr/hsa-rocr_1.18.0.70204-93~24.04_amd64.deb": {
+    "source": "upstream-release",
+    "version": "7.2.4",
+    "releaseDate": "2026-05-26T01:25:03Z",
+    "hash": "6af02a99d15efbf21ba0e20a333aac32e2d712aa4b325dd0617842f4cde64ab4",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/h/hsa-rocr/hsa-rocr_1.18.0.70204-93~24.04_amd64.deb",
+    "metadata": "https://repo.radeon.com/rocm/apt/7.2.4/"
+  },
+  "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/r/rocm-core/rocm-core_7.2.4.70204-93~24.04_amd64.deb": {
+    "source": "upstream-release",
+    "version": "7.2.4",
+    "releaseDate": "2026-05-26T01:25:03Z",
+    "hash": "dfe0d173da998a669921faf08351a01add377cd4d1b471865f921a03484974b6",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/r/rocm-core/rocm-core_7.2.4.70204-93~24.04_amd64.deb",
+    "metadata": "https://repo.radeon.com/rocm/apt/7.2.4/"
+  },
+  "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/r/rocminfo/rocminfo_1.0.0.70204-93~24.04_amd64.deb": {
+    "source": "upstream-release",
+    "version": "7.2.4",
+    "releaseDate": "2026-05-26T01:25:03Z",
+    "hash": "61df284de6dc05d915d9c585a7f06a53144bec7c78e0377347ab482d1e2073f3",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/r/rocminfo/rocminfo_1.0.0.70204-93~24.04_amd64.deb",
+    "metadata": "https://repo.radeon.com/rocm/apt/7.2.4/"
+  },
+  "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/r/rocprofiler-register/rocprofiler-register_0.6.0.70204-93~24.04_amd64.deb": {
+    "source": "upstream-release",
+    "version": "7.2.4",
+    "releaseDate": "2026-05-26T01:25:03Z",
+    "hash": "3b13874e567fa40b6eaf9f8d572d5c9a4ac780eb37496b31565755463a378295",
+    "url": "https://repo.radeon.com/rocm/apt/7.2.4/pool/main/r/rocprofiler-register/rocprofiler-register_0.6.0.70204-93~24.04_amd64.deb",
+    "metadata": "https://repo.radeon.com/rocm/apt/7.2.4/"
+  },
+  "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz": {
+    "source": "upstream-release",
+    "version": "1.100.1",
+    "releaseDate": "2026-11-27T23:59:59Z",
+    "hash": "f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638",
+    "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+    "metadata": "https://static.rust-lang.org/dist/channel-rust-1.100.1.toml"
+  },
+  "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-x86_64-unknown-linux-gnu.tar.xz": {
+    "source": "upstream-release",
+    "version": "1.100.1",
+    "releaseDate": "2026-11-27T23:59:59Z",
+    "hash": "b52b5e99cefde12a46f861c39f335a4fc441e5c56bddf1f4884536ebf29a6fd7",
+    "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+    "metadata": "https://static.rust-lang.org/dist/channel-rust-1.100.1.toml"
+  },
+  "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-pc-windows-msvc.tar.xz": {
+    "source": "upstream-release",
+    "version": "1.100.1",
+    "releaseDate": "2026-11-27T23:59:59Z",
+    "hash": "d0c5ef973943cc926f5d57716ffbaec82f94f30557da4607a668ba9b09b922a6",
+    "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-pc-windows-msvc.tar.xz",
+    "metadata": "https://static.rust-lang.org/dist/channel-rust-1.100.1.toml"
+  },
+  "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz": {
+    "source": "upstream-release",
+    "version": "1.100.1",
+    "releaseDate": "2026-11-27T23:59:59Z",
+    "hash": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+    "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+    "metadata": "https://static.rust-lang.org/dist/channel-rust-1.100.1.toml"
+  },
+  "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz": {
+    "source": "upstream-release",
+    "version": "1.100.1",
+    "releaseDate": "2026-11-27T23:59:59Z",
+    "hash": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
+    "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+    "metadata": "https://static.rust-lang.org/dist/channel-rust-1.100.1.toml"
+  },
+  "https://static.rust-lang.org/dist/2026-11-27/rustfmt-1.100.1-x86_64-unknown-linux-gnu.tar.xz": {
+    "source": "upstream-release",
+    "version": "1.100.1",
+    "releaseDate": "2026-11-27T23:59:59Z",
+    "hash": "26c96dbf9253c9be9c340233d91ca9e385095335fd8a97a2698373e188620461",
+    "url": "https://static.rust-lang.org/dist/2026-11-27/rustfmt-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+    "metadata": "https://static.rust-lang.org/dist/channel-rust-1.100.1.toml"
+  },
+  "https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v1.5.0": {
+    "source": "upstream-release",
+    "version": "1.5.0",
+    "releaseDate": "2026-12-02T03:01:44Z",
+    "hash": "e3e2c8df73cc8f94c6a30f640acc668e7e0a201e5ad75ce4b9150985fe1173be",
+    "url": "https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v1.5.0",
+    "metadata": "packages/atlassian/releases.json"
+  }
+}

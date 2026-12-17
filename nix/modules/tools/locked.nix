@@ -6,11 +6,14 @@ let
       nodejs = pkgs.nodejs_26;
       lock = src + "/package-lock.json";
       pin = (builtins.fromJSON (builtins.readFile lock)).packages."node_modules/${pname}";
-    in assert pin.version == version; pkgs.buildNpmPackage {
+    in assert pin.version == version;
+       assert (import ../../policy/coverage.nix { inherit (pkgs) lib; }).npm lock;
+       pkgs.buildNpmPackage {
       inherit pname version src nodejs;
       passthru.provenance = {
         inherit version releaseDate;
         source = "npm";
+        artifacts = map (p: p.resolved) (pkgs.lib.attrValues (removeAttrs (pkgs.lib.importJSON lock).packages [ "" ]));
         url = pin.resolved;
         hash = pin.integrity;
         lockSha256 = builtins.hashFile "sha256" lock;

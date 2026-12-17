@@ -1,0 +1,66 @@
+args@{ config, lib, pkgs, ... }:
+let
+  inherit (lib) mkOption types;
+  o = config.office;
+  inherit (o.policy) sources;
+  list = mkOption { type = types.listOf types.nonEmptyStr; default = []; };
+  root = if args ? inputs.self then args.inputs.self.outPath else null;
+  read = file: fallback: if root != null && builtins.pathExists "${root}/${file}"
+    then lib.importJSON "${root}/${file}" else fallback;
+  lock = read "flake.lock" { nodes = {}; root = "root"; };
+  inputs = lib.mapAttrs (_: node: node.locked or {}) (removeAttrs lock.nodes [ lock.root ]);
+  releases = lib.importJSON ../../policy/releases.json;
+  approved = pin:
+    let
+      hash = pin.hash or (pin.sha256 or "");
+      url = pin.url or "";
+      reviewed = releases.${url} or null;
+    in pin ? version && pin.version != "" &&
+      (pin.source or "" == "nixpkgs" ||
+        (builtins.match "([0-9a-f]{64}|sha256-[a-zA-Z0-9+/]{43}=|sha512-[a-zA-Z0-9+/]{86}==)" hash != null &&
+         builtins.match "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+([.][0-9]+)?Z" (pin.releaseDate or "") != null &&
+         !(lib.hasInfix ".." url) && !(lib.hasInfix "%" url) &&
+         (if builtins.elem (pin.source or "") [ "npm" "cargo" ] then
+            (import ../../policy/coverage.nix { inherit lib; }).admitted url hash
+          else pin.source or "" == "upstream-release" && lib.any (p: lib.hasPrefix p url) sources.releases &&
+            (if reviewed == null then pin ? metadata || lib.hasPrefix "https://github.com/" url
+             else reviewed.hash == hash && reviewed.releaseDate == pin.releaseDate && reviewed.version == pin.version)))) &&
+      lib.all approved (pin.dependencies or []);
+  gitSource = p:
+    if p.type or "" == "github" && !(p ? host) then "github:${p.owner}/${p.repo}"
+    else if p.type or "" == "git" && lib.hasPrefix "file:///" (p.url or "") then p.url else "";
+in {
+  options.office.policy = {
+    sources = { flakes = list; releases = list; registries = list; };
+    screening = lib.mkEnableOption "installing the cold-cache admission toolchain privately for office policy admit --screen";
+  };
+  config = {
+    office.policy.sources = {
+      flakes = [ "github:NixOS/nixpkgs" "github:nix-community/home-manager" "github:meeaster/opencode-office" ];
+      releases = lib.importJSON ../../policy/sources.json;
+    };
+    assertions = lib.mapAttrsToList (id: p: {
+      assertion = lib.elem (gitSource p) sources.flakes && builtins.match "[a-f0-9]{40}" (p.rev or "") != null &&
+        builtins.match "sha256-[a-zA-Z0-9+/]{43}=" (p.narHash or "") != null;
+      message = "office.policy: unapproved or unlocked flake input ${id}";
+    }) inputs ++ lib.mapAttrsToList (id: t: {
+      assertion = approved t.provenance && t.provenance.version == lib.getVersion t.package;
+      message = "office.policy: unapproved source, missing hash or incomplete provenance for ${id}";
+    }) o.tools ++ lib.mapAttrsToList (id: pin: {
+      assertion = approved pin;
+      message = "office.policy: unapproved or incomplete acquisition ${id}";
+    }) (o.manifest.acquisitions or {}) ++ [{
+      assertion = lib.all (p: lib.hasPrefix "https://" p && lib.hasSuffix "/" p) sources.releases;
+      message = "office.policy.sources.releases: use HTTPS directory prefixes ending in /";
+    }];
+    office.manifest = {
+      inherit releases;
+      lockedInputs = inputs;
+      gitEvidence = lib.importJSON ../../policy/git.json;
+      admissionLedger = "${../../policy/ledger.json}";
+      imageLedger = (read "nix/policy/ledger.json" {}).images or {};
+      admissionBin = lib.mkIf o.policy.screening "${import ../../policy/firewall.nix { inherit pkgs; }}/bin";
+      acquisitions.sfw = lib.mkIf o.policy.screening (lib.importJSON ../../policy/sfw.json);
+    };
+  };
+}
