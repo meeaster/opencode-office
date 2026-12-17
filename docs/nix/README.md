@@ -23,9 +23,9 @@ nix flake lock --override-input office "$collection"
 git add flake.lock
 git diff --cached
 git commit -m 'Select office inputs'
-office policy admit . --json || exit 1  # fresh local Git: retry after at least 72 hours
-nix flake check --no-update-lock-file
-nix build --no-update-lock-file .#homeConfigurations.personal.activationPackage
+office policy admit .#personal --json >../admission.json || { cat ../admission.json; exit 1; }
+nix build --offline --no-update-lock-file .#homeConfigurations.personal.activationPackage || exit 1
+test "$(realpath result)" = "$(jq -er '.paths[] | select(.path=="profile personal") | .evidence.outPath' ../admission.json)" || exit 1
 ```
 
 `personal` starts empty; `work` adds `notes` (ripgrep, no agent). Choose **one profile per user**. An empty office installs the helper and manifest but takes no Office machine claim. Switching a Home Manager configuration still manages the user's Home Manager profile. Integrate into an existing configuration by importing `office.homeModules.default` rather than replacing unrelated Home Manager settings. On a clean user, after reviewing the generation:
@@ -46,7 +46,8 @@ A server additionally needs `office.opencode.server = { enable = true; passwordS
 
 ```nix
 office = {
-  name = "bot";\n  toolsLock = ./tools.lock.json;
+  name = "bot";
+  toolsLock = ./tools.lock.json;
   catalog = [ "node" ];
   opencode.server.passwordSecret = "password";
   secrets.password.path = "/run/password";
@@ -187,7 +188,7 @@ extensions, unreviewed builds). A provisioned tool still needs successful
 
 ## Command map
 
-Run Nix and Home Manager in the configuration checkout. Run `office` from the activated profile. In the table, **build** means `nix build --no-update-lock-file .#homeConfigurations.personal.activationPackage`; **switch** means the Home Manager command above. Replace `personal` as needed. `m=$HOME/.local/share/office/current.json` names the active public manifest. Only run a helper with a trusted manifest: `OFFICE_MANIFEST` selects a different record and can authorize running its programs.
+Run Nix and Home Manager in the configuration checkout. Run `office` from the activated profile. In the table, **build** means `nix build --offline --no-update-lock-file .#homeConfigurations.personal.activationPackage`; **switch** means activating that admitted generation as above. Replace `personal` as needed. `m=$HOME/.local/share/office/current.json` names the active public manifest. Only run a helper with a trusted manifest: `OFFICE_MANIFEST` selects a different record and can authorize running its programs.
 
 | Legacy command (after `office`) | Nix edition |
 |---|---|

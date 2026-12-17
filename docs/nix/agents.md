@@ -3,7 +3,8 @@
 In the template's `office.nix`, add this alongside `office.name`:
 
 ```nix
-office.toolsLock = ./tools.lock.json;\noffice.opencode = { enable = true; integration.enable = true; };
+office.toolsLock = ./tools.lock.json;
+office.opencode = { enable = true; integration.enable = true; };
 office.office.enable = true;
 office.skills.enable = true;
 office.workflows.enable = true;
@@ -44,9 +45,11 @@ outside that wrapper is outside Office. Authenticate separately.
 
 The locked nixpkgs `claude-code` 2.1.331 repackages a vendor binary without
 an available signed substitute or an Office age authority for its URL.
-Office instead uses the [screened Linux npm archive](../../nix/policy/packages.json)
-of the same version, directly, without the JS installer. See [updates](updates.md)
-for collection changes. `agent-claude` checks version, consent and recorder
+Stock remains the default selection; evaluation alone does not authorize
+that vendor fetch. For the screened Linux npm archive, explicitly select
+`office.tools.claude.source = "upstream";` and `office.toolsLock = ./tools.lock.json;`.
+Use a trusted screening-enabled controller to [generate and admit](updates.md)
+the native archive without the JS installer. `agent-claude` checks version, consent and recorder
 arguments; `update-input` stages that package via an aged fixture input.
 The Claude update test covers only the move from absent to provisioned. It does not test an upgrade between two Claude versions.
 
