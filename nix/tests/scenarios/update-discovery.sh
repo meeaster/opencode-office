@@ -46,6 +46,19 @@ console.log("PASS: backdated commit and release deferred at 71h59m, eligible at 
 m.tools.opencode.hold = "2.5.1"
 assert.equal((await check(now + 72*3600000)).changes.length,1)
 delete m.tools.opencode.hold
+m.policy.ages.test = 96
+assert.equal((await check(now+72*3600000)).changes.length,1)
+delete m.policy.ages.test
+m.tools.opencode.floors.test = "2.5.3"
+assert.equal((await check(now+72*3600000)).changes.length,1)
+m.tools.opencode.floors.test = "2.5.0"
+release.assets[0].created_at = "2026-12-17T00:00:00Z"
+assert.equal((await check(now+72*3600000)).changes.length,1)
+release.assets[0].created_at = release.published_at
+m.policy.sources.flakes = []
+await assert.rejects(check(now), /unexpected flake source/)
+m.policy.sources.flakes = ["github:example/test"]
+console.log("PASS: stricter consumer age, floor, replacement asset age and unapproved source")
 release.assets[0].digest = "bad"
 await assert.rejects(check(now+72*3600000), /invalid OpenCode release asset/)
 delete release.published_at

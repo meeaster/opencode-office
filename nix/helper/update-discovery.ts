@@ -9,6 +9,7 @@ export interface Office extends Manifest {
     keepGenerations: number
     commit: boolean
     path: string
+    flock: string
     inputs: Record<string, string>
     notifyCommand: Array<string>
     admitCommand: Array<string>

@@ -43,6 +43,7 @@ in {
       office.manifest.update = u // {
         profilePath = "${config.home.homeDirectory}/.local/state/nix/profiles/home-manager";
         path = lib.makeBinPath [ config.home.path pkgs.gitMinimal pkgs.bash pkgs.coreutils pkgs.util-linux pkgs.systemd ];
+        flock = "${pkgs.util-linux}/bin/flock";
       };
     }
     (lib.mkIf (pin != null && o.opencode.enable) {
@@ -52,7 +53,7 @@ in {
       office.jobs.office-update = {
         inherit (u) schedule;
         command = ''
-          export PATH="$PATH:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin:/usr/bin"
+          export PATH="${lib.makeBinPath [ pkgs.util-linux pkgs.systemd ]}:$PATH:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin:/usr/bin"
           exec "$OFFICE_CRON_COMMAND" update --timer
         '';
       };

@@ -42,7 +42,7 @@ function preflight(m: Office, next: Office, gen: string, pins: Pins) {
     if (pins[id] && pins[id].version !== tool.version) { throw new Error("pin not selected by candidate") }
     for (const bin of Object.values(tool.bins)) { run(["test", "-x", bin]) }
   }
-  if (next.opencode && (!next.opencode.executable || run([next.opencode.executable, "--version"]) !== next.opencode.version)) {
+  if (next.opencode && (!next.opencode.executable || run([next.opencode.executable, "--version"]) !== `opencode v${next.opencode.version}`)) {
     throw new Error("unexpected OpenCode version")
   }
   if (m.update.preflightCommand.length) { run([...m.update.preflightCommand, gen]) }
@@ -135,6 +135,13 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     owner.unchanged()
     const profile = profilePath(m)
     const old = realpathSync(profile)
+    function expire(saved: { profileLink: string; gen: string }) {
+      const number = /^home-manager-([0-9]+)-link$/.exec(saved.profileLink)?.[1]
+      const link = `${profile}-${number}-link`
+      if (number && existsSync(link) && realpathSync(link) === saved.gen && readlinkSync(profile) !== saved.profileLink) {
+        run(["nix-env", ...options, "--profile", profile, "--delete-generations", number])
+      }
+    }
     const root = join(dir, "previous")
     run(["nix-store", ...options, "--realise", old, "--add-root", root])
     const backup = join(dir, "approved")
@@ -147,6 +154,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const mark = () => write(journal, { ...receipt, phase: result.phase })
     mark()
     restore = async () => {
+      const failed = readlinkSync(profile)
       guardUpdate(next)
       activate(old)
       await reconcileServices(m, snapshot, true, options)
@@ -156,6 +164,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
         run(["nix-env", ...options, "--profile", profile, "--set", old])
       }
       if (realpathSync(profilePath(m)) !== old) { throw new Error("previous profile not restored") }
+      if (gen !== old) { expire({ profileLink: failed, gen }) }
     }
     activate(gen)
     result.phase = "readiness"
@@ -179,11 +188,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       }
       if (!keep.includes(entry)) {
         const saved = json(join(entry, "receipt.json"), linkedGeneration)
-        const number = /^home-manager-([0-9]+)-link$/.exec(saved.profileLink)?.[1]
-        const link = `${profile}-${number}-link`
-        if (number && existsSync(link) && realpathSync(link) === saved.gen && readlinkSync(profile) !== saved.profileLink) {
-          run(["nix-env", ...options, "--profile", profile, "--delete-generations", number])
-        }
+        expire(saved)
         rmSync(entry, { recursive: true })
       }
       else if (entry !== dir) {
@@ -226,7 +231,7 @@ export default async function update(m: Office, args: Array<string>, get = githu
   guardUpdate(m)
   const state = join(m.stateDir, "updates")
   mkdirSync(state, { recursive: true, mode: 0o700 })
-  const lock = Bun.spawn(["flock", "-n", "-E", "75", join(state, "lock"), "sh", "-c", "echo locked; cat >/dev/null"],
+  const lock = Bun.spawn([m.update.flock, "-n", "-E", "75", join(state, "lock"), "sh", "-c", "echo locked; cat >/dev/null"],
     { stdin: "pipe", stdout: "pipe", stderr: "inherit" })
   try {
     if ((await lock.stdout.getReader().read()).done) {

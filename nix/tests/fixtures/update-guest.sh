@@ -97,6 +97,8 @@ systemctl --user start "$timer"
 for _ in {1..25}; do [[ $(wc -l <messages) == 2 ]] && break; sleep 1; done
 systemctl --user stop "$timer"
 test "$(wc -l <messages)" = 2
+for _ in {1..30}; do [[ $(systemctl --user show -p ActiveState --value "${timer%.timer}.service") == inactive ]] && break; sleep 1; done
+test "$(systemctl --user show -p ActiveState --value "${timer%.timer}.service")" = inactive
 test "$(systemctl --user show "$timer" -p Persistent --value)" = yes
 pass "single catch-up after missed calendar event"
 office update
