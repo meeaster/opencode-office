@@ -71,7 +71,7 @@ OFFICE_MANIFEST="$PWD/approved" deny "declared-unverified" office compose up
 fixture_images "$PWD/approved"
 OFFICE_MANIFEST="$PWD/approved" office compose up
 test -e "$HOME/approved-image"
-pass "only approved immutable image reaches recorder; builds disabled"
+pass "fixture observations: only approved immutable image reaches recorder; builds disabled"
 mkdir -p images/nix/policy
 cp /src/flake.lock images/
 images=images/nix/policy
@@ -84,7 +84,7 @@ sed -i 's/2020-01/2019-01/' "$images/ledger.json"
 OFFICE_MANIFEST="$PWD/image-trust" deny "modified admission ledger" offline policy admit images --json
 sha256sum "$images/ledger.json" | cut -d" " -f1 >"$images/ledger.sha256"
 OFFICE_MANIFEST="$PWD/image-trust" deny "modified or untrusted image receipt" offline policy admit images --json
-pass "image-only ledger requires both seal and trusted image receipt"
+pass "fixture observations: image-only ledger requires both seal and trusted image receipt"
 jq '.lockedInputs = (input.nodes | del(.root) | map_values(.locked))' "$MANIFEST" /src/flake.lock >current
 deny "Hex model installation required" office policy check --json
 sed -i 's/"selected":false/"selected":true/' "$HOME/bin/hex-fixture"

@@ -1,0 +1,23 @@
+// Functional tests only: model a future checksum authority for the ten known
+// unsupported declarations. No CLI/config option or fixture in the real helper.
+import { mock } from "bun:test"
+import { dirname, join } from "node:path"
+const root = dirname(process.argv[1])
+const file = join(root, "admission-observer.ts")
+const { observer } = await import(file)
+const pins = await Bun.file(process.env.FIXTURE_RELEASES ?? "/src/nix/policy/releases.json").json()
+if (process.env.HOME !== "/home/dev") { throw Error("disposable fixture only") }
+const unsupported = Object.values(pins).filter(({url}) =>
+  /^https:\/\/(awscli\.amazonaws\.com|teamwork-graph\.atlassian\.com|repo\.radeon\.com|download\.blender\.org|codeload\.github\.com\/anomalyco\/baku)\//.test(url))
+if (unsupported.length !== 10) { throw Error("review fixture observer set") }
+mock.module(file, () => ({
+  observer(url, hex) {
+    const pin = unsupported.find(p => p.url === url)
+    if (!pin) { return observer(url, hex) }
+    const expected = pin.hash.startsWith("sha256-") ? Buffer.from(pin.hash.slice(7), "base64").toString("hex") : pin.hash
+    if (hex !== expected) { throw Error("wrong fixture digest") }
+    // Only state.mjs can supply these observations. No live observations.
+    return () => { throw Error("no live fixture authority") }
+  },
+}))
+console.error("FIXTURE ONLY: simulated checksum authority for ten exact pins")

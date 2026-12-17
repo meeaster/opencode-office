@@ -29,4 +29,9 @@ cp "$(jq -r .stateDir "$MANIFEST")/admission/first-seen.json" /out/first-seen.js
 pass "real collection distinguishes verified, pending and blocked pins"
 source /src/nix/modules/tools/admit.bash
 jq -e '.ok and (.reasons == []) and any(.paths[]; .path | contains("oven-sh/bun")) and any(.paths[]; .path | contains("pnpm/pnpm"))' "$HOME/admission.json"
-pass "repository admission includes project release pins"
+pass "fixture observations: repository admission includes project release pins"
+# Unsupported releases must stay blocked even with a matching, old observation.
+if OFFICE_MANIFEST="$HOME/compat-manifest" office policy admit /src --json >unsupported; then fail "unsupported observer"; fi
+jq -e '([.paths[]|select(.evidence.kind=="declared-unverified")]|length==10) and
+  any(.paths[]; (.path|contains("awscli.amazonaws.com")) and .classes==[])' unsupported
+pass "fixture observations cannot admit unsupported URLs with the production helper"

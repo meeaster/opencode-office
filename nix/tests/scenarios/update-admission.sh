@@ -6,6 +6,8 @@ cp nix/template/office.nix .
 sed -i '/^  office.name/a\  office.opencode.enable = true;\n  office.update.directory = "/home/dev/config";' office.nix
 sed -i '/^      overlays.default/i\      homeConfigurations.personal = self.lib.mkOffice { inputs = { inherit self; }; modules = [ ./office.nix ]; };' flake.nix
 cp "$TESTS/fixtures/update-previous.json" pins.json
+# This disposable helper alone models the ten missing checksum authorities.
+sed -i 's|--config=/dev/null|--config=/dev/null --preload /src/nix/tests/fixtures/admission/observer.mjs|' nix/pkgs/office.nix
 git init -q
 commit old
 activate
@@ -31,14 +33,14 @@ grep 'policy admission refused' "$HOME/refused"
 jq -e '.status=="blocked" and .phase=="admission"' "$(jq -r .stateDir "$MANIFEST")/updates/last.json"
 git diff --exit-code HEAD -- pins.json
 test "$(opencode --version)" = 'opencode v2.5.0'
-pass "real policy admit refused altered release before build"
+pass "fixture observations: policy admit refused altered release before build"
 bun --no-install "$HOME/discover.ts"
 test "$(opencode --version)" = 'opencode v2.5.1'
 jq -e '.outcomes["input unapproved"]=="blocked: unexpected flake source" and .outcomes["pin opencode"]=="updated"' "$(jq -r .stateDir "$MANIFEST")/updates/last.json"
 cmp pins.json /src/nix/modules/update/pins.json
 test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = pins.json
 office policy check --json | jq -e '.ok'
-pass "default admission, frozen build, activation and commit of the reviewed next version"
+pass "fixture observations: default admission, frozen build, activation and commit of the reviewed next version"
 
 # Force retention to reject a malformed history entry only after persistence.
 cp "$TESTS/fixtures/update-previous.json" pins.json
@@ -53,4 +55,4 @@ test -f "$state/transaction.json"
 test "$(opencode --version)" = 'opencode v2.5.1'
 git diff --exit-code HEAD -- pins.json
 cmp pins.json /src/nix/modules/update/pins.json
-pass "post-commit retention failure preserves the verified switch and names the recovery phase"
+pass "fixture observations: post-commit retention failure preserves the verified switch and names the recovery phase"

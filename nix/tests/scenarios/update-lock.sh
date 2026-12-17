@@ -46,6 +46,7 @@ git init -q "$HOME/dependency"
 jq '.policy.sources.flakes+=["file:///home/dev/dependency"] | .stateDir="/home/dev/graph-test"' \
   "$(build)/home-files/.local/share/office/current.json" >"$HOME/graph-manifest"
 export OFFICE_MANIFEST="$HOME/graph-manifest"
+bun --no-install "$TESTS/fixtures/admission/state.mjs" "$OFFICE_MANIFEST" releases
 cat >"$HOME/graph-test.ts" <<'TS'
 import { importGraph } from "/src/nix/helper/update-source.ts"
 import assert from "node:assert/strict"
@@ -53,7 +54,7 @@ const dir = "/home/dev/graph"
 const file = dir+"/flake.lock"
 const lock = await Bun.file(file).json()
 const check = (...args) => {
-  const child = Bun.spawnSync(["bun","--no-install","/src/nix/helper/main.ts","policy","admit",dir,"--json",...args])
+  const child = Bun.spawnSync(["bun","--no-install","--preload","/src/nix/tests/fixtures/admission/observer.mjs","/src/nix/helper/main.ts","policy","admit",dir,"--json",...args])
   return JSON.parse(child.stdout.toString())
 }
 const initial = check()
@@ -65,7 +66,7 @@ assert(Number.isFinite(now))
 const clock = time => Bun.write("/home/dev/clock.js",`Date.now = () => ${time}`)
 await clock(now)
 function timed(...args) {
-  const child = Bun.spawnSync(["bun","--no-install","--preload","/home/dev/clock.js","/src/nix/helper/main.ts","policy","admit",dir,"--json",...args])
+  const child = Bun.spawnSync(["bun","--no-install","--preload","/home/dev/clock.js","--preload","/src/nix/tests/fixtures/admission/observer.mjs","/src/nix/helper/main.ts","policy","admit",dir,"--json",...args])
   return JSON.parse(child.stdout.toString())
 }
 const hash = lock.nodes.ticker.locked.narHash
@@ -89,6 +90,6 @@ assert.equal(timed().ok,false)
 await clock(now+72*3600000)
 assert.equal(timed().ok,true)
 assert.equal(lock.nodes.ticker.inputs.dep,"dep")
-console.log("PASS: revision gate before hash; full transitive lock deferred then eligible at 72h")
+console.log("PASS: fixture observations: revision gate before hash; full transitive lock deferred then eligible at 72h")
 TS
 bun --no-install "$HOME/graph-test.ts"
