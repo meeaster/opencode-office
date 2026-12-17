@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-root=$(cd -P -- "$(dirname -- "$0")/../.." && pwd)
+root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 here=$root/nix/bootstrap
 owner=$HOME
 state=$owner/.office-bootstrap
@@ -15,6 +15,8 @@ die() { echo "bootstrap: $*" >&2; exit 1; }
 exists() { [[ -e $1 || -L $1 ]]; }
 absent() { ! exists "$1" || die "conflict: $1"; }
 private() {
+  if [[ $2 == 600 ]]; then [[ -f $1 ]] || die "expected regular file: $1"
+  else [[ -d $1 ]] || die "expected directory: $1"; fi
   [[ ! -L $1 && -O $1 && $(stat -c %a "$1") == "$2" ]] || die "unsafe ownership or mode: $1"
 }
 check() {
@@ -38,14 +40,26 @@ host() {
   [[ $owner =~ ^/[a-zA-Z0-9_./-]+$ && $owner == "$(realpath "$owner")" && -O $owner &&
      $(stat -c %a "$owner") =~ ^[57][05][05]$ && -w $owner ]] || die "unsafe home"
   [[ $root =~ ^/[a-zA-Z0-9_./-]+$ ]] || die "use a simple absolute checkout path"
-  for path in /etc/nix /etc/xdg/nix "$owner"/{.config/nix,.nix-profile,.nix-channels,.local/state/nix}; do absent "$path"; done
+  for path in "$owner"/{.config/nix,.nix-profile,.nix-channels,.local/state/nix}; do absent "$path"; done
+  platform
+}
+
+platform() {
+  absent /etc/nix
+  absent /etc/xdg/nix
   if command -v nix >/dev/null; then die "foreign Nix on PATH"; fi
   for cmd in git sudo tar xz curl; do command -v "$cmd" >/dev/null || die "base system needs $cmd"; done
   export USER
   USER=$(id -un)
   [[ $USER =~ ^[a-z_][a-z0-9_-]*$ ]] || die "unsupported account name"
+  export GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
   revision=$(git -C "$root" rev-parse --verify HEAD)
-  [[ $(git -C "$root" status --porcelain --untracked-files=normal) == '' ]] || die "use a clean reviewed commit"
+  local changes
+  changes=$(git -C "$root" status --porcelain --untracked-files=normal)
+  [[ -z $changes ]] || die "use a clean reviewed commit"
+  for path in flake.lock flake.nix; do
+    git -C "$root" show "$revision:$path" | cmp - "$root/$path" || die "commit mismatch: $path"
+  done
 }
 
 # The seed's only two external inputs are sealed by their full lock (including
@@ -77,6 +91,14 @@ inspect() {
   private "$state" 700
   private "$state/receipt" 600
   [[ $(<"$state/receipt") == "$receipt" ]] || die "receipt or checkout mismatch"
+  local entry
+  for entry in "$state"/* "$state"/.[!.]* "$state"/..?*; do
+    exists "$entry" || continue
+    case ${entry##*/} in
+      receipt|seen|nix.conf|runtime|helper|manager|generation|installed|inventory|checkpoint) ;;
+      *) die "unowned bootstrap file: $entry" ;;
+    esac
+  done
   if exists "$state/nix.conf"; then
     private "$state/nix.conf" 600
     cmp -s "$here/nix.conf" "$state/nix.conf" || die "changed nix.conf"
@@ -86,7 +108,19 @@ inspect() {
     private "$store/.office-owner" 600
     cmp -s "$state/receipt" "$store/.office-owner" || die "foreign store"
   elif exists "$state/installed"; then die "missing store"; fi
-  if exists "$runtime"; then private "$runtime" 700; fi
+  if exists "$runtime"; then
+    private "$runtime" 700
+    if ! exists "$store" && [[ -n $(ls -A "$runtime") ]]; then die "runtime without store"; fi
+  fi
+  if exists "$state/checkpoint"; then
+    private "$state/checkpoint" 600
+    [[ -d $store && -d $runtime ]] || die "missing checkpoint data"
+  fi
+  if exists "$state/installed"; then
+    private "$state/installed" 600
+    private "$state/inventory" 600
+    [[ -f $state/seen && -f $state/nix.conf && -d $runtime ]] || die "incomplete receipt"
+  fi
   if exists "$state/seen"; then
     private "$state/seen" 600
     read -r first identity <"$state/seen"
@@ -112,8 +146,7 @@ reserve() {
   sudo /bin/chown "$UID:$(id -g)" /nix
 }
 installer() {
-  local scratch
-  scratch=$(mktemp -d)
+  scratch=$(mktemp -d /tmp/office-bootstrap.XXXXXXXX)
   trap 'rm -rf -- "$scratch"' EXIT
   fetch "$url" -o "$scratch/nix.tar.xz"
   check "$scratch/nix.tar.xz" "$hash"
@@ -130,13 +163,14 @@ settings() {
   [[ $(nix --version) == "nix (Nix) $version" ]] || die "wrong Nix"
   local effective line
   effective=$(nix config show)
-  while read -r line; do
+  while IFS= read -r line; do
     grep -Fxq "$line" <<<"$effective" || die "effective Nix mismatch: $line"
   done <<'CONF'
 substituters = https://cache.nixos.org/
 trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 require-sigs = true
 accept-flake-config = false
+use-registries = false
 CONF
 }
 build() {
@@ -173,21 +207,31 @@ verify() {
 inventory() {
   find "$store" "$runtime" -xdev -printf '%p %y %i %m %U %G %s %T@ %C@ %l\0' | LC_ALL=C sort -z | sha256sum
 }
+checkpoint() {
+  private "$state/checkpoint" 600
+  [[ $(inventory) == "$(<"$state/checkpoint")" ]] || die "interrupted store changed; review separately"
+  for path in "$state"/{helper,manager,generation,inventory}; do absent "$path"; done
+}
+
 uninstall() {
   if ! exists "$state"; then echo "Nothing installed"; return; fi
   if exists "$store"; then
-    private "$state/inventory" 600
-    [[ $(inventory) == "$(<"$state/inventory")" ]] || die "store or runtime changed; preserve and review separately"
-    [[ $(outputs) == "$(<"$state/installed")" ]] || die "changed roots"
+    if exists "$state/installed"; then
+      [[ $(inventory) == "$(<"$state/inventory")" ]] || die "store or runtime changed; preserve and review separately"
+      [[ $(outputs) == "$(<"$state/installed")" ]] || die "changed roots"
+    else
+      checkpoint
+    fi
   fi
   consent "Remove receipt-listed bootstrap files and pristine dedicated runtime/store only; sudo rmdir /nix."
   if exists "$store"; then
     find "$store" "$runtime" -xdev -type d -exec chmod u+w {} +
     find "$store" "$runtime" -xdev -depth -mindepth 1 -delete
     sudo /bin/rmdir /nix
-    rmdir "$runtime"
-    rm "$state"/{helper,manager,generation,installed,inventory}
+    if exists "$state/installed"; then rm "$state"/{helper,manager,generation,installed,inventory}; fi
+    rm -f "$state/checkpoint"
   fi
+  if exists "$runtime"; then rmdir "$runtime"; fi
   rm -f "$state"/{seen,nix.conf,receipt}
   rmdir "$state"
 }
@@ -197,9 +241,13 @@ main() {
     die "usage: install plan|apply|verify|uninstall [--yes]"
   host
   seed
+  run
+}
+
+run() {
   receipt="Nix $version $url $hash
 $owner $UID $root $revision
-$state/{receipt,seen,nix.conf,runtime,helper,manager,generation,installed,inventory}
+$state/{receipt,seen,nix.conf,runtime,helper,manager,generation,installed,inventory,checkpoint}
 $store (dedicated, including .office-owner)"
   inspect
   echo "$receipt"
@@ -214,15 +262,23 @@ $store (dedicated, including .office-owner)"
   esac
   export HOME="$runtime" NIX_USER_CONF_FILES="$state/nix.conf" PATH="$profile/bin:$PATH"
   if [[ $action == verify ]] || exists "$state/installed"; then verify; return; fi
-  consent "Download verified Nix, write the above config, create /nix with sudo and run the single-user installer?"
-  if ! exists "$state/nix.conf"; then cp "$here/nix.conf" "$state/nix.conf"; fi
-  if ! exists "$runtime"; then mkdir "$runtime"; fi
-  if [[ ! -x $profile/bin/nix ]]; then installer; fi
-  settings
+  if exists "$store"; then
+    checkpoint
+    settings
+  else
+    consent "Download verified Nix, write the above config, create /nix with sudo and run the single-user installer?"
+    for path in "$state"/{helper,manager,generation,inventory,checkpoint}; do absent "$path"; done
+    if ! exists "$state/nix.conf"; then cp "$here/nix.conf" "$state/nix.conf"; fi
+    if ! exists "$runtime"; then mkdir "$runtime"; fi
+    installer
+    settings
+    inventory >"$state/checkpoint"
+  fi
   consent "Trust this exact reviewed seed and build its three roots from the frozen lock?"
   build
   outputs >"$state/installed"
   verify
   inventory >"$state/inventory"
+  rm "$state/checkpoint"
 }
-main "$@"
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

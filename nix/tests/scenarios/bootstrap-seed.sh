@@ -29,6 +29,15 @@ nix eval --impure --json --expr '
     docker = c.office.compose.dockerDirectory;
     compose = c.home.file.".docker/cli-plugins/docker-compose".source;
     buildx = c.home.file.".docker/cli-plugins/docker-buildx".source;
-  }' | jq -e '.unit.Delegate and (.unit.ExecStart | contains("office-rootless-engine")) and
+  }' | jq -e '.unit.Delegate and (.unit.ExecStart[0] | contains("office-rootless-engine")) and
     (.docker | endswith("-docker/bin")) and (.compose | endswith("/docker-compose")) and (.buildx | endswith("/docker-buildx"))'
 pass "rootless user unit, Compose and buildx evaluate against locked nixpkgs"
+(
+  unset NIX_CONFIG
+  export NIX_USER_CONF_FILES=/src/nix/bootstrap/nix.conf
+  nix config show | grep -E '^(experimental-features|substituters|trusted-public-keys|require-sigs|accept-flake-config|flake-registry|nix-path|use-registries) ='
+  source nix/bootstrap/bootstrap.sh
+  seed
+  settings
+)
+pass "the pinned Nix client reports the expected effective settings"

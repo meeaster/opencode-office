@@ -10,7 +10,7 @@ let
   engine = pkgs.writeShellScript "office-rootless-engine" ''
     set -eu
     export PATH=${lib.makeBinPath (with pkgs; [
-      docker rootlesskit slirp4netns iptables nftables iproute2 coreutils util-linux
+      pkgs.docker rootlesskit slirp4netns iptables nftables iproute2 coreutils util-linux
     ])}:/usr/bin
     for tool in newuidmap newgidmap; do
       test -x "/usr/bin/$tool" && test -u "/usr/bin/$tool" || {
