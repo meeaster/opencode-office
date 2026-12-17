@@ -3,7 +3,8 @@ let
   locked = pname: version: releaseDate: script:
     let
       src = ./. + "/${pname}";
-      nodejs = pkgs.nodejs_26;
+      # Node 26's V8 lacks a symbol required by the locked better-sqlite3.
+      nodejs = if pname == "openwiki" then pkgs.nodejs_24 else pkgs.nodejs_26;
       lock = src + "/package-lock.json";
       pin = (builtins.fromJSON (builtins.readFile lock)).packages."node_modules/${pname}";
     in assert pin.version == version;

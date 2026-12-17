@@ -1,0 +1,18 @@
+{
+  "bun": {
+    "source": "upstream-release",
+    "version": "1.4.5",
+    "releaseDate": "2026-11-19T08:47:28Z",
+    "metadata": "https://api.github.com/repos/oven-sh/bun/releases/tags/bun-v1.4.5",
+    "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip",
+    "hash": "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb"
+  },
+  "pnpm": {
+    "source": "upstream-release",
+    "version": "12.28.0",
+    "releaseDate": "2026-12-07T21:14:40Z",
+    "metadata": "https://api.github.com/repos/pnpm/pnpm/releases/tags/v12.28.0",
+    "url": "https://github.com/pnpm/pnpm/releases/download/v12.28.0/pnpm-linux-x64.tar.gz",
+    "hash": "1ff4db79e0b3d029189e7c1ae8e23e7de1ea0136f180e7e87fcbb283af1e0ee4"
+  }
+}

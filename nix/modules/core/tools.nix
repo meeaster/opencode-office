@@ -43,7 +43,7 @@ in {
           message = "office.tools.${id}: select a package matching hold ${toString t.hold} (got ${version})";
         }
       ] ++ lib.mapAttrsToList (who: floor: {
-        assertion = lib.versionAtLeast version floor;
+        assertion = import ../tools/at-least.nix lib version floor;
         message = "office.tools.${id}: ${who} needs >= ${floor}; got ${version}";
       }) t.floors) tools);
     home.packages = lib.mapAttrsToList verified tools;

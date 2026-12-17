@@ -40,6 +40,7 @@ let
     aws-sam-cli = [ "sam" ];
     aws-cdk = [ "cdk" ];
   };
+  baselines = import ./baselines.nix;
   floors = {
     sops = "3.13.3"; age = "1.3.2"; gh = "2.104.0"; bun = "1.4.4";
     bat = "0.26.1"; oxlint = "1.95.0"; tsrs = "7.1.0-beta"; actionlint = "1.7.12";
@@ -48,13 +49,8 @@ let
     gitleaks = "8.30.1"; pup = "3.2.1"; cargo-xwin = "0.24.2"; zstd = "1.5.5";
     cargo-fframes = "1.4.4"; pre-commit = "4.7.0"; twg = "1.5.0";
   };
-in lib.genAttrs (lib.attrNames floors ++ [
-  "node" "pnpm" "python" "uv" "go" "rust" "ripgrep" "jq" "fd" "sqlite" "usage" "yt-dlp" "gdu"
-  "zig" "zig-0_15" "terraform" "terragrunt" "kind" "kubeconform" "helm" "flux2" "k9s" "shfmt"
-  "oxfmt" "tflint" "yamllint" "ghui" "glow" "imagemagick" "ffmpeg" "git-filter-repo" "wrangler"
-  "shadcn" "opencode-drive" "openwiki" "xurl" "terminal-control"
-]) (name: {
+in lib.genAttrs (lib.unique (lib.attrNames floors ++ lib.attrNames baselines)) (name: {
   package = packages.${name};
   bins = bins.${name} or [ name ];
   minimum = floors.${name} or "0";
-})
+} // (baselines.${name} or {}))
