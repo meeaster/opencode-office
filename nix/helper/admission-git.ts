@@ -67,7 +67,7 @@ export class Pending extends Error {
 export function eligible(evidence: GitRecord, hours: number, now: number) {
   if (!Number.isFinite(now)) { throw new Error("invalid admission clock") }
   const start = Date.parse(evidence.time) + Math.max(hours, 72) * 3_600_000
-  if (evidence.kind === "first-seen" && start > now) {
+  if (evidence.kind === "first-seen" && Number.isFinite(start) && start > now) {
     age(evidence.time, hours, start)
     throw new Pending(evidence, new Date(start).toISOString(), hours)
   }
@@ -90,7 +90,7 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
   if (!/^[0-9a-f]{40}$/.test(rev)) { throw new Error("missing locked Git revision") }
   const key = `${repo}/${rev}`
   const local = repo.startsWith("file:///")
-  const url = local ? repo : compareURL(repo, rev)
+  const url = local ? repo + "#HEAD" : compareURL(repo, rev)
   const event = m.gitEvidence[key]
   const receipt = m.verified?.[key]
   if (!local && event?.kind === "forge-event") {
@@ -100,7 +100,7 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
     return eligible({ ...event, reachable: url }, m.policy.minimumReleaseAgeHours, now)
   }
   let evidence = observations(m.stateDir)[key]
-  if (observe || verify) {
+  if (verify || (observe && (!local || evidence?.metadata !== url))) {
     if (local) {
       const result = Bun.spawnSync(["git", "--no-replace-objects", "--no-lazy-fetch", "-C", fileURLToPath(repo), "merge-base", "--is-ancestor", rev, "HEAD"],
         { env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }, stderr: "ignore" })

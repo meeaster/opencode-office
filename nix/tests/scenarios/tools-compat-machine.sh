@@ -1,3 +1,4 @@
+source /src/nix/modules/tools/admit.bash
 owner
 sed -i '1s/{ lib, ... }/{ lib, inputs, ... }/' office.nix
 case "$1" in

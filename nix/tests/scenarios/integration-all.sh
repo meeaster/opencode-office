@@ -1,3 +1,4 @@
+source /src/nix/modules/tools/admit.bash
 owner
 activate
 jq -e '

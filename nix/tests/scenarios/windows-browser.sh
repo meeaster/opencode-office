@@ -1,3 +1,4 @@
+source /src/nix/modules/tools/admit.bash
 owner
 sed -i '$d' office.nix
 cat >>office.nix <<'NIX'

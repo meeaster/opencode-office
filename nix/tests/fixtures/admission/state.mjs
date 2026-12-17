@@ -3,7 +3,7 @@
 import { observeExact } from "../../../helper/admission-git.ts"
 const [file, mode] = process.argv.slice(2)
 const m = await globalThis.Bun.file(file).json()
-if (!m.stateDir.startsWith(process.env.HOME + "/") || !["images", "releases"].includes(mode)) { throw Error("fixture state only") }
+if (process.env.HOME !== "/home/dev" && !process.env.B5_DISPOSABLE || !m.stateDir.startsWith(process.env.HOME + "/") || !["images", "releases"].includes(mode)) { throw Error("fixture state only") }
 const first = Date.now() - 73 * 3_600_000
 process.stdout.write(`FIXTURE ONLY: simulated first-seen ${mode} in ${m.stateDir}\n`)
 if (mode === "images") {

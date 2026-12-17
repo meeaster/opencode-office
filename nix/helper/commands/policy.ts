@@ -174,7 +174,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   let ledger: Ledger = {}
   const classes = ["source-approved", "locked", "age"]
   async function pin(id: string, p: Pin, floor: number) {
-    const label = `${id} ${p.version} (${p.source}) ${p.url ?? ""}`
+    const label = id === p.url ? id : `${id} ${p.version} (${p.source}) ${p.url ?? ""}`
     await check(p.source === "upstream-release" ? label : id, async () => {
       if (p.source === "local" && !admit && !p.url && !hash(p)) {
         const lock = m.lockedInputs[id]
@@ -251,8 +251,7 @@ export default async function policy(m: Admission, args: Array<string>) {
           row(image, classes, await observeImage(m, image, verify))
         }, "declared-unverified")
       }
-      if (Object.keys(m.imageLedger ?? {}).length && existing && images !== undefined &&
-          Object.keys(m.imageLedger ?? {}).some(image => !Object.hasOwn(records, image))) {
+      if (Object.keys(m.imageLedger ?? {}).some(image => !Object.hasOwn(records, image))) {
         throw new Error("missing trusted image receipt")
       }      if (flags.includes("--screen")) {
         if (realpathSync(folder) !== folder) { throw new Error("refusing symlinked ledger directory") }

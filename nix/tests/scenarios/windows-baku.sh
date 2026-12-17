@@ -1,3 +1,4 @@
+source /src/nix/modules/tools/admit.bash
 owner
 sed -i '$i\  office.baku.enable = true;\n  office.opencode.enable = true;' office.nix
 commit cpu

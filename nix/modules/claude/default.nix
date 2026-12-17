@@ -31,7 +31,6 @@ in {
           -p|--print|--) break ;;
           -*) ;;
           *) break ;;
-
         esac
       done
       export DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CONFIG_DIR=${lib.escapeShellArg "${stateDir}/claude"}

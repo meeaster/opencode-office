@@ -6,6 +6,10 @@ function settings(options: Array<string>) {
   const child = Bun.spawnSync(["nix", ...options, "config", "show", "--json"], { stderr: "ignore" })
   if (!child.success) { throw new Error("cannot verify effective Nix settings") }
   const config = parse(child.stdout.toString())
+  const paths = object(config["nix-path"]).value
+  if (options.length && (object(config["flake-registry"]).value !== "" || !Array.isArray(paths) || paths.length)) {
+    throw new Error("Nix registry or channel lookup enabled")
+  }
   const urls = object(config.substituters).value
   const keys = object(config["trusted-public-keys"]).value
   if (!Array.isArray(urls) || urls.length > 1 || urls.some(url => url !== cache && url !== cache.slice(0, -1))) {

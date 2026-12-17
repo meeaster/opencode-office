@@ -13,7 +13,7 @@ activate
 # to the catalog's independently unprovable archives, not either OpenCode pin.
 bun --no-install "$TESTS/fixtures/admission/state.mjs" "$MANIFEST" releases
 jq -e '.tools.opencode.version=="2.5.0" and .update.admitCommand==["office","policy","admit"]' "$MANIFEST"
-# Only discovery is a fixture. The applied CLI authenticates the exact release
+# Discovery is a fixture. The applied CLI authenticates the exact release
 # against the trusted collection and runs the normal frozen build transaction.
 cat >"$HOME/discover.ts" <<'TS'
 import update from "/src/nix/helper/commands/update.ts"
