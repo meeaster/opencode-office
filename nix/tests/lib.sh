@@ -38,5 +38,10 @@ activate() {
 }
 hm() { nix run --no-update-lock-file "$OFFICE#home-manager" -- "$@"; }
 if [[ $# != 1 ]]; then fail "expected one scenario"; fi
-source "$TESTS/scenarios/$1.sh"
+if [[ $1 == extra:* ]]; then
+  export NIX_OFFICE_EXTRA=/extra
+  source "/extra/${1#extra:}.sh"
+else
+  source "$TESTS/scenarios/$1.sh"
+fi
 echo "PASS scenario $1"
