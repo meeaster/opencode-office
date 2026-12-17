@@ -41,6 +41,26 @@ The held server pins the OpenCode launcher, its configuration, coreutils, Bash a
 
 ## Extend the collection
 
+### Owner example
+
+Replace the template's `office.nix` with this small profile, changing the user and home. `mkOffice` already imports the full option collection. The preset chooses defaults and the owner decides what to enable. The template also imports this file for work: use a separate file for work if you want it to stay agent-free.
+
+```nix
+{ inputs, lib, ... }: {
+  imports = [ inputs.office.homeModules.ai-dev ];
+  home = { username = "dev"; homeDirectory = "/home/dev"; stateVersion = "26.11"; };
+  office = {
+    name = lib.mkDefault "personal";
+    dir = lib.mkDefault "/home/dev/studio";
+    claude.enable = false;
+    catalog = [ "jq" ];
+    workspace.repos.notes.description = "My local notes";
+  };
+}
+```
+
+### Local module
+
 An author writes an ordinary Home Manager module. Add `./search.nix` to the `modules` array of the chosen profile, track it, and set `office.search.enable = true;` there:
 
 ```nix
@@ -54,29 +74,104 @@ An author writes an ordinary Home Manager module. Add `./search.nix` to the `mod
 }
 ```
 
-To distribute it, export `outputs = _: { homeModules.default = ./search.nix; };` in a separate flake. Add `inputs.search.url` in the consumer, import `inputs.search.homeModules.default` instead of `./search.nix`, then run `nix flake lock` and review the diff. See the [independent fixture](../../nix/tests/fixtures/third-party/module.nix) and [provider selection example](../../nix/tests/fixtures/providers.nix). Remove overrides along with a withdrawn module. Use `lib.mkDefault` for preset choices. Multiple tools consumers contribute distinct `floors` keys. Missing executables fail at build time. Skills use `office.agent.skills.<id>.source` directories with `SKILL.md`; MCP uses `command` (argv), `environment` (public), `secretEnv` (variable → declared name). Plugin keys must match actual runtime IDs. An optional agent contribution warns without a consumer; a required consumer needs an explicit module assertion.
+### Third-party author and consumer
+
+Commit `search.nix` above in a separate Git repo beside this `flake.nix`:
+
+```nix
+{ outputs = _: { homeModules.default = ./search.nix; }; }
+```
+
+In the consumer add the input next to `inputs.office.url`, then replace just the `personal` definition in `outputs`:
+
+```nix
+inputs.search.url = "git+file:///absolute/path/to/search";
+```
+
+```nix
+personal = office.lib.mkOffice {
+  inherit inputs;
+  modules = [ ./office.nix inputs.search.homeModules.default { office.search.enable = true; } ];
+};
+```
+
+Use one copy of the module. `nix flake lock` records the reviewed revision; build, switch, then run `office check`. Remove both the import and the enabling settings to withdraw it.
+
+See the [independent fixture](../../nix/tests/fixtures/third-party/module.nix) and [provider selection example](../../nix/tests/fixtures/providers.nix). Remove overrides along with a withdrawn module. Use `lib.mkDefault` for preset choices. Multiple tool consumers contribute distinct `floors` keys. Missing executables fail at build time. Skills use `office.agent.skills.<id>.source` directories with `SKILL.md`; MCP uses `command` (argv), `environment` (public), `secretEnv` (variable → declared name). Plugin keys must match actual runtime IDs. An optional agent contribution warns without a consumer; a required consumer needs an explicit module assertion.
 
 ### Contributor entry points
 
 - `nix/modules/<name>/default.nix` registers options automatically. Guard every contribution with `mkIf`. Use `office.machine.manage = true` for machine-wide resources beyond tools, jobs, services and agent runtimes. Add package-specific runtime data under `office.manifest.<name>`. Use `office.manifestFile` to refer to the immutable result outside the manifest.
-- `nix/pkgs/<name>.nix` is a `callPackage` function, available as `pkgs.officePackages.<name>` through `overlays.default` and as `packages.x86_64-linux.<name>`. Give non-nixpkgs tools `provenance` with `source`, `version`, `releaseDate` and `url`. The executable map is `tools.<id>.bins.<bin>` in the manifest.
+- `nix/pkgs/<name>.nix` is a `callPackage` function, available as `pkgs.officePackages.<name>` through `overlays.default` and as `packages.x86_64-linux.<name>`. Give non-nixpkgs tools `provenance` with `source`, `version`, `releaseDate`, `url` and `hash` (or `sha256`). The executable map is `tools.<id>.bins.<bin>` in the manifest.
 - `nix/helper/commands/<verb>.ts` exports a default function `(manifest, args)`; `args` excludes the verb. Throw on failure. No npm dependencies. `runtime.ts` exports `Manifest`, `secret(path)`, `observe(server)` and `ready(server, seconds)`. The helper reads `~/.local/share/office/current.json`, or `OFFICE_MANIFEST` for a trusted, explicit record. Service entries contain a `unit` store filename and `afterUpgrade`. Use `<stateDir>/approved/receipt.json` for the approved record.
 - Add a Bash scenario at `nix/tests/scenarios/<name>.sh` and area docs in `docs/nix/`. From the repository root run `NIX_OFFICE_STORE=nix-office-dev NIX_OFFICE_OUT=/tmp/office-test-output nix/tests/run.sh foundation` (or `all`). Choose a dedicated output directory and warm volume per worker. With no output directory, logs go to the terminal and temporary exports are discarded. The explicit `lock` operation exports `flake.lock` for review; normal runs require an existing lock. The test runner stages Git-visible sources including untracked files: review `git ls-files -co --exclude-standard` first. The disposable container, not Nix sandboxing, isolates these tests. No host user manager is used.
 
+## Area guides
+
+- [Tools, versions, screening, Zsh, hooks and TypeScript lint](tools.md)
+- [Held systemd services, server readiness, jobs and rollback](lifecycle.md)
+- [Agent launchers, applied plugins, skills, workflows, knowledge and artifacts](agents.md)
+- [Repositories, references, worktrees, hooks and editable seeds](workspace.md)
+- [Secrets, Compose, Executor, apps, AWS, GitHub, Atlassian and Datadog](services.md)
+- [Desktop, Agent Desktop, browser, Hex and Baku](windows.md)
+
 ## Command map
 
-Only helper commands with files in [commands](../../nix/helper/commands/) are available. Entries marked *integration* describe the intended separate runtime modules, not capabilities implied by evaluation.
+Run Nix and Home Manager in the configuration checkout. Run `office` from the activated profile. In the table, **build** means `nix build --no-update-lock-file .#homeConfigurations.personal.activationPackage`; **switch** means the Home Manager command above. Replace `personal` as needed. `m=$HOME/.local/share/office/current.json` names the active public manifest. Only run a helper with a trusted manifest: `OFFICE_MANIFEST` selects a different record and can authorize running its programs.
 
-| Previous operation | Nix edition |
+| Legacy command (after `office`) | Nix edition |
 |---|---|
-| `init`, `install`, `install --resolve` | `nix flake init -t`, frozen `nix build --no-update-lock-file`, explicit `nix flake lock` for new inputs |
-| `update`, `packages update`, `skills update` | Until publication repeat the local override: `nix flake update office --override-input office "$collection"`. For published inputs use `nix flake update <input>`. Change explicit source revisions in the flake first. Review and commit the lock. |
-| `pin`, `bump`, `upgrade-tools`, `tools postinstall` | Review derivations, hashes, versions, holds and lock changes; rebuild. No mutable installer step. `office policy check` (*integration*) |
-| `typecheck`, `plan` | `nix flake check --no-update-lock-file` **and** build the chosen activation package. Inspect `result` before switching. Check plugin code with its own tools. |
-| `setup`, `refresh`, `sync`, `sync --packages` | Review prerequisites, build, Home Manager `switch`, separately start services and check. Mutable refresh is explicit: `office workspace sync`, `office references update` (*integration*). |
-| `status`, `settings get`, `env host-service` | `office status` reports last activated desired service state, approval and live probe, not source edits. Read public applied records from `current.json`. Private settings and service environment require their owning integrations. |
-| `check`, server readiness | `office check` checks private files, module scripts and configured server. `office ready [--timeout SECONDS]` checks authenticated version, configuration and loaded contributions. Neither proves systemd ownership by itself. |
-| `up`, `up --upgrade`, `down`, `sync --release-machine` | `office up`, `office up --upgrade`, `office down`, `office release` (*integration*). Stop and release before switching managing offices. |
-| Jobs, seeds, secrets, apps | `office run-job`, `office seeds diff` / `settle`, `office secrets`, `office apps deploy` (*integration*) |
-| `opencode withdraw`, `instructions`, `opencode inspect` | Disable and switch; inspect the active `opencodeConfig` path and `office ready`. No equivalent here for context probes, stored session instructions, pairing or GUI development. |
-| Rollback | `home-manager generations`, then run the desired generation's `activate`. Revert the consumer lock commit to reproduce it. This changes desired configuration, not approved/running services, mutable data or external accounts. |
+| `help`, `version`, `--office DIR` | `office` lists helper verbs; consult the area guides for usage. `nix flake metadata .` shows locked inputs. Select a configuration with `--flake DIR#personal`; the helper follows the activated record, not the current directory. |
+| `init`, `install`, `install --resolve` | `nix flake init -t "$collection"`, build frozen, or explicitly `nix flake lock` after changing inputs. |
+| `update [--check]`, `packages update [name]`, `skills update` | For unpublished Office repeat `nix flake update office --override-input office "$collection"`. Otherwise `nix flake update INPUT`. Change fixed revisions in the flake first. Review the lock diff, build, commit and switch. No eligibility-aware updater. |
+| `pin`, `bump`, `upgrade-tools`, `tools postinstall` | Review derivations, hashes, exact holds, floors and lock changes; build and switch. No mutable postinstall. `office policy check` reports the activated acquisitions and **fails** while coverage is missing. |
+| `typecheck`, `plan` | `nix flake check --no-update-lock-file`, build, inspect `result` and `result/home-files/.local/share/office/current.json`. Check application code with its own compiler. |
+| `setup [--install-deps]`, `refresh` | Supply prerequisites and provider access separately. Build, switch, initialize selected secrets, sync workspace, start services, onboard apps, then check. No automatic host installer. |
+| `sync --packages`, `sync` | Switch. For full sync follow with `office workspace sync` (explicit Git access). `office workspace check` diagnoses checkouts. |
+| `status [--json]`, `check` | `office status` prints JSON for desired, approved and live services, including `.providers.compose` when enabled. `office check` runs activated checks, timers and probes; it does not compare source edits. |
+| `settings get ID`, `env host-service` | For applied bundles: `jq --arg id ID '.packages[$id]' "$(jq -r .dir "$m")/.office/runtime/settings.json"` in a private terminal. Other public contributions are in `$m`. Use explicit unit environments and private files; no general secret export. |
+| `up [--upgrade]`, `down`, `sync --release-machine` | `office up` starts approved units, timers and Compose; `office up --upgrade` adopts held changes. `office down` stops from records and retains volumes. `office release` also drops the claim. Withdraw managed profile files separately by switching to the empty configuration. |
+| `cron list`, `cron run ID`, `applied cron run ID`, `applied command …` | `jq -r '.jobs \| keys[]' "$m"`, `systemctl --user list-timers`, `office run-job ID`. Use systemd calendar expressions. Timers run the activated programs; no generic project dispatcher. |
+| `references list`, `references update`, `seeds diff [path]`, `seeds settle path` | Same helper names. `office workspace hooks` reconciles the selected `commit-hooks` after Git initialization. `office-worktrees` reports leftovers. |
+| `skills list`, `instructions [folder]` | `office-skills list`, `office-skills check`, `office-instructions [folder]`. `office-workflows-check` checks discovery metadata. |
+| `opencode upgrade`, `opencode withdraw` | Change the reviewed derivation, switch, then `office up --upgrade` outside the service. To withdraw, disable dependents and OpenCode, then switch. No native updater. |
+| `opencode inspect`, `opencode context [probe]`, `opencode instructions --session`, `opencode pair`, `opencode gui dev` | Inspect `jq -r .opencodeConfig "$m"` and run `office ready [--timeout SECONDS]` for the live server. `office-panels COMMAND` launches with built panels. No full source inventory, context profiling, stored instruction viewer, pairing or panel watcher yet. |
+| Claude and Codex installation/update | `office-claude` wraps a separately supplied Claude; `office-codex` uses the selected derivation. Change the package pin and switch to update. |
+| `setup --generate-age-key`, `secrets set/get/remove/list/decrypt` | `office secrets init`, then `office secrets set owner.NAME`, `get owner.NAME`, `remove owner.NAME`, `list`, `decrypt relative/file.enc.json`. Use `office secrets apply`, `clear`, `rekey owner.NAME` for scoped delivery and rotation. No `list --env` export. |
+| Compose-only operations | `office compose up [--upgrade]`, `office compose status`, `office compose check`, `office compose down`. See backup and removal rules in [Services](services.md). |
+| `executor setup`, `executor credentials`, `apps adopt ID`, `apps deploy` | `office apps setup` with `EXECUTOR_OWNER_EMAIL`, `office apps credentials [--password-only]` in the owner's terminal, `office apps rekey`, `office apps adopt ID`, `office apps deploy`, `office apps check`. Finish account consent separately. |
+| `desktop build/open/serve/uninstall` | `office-desktop build`, `open`, `serve`, `uninstall`; `office-desktop workspace` prints the Rust workspace and `office-desktop check` probes the API. |
+| Browser installation, Deadbolt and Hex onboarding | Switch, `browse pair`, `office-deadbolt install` / `check`, `office-hex apply` / `check`. Agent Desktop uses `agent-desktop mcp` under WSL. |
+| `mise run baku:render`, lint and artifact scripts | `office-baku-render install` then `office-baku-render scene.blend still.png 1`; `typescript-lint PATH…`; `office-artifacts --settings`, `office-artifacts OUTPUT`, `office-artifacts --prepare`. |
+| Rollback | `home-manager generations`, then run the chosen generation's `activate`. Restore its lock and private overlay for reproduction. Review `office status` before `office up --upgrade`: held processes, data, migrations and external accounts do not roll back together. |
+
+## Integration harness
+
+Use fresh, dedicated names and an empty output directory. `--cold` refuses an existing volume. Docker seeds the new volume from the pinned image; no previous Office builds are present.
+
+```sh
+export NIX_OFFICE_STORE=nix-office-review-$(date +%s)
+export NIX_OFFICE_OUT=$(mktemp -d)
+nix/tests/run.sh --cold all
+```
+
+`integration-all` activates an empty profile and an all-module fixture. It does not authenticate to external services. `lifecycle-manager` runs real user systemd inside a networkless software-emulated guest. Run that scenario separately from other heavy suites.
+
+For a consumer outside this checkout, put `smoke.sh` beside its `flake.nix`. Supply an **absolute**, curated directory without secrets, dependency trees or personal files. The extra tree is copied in full except `.git`, including ignored files, and mounted read-only at `/extra`; the same private-name refusal as the collection applies. The script runs as the test user with the normal scenario functions. For example, for a consumer with an `office` input and `personal` configuration:
+
+```sh
+# smoke.sh
+cp -R "$NIX_OFFICE_EXTRA" "$HOME/consumer"
+cd "$HOME/consumer"
+chmod -R u+w .
+git init -q
+commit consumer
+nix flake lock --override-input office "$OFFICE"
+git add flake.lock
+build personal
+pass "consumer builds against staged Office"
+```
+
+```sh
+NIX_OFFICE_EXTRA="$(realpath ../consumer)" nix/tests/run.sh extra:smoke
+```

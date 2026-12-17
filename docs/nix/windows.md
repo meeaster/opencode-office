@@ -53,6 +53,19 @@ The bundled Packages page shows the serving generation's tool inventory. A modul
 
 The crate exports `pub fn page() -> Box<dyn office_ui::Page>`; see `packages/office/desktop/ui`. The Bun module exports `handle({ office, tools, request, path })` returning a Response or Promise, with `/api/notes` removed from `path`. Use `tools.<id>.bins.<name>` for generation-bound commands. For relative imports use `"${./server}/api.mjs"` to include the directory. Optional `events({ office, tools, invalidate })` starts a watcher and calls `invalidate(key)` when the UI should refresh. Subscribers receive the owners on connect and coalesced key lists over `/events`. Legacy Effect handlers need adapters; they are not auto-discovered.
 
+### Desktop integration gaps
+
+The assembled workspace includes the Office Packages page, plus the GitHub,
+Atlassian (with TWG), Cron (with jobs), Knowledge, OpenCode and Workflows crates
+when their modules are active. **Only the Office inventory has a built-in API**,
+and it lists activated tools rather than the legacy package graph. GitHub
+queries, Jira boards, timer scores, knowledge browsing, OpenCode context and
+workflow history still require adapters for their legacy handlers and change
+events. These pages cannot fetch their data yet. Compare `.desktop.pages`
+and `.desktop.apis` in `~/.local/share/office/current.json` after switching;
+the full-inventory scenario verifies page assembly, not Windows rendering or
+the missing endpoints.
+
 ## Acquisition
 
 Nix substitutes and `fetchurl` downloads are **not Socket Firewall screened**. See the source, date and SHA-256 in each module and the tool provenance (including `dependencies` for companion assets). This is a migration blocker. The pins are agent-browser 0.43.0, Browse 0.4.0, [Agent Desktop releases](../../packages/agent-desktop/releases.json), cargo-xwin 0.24.2, Rune `5f247285`, Baku 0.6.1 binary and tag, optional [ROCm 7.2.4 and librocdxg 1.2.2](../../packages/baku/scripts/hip.sha256) and Blender 5.3.1. Review age for **each** dependency, not just the parent tool. External Windows apps, model downloads, Deadbolt/Chrome extensions, system Chrome, GPU drivers, Rust target, Cargo cache and Microsoft SDK/sysroot are outside Nix acquisition and screening. They need separate owner review. No compatibility or release-age guarantee for these external supplies.

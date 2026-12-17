@@ -86,6 +86,23 @@ outside another service. Readiness also requires a local IPv4 socket
 owner matching the selected executable; use a directly executable OpenCode
 binary, not a wrapper, as `office.opencode.package`. Stop any other supervisor explicitly first.
 
+## Contributing to the lifecycle
+
+Use `office.services.<id>.unit` for a long-running service, as Desktop and the
+ChatGPT bridge do. Its approved store file roots the transitive closure; the
+OpenCode launcher includes the applied plugin plan. Keep retained private
+generations until no approved service needs them.
+
+For an external supervisor, `office.lifecycle.<id>` is an executable store
+path string. It receives `up` (optionally `--upgrade`), `status`, `check`,
+`down`, or `withdraw` when removed. See the [Compose provider](../../nix/modules/compose/default.nix).
+Start uses the selected manifest before host units start. Shutdown follows host
+units. The old manifest is available through `OFFICE_MANIFEST` on withdrawal.
+Use the normal current manifest when that variable is unset. Stop from receipts
+without opening the source checkout. Standard output from `status` appears in
+`.providers.<id>`; exit nonzero on failure and explain it on stderr.
+`office release` runs shutdown before removing the matching claim.
+
 ## Jobs
 
 Home Manager owns the persistent timer and oneshot. An activation can switch
