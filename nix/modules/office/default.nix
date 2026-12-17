@@ -1,0 +1,31 @@
+{ config, lib, pkgs, ... }:
+let
+  o = config.office;
+  text = ''
+    # The ${o.name} office
+
+    Office root: `${o.dir}`. Resolve office-relative paths from there, even inside repos and worktrees.
+
+    ${builtins.readFile ../../../packages/office/session-scope.txt}
+    Move with tools.opencode.session.move({ directory: "<absolute target path>" }), omitting sessionID. Wait until the next tool call for work there.
+
+    - Edit package sources and office.nix in the configuration flake, never generated files in the store. Review changes before Home Manager switch.
+    - Only the owner may reveal or save credentials. Keep secrets, age identities and decrypted state outside Git and out of Nix.
+    - Configure jobs through office.jobs. The owner manages GitHub login; never run gh auth login, logout or switch for them.
+    - Respect package-manager screening and the ${toString o.policy.minimumReleaseAgeHours}h minimum release age. Report blocked downloads. Never bypass wrappers.
+  '';
+in {
+  options.office.office.enable = lib.mkEnableOption "workspace guidance";
+  config = lib.mkIf o.office.enable {
+    office.opencode.bundles.office = lib.mkIf o.opencode.enable {
+      settings = { inherit text; };
+      source = ./.;
+    };
+    home.packages = [ (pkgs.writeShellScriptBin "office-instructions" ''
+      root=${lib.escapeShellArg o.dir}
+      case "$(${pkgs.coreutils}/bin/realpath -m -- "''${1:-$root}")/" in
+        "$root/"*) ${pkgs.coreutils}/bin/cat ${pkgs.writeText "instructions" text} ;;
+      esac
+    '') ];
+  };
+}

@@ -74,6 +74,7 @@ let
     exec ${launcher}/bin/opencode serve --hostname ${server.hostname} --port ${toString server.port}
   '';
 in {
+  imports = [ ./delivery.nix ];
   options.office.opencode = {
     enable = lib.mkEnableOption "Office OpenCode";
     package = mkOption { type = types.package; default = pkgs.callPackage ../../pkgs/opencode.nix {}; };
