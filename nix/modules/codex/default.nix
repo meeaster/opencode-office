@@ -29,6 +29,7 @@ in {
       "${base}/AGENTS.md".source = agent.instructionsFile;
     } // lib.mapAttrs' (id: skill: lib.nameValuePair "${base}/skills/${id}" { inherit (skill) source; }) agent.skills;
     home.packages = [ (pkgs.writeShellScriptBin "office-codex" ''
+      ${import ../../lib/app-guard.nix "Codex"}
       export CODEX_HOME=${lib.escapeShellArg home}
       exec ${cfg.package}/bin/codex "$@"
     '') ];

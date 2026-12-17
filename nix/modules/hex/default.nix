@@ -2,11 +2,7 @@
 let
   cfg = config.office.hex;
   launcher = pkgs.writeShellScriptBin "hex" ''
-    model=false
-    for arg in "$@"; do
-      if [[ $arg == model ]]; then model=true; fi
-      if [[ $model == true && ( $arg == install || $arg == download || $arg == pull ) ]]; then echo "blocked: Hex model installation" >&2; exit 1; fi
-    done
+    ${import ../../lib/app-guard.nix "Hex"}
     export PATH=${pkgs.coreutils}/bin:/usr/bin
     ${if cfg.executable == null then ''
       exec ${pkgs.bash}/bin/bash ${../../../packages/hex/bin/hex} "$@"

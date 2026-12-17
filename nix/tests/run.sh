@@ -113,7 +113,7 @@ run() {
       cp "$export_dir/boot" "$stage/boot" || status=$?
     else
       while IFS= read -r -d '' artifact; do
-        cp -- "$artifact" "$out/" || status=$?
+        cp -- "$artifact" "$logs/" || status=$?
       done < <(find "$export_dir" -maxdepth 1 -type f -print0)
     fi
   fi
@@ -169,5 +169,6 @@ jq -cs --arg id "$id" --arg commit "$commit" --argjson dirty "$dirty" --arg kind
   '{id:$id,commit:$commit,dirty:$dirty,store:$store,kind:$kind,jobs:$jobs,scenarios:$scenarios,ms:$ms,results:.}' \
   "${results[@]}" | tee -a "$out/runs.jsonl" | jq -r '
     (.results[] | "\(if .status == 0 then "PASS" else "FAIL (\(.status))" end) \(.name) \(.ms/1000)s \(.log)"),
+    ((.scenarios - [.results[].name])[] | "not run: \(.)"),
     "Total: \(.ms/1000)s"'
 exit "$failed"

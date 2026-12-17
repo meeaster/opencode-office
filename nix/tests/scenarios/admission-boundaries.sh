@@ -4,11 +4,15 @@ git init -q "$HOME/ticker"
  echo "echo acquired" >hook
  GIT_AUTHOR_DATE=2001-01-01T00:00:00Z GIT_COMMITTER_DATE=2001-01-01T00:00:00Z commit fresh)
 rev=$(git -C "$HOME/ticker" rev-parse HEAD)
-sed -i '$d' office.nix
+sed -i '1s/lib, /lib, pkgs, /; $d' office.nix
 cat >>office.nix <<'NIX'
   office.workspace.references.content = { url = "/home/dev/ticker"; usage = "workspace"; };
   office.browser = { enable = true; deadbolt = true; };
   office.claude.enable = true;
+  office.codex = {
+    enable = true;
+    package = (pkgs.writeShellScriptBin "codex" "exec /home/dev/bin/claude \"$@\"") // { version = "1.0.0"; };
+  };
   office.hex = { enable = true; executable = "/home/dev/bin/fixture-hex"; model = "speech"; opencodeInWsl = false; };
 }
 NIX
@@ -54,6 +58,8 @@ case "$*" in
   --version) echo 'version 3.2.1' ;;
   'model list --json') echo '{"status":"models","models":[{"id":"speech","selected":true}]}' ;;
   --plugin-dir*--mcp-config*--version|*"-p install"|*"--model fixture -p update") [[ $DISABLE_AUTOUPDATER == 1 && $CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC == 1 ]];;
+  "--print update"|"-- update") exit 0 ;;
+  *"--print update"|*"-- update") exit 0 ;;
   *) exit 1 ;;
 esac
 SCRIPT
@@ -65,6 +71,23 @@ for pair in "office-deadbolt install" "office-claude install" "office-claude plu
   grep -F 'blocked:' err
   test ! -e "$HOME/children"
 done
+for app in office-claude office-codex; do
+  for args in "update" "--model x update" "--name x update" "--json-schema s update" "-r abc update" \
+    "--debug-file f plugin install x" "--unknown arg upgrade" "--plugin-url https://example.invalid/p.zip" \
+    "--plugin-url=x" "--file x" "--file=x" "-p text install" "-p --file x" "--print update plugin"; do
+    if "$app" $args 2>err; then fail "$app $args"; fi
+    grep -F 'blocked:' err
+    test ! -e "$HOME/children"
+  done
+done
+for args in "-p update" "--oss" "--local-provider=ollama"; do
+  if office-codex $args 2>err; then fail "Codex $args"; fi
+  grep -F 'blocked:' err
+  test ! -e "$HOME/children"
+done
+office-claude --print update
+office-claude -- update
+office-codex -- update
 office-claude --version
 office-claude -p install
 office-claude --model fixture -p update
@@ -80,4 +103,4 @@ jq -e '([.paths[]|select(.classes==["owner-installed"] and .evidence.version=="3
 grep 'claude --plugin-dir' "$HOME/children"
 grep 'fixture-hex model list --json' "$HOME/children"
 grep 'deadbolt --version' "$HOME/children"
-pass "no installer child; installed Claude launch, Hex model selection, Windows bridge detection and approved dual-use reference"
+pass "fixture observations: no installer child; installed Claude launch, Hex model selection, Windows bridge detection and approved dual-use reference"
