@@ -25,7 +25,7 @@ is opt-in. Use the following keys, dropping old `aqua:`, `github:`, `npm:`,
 
 | Source | Keys (executables) |
 |---|---|
-| Locked nixpkgs | node (node, npm), bun, pnpm, python (python3), uv, go, ripgrep (rg), jq, fd, sqlite (sqlite3), usage, yt-dlp, gdu |
+| Locked nixpkgs | node (node, npm), bun, pnpm, python (python3), uv (uv, uvx), go, ripgrep (rg), jq, fd, sqlite (sqlite3), usage, yt-dlp, gdu |
 | Locked nixpkgs | zig, terraform (Business Source License), terragrunt, kind, kubeconform, helm, flux2 (flux), k9s, shfmt, oxfmt, tflint, yamllint, ghui, glow, imagemagick (magick), ffmpeg (ffmpeg, ffprobe), git-filter-repo, wrangler, shadcn |
 | Locked nixpkgs | sops, age (age, age-keygen), gh, bat, actionlint, shellcheck, zizmor, gitleaks, zstd, pre-commit |
 | [Upstream assets](../../nix/modules/tools/releases.nix) | xurl, act, cargo-xwin, pup, agent-browser, aws-cli (aws), aws-sam-cli (sam) |
@@ -64,6 +64,56 @@ Use private dependencies directly in derivations. Build checks each requested bi
 The last shared consumer's
 withdrawal removes it from the profile; previous generations can still root it.
 Remove obsolete holds too.
+
+### Track a publisher release
+
+For tools with [native recipes](../../nix/modules/tools/recipes), Office uses
+the locked nixpkgs package when it meets every consumer floor. If it falls
+short, Office requires a matching upstream lock. That includes OpenCode on
+the current input (2.3.0, below the 2.5.0 minimum). An explicit
+`source = "nixpkgs";` rejects an insufficient package instead. To keep
+tracking a publisher even if stock catches up, choose `upstream`:
+
+```nix
+office.catalog = [ "uv" "pnpm" "jq" ];
+office.toolsLock = ./tools.lock.json;
+office.tools.uv.source = "upstream"; # latest eligible on update
+office.tools.pnpm = { source = "upstream"; hold = "12.29.0"; };
+```
+
+Generate the [first lock](updates.md#first-lock-or-changed-selection) with
+`office update --lock` from the reviewed profile's selection metadata.
+Commit the generated file beside `flake.lock`. A hold requires the exact
+version even during an update; remove it to resume tracking. Remove the
+catalog entry and its overrides to withdraw a tool no other module needs.
+`home.packages` remains available for ordinary Home Manager packages.
+
+| `office.tools` key | Enable with | Upstream input on `x86_64-linux` |
+|---|---|---|
+| `uv` | catalog | GitHub musl archive, including `uvx` |
+| `pnpm` | catalog | native npm package; no JS installer |
+| `ghui` | catalog | GitHub archive; select `gh` for GitHub access |
+| `terragrunt` | catalog | GitHub bare executable |
+| `codex` | `office.codex.enable` | GitHub standalone musl executable, not additional helpers |
+| `claude` | `office.claude.enable` and `provision` with explicit `acceptLicense` | native npm package, lock key `claude-code`, command `claude` |
+| `opencode` | `office.opencode.enable` | GitHub Linux archive |
+
+The agent modules keep their own launch settings and service ownership.
+Enabling Claude without provisioning continues to use an owner-installed
+command. A lock entry alone never enables a tool. For a local derivation
+use `office.tools.uv.package = pkgs.callPackage ./packages/uv {};` instead
+of `source = "upstream";`. Provide both `uv` and `uvx`, a version and any
+required [external provenance](#policy-boundaries). Review and admit changes
+to that code separately.
+
+The [builder](../../nix/lib/tool.nix) checks the host entry, publisher URL
+and integrity format without network discovery. `office policy admit
+.#personal --json` must verify and stage the exact bytes before building;
+the lock's publication time alone does not prove eligibility. A missing
+store input fails rather than triggering a fetch. Re-run admission after
+garbage collection. The builder installs the declared binaries and checks
+startup against the selected version. A successful build does not prove
+authentication, a working service or malware screening.
 
 Replace `office bump`, `pin`, `upgrade-tools` and mise postinstalls by
 reviewing pins, source URLs, dates, hashes, locks and the generation build.
