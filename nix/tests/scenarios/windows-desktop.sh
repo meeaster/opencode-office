@@ -45,6 +45,9 @@ start() {
 start desktop
 desktop=$pid
 trap 'kill -- -"$desktop" 2>/dev/null || :' EXIT
+read -r post retries < <(sed -n 's/^ExecStartPost=//p' "$(jq -r .services.desktop.unit "$MANIFEST")")
+MAINPID=$desktop "$post" "$retries"
+if MAINPID=1 "$post"; then fail "accepted another launcher"; fi
 curl -fsS --retry 6 --retry-connrefused http://127.0.0.1:47831/health | jq -e --argjson pid "$desktop" '.office == "personal" and .launcher == $pid'
 office-desktop check
 test "$(stat -c %a "$connection")" = 600
@@ -79,6 +82,31 @@ for (let i=0; i<2; i++) {
 api v1
 test "$(curl -s -H 'Host: invalid.example' -o /dev/null -w '%{http_code}' http://127.0.0.1:47831/health)" = 403
 pass "authenticated read-only API, Host/Origin, active tool, events and reconnect"
+# Simulate just the Windows boundary: exercise the real PowerShell generator.
+mkdir "$HOME/mock"
+cat >"$HOME/mock/wslpath" <<'SH'
+#!/usr/bin/env bash
+[[ $1 == -w && $2 == "${connection%/*}" ]] || exit 1
+echo 'Z:\Office Data'
+SH
+cat >"$HOME/mock/powershell" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == -NoProfile && $2 == -NonInteractive && $3 == -Command ]]
+[[ $4 == *'connection.json'* && $4 == *'x86_64-pc-windows-msvc'* ]]
+task=$(sed -n "s/.*FromBase64String('\([^']*\)').*/\1/p" <<<"$4" | base64 -d)
+test -n "$task"
+jq -e --arg action "$action" '.action == $action and .data == "Z:\\Office Data" and (.owner | length == 64) and (.token == null)' <<<"$task"
+SH
+chmod +x "$HOME/mock/"*
+sed "s@/usr/bin/wslpath@$HOME/mock/wslpath@" /src/nix/modules/desktop/command.mjs >"$HOME/mock/command.mjs"
+sed "s@^export const powershell = .*@export const powershell = '$HOME/mock/powershell'@" \
+  /src/packages/desktop/build-windows.ts >"$HOME/mock/adapter.ts"
+settings=$(curl -fsS http://127.0.0.1:47831/health | jq -er .generation)
+for action in install open uninstall; do
+  action=$action bun --no-env-file --config=/dev/null "$HOME/mock/command.mjs" "$settings" "$HOME/mock/adapter.ts" "$action"
+done
+pass "Windows installer, shortcut launch and uninstall receive only an owner and runtime path"
 start opencode
 server=$pid
 trap 'kill -- -"$desktop" -"$server" 2>/dev/null || :' EXIT

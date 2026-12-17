@@ -13,6 +13,7 @@ Switch the profile. Run `agent-browser --version`, `ba --version`, `office check
 For a Windows x64 machine with WSL2, `/mnt/c`, interop, Windows PowerShell, localhost forwarding and a systemd user manager, select the integrations you actually use:
 
 ```nix
+office.opencode.enable = true;
 office.desktop.enable = true;
 office.agent-desktop.enable = true;
 office.hex = { enable = true; model = "cohere_transcribe_2"; };
@@ -20,7 +21,7 @@ office.browser = { enable = true; agentBrowserTools = "all"; browse = true; };
 office.baku = { enable = true; wslHip = true; };
 ```
 
-The MCP commands and skills go through `office.agent`. Check a managed server with `office ready`. Select Windows-only servers only where they can start: absent interop now produces an explicit failure instead of silently omitting the MCP. After a profile change, restart an interactive agent or approve the changed server generation with `office up --upgrade` from an outside terminal. A running agent no longer watches a mutable tools link. Disable a module and switch to remove its launchers and contributions. This does not undo external app settings, remove Windows files or terminate already running apps.
+The MCP commands and skills go through `office.agent`. For `office ready`, also [configure a managed server and password file](README.md#start-with-no-agents). Select Windows-only servers only where they can start: absent interop now produces an explicit failure instead of silently omitting the MCP. After a profile change, restart an interactive agent or approve the changed server generation with `office up --upgrade` from an outside terminal. A running agent no longer watches a mutable tools link. Disable a module and switch to remove its launchers and contributions. This does not undo external app settings, remove Windows files or terminate already running apps.
 
 ## Commands and settings
 
@@ -76,5 +77,6 @@ Run on a disposable authorized Windows host with the above settings, never in a 
 
   Verify the shortcut, page navigation, refresh, theme persistence and window replacement, then close and run `office-desktop uninstall`. The Linux checks cover workspace assembly, API and events. OpenCode, Cron, Workflows, Knowledge, GitHub, Jira and private pages require contributions from their respective modules.
 - On an unlocked desktop: `agent-desktop --version && office ready`; in a fresh session call `desktop_status` and snapshot a test window. `hex --version && office-hex apply && office-hex check && office ready`; verify dictation and `list_meetings` with disposable data.
-- `browse pair && browse status`; open a disposable tab through the extension, restart the relay and repeat. With `deadbolt` selected run `office-deadbolt install && office-deadbolt check`. With `systemChrome` selected run `agent-browser open about:blank && agent-browser close`.
+- `browse pair && browse status`; open a disposable tab through the extension, restart the relay and repeat. With `deadbolt` selected run `office-deadbolt install && office-deadbolt check` and load the printed unpacked extension directory in Windows Chrome.
+- With `systemChrome` selected, provision the [Ubuntu prerequisites and update policy](../../packages/browser/system/google-chrome.toml) with the host administrator. From the collection checkout run `AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable bash packages/browser/scripts/verify-system-chrome.sh` to verify the launched process and a headless page read.
 - On supported AMD hardware switch with `wslHip = true`, then run `office check`. From the collection checkout run `bash nix/modules/baku/probe.sh "$(command -v ba)"` to repeat just the isolated HIP render. A zero exit requires a nonempty PNG and the HIP result. Disable the switch, reactivate, then check `ba --version` and a CPU render. Independently, with `windowsBlender = true` and a saved scene, run `office-baku-render install && office-baku-render scene.blend still.png 1 && test -s still.png`.

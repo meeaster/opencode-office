@@ -45,6 +45,15 @@ let
     cd /
     exec ${bun} ${./server.mjs} ${settings}
   '';
+  ready = pkgs.writeShellScript "office-desktop-ready" ''
+    set -euo pipefail
+    ${pkgs.curl}/bin/curl --fail --silent --show-error --noproxy '*' --max-time 3 \
+      --retry "''${1:-0}" --retry-connrefused --retry-delay 1 http://127.0.0.1:${toString cfg.port}/health |
+      ${pkgs.jq}/bin/jq -e --arg pid "''${MAINPID:-}" '
+        .office == "${o.name}" and .generation == "${settings}" and
+        ($pid == "" or (.launcher | tostring) == $pid)' >/dev/null ||
+      { echo "Desktop API offline, wrong process or pending upgrade" >&2; exit 1; }
+  '';
   command = pkgs.writeShellScriptBin "office-desktop" ''
     set -euo pipefail
     umask 077
@@ -53,11 +62,7 @@ let
     case ''${1:-} in
       workspace) echo ${workspace}; exit ;;
       serve) exec ${serve} ;;
-      check)
-        ${pkgs.curl}/bin/curl --fail --silent --show-error --noproxy '*' --max-time 3 http://127.0.0.1:${toString cfg.port}/health |
-          ${pkgs.jq}/bin/jq -e '.office == "${o.name}" and .generation == "${settings}"' >/dev/null ||
-          { echo "Desktop API offline or pending upgrade" >&2; exit 1; }
-        exit ;;
+      check) exec ${ready} ;;
       build|open|uninstall) ;;
       *) echo "usage: office-desktop workspace|build|open|serve|check|uninstall" >&2; exit 2 ;;
     esac
@@ -92,8 +97,8 @@ in {
   };
   config = lib.mkIf cfg.enable {
     assertions = [{
-      assertion = lib.all (id: builtins.match "[a-zA-Z0-9][a-zA-Z0-9_.-]*" id != null) (lib.attrNames (cfg.pages // cfg.apis));
-      message = "office.desktop: use one package identifier per page/API";
+      assertion = lib.all (id: builtins.match "[a-z0-9][a-z0-9-]*" id != null) (lib.attrNames (cfg.pages // cfg.apis));
+      message = "office.desktop: Rune API IDs require lowercase letters, digits and non-leading hyphens";
     }];
     office.desktop.pages.office = ../../../packages/office/desktop/ui;
     office.desktop.apis.office = ./packages.mjs;
@@ -115,6 +120,7 @@ in {
       [Service]
       Type=exec
       ExecStart=${serve}
+      ExecStartPost=${ready} 10
       UMask=0077
       Restart=on-failure
       RestartSec=5
