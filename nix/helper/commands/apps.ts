@@ -447,6 +447,7 @@ async function accounts(api: Request, base: string, app: App, installed: Array<A
 export default async function (m: Vault & { executor?: Config }, args: Array<string>) {
   const [op, id] = args
   const cfg = m.executor
+  if (op === "deploy") { throw new Error("blocked: Executor catalog installs and app dependency deployment") }
   if (!cfg) {
     throw new Error("enable office.executor")
   }

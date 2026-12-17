@@ -1,0 +1,12 @@
+{
+  "github:NixOS/nixpkgs/d815b463e76b8d814df2662ae6eabf3151e1f9aa": {
+    "kind": "forge-event",
+    "time": "2026-12-11T23:35:19Z",
+    "metadata": "https://api.github.com/repos/NixOS/nixpkgs/actions/runs/48899094873"
+  },
+  "github:nix-community/home-manager/2020811f261f0a8257e5da64fcff740fb11e6b2e": {
+    "kind": "forge-event",
+    "time": "2026-12-12T01:51:39Z",
+    "metadata": "https://api.github.com/repos/nix-community/home-manager/actions/runs/48915531704"
+  }
+}

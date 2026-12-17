@@ -1,3 +1,4 @@
+import { nixOptions } from "./admission-nix.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
@@ -161,7 +162,7 @@ export async function up(m: Manifest, mode?: string) {
       await takeover(target.server)
     }
     if (replace) {
-      run("nix-store", "--realise", target.unit, "--add-root", root(m, target.unit))
+      run("nix-store", ...nixOptions(), "--realise", target.unit, "--add-root", root(m, target.unit))
       write(join(directory, unit), readFileSync(target.unit, "utf8"))
       if (old) { target.retained = [...(old.retained ?? []), old.unit] }
       approvals[id] = target

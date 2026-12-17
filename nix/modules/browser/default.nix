@@ -51,6 +51,7 @@ let
     - Browse (user Chrome): ${if cfg.browse then "pair once with ${browse}/bin/browse pair" else "disabled"}.
   '');
   bridge = pkgs.writeShellScriptBin "office-deadbolt" ''
+    [[ ''${1:-} == check ]] || { echo "blocked: Windows Deadbolt installer" >&2; exit 1; }
     set -eu
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.curl pkgs.bash ]}:/usr/bin
     [[ -e /proc/sys/fs/binfmt_misc/WSLInterop ]] || { echo "Deadbolt requires WSL interop" >&2; exit 1; }

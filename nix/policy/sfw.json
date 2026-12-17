@@ -1,0 +1,8 @@
+{
+  "source": "upstream-release",
+  "version": "1.16.0",
+  "releaseDate": "2026-11-01T14:28:39Z",
+  "metadata": "https://api.github.com/repos/SocketDev/sfw-free/releases/tags/v1.16.0",
+  "url": "https://github.com/SocketDev/sfw-free/releases/download/v1.16.0/sfw-free-linux-x86_64",
+  "hash": "1f24d2628aeb3995f1f2651509e37641c7c41d07749ac68594ecb5bb2dd44d8a"
+}
