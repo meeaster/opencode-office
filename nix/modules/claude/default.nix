@@ -28,7 +28,7 @@ in {
         case "$arg" in
           update|upgrade|install|plugin|plugins) echo "blocked: Claude runtime installer" >&2; exit 1 ;;
           --model|--agent|--output-format|--input-format|--settings|--system-prompt|--append-system-prompt|--permission-mode|--session-id|--max-budget-usd|--fallback-model|--effort) value=true ;;
-          --) break ;;
+          -p|--print|--) break ;;
           -*) ;;
           *) break ;;
 
