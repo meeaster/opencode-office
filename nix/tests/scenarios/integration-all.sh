@@ -1,6 +1,6 @@
 fixture_admit AWS
 owner
-with_opencode
+(source "$TESTS/fixtures/n3/claude.sh" agents)
 activate
 jq -e '
   (.machine.managing | not) and
@@ -18,6 +18,8 @@ echo fixture >"$HOME/server-password"
 sed -i '$d' office.nix
 cat >>office.nix <<'NIX'
   office = {
+    toolsLock = ./tools.lock.json;
+    tools.claude.source = "upstream";
     catalog = [ "jq" "python" ];
     agent-desktop.enable = true;
     artifact-share = { enable = true; url = "https://example.invalid/reports"; };
@@ -94,7 +96,7 @@ cp policy /out/policy-check.txt
 grep 'cargo-xwin dependency 1 .*anomalyco/rune' policy
 grep 'baku dependency 1 .*anomalyco/baku' policy
 grep 'opencode .*opencode-linux-x64' policy
-grep -F "claude $(jq -er .tools.claude.version "$MANIFEST") (nixpkgs)" policy | grep "signed-cache"
+grep -F "claude 2.1.331 (npm)" policy | grep "age, screened"
 grep -F "codex 0.171.0 (nixpkgs)" policy | grep "signed-cache"
 grep "Compose image executor: ghcr.io" policy
 grep "Compose build doop: https://github.com/kgoedecke/doop" policy

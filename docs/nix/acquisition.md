@@ -196,7 +196,7 @@ unadmitted images, Executor catalog and deployment, Hex model installation,
 vendor installers, Claude native installation/upgrades and runtime pip/uv acquisition.
 
 
-[Provisioned Claude](agents.md#provision-claude-code) uses the standalone
+[Provisioned Claude](agents.md#provision-claude-code) with explicit upstream selection uses the standalone
 `@anthropic-ai/claude-code-linux-x64` npm package (no transitive dependencies
 at 2.1.331). Registry publication and Socket receipts cover that exact tarball,
 not the vendor download or every Claude platform. Interactive Zsh reuses the

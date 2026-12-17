@@ -1,5 +1,6 @@
 # A fresh Git repo and TLS endpoints, no live forge. Keep simulated authority
 # responses and the Nix fetcher's URL cache private to this container.
+(source "$TESTS/fixtures/n3/claude.sh" claude)
 ssl=$(nix build --no-link --print-out-paths --impure --expr '(builtins.getFlake "git+file:///src").inputs.nixpkgs.legacyPackages.x86_64-linux.openssl.bin')
 "$ssl/bin/openssl" req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=api.github.com \
   -addext subjectAltName=DNS:api.github.com,DNS:github.com,DNS:codeload.github.com,DNS:static.rust-lang.org -keyout key -out cert 2>/dev/null
@@ -21,6 +22,7 @@ mkdir config
 cd config
 cp -R /src/{flake.nix,flake.lock,nix,packages} .
 cp nix/template/office.nix .
+cp "$HOME/tools.lock.json" .
 # This forge exercises the legacy graph gate (including declared module pins).
 # Fixture adapter only: production profile admission needs reviewed tree bindings.
 cat >"$HOME/graph-admit" <<'SH'
@@ -37,7 +39,7 @@ chmod +x "$HOME/graph-admit"
 sed -i '/^  office.name/a\  office.policy.sources.flakes = [ "github:example/ticker" "file:///home/dev/dep" ];\n  office.update = { directory = "/home/dev/config"; mode = "automatic"; admitCommand = [ "/home/dev/graph-admit" ]; inputs.ticker = "example/ticker"; };' office.nix
 sed -i '/^  inputs = {/a\    ticker.url = "github:example/ticker";
 s/outputs = { self,/outputs = inputs@{ ticker, self,/
- /^      overlays.default/i\      homeConfigurations.personal = self.lib.mkOffice { inherit inputs; modules = [ ./office.nix { home.file."ticker".text = ticker.version; office.claude = { enable = true; provision = ticker.version == "two"; acceptLicense = true; }; } ]; };' flake.nix
+ /^      overlays.default/i\      homeConfigurations.personal = self.lib.mkOffice { inherit inputs; modules = [ ./office.nix { home.file."ticker".text = ticker.version; office.toolsLock = ./tools.lock.json; office.tools = if ticker.version == "two" then { claude.source = "upstream"; } else {}; office.claude = { enable = true; provision = ticker.version == "two"; acceptLicense = true; }; } ]; };' flake.nix
 # A clock only in this disposable helper; log gate order across child processes.
 cat >"$HOME/time.mjs" <<'JS'
 import {appendFileSync,readFileSync} from "node:fs"

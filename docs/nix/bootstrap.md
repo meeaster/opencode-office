@@ -114,7 +114,7 @@ In a subshell, inspect the inactive seed:
 ```
 
 For a consumer, use the trusted helper to run
-`office policy admit /absolute/path/to/config --json` first. Stop on any
+`office policy admit /absolute/path/to/config#personal --json` first. Stop on any
 error. Only reviewed sources, revisions and contents can be activated.
 Follow [the consumer instructions](README.md#start-with-no-agents) separately.
 
@@ -148,6 +148,47 @@ archive or user module participates. This is not a passing policy report for
 the collection. Substitutes use the one official signing key, `require-sigs`,
 no flake config acceptance, no registry or channel lookup; ordinary nixpkgs
 sources have the [Nix trust boundary](acquisition.md#evidence-by-path).
+
+## Consumer cutover and restore
+
+Treat a working empty profile, an admitted personal selection and host safety as
+three separate milestones. Rehearse with a disposable account, a private copy
+of mutable data, isolated ports and no live credentials or scheduled jobs.
+
+1. Record the old checkout revision, dirty files, locks, `home-manager generations`,
+   approved and running units, timers, roots and `office status`. Keep the old
+   generation rooted. Back up workspace edits, private overlays, identities,
+   service databases and volumes separately. Test restoring those backups into
+   fresh storage before switching. Avoid two writers to one state directory.
+2. Review the exact tracked snapshot, inputs and executable modules; admit
+   the chosen profile with the previous trusted controller. Require `ok: true`
+   and check all selected tools. A cached source still needs its exact
+   acquisition evidence. Verify the registered store paths with native Nix
+   against trusted inputs and signed substitutes; stop on unexplained paths
+   or verification failures. Do not adopt an existing writable test store.
+3. Before host use, demonstrate on the target kernel that untrusted clients
+   and dedicated builders cannot change registered paths or the database,
+   or inject unregistered entries. Test isolation of the daemon **and** builders
+   (including fixed-output builds, DNS, sockets and WSL interop). Separate
+   approved acquisition from a network-denied build. A cache-only phase must
+   be unable to build even with client `-j1`. Neither `--offline` nor a daemon
+   jobs setting enforces that boundary. The development harness has a writable
+   store and sandboxing disabled. These host proofs remain outstanding.
+4. From outside managed services, build offline, compare the activation path
+   with the admitted output and replay it. For an approved switch, quiesce
+   old jobs and services, then run the reviewed generation’s `activate`.
+   Check `office status`, `office check`, `office workspace check` when
+   configured, and the timer list. Start approved services with `office up`;
+   verify `office ready` for OpenCode, endpoints and held versions. Adopt
+   changed holds with `office up --upgrade` only after separate review.
+5. On failure stop the new jobs and services with `office down`, preserve the
+   failed status and journal, restore the matching checkout and private
+   overlay, and run the recorded previous generation’s `activate`. For a
+   pre-Nix installation restore the old launcher, machine claim and units
+   from the machine snapshot instead. Restore changed data from tested backups
+   **before** restarting writers. Reconcile original approvals, start only
+   previously running services and repeat health, timer and workspace checks.
+   See [interrupted updates](updates.md#transaction-and-recovery).
 
 ## Withdrawal
 

@@ -3,17 +3,17 @@
 These are opt-in Home Manager modules for x86-64 Linux. In the [consumer template](README.md), add, for example:
 
 ```nix
-office.opencode.enable = true;
+office.toolsLock = ./tools.lock.json;\noffice.opencode.enable = true;
 office.browser = { enable = true; browse = false; };
 office.baku.enable = true;
 ```
 
-Switch the profile. Run `agent-browser --version`, `ba --version`, `office check`. The default browser is Nix Chromium, separate from the signed-in Windows browser. No Windows host is needed for that example.
+[Generate the tool lock](updates.md#first-lock-or-changed-selection), admit and switch the profile. Run `agent-browser --version`, `ba --version`, `office check`. The default browser is Nix Chromium, separate from the signed-in Windows browser. No Windows host is needed for that example.
 
 For a Windows x64 machine with WSL2, `/mnt/c`, interop, Windows PowerShell, localhost forwarding and a systemd user manager, select the integrations you actually use:
 
 ```nix
-office.opencode.enable = true;
+office.toolsLock = ./tools.lock.json;\noffice.opencode.enable = true;
 office.desktop.enable = true;
 office.agent-desktop.enable = true;
 office.hex = { enable = true; model = "cohere_transcribe_2"; };

@@ -18,7 +18,7 @@ workspace-diagnostics
 # admission-selected     profile closure and undeclared edge refusals
 # admission-stage        real GitHub release staging
 # agent-assets            third-party asset delivery
-# agent-claude            provisions stock Claude
+# agent-claude            provisions screened Claude
 # agent-image             OCI build and startup
 # agent-runtime           live agent readiness
 # agent-skills            skill delivery closure

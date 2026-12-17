@@ -3,7 +3,7 @@
 In the template's `office.nix`, add this alongside `office.name`:
 
 ```nix
-office.opencode = { enable = true; integration.enable = true; };
+office.toolsLock = ./tools.lock.json;\noffice.opencode = { enable = true; integration.enable = true; };
 office.office.enable = true;
 office.skills.enable = true;
 office.workflows.enable = true;

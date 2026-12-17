@@ -1,5 +1,6 @@
 owner
-with_opencode
+(source "$TESTS/fixtures/n3/claude.sh" agents)
+sed -i '2i\  office.toolsLock = ./tools.lock.json;\n  office.tools.claude.source = "upstream";' office.nix
 sed -i '$i\  office.claude = { enable = true; provision = true; };\n  office.opencode.enable = true;' office.nix
 commit provision
 if nix eval --no-update-lock-file --raw .#homeConfigurations.personal.activationPackage.drvPath >log 2>&1; then fail "silent license acceptance"; fi
@@ -10,7 +11,7 @@ activate
 exe=$(jq -er '.claude.executable | select(startswith("/nix/store/"))' "$MANIFEST")
 test "$exe" = "$(jq -er .tools.claude.bins.claude "$MANIFEST")"
 grep -F OPENCODE_CLAUDE_PATH "$(command -v opencode)" | grep -F "$exe"
-jq -e '.tools.claude.source=="nixpkgs" and .tools.claude.recipe==null' "$MANIFEST"
+jq -e '.tools.claude.source=="upstream" and .tools.claude.recipe=="claude-code" and .tools.claude.version=="2.1.331"' "$MANIFEST"
 mkdir decoy
 printf '#!%s\ntouch "$HOME/wrong"; exit 1\n' "$(command -v bash)" >decoy/claude
 chmod +x decoy/claude
@@ -40,4 +41,4 @@ done
 FORCE_AUTOUPDATE_PLUGINS=1 ./launch -p hello
 grep -F -- '-p hello' "$HOME/record"
 test ! -e "$HOME/wrong"
-pass "explicit consent, stock Claude version, generation paths, recorder argv and disabled native updates"
+pass "explicit consent, screened Claude version, generation paths, recorder argv and disabled native updates"
