@@ -14,7 +14,7 @@ interface Pin {
 interface Admission {
   compose?: Project
   workspace?: Record<"repos" | "references", Record<string, { url?: string }>>
-  executor?: { catalogApps: Array<string>; apps: Record<string, unknown> }
+  executor?: { catalogApps: Array<string>; apps: Record<string, { source: string }> }
   policy: { minimumReleaseAgeHours: number; ages: Record<string, number> }
   inputDates: Record<string, number | null>
   acquisitions?: Record<string, Pin>
