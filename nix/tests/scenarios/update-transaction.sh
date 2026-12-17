@@ -1,5 +1,5 @@
 owner
-sed 's|anomalyco/opencode|fixture/cli|' /src/nix/tests/fixtures/n3/new.json >tools.lock.json
+cp "$TESTS/fixtures/n3/new.json" tools.lock.json
 sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./update.nix ];|' flake.nix
 cat >update.nix <<'NIX'
 { lib, pkgs, ... }:
@@ -45,13 +45,12 @@ import update from "/src/nix/helper/commands/update.ts"
 const m = await Bun.file(process.env.MANIFEST!).json()
 // Fixture selection stands in for the upstream module. The candidate manifest
 // supplies the same selection via the fixture module below.
-m.update.recipes = "/src/nix/tests/fixtures/n3/recipes"
 const version = process.argv[2]
 const file = "opencode-linux-x64.tar.gz"
 await update(m, [], async () => [{
   tag_name: `v${version}`, draft: false, prerelease: false, published_at: "2020-01-01T00:00:00Z",
   assets: [{ name: file, created_at: "2020-01-01T00:00:00Z", digest: `sha256:${"a".repeat(64)}`,
-    browser_download_url: `https://github.com/fixture/cli/releases/download/v${version}/${file}` }],
+    browser_download_url: `https://github.com/anomalyco/opencode/releases/download/v${version}/${file}` }],
 }])
 TS
 touch unrelated staged

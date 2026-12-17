@@ -38,6 +38,13 @@ owner() {
   nix flake lock --override-input office "$OFFICE"
   commit lock
 }
+# Fixture lock, genuine admission of its release before any consumer build.
+with_opencode() {
+  (source "$TESTS/fixtures/n3/stage.sh" new)
+  cp "$TESTS/fixtures/n3/new.json" tools.lock.json
+  git add tools.lock.json
+  sed -i '2i\  office.toolsLock = ./tools.lock.json;' "${1:-office.nix}"
+}
 third_party() {
   cp -R "$TESTS/fixtures/third-party" "$HOME/ticker"
   (cd "$HOME/ticker"; git init -q; commit v1)

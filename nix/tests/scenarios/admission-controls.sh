@@ -119,7 +119,6 @@ pass "live forge run and release API metadata verification"
 jq '.sfw.url="https://example.invalid/app"' candidate/nix/policy/releases.json >bad
 mv bad candidate/nix/policy/releases.json
 deny "unapproved release URL" offline policy admit candidate --json
-mkdir -p candidate/nix/policy
 jq '{sfw:(.hash=("0"*64))}' /src/nix/policy/sfw.json >candidate/nix/policy/releases.json
 deny "changed release hash" offline policy admit candidate --json
 pass "unapproved sources and changed release hash refused"

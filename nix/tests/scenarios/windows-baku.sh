@@ -1,5 +1,6 @@
 fixture_admit ROCm
 owner
+with_opencode
 sed -i '$i\  office.baku.enable = true;\n  office.opencode.enable = true;' office.nix
 commit cpu
 activate

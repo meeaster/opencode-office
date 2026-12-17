@@ -59,10 +59,10 @@ for id in uv pnpm ghui terragrunt codex claude opencode; do
   test "$package" = "$(build_tool)"
   exe=$(nix eval --offline --no-update-lock-file --raw "path:$snapshot#homeConfigurations.$id.config.office.manifest.tools.$id.bins.$id")
   test "$exe" = "$package/bin/$id"
-  version=$(jq -er '.tools | to_entries | only(.[]) | .value.version' tools.lock.json)
+  version=$(jq -er '.tools | to_entries | select(length==1) | .[0] | .value.version' tools.lock.json)
   "$exe" --version | grep -F "$version"
   case $id in
-    uv) "$exe" init --offline --bare --no-workspace "$HOME/demo"; test -s "$HOME/demo/pyproject.toml"; "$package/bin/uvx" --help >/dev/null ;;
+    uv) printf '[project]\nname="demo"\nversion="1.2.3"\nrequires-python=">=3.12"\n' >pyproject.toml; "$exe" version --offline --short | grep -Fx 1.2.3; "$package/bin/uvx" --help >/dev/null ;;
     pnpm) "$exe" config get registry | grep 'https://' ;;
     codex) "$exe" completion bash >"$HOME/completion"; grep -q codex "$HOME/completion" ;;
     terragrunt) "$exe" hcl fmt --help | grep -i 'format' ;;

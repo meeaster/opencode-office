@@ -1,4 +1,5 @@
 owner
+with_opencode
 third_party
 echo '{}' >local.nix
 activate

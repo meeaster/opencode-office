@@ -1,5 +1,6 @@
 source /src/nix/modules/tools/admit.bash
 owner
+with_opencode
 sed -i '$d' office.nix
 cat >>office.nix <<'NIX'
   office.browser = { enable = true; systemChrome = false; };

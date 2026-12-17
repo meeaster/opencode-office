@@ -2,6 +2,7 @@ owner
 cp "$TESTS"/fixtures/lifecycle-{vm.nix,init.sh} .
 sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./lifecycle-vm.nix ];|' flake.nix
 cp "$TESTS/fixtures/lifecycle-office.nix" office.nix
+with_opencode
 cp -r "$TESTS/fixtures/third-party/skill" .
 cp -r "$TESTS/fixtures/lifecycle-caller" .
 sed -i '/agent.skills/i\    agent.plugins."example.caller".opencode.source = ./lifecycle-caller;' office.nix

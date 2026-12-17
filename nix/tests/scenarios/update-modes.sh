@@ -1,5 +1,6 @@
 # Metadata and admission are fixtures. Real updater, Git staging, modes, review and status.
-mkdir config state
+mkdir config state recipes
+cp -R /src/nix/modules/tools/recipes/opencode "$TESTS/fixtures/n3/recipes/mock" recipes/
 cd config
 git init -q
 echo '{"version":7,"nodes":{"root":{}},"root":"root"}' >flake.lock
@@ -38,7 +39,7 @@ const [mode, action] = process.argv.slice(2)
 const m = {
   name:"personal",stateDir:home+"/state",services:{},lifecycle:{},
   update:{ mode, directory:home+"/config",system:"x86_64-linux",profile:"personal",
-    recipes:"/src/nix/tests/fixtures/n3/recipes", reviewedSource:home+"/reviewed",
+    recipes:home+"/recipes", reviewedSource:home+"/reviewed",
     inputs:{}, flock:"flock", path:process.env.PATH, notifyCommand:[home+"/notify"], admitCommand:[home+"/admit"] },
   policy:{ minimumReleaseAgeHours:72, ages:{} },
   tools:{
@@ -60,12 +61,12 @@ await update(m, action ? [action] : [], async url => {
     }}]))
     return {name,versions,time:{"1.0.0":old,"1.1.0":old}}
   }
-  assert.equal(url, "https://api.github.com/repos/fixture/cli/releases?per_page=100")
+  assert.equal(url, "https://api.github.com/repos/anomalyco/opencode/releases?per_page=100")
   const versions = mode==="seed" ? ["2.5.1"] : ["2.5.1","2.5.3","2.5.2"]
   return versions.map(version=>{
     const name = "opencode-linux-x64.tar.gz"
     return {tag_name:"v"+version, draft:false, prerelease:false, published_at:old,
-      assets:[{name,browser_download_url:`https://github.com/fixture/cli/releases/download/v${version}/${name}`,
+      assets:[{name,browser_download_url:`https://github.com/anomalyco/opencode/releases/download/v${version}/${name}`,
         created_at:version==="2.5.3"?fresh:old,digest:"sha256:"+"a".repeat(64)}]}
   })
 })

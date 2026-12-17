@@ -3,24 +3,14 @@
 mkdir stage
 cd stage
 cp /src/flake.lock .
-mkdir lib
-cat >lib/tool.nix <<'NIX'
-{ pkgs, pin, recipe }: {
-  src = pkgs.runCommand "source" {
-    outputHash = pin.systems.x86_64-linux.hash;
-    outputHashMode = "flat";
-    outputHashAlgo = "sha256";
-    allowSubstitutes = false;
-  } "exit 1";
-}
-NIX
+cp -R /src/nix/lib .
 sed '/^  outputs =/,$ d' /src/flake.nix >flake.nix
 cat >>flake.nix <<'NIX'
   outputs = { nixpkgs, ... }: let
     pkgs = import nixpkgs { system = "x86_64-linux"; };
     pin = (pkgs.lib.importJSON ./tools.lock.json).tools.xurl;
-    recipe = { id = "xurl"; kind = "github-release"; feed = "xdevplatform/xurl";
-      systems.x86_64-linux.asset = "v{version}/xurl_Linux_x86_64.tar.gz"; };
+    recipe = { bins = [ "xurl" ]; smoke = [ "xurl" "--version" ]; id = "xurl"; kind = "github-release"; feed = "xdevplatform/xurl";
+      systems.x86_64-linux = { asset = "v{version}/xurl_Linux_x86_64.tar.gz"; member = "xurl"; format = "tar.gz"; }; };
     tool = import ./lib/tool.nix { inherit pkgs recipe pin; };
     policy = { minimumReleaseAgeHours = 72; ages = {}; };
   in {
@@ -75,7 +65,7 @@ sed -i 's/exit 1/exit 2/' lib/tool.nix
 if admit >"$HOME/report"; then fail "same hash with replacement builder"; fi
 jq -e 'any(.reasons[]; contains("undeclared or changed fixed output"))' "$HOME/report"
 pass "cached source alias with replacement builder fails exact derivation comparison"
-sed -i 's/exit 2/exit 1/' lib/tool.nix
+cp /src/nix/lib/tool.nix lib/
 jq '.policy.ages.test=100000' "$OFFICE_MANIFEST" >"$HOME/strict"
 if OFFICE_MANIFEST="$HOME/strict" admit >"$HOME/report"; then fail "unused age floor"; fi
 jq -e '.tools.xurl.status=="pending" and .tools.xurl.eligibleAt' "$HOME/report"
@@ -83,7 +73,6 @@ pass "independent publisher evidence must clear the selected consumer age before
 
 # npm-kind fixture with the real public declaration but no staged receipt or
 # screening toolchain. The static catalog's receipt cannot stand in for one.
-sed -i 's/sha256/sha512/' lib/tool.nix
 sed -i 's/upstream-release/npm/;s/xurl/linux/g;s/github-release/npm/;s|xdevplatform/linux|@oxlint/binding-linux-x64-gnu|;s|v{version}/linux_Linux_x86_64.tar.gz|@oxlint/binding-linux-x64-gnu|' flake.nix
 jq '."@oxlint/binding-linux-x64-gnu" | {version:1, tools:{linux:{published:.releaseDate,version,systems:{"x86_64-linux":{hash:.integrity,url}}}}}' /src/nix/policy/packages.json >tools.lock.json
 jq --arg lib "$(nix eval --offline --no-update-lock-file --raw "path:$PWD#library")" \

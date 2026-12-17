@@ -1,4 +1,5 @@
 owner
+with_opencode
 sed -i '$d' office.nix
 cat >>office.nix <<'NIX'
   office.desktop.enable = true;

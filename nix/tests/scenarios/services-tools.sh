@@ -1,5 +1,6 @@
 fixture_admit AWS
 owner
+with_opencode
 sed -i '$d' office.nix
 cat >>office.nix <<'EOF'
   office.opencode.enable = true;

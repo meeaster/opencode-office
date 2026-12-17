@@ -1,4 +1,5 @@
 owner
+with_opencode
 third_party
 cat >local.nix <<'NIX'
 { inputs, lib, ... }:

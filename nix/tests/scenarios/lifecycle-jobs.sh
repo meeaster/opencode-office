@@ -1,5 +1,6 @@
 owner
 cp "$TESTS/fixtures/lifecycle-office.nix" office.nix
+with_opencode
 cp -r "$TESTS/fixtures/third-party/skill" .
 sed -i '/jobs.sample = {/i\    jobs.failure = { schedule = "daily"; command = "exit 23"; };' office.nix
 git init -q --bare "$HOME/source.git"

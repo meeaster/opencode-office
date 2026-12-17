@@ -26,6 +26,7 @@ cat >bot.nix <<'NIX'
   };
 }
 NIX
+with_opencode bot.nix
 commit bot
 build_output() { nix build --no-update-lock-file --no-link --print-out-paths ".#$1"; }
 image=$(build_output image)

@@ -18,12 +18,11 @@ const commits = (await Bun.file("commits").text()).trim().split("\n").map(line =
 })
 const repo = { type: "github", owner: "example", repo: "test" }
 const lock = {root:"root",nodes:{root:{inputs:{test:"test"}},test:{original:repo,locked:{...repo,rev:commits[1].sha}}}}
-const m = {update:{recipes:"/src/nix/tests/fixtures/n3/recipes",system:"x86_64-linux",inputs:{test:"example/test"}},policy:{minimumReleaseAgeHours:72,ages:{},sources:{flakes:["github:example/test"]}},tools:{opencode:{source:"upstream",recipe:"opencode",version:"2.5.1",floors:{test:"2.5.0"}}}}
+const m = {update:{recipes:"/src/nix/modules/tools/recipes",system:"x86_64-linux",inputs:{test:"example/test"}},policy:{minimumReleaseAgeHours:72,ages:{},sources:{flakes:["github:example/test"]}},tools:{opencode:{source:"upstream",recipe:"opencode",version:"2.5.1",floors:{test:"2.5.0"}}}}
 const seen = {}
 const now = Date.parse("2026-12-16T00:00:00Z")
 const pins = await Bun.file("/src/nix/tests/fixtures/n3/new.json").json()
 const pin = pins.tools.opencode.systems["x86_64-linux"]
-pin.url = pin.url.replace("anomalyco/opencode","fixture/cli")
 const release = {
   tag_name: "v2.5.2", draft: false, prerelease:false, published_at:"2026-12-16T00:00:00Z",
   assets:[{ name:"opencode-linux-x64.tar.gz", created_at:"2026-12-16T00:00:00Z", digest:`sha256:${"c".repeat(64)}`, browser_download_url:pin.url.replace("2.5.1","2.5.2") }]

@@ -3,6 +3,7 @@
  sed -i 's|https://api.githubcopilot.com/mcp/|http://127.0.0.1:41440/github|g' packages/github/plugin/index.ts
  commit endpoint)
 owner
+with_opencode
 sed -i '$d' office.nix
 cat >>office.nix <<'NIX'
   office.github = { enable = true; readonly = true; act = false; };

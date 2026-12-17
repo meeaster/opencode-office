@@ -1,4 +1,5 @@
 owner
+with_opencode
 third_party
 cp -r "$TESTS/fixtures/agent-probe" probe
 mkdir -p probe/data "$HOME/office/workflows/demo/skill" "$HOME/office/knowledge/articles"

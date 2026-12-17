@@ -1,4 +1,5 @@
 owner
+with_opencode
 third_party
 cp "$TESTS/fixtures/providers.nix" .
 git add providers.nix

@@ -1,5 +1,6 @@
 fixture_admit AWS
 owner
+with_opencode
 activate
 jq -e '
   (.machine.managing | not) and
@@ -93,7 +94,7 @@ cp policy /out/policy-check.txt
 grep 'cargo-xwin dependency 1 .*anomalyco/rune' policy
 grep 'baku dependency 1 .*anomalyco/baku' policy
 grep 'opencode .*opencode-linux-x64' policy
-grep -F "claude 2.1.331 (npm)" policy | grep "age, screened"
+grep -F "claude $(jq -er .tools.claude.version "$MANIFEST") (nixpkgs)" policy | grep "signed-cache"
 grep -F "codex 0.171.0 (nixpkgs)" policy | grep "signed-cache"
 grep "Compose image executor: ghcr.io" policy
 grep "Compose build doop: https://github.com/kgoedecke/doop" policy

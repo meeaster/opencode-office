@@ -1,4 +1,4 @@
-(source "$TESTS/fixtures/n3/stage.sh")
+(source "$TESTS/fixtures/n3/stage.sh" old new)
 owner
 cp "$TESTS"/fixtures/lifecycle-{vm.nix,init.sh} .
 cp "$TESTS/fixtures/lifecycle-office.nix" office.nix
