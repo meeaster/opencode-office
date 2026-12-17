@@ -8,6 +8,7 @@ cat >local.nix <<'NIX'
   office = {
     ticker.enable = true;
     atlassian.enable = true;
+    catalog = [ "twg" ];
     skills = {
       enable = true;
       sources = {

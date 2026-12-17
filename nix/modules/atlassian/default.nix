@@ -36,7 +36,11 @@ in {
       '';
     });
     office.manifest.atlassian = { inherit (cfg) jira; };
-    office.tools.twg = lib.mkIf cfg.twg { package = lib.mkDefault tools.twg; bins = [ "twg" ]; floors.atlassian = "1.5.0"; };
+    office.tools.twg = lib.mkIf cfg.twg {
+      package = lib.mkIf (!(lib.elem "twg" (config.office.catalog or []))) (lib.mkDefault tools.twg);
+      bins = [ "twg" ];
+      floors.atlassian = "1.5.0";
+    };
     office.agent.skills = lib.mkIf (cfg.twg && cfg.skills) (lib.genAttrs [ "twg" "twg-jira" "twg-confluence" ]
       (id: { source = "${skills}/skills/${id}"; }));
     office.opencode.settings.mcp.atlassian = lib.mkIf (config.office.opencode.enable && cfg.opencodeMcp) {
