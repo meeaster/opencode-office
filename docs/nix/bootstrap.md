@@ -1,87 +1,113 @@
-# Bootstrap a dedicated Linux account
+# Bootstrap a dedicated Linux or WSL account
 
-This is a **disposable-host rehearsal**, not permission to migrate a working account.
-It builds the empty `personal` Home Manager generation for the current account.
-It stops before activation. A consumer flake, including one importing this collection,
-still needs [full admission](acquisition.md). Unsupported releases elsewhere in the
-collection still block that path.
+Rehearse on a disposable x86-64 systemd machine. This installs **multi-user
+Nix**, then builds the empty `personal` generation with Home Manager and the
+Office helper. It stops before activation. This is not authorization to migrate
+a working office. A consumer still requires [full admission](acquisition.md);
+unsupported releases remain blocked.
 
-## From Windows or Linux
+## Administrator approval during initial setup
 
-1. Start with an approved x86-64 Linux image. For WSL, use WSL2 and a fresh
-   distribution, e.g. from PowerShell with an already reviewed, local Ubuntu
-   rootfs: `wsl --import OfficeTrial C:\WSL\OfficeTrial C:\Images\ubuntu.tar --version 2`.
-   Use an image provisioned with an ordinary sudo-capable account, CA roots,
-   Bash, GNU coreutils, grep, sed, find, diffutils, Git, curl, tar and xz.
-   Launch `wsl -d OfficeTrial -u dev` (substitute that account). Supplying Windows,
-   WSL, an approved base OS and the reviewed checkout is a trust prerequisite.
-   A stripped image missing these tools is blocked; no automatic apt download.
-2. Use the Linux filesystem. Keep the checkout separate from the workspace,
-   your home non-writable by others, the clock accurate and the checkout clean.
-   Use ordinary ASCII paths without spaces. Place the independently reviewed
-   Git checkout at `~/office-collection`. Review `git rev-parse HEAD`, the
-   bootstrap, the flake and lock, helper, modules, policy and verifier snapshots
-   **before executing anything**. No unreviewed clone, branch fetch or candidate
-   is an input to this script. Use the same commit and location through rollback.
-3. In a fresh login with no Nix or XDG config overrides, run:
+`plan` is local and read-only. Inspect [admin.sh](../../nix/bootstrap/admin.sh)
+and the plan. After release eligibility, `apply` asks for each of these actions:
 
-   ```sh
-   cd ~/office-collection
-   nix/bootstrap/install plan
-   nix/bootstrap/install apply
-   ```
+1. Create root-owned `/nix` and `/etc/nix`. Save account databases and their
+   backup files (including shadow) under root-only `/etc/nix/rollback`.
+2. Create the system group `nixbld` and four system accounts `nixbld1` to
+   `nixbld4` with no login or home creation.
+3. Install the pinned Nix 2.36.0 release, root-owned store and database,
+   `/nix/office` client link and garbage-collection root.
+4. Write root-owned [nix.conf](../../nix/bootstrap/nix.conf). Only root is
+   trusted. Use only the official cache and key, require signatures, allow no
+   additional trusted substituters, enable flakes and nix-command, disable
+   flake config acceptance and registries. Require Linux sandboxing **without
+   fallback**, including on WSL2: fail if the kernel cannot provide it.
+5. Write `/etc/systemd/system/nix-daemon.service`, reload the manager and
+   enable and start the daemon.
+6. With `--rootless-docker`, assign this account IDs 1000000–1065535 in both
+   `/etc/subuid` and `/etc/subgid`. This dedicated-host path needs the range
+   free and the account unassigned.
+7. With that option, enable lingering for the account (must be off initially).
 
-   `plan` reads local files only. Check the paths, revision, exact release and
-   SHA-256, HTTPS cache, key and settings. The first consent creates private
-   state and observes the official checksum. Expect a **nonzero** exit with
-   `first-seen pending` and `eligibleFrom` in UTC. Wait until then. A second
-   `apply` before the deadline cannot download the archive. No receipt from
-   another machine, research query or test counts.
+These approvals authorize **one** `sudo -k` invocation of the reviewed script
+from the approved Git object, in a clean environment. The archive arrives on
+stdin. No sudoers entry, privileged helper or periodic root setup is installed.
+`--yes` answers the script prompts, not administrator authentication.
 
-   ```sh
-   cd ~/office-collection
-   nix/bootstrap/install apply
-   nix/bootstrap/install verify
-   nix/bootstrap/install apply
-   ```
+The office account is an untrusted daemon client. It cannot write the store
+or database. `verify` checks ownership, modes, build identities, installed
+config, service state, client trust and both daemon refusals on a real request
+with an untrusted cache and key. Evaluating the seed, requesting builds,
+checking the helper and Home Manager, later activation, generation rollback
+and updates run without sudo. The daemon runs builds as dedicated users.
+This does not prove daemon network confinement or independent provenance of
+content-addressed paths. Cache presence and hashes alone grant no admission.
 
-   Consent separately to (a) downloading and verifying the tarball, copying
-   [nix.conf](../../nix/bootstrap/nix.conf), `sudo /bin/mkdir -m 0755 /nix`
-   and `sudo /bin/chown "$(id -u):$(id -g)" /nix`, and running the embedded
-   installer as yourself; (b) trusting the reviewed seed commit and building
-   its three roots. Read the plan first if supplying `--yes` after the verb;
-   it answers those prompts only. Sudo may still require authentication.
-   The last apply verifies existing outputs. No shell startup file changes.
-4. Inspect the result. In a **separate shell** (keep the original clean for
-   `verify`, `apply` and `uninstall`):
+## Disposable WSL2 rehearsal (unrun)
 
-   ```sh
-   b="$HOME/.office-bootstrap"
-   export PATH="$b/runtime/.nix-profile/bin:$b/helper/bin:$b/manager/bin:$PATH"
-   export NIX_USER_CONF_FILES="$b/nix.conf"
-   export OFFICE_MANIFEST="$b/generation/home-files/.local/share/office/current.json"
-   cat "$OFFICE_MANIFEST"
-   office status
-   home-manager --version
-   ```
+Supply an approved local Linux image with systemd enabled (`[boot]` /
+`systemd=true` in `/etc/wsl.conf`), a dedicated ordinary account with initial
+sudo access, CA roots, Bash, GNU coreutils, find, grep, sed, awk, diffutils,
+Git, curl, tar, xz and local account tools. No OS package download is automated.
+For the Docker option the image must also supply root-owned setuid
+`/usr/bin/newuidmap` and `/usr/bin/newgidmap`. Start in PowerShell:
 
-   Review activation separately. For a **different** profile, run
-   `office policy admit /absolute/path/to/config --json` with this trusted
-   helper first; stop on any error, including pending observations. Do not
-   use the bootstrap to run the candidate. Follow [the consumer
-   instructions](README.md#start-with-no-agents) after admission. Unset
-   `OFFICE_MANIFEST` before using an activated generation's own helper.
-   Actual activation, accounts, secret identities and changes to host services
-   require the owner's approval and their own rollback.
+```powershell
+wsl --import OfficeTrial C:\WSL\OfficeTrial C:\Images\ubuntu.tar --version 2
+wsl -d OfficeTrial -u dev
+```
+
+Use a clean, independently reviewed checkout at `~/office-collection` on the
+Linux filesystem, outside the workspace. Use simple ASCII paths, a home not
+writable by others, an accurate clock, no existing Nix installation or config,
+and no ambient Nix or XDG overrides. Review the bootstrap, modules, helper,
+flake, lock, policy and verifier snapshots **before execution**. On the
+reviewed source, the reviewer records these values independently of the
+installation; do not generate approval automatically from the target checkout:
+
+```sh
+git rev-parse HEAD
+git archive --format=tar HEAD | sha256sum
+```
+
+Enter that full revision and SHA-256 as a single colon-separated pin. Keep
+the same pin, options and checkout through withdrawal. The private receipt
+binds them to the user, path and release. A changed revision, content hash
+or dirty checkout needs review before evaluation. Nix reads the pinned Git
+revision, not local working files.
+
+```bash
+cd ~/office-collection
+systemctl is-system-running
+read -r -p 'Approved REV:SHA256: ' review
+args=("$review")  # or args=("$review" --rootless-docker)
+nix/bootstrap/install plan "${args[@]}"
+nix/bootstrap/install apply "${args[@]}"
+# Expected first exit: first-seen pending. Wait until the reported eligibleFrom UTC.
+nix/bootstrap/install apply "${args[@]}"
+nix/bootstrap/install verify "${args[@]}"
+nix/bootstrap/install apply "${args[@]}"   # verifies existing outputs
+```
+
+In a subshell, inspect the inactive seed:
+
+```bash
+(
+  b="$HOME/.office-bootstrap"
+  export PATH="/nix/office/bin:$b/helper/bin:$b/manager/bin:$PATH" NIX_REMOTE=daemon
+  export OFFICE_MANIFEST="$b/generation/home-files/.local/share/office/current.json"
+  cat "$OFFICE_MANIFEST"
+  office status
+  home-manager --version
+)
+```
+
+For a consumer, use the trusted helper to run
+`office policy admit /absolute/path/to/config --json` first. Stop on any
+error. Only reviewed sources, revisions and contents can be activated.
+Follow [the consumer instructions](README.md#start-with-no-agents) separately.
 
 ## Trust and release evidence
-
-This targets **one trusted user** per distribution. Systemd is useful for
-services but does not require a Nix daemon. Single-user Nix makes this account
-the store administrator; builds have the user's authority. Never share that
-store across trust boundaries. Multi-user Nix would need privileged build
-users, daemon units, system config and a different uninstall contract. The
-script refuses foreign installations, conflicting config and changed receipts.
 
 [The pins](../../nix/bootstrap/pins.json) are sealed in the reviewed script.
 The official [Nix 2.36.0 archive](https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz)
@@ -90,8 +116,9 @@ has an [upstream SHA-256 sidecar](https://releases.nixos.org/nix/nix-2.36.0/nix-
 evidence**. Admission uses the same first-seen rule as Rust sidecars: a direct
 HTTPS match for this exact URL and digest, protected local observation, then
 at least 259200 seconds. After the wait, verify bytes before extraction.
-Use the archive's `install --no-daemon --no-channel-add --no-modify-profile`,
-never an unpinned web installer. No release signature or Socket verdict claimed.
+The administrator rechecks the archive in a private directory, copies its
+store paths and imports its `.reginfo` with the pinned `nix-store --load-db`.
+No channel, shell startup file or upstream setup script is run. No release signature or Socket verdict claimed.
 
 The installer pin stays in `nix/bootstrap/pins.json`. Shared release policy
 needs its own approved observer for the exact archive and `.sha256` sidecar
@@ -113,27 +140,28 @@ sources have the [Nix trust boundary](acquisition.md#evidence-by-path).
 
 ## Withdrawal
 
-Before any other use, in the original shell, run:
+Before activation or other use, with the daemon idle and no concurrent changes:
 
-```sh
-cd ~/office-collection
-nix/bootstrap/install uninstall
+```bash
+nix/bootstrap/install uninstall "${args[@]}"
 ```
 
-The receipt names the dedicated `/nix` tree (with matching owner marker),
-private `~/.office-bootstrap` files, runtime home and three output links.
-`seen` binds the timestamp to the URL and hash. An inventory seals paths,
-inode metadata and symlink targets without following links. Consent removes
-only pristine dedicated trees and named files; sudo only removes the empty
-`/nix` directory. No other Nix process may run concurrently. Withdrawal also
-forgets the observation. A subsequent installation waits again.
+The user checks receipt-listed roots and inventory. One separate administrator
+invocation checks the matching root marker, device/inode identities, account
+file hashes, unit and config. It withdraws optional lingering, stops and
+disables the daemon, removes its unit, restores account files including ID
+ranges, and removes the dedicated store and system config. Only then does the
+user delete the private runtime profile, generation links and receipts under
+`~/.office-bootstrap`. A pending observation alone needs no sudo to withdraw.
+Reinstallation starts a fresh observation.
 
-Retry `apply` after interruption at the verified installer checkpoint, or
-`uninstall` there. If interrupted inside a mutation, the checkout changed,
-another program has used the store, a file was edited, or verification failed
-before a complete inventory, stop and inspect the receipt. The script refuses
-ambiguous ownership. Restore the disposable host snapshot rather than deleting
-a shared or changed store. It cannot undo activation or mutable application data.
+Resume `apply` or withdraw at the verified pre-build checkpoint. The inventory
+tracks top-level store entries and private runtime paths, with content checks
+outside caches. It does not freeze the daemon’s live SQLite or lock files.
+A foreign store, changed account files or changed roots require inspection.
+For interruption inside a mutation or drift, restore the disposable machine
+snapshot. Uninstall is not generation rollback and cannot undo activation,
+system logs, credentials or mutable application data.
 
 ## Optional rootless Docker
 
@@ -146,17 +174,9 @@ For a separately admitted consumer, import the opt-in module in `office.nix`:
 }
 ```
 
-Before activation, approve systemd in WSL (`[boot]` / `systemd=true` in
-`/etc/wsl.conf`, then `wsl --terminate OfficeTrial` from Windows and reconnect).
-Confirm `systemctl --user status`, `unshare -Ur id`, writable `/dev/net/tun`,
-cgroup v2 delegation, overlayfs and bridge/netfilter support. The OS administrator
-must provision root-owned setuid `/usr/bin/newuidmap` and `/usr/bin/newgidmap`
-and non-overlapping ranges of at least 65536 IDs for the account in **both**
-`/etc/subuid` and `/etc/subgid`. Nix store copies cannot supply setuid privilege.
-Approve `loginctl enable-linger "$USER"` separately for unattended operation.
-No changes to these prerequisites or security profiles are automated.
-
-Activation supplies the locked engine, RootlessKit, slirp4netns, local client
+Check `systemctl --user status`, `unshare -Ur id`, writable `/dev/net/tun`,
+cgroup v2 delegation, overlayfs and bridge/netfilter support. The bootstrap
+option provisions prerequisites only. Activation supplies the locked engine, RootlessKit, slirp4netns, local client
 wrapper, Compose and buildx plugins and a Home Manager user unit. This engine
 is a host prerequisite: Office calls Compose providers before held services.
 Approve its startup independently, before `office up`:
@@ -180,23 +200,36 @@ the unit, then remove the import/option and switch. Preserve
 
 ## Development evidence
 
-Preflight `nix/tests/run.sh --plan bootstrap-seed bootstrap-recorder` before
-`nix/tests/run.sh bootstrap-seed bootstrap-recorder` with the [dedicated
-harness environment](README.md#integration-harness). The former scenario
-evaluates the seed and engine and checks real Nix settings. The latter uses
-a recorder. `nix/bootstrap/test-container` also preflights and runs the
-recorder on the already-local official `docker.io/library/debian:13-slim`
-digest in `pins.json`, `--pull=never`, network disabled, UID 1000, no
-capabilities, read-only root and no `/nix`. No image acquisition or age
-claim. Even single-user Nix needs a writable `/nix` at the filesystem root;
-this account cannot create it. The fixture substitutes metadata, archive,
-time, sudo and builds, records excluded privilege decisions and exercises
-the real hash, consent flag, state and cleanup paths. No fixture evidence is
-reusable for admission. The real disposable WSL/VM commands above, including
-the 72-hour wait and Docker startup, remain unrun.
+Use the [dedicated harness environment](README.md#integration-harness):
 
-For a separately scheduled real-closure check, preflight
-`nix/tests/run.sh --plan bootstrap-build` then run
-`nix/tests/run.sh bootstrap-build`. This realizes all three roots with the
-harness's existing Nix client, checks the helper, manifest and Home Manager
-executable and leaves the generation inactive. It does not test installation.
+```sh
+nix/tests/run.sh --plan bootstrap-recorder bootstrap-seed
+nix/tests/run.sh bootstrap-recorder bootstrap-seed
+nix/bootstrap/test-container  # preflights and runs bootstrap-stage
+```
+
+The fast recorder simulates checksum responses, bytes and time and mutates a
+real module in Git. The seed scenario evaluates both profiles without building.
+The standalone fixture exports only existing Nix 2.36.0 and Bash closures
+from the pinned harness, with registration data. It runs the administrator
+script as root in the already-local digest-pinned Debian 13 slim image with
+no network, host mounts, sudo or new privileges. From zero capabilities it
+adds CHOWN and FOWNER for file ownership/modes, DAC_OVERRIDE for protected
+files, SETUID and SETGID to drop identities, and KILL for daemon cleanup.
+
+The fixture substitutes the local gzip archive and digest, simulated checksum
+and elapsed time, and a FIFO administrator handoff. It omits Git and setuid
+helper prerequisites in slim, records systemd enablement and lingering,
+starts the real daemon directly and disables its sandbox **only in this
+isolated fixture** because Docker lacks namespace privileges. Accounts,
+subordinate IDs, ownership, database registration and daemon override refusals
+are real. An ordinary user builds a small offline derivation through the
+daemon in place of the full seed. The fixture compares home, system config,
+account and lingering files (types, modes, owners, links and contents) and
+checks `/nix` disappears. No production observation is created.
+
+The separately scheduled `nix/tests/run.sh --plan bootstrap-build` then
+`nix/tests/run.sh bootstrap-build` realizes the full inactive seed with the
+harness client. Official release installation after a genuine 72-hour wait,
+WSL systemd enablement, sandbox operation, lingering, real engine startup and
+Windows connectivity remain for the disposable rehearsal above.

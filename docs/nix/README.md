@@ -168,9 +168,9 @@ See the [independent fixture](../../nix/tests/fixtures/third-party/module.nix) a
 ## Manual steps
 
 Classify each selected prerequisite before deployment: **(a) provisioned**
-by the generation or [bootstrap](bootstrap.md) (single-user Nix, Home Manager,
+by the generation or [bootstrap](bootstrap.md) (multi-user Nix, Home Manager,
 helper and optional rootless Docker on a prepared host), **(b) automation
-missing** (privileged engine prerequisites, Windows client), **(c) interaction** (license approval, credentials, pairing,
+missing** (OS mapping helpers, Windows client), **(c) interaction** (license approval, credentials, pairing,
 first activation) or **(d) blocked distribution** (unsupported pins, models,
 extensions, unreviewed builds). A provisioned tool still needs successful
 [admission](acquisition.md). See [agents](agents.md), [tools](tools.md) and
@@ -247,6 +247,7 @@ Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast
 | `policy/`, `helper/commands/policy.ts` | `admission-evaluation` | cold `'admission-*'`, `tools-policy`, `update-admission` |
 | `helper/update-*.ts`, `modules/update` | `update-discovery`, `update-lock`, `update-input` | `update-transaction`, `update-manager` for switching or recovery |
 | `modules/systemd`, helper up/down/ready | `lifecycle-jobs` for jobs, `foundation-runtime` for readiness | `lifecycle-manager`, `lifecycle-reboot`, `services-engine-guest` for engine changes |
+| `bootstrap/` | `bootstrap-recorder`, `bootstrap-seed` | `nix/bootstrap/test-container` for administrator lifecycle; queue `bootstrap-build` for full seed |
 | `modules/desktop` API | `windows-desktop-api` | `windows-desktop` for service wiring |
 | `tests/run.sh`, `lib.sh`, boot or shared fixtures | valid and invalid plans, `fast` | review all consumers; exercise affected serial and parallel paths |
 
