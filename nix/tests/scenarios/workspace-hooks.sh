@@ -1,0 +1,64 @@
+owner
+root=$HOME/office
+git init -q "$root"
+cp office.nix empty
+sed -i '$d' office.nix
+cat >>office.nix <<'EOF'
+  office.workspace.hooks.enable = true;
+  office.seeds.".pre-commit-config.yaml".source = ./checks.yaml;
+  office.tools.gitleaks = { bins = [ "gitleaks" ]; floors.fixture = "8.30.1"; };
+}
+EOF
+cat >checks.yaml <<'EOF'
+repos:
+  - repo: local
+    hooks:
+      - id: staged
+        name: staged-scan
+        entry: gitleaks git --pre-commit --redact --staged
+        language: unsupported
+        pass_filenames: false
+EOF
+commit scanner
+gen=$(build)
+"$gen/activate"
+hook=$root/.git/hooks/pre-commit
+test -x "$hook"
+test -L "$hook"
+git_program=$(command -v git)
+mkdir "$HOME/decoy"
+printf '#!/bin/sh\nexit 0\n' >"$HOME/decoy/gitleaks"
+chmod +x "$HOME/decoy/gitleaks"
+dummy="ghp_$(printf fixture | sha256sum | cut -c1-36)"
+printf "github_token = %s\n" "$dummy" >"$root/dummy"
+git -C "$root" add dummy .pre-commit-config.yaml
+noninteractive() {
+  PATH="$HOME/decoy" "$git_program" -C "$root" commit -qm probe
+}
+if noninteractive >"$HOME/result" 2>&1; then fail "scanner accepted dummy"; fi
+grep 'staged-scan.*Failed' "$HOME/result"
+grep -i 'leaks found' "$HOME/result"
+if grep -qFf <(printf '%s\n' "$dummy") "$HOME/result"; then fail "unredacted"; fi
+echo clean >"$root/dummy"
+git -C "$root" add dummy
+noninteractive
+pass "generation-bound pre-commit and gitleaks block dummy and allow clean commit with hostile PATH"
+cp empty office.nix
+activate
+test ! -L "$hook"
+test -f "$root/.pre-commit-config.yaml"
+"$gen/activate"
+test -x "$hook"
+pass "withdrawal removes only managed hook, rollback reinstalls"
+rm "$hook"
+echo owner >"$hook"
+"$gen/activate" >"$HOME/activation" 2>&1
+grep 'keeping owner hook' "$HOME/activation"
+grep -x owner "$hook"
+git -C "$root" config core.hooksPath custom
+"$gen/activate" >"$HOME/activation" 2>&1
+grep 'core.hooksPath set' "$HOME/activation"
+test ! -e "$root/custom"
+activate
+grep -x owner "$hook"
+pass "owner hook and core.hooksPath honored"

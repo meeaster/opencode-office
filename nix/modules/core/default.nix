@@ -29,7 +29,10 @@ in {
       default = false;
       description = "Set true for other machine-wide resources.";
     };
-    seeds = record { source = mkOption { type = types.path; }; };
+    seeds = record {
+      source = mkOption { type = types.unique { message = "Duplicate seed destination; choose a distinct path."; } types.path; };
+      owner = mkOption { type = types.nonEmptyStr; default = "office"; };
+    };
     jobs = record {
       enable = mkOption { type = types.bool; default = true; };
       schedule = str;
