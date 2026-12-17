@@ -24,6 +24,8 @@ if office policy admit /src --json >/out/policy-admit.json; then fail "unverifie
 jq -e '(.ok|not) and any(.paths[]; .evidence.kind=="github-release-api-time" and (.classes|index("age"))) and
   any(.paths[]; .evidence.kind=="first-seen-pending" and .evidence.eligibleFrom and (.classes|index("age")|not)) and
   any(.paths[]; .evidence.kind=="declared-unverified" and (.path|contains("awscli.amazonaws.com"))) and
+  any(.paths[]; .evidence.name=="@atlassian/twg-cli-linux-x64" and (.classes|index("screened"))) and
+  any(.paths[]; (.path|contains("anomalyco/baku/tar.gz/")) and .evidence.kind=="forge-event" and (.classes|index("age"))) and
   all(.paths[]|select(.evidence.kind=="declared-unverified"); .classes==[])' /out/policy-admit.json
 cp "$(jq -r .stateDir "$MANIFEST")/admission/first-seen.json" /out/first-seen.json
 pass "real collection distinguishes verified, pending and blocked pins"
@@ -32,6 +34,6 @@ jq -e '.ok and (.reasons == []) and any(.paths[]; .path | contains("oven-sh/bun"
 pass "fixture observations: repository admission includes project release pins"
 # Unsupported releases must stay blocked even with a matching, old observation.
 if OFFICE_MANIFEST="$HOME/compat-manifest" office policy admit /src --json >unsupported; then fail "unsupported observer"; fi
-jq -e '([.paths[]|select(.evidence.kind=="declared-unverified")]|length==9) and
+jq -e '([.paths[]|select(.evidence.kind=="declared-unverified")]|length==7) and
   any(.paths[]; (.path|contains("awscli.amazonaws.com")) and .classes==[])' unsupported
 pass "fixture observations cannot admit unsupported URLs with the production helper"

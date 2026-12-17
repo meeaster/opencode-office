@@ -15,13 +15,13 @@
     "url": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.40.4.zip",
     "metadata": "https://api.github.com/repos/aws/aws-cli/tags"
   },
-  "https://codeload.github.com/anomalyco/baku/tar.gz/refs/tags/v0.6.1": {
+  "https://codeload.github.com/anomalyco/baku/tar.gz/6f66abc372071d192bc8875b97ec1c2caf73a1df": {
     "source": "upstream-release",
-    "version": "0.6.1",
-    "releaseDate": "2026-12-14T00:07:19Z",
-    "hash": "edba0fb02736ac0db3e17f35c3fb97d35c698da873304fd43c7305ba87fdb134",
-    "url": "https://codeload.github.com/anomalyco/baku/tar.gz/refs/tags/v0.6.1",
-    "metadata": "https://api.github.com/repos/anomalyco/baku/releases/tags/v0.6.1"
+    "version": "6f66abc372071d192bc8875b97ec1c2caf73a1df",
+    "releaseDate": "2026-12-13T23:32:18Z",
+    "hash": "47392c5c0c632551f7988cefd526efff2628ef0f598753e712238c35a7ac8e42",
+    "url": "https://codeload.github.com/anomalyco/baku/tar.gz/6f66abc372071d192bc8875b97ec1c2caf73a1df",
+    "metadata": "https://api.github.com/repos/anomalyco/baku/actions/runs/49179316962"
   },
   "https://codeload.github.com/anomalyco/rune/tar.gz/5f247285e0524a0dce00b1ab65682428e6e19eb3": {
     "source": "upstream-release",
@@ -254,13 +254,5 @@
     "hash": "26c96dbf9253c9be9c340233d91ca9e385095335fd8a97a2698373e188620461",
     "url": "https://static.rust-lang.org/dist/2026-11-27/rustfmt-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
     "metadata": "https://static.rust-lang.org/dist/channel-rust-1.100.1.toml"
-  },
-  "https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v1.5.0": {
-    "source": "upstream-release",
-    "version": "1.5.0",
-    "releaseDate": "2026-12-02T03:01:44Z",
-    "hash": "e3e2c8df73cc8f94c6a30f640acc668e7e0a201e5ad75ce4b9150985fe1173be",
-    "url": "https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v1.5.0",
-    "metadata": "packages/atlassian/releases.json"
   }
 }

@@ -2,7 +2,7 @@
 let
   inherit (lib) types mkOption;
   cfg = config.office.atlassian;
-  tools = import ../aws/tools.nix { inherit pkgs lib; };
+  tools = import ../tools/npm.nix { inherit pkgs; };
   skills = pkgs.runCommand "twg-skills" {} ''
     mkdir -p "$out"
     OFFICE_PACKAGE_DATA="$out" OFFICE_TOOL=${config.office.tools.twg.package}/bin/twg \

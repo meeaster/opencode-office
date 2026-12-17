@@ -28,10 +28,10 @@ is opt-in. Use the following keys, dropping old `aqua:`, `github:`, `npm:`,
 | Locked nixpkgs | node (node, npm), bun, pnpm, python (python3), uv, go, ripgrep (rg), jq, fd, sqlite (sqlite3), usage, yt-dlp, gdu |
 | Locked nixpkgs | zig, terraform (Business Source License), terragrunt, kind, kubeconform, helm, flux2 (flux), k9s, shfmt, oxfmt, tflint, yamllint, ghui, glow, imagemagick (magick), ffmpeg (ffmpeg, ffprobe), git-filter-repo, wrangler, shadcn |
 | Locked nixpkgs | sops, age (age, age-keygen), gh, bat, actionlint, shellcheck, zizmor, gitleaks, zstd, pre-commit |
-| [Upstream assets](../../nix/modules/tools/releases.nix) | xurl, act, cargo-xwin, pup, agent-browser, twg, aws-cli (aws), aws-sam-cli (sam) |
+| [Upstream assets](../../nix/modules/tools/releases.nix) | xurl, act, cargo-xwin, pup, agent-browser, aws-cli (aws), aws-sam-cli (sam) |
 | [Rust components](../../nix/pkgs/rust-windows.nix) | rust (rustc, cargo, rustfmt, cargo-clippy; includes Linux and x86_64-pc-windows-msvc std, no rustup updater) |
 | [Crates](../../nix/modules/tools/cargo.nix) | cargo-fframes |
-| [npm assets](../../nix/modules/tools/npm.nix) | oxlint, tsrs (tsrs-lint), aws-cdk (cdk) |
+| [npm assets](../../nix/modules/tools/npm.nix) | oxlint, tsrs (tsrs-lint), twg, aws-cdk (cdk) |
 | [npm lock files](../../nix/modules/tools/locked.nix) | opencode-drive |
 
 `office.tools.<id>.package` selects a different derivation. Specify

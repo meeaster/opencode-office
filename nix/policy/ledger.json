@@ -1076,5 +1076,16 @@
     "sfw": "1.16.0",
     "verdict": "allowed",
     "admitted": "2026-12-17T18:12:03.467Z"
+  },
+  "https://registry.npmjs.org/@atlassian/twg-cli-linux-x64/-/twg-cli-linux-x64-1.5.0.tgz": {
+    "source": "npm",
+    "name": "@atlassian/twg-cli-linux-x64",
+    "version": "1.5.0",
+    "integrity": "sha512-d4m1Qg4YNYsDmMXn02WB55+JLiEGSNqwbMRP7HVBTrKJFgeOyF9BpO+oqGR5qaQEe1Tby/na5Wjz4BHgDAktVQ==",
+    "url": "https://registry.npmjs.org/@atlassian/twg-cli-linux-x64/-/twg-cli-linux-x64-1.5.0.tgz",
+    "releaseDate": "2026-12-03T04:48:18.853Z",
+    "sfw": "1.16.0",
+    "verdict": "allowed",
+    "admitted": "2026-12-17T19:43:47.536Z"
   }
 }

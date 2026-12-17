@@ -4,13 +4,16 @@ mkdir -p custom
 cp "$HOME/ticker/skill/SKILL.md" custom
 sed -i 's/ticker/custom/g' custom/SKILL.md
 cat >local.nix <<'NIX'
-{ inputs, ... }: {
+{ inputs, pkgs, ... }: {
   office = {
     ticker.enable = true;
+    atlassian.enable = true;
     skills = {
       enable = true;
       sources = {
         custom.source = ./custom;
+        # Exercise the real skills archive without realizing Blender.
+        style-pack.source = "${import (inputs.office.outPath + "/nix/modules/baku/style-pack.nix") { inherit pkgs; }}";
         pinned.source = inputs.ticker.outPath + "/skill";
         optional = { enable = false; source = ./custom; };
       };
@@ -27,6 +30,13 @@ grep -E '^optional[[:space:]]+disabled' "$HOME/list"
 skills="$HOME/office/.agents/skills"
 test -f "$skills/custom/SKILL.md" && test -f "$skills/pinned/SKILL.md" || fail "standalone skills"
 test ! -e "$skills/optional"
+for id in style-pack twg twg-jira twg-confluence; do
+  grep -E "^$id[[:space:]]+enabled.*linked$" "$HOME/list"
+  test -s "$skills/$id/SKILL.md"
+done
+test -s "$skills/style-pack/references/anatomy.md"
+twg --version
+pass "Baku style-pack and screened TWG skills discovered"
 office check
 pass "package, local and flake-pinned skills; disabled offer listed"
 home=$(jq -r .codex.home "$MANIFEST")

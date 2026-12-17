@@ -30,7 +30,6 @@ let
       ln -s "$out/dist/${name}" "$out/bin/${name}"
     '';
   };
-  pin = builtins.head (lib.importJSON ../../../packages/atlassian/releases.json);
 in {
   aws = release "aws" "2.40.4" "2026-11-16T20:09:44Z"
     "sha256-gfVzwqCs5wz7l6pNAUwXy9YFywTLrQmtvHqvnAl5ro4="
@@ -54,8 +53,4 @@ in {
   pup = release "pup" "3.2.1" "2026-12-11T02:01:39Z"
     "c190e23f63b31f7bc6f7f5c3eb194ee9760485670cb603890f0d79a90459c2cf"
     "https://github.com/DataDog/pup/releases/download/v3.2.1/pup_3.2.1_Linux_x86_64.tar.gz" {};
-  twg = release "twg" pin.version pin.published pin.sha256.linux-x64
-    "https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v${pin.version}" {
-      installPhase = ''install -Dm755 "$src" "$out/bin/twg"'';
-    };
 }

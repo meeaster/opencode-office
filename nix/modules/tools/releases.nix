@@ -17,7 +17,6 @@ let
         tar xzf "$src"
         install -Dm755 "$(find . -type f -name ${pname} -print -quit)" "$out/bin/${pname}"
       '' else ''install -Dm755 "$src" "$out/bin/${pname}"'');
-  twg = builtins.head (builtins.fromJSON (builtins.readFile ../../../packages/atlassian/releases.json));
 in {
   xurl = github "xdevplatform/xurl" "xurl" "1.3.4" "2026-09-29T21:26:08Z"
     "930b93e49d46664b8720fbdab3d16705641ba8c0c232b2f72b739ce635f57e43" "xurl_Linux_x86_64.tar.gz";
@@ -29,9 +28,6 @@ in {
     "244abf6b011257ae959be907d618a8243863991020190c9107e151b545e32cdd" "act_Linux_x86_64.tar.gz";
   agent-browser = github "vercel-labs/agent-browser" "agent-browser" "0.43.0" "2026-11-12T23:09:31Z"
     "10b3b1d5fa8f53f7bc44273bcefaa64299ab77071bc83e75d96de5ed66025c89" "agent-browser-linux-musl-x64";
-  twg = release "twg" twg.version twg.published twg.sha256.linux-x64
-    "https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v${twg.version}"
-    ''install -Dm755 "$src" "$out/bin/twg"'';
   aws-cli = release "aws-cli" "2.40.4" "2026-11-16T20:09:44Z"
     "sha256-gfVzwqCs5wz7l6pNAUwXy9YFywTLrQmtvHqvnAl5ro4="
     "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.40.4.zip" ''

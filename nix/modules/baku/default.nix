@@ -10,10 +10,7 @@ let
     sha256 = "182d3aaf7a930e3e9af3e64d5513d037b9e275691b5fc99cd3aec47c413281c3";
     url = "https://github.com/anomalyco/baku/releases/download/v${version}/baku-${version}-linux-x64.tar.zst";
   };
-  skills = pin // {
-    sha256 = "edba0fb02736ac0db3e17f35c3fb97d35c698da873304fd43c7305ba87fdb134";
-    url = "https://codeload.github.com/anomalyco/baku/tar.gz/refs/tags/v${version}";
-  };
+  stylePack = import ./style-pack.nix { inherit pkgs; };
   deps = lib.makeLibraryPath (with pkgs; [
     stdenv.cc.cc.lib zlib libGL libx11 libxrender libxi libxfixes libxkbcommon
     libxxf86vm libxext libsm libice wayland vulkan-loader libdrm libxrandr
@@ -22,7 +19,7 @@ let
   baku = pkgs.stdenvNoCC.mkDerivation {
     pname = "baku";
     inherit version;
-    passthru.provenance = pin // { dependencies = [ skills ] ++ lib.optionals cfg.wslHip hip.provenance; };
+    passthru.provenance = pin // { dependencies = [ stylePack.provenance ] ++ lib.optionals cfg.wslHip hip.provenance; };
     src = pkgs.fetchurl { inherit (pin) url sha256; };
     nativeBuildInputs = [ pkgs.zstd pkgs.patchelf pkgs.makeWrapper ];
     dontFixup = true;
@@ -38,13 +35,7 @@ let
           --prefix LD_LIBRARY_PATH : "${hip}/opt/rocm-7.2.4/lib:${hip}/opt/rocm/lib:/usr/lib/wsl/lib" \
           --set HSA_ENABLE_DXG_DETECTION 1 --set BAKU_GPU 1 --set BAKU_CYCLES_DEVICE HIP \
         ''}--set BAKU_PREFIX "$out/runtime" --set BAKU_INSTALL "$out/bin"
-      tar xzf ${pkgs.fetchurl { inherit (skills) url sha256; }} --strip-components=3 \
-        -C "$out/runtime/skills" baku-${version}/.opencode/skills/style-pack
-      cd "$out/runtime/skills"
-      test -s style-pack/references/anatomy.md
-      test -s baku/SKILL.md
-      # The upstream description contains a colon followed by a space.
-      substituteInPlace style-pack/SKILL.md --replace-fail $'\ndescription: ' $'\ndescription: >-\n  '
+      test -s "$out/runtime/skills/baku/SKILL.md"
     '';
   };
   probe = pkgs.writeShellScript "baku-probe" ''
@@ -59,7 +50,10 @@ in {
   };
   config = lib.mkIf cfg.enable {
     office.tools.baku = { package = baku; bins = [ "ba" ]; floors.baku = version; };
-    office.agent.skills = lib.genAttrs [ "baku" "style-pack" ] (id: { source = "${baku}/runtime/skills/${id}"; });
+    office.agent.skills = {
+      baku.source = "${baku}/runtime/skills/baku";
+      style-pack.source = "${stylePack}";
+    };
     office.agent.instructions.baku = lib.mkIf cfg.wslHip "For Cycles set device: 'GPU' and check that the result reports HIP.";
     office.checks.baku = ''
       ${baku}/bin/ba --version

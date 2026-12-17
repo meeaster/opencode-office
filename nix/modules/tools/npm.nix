@@ -28,6 +28,26 @@ let
       '') bins;
     };
 in {
+  twg = let
+    pin = npmPin "@atlassian/twg-cli-linux-x64";
+    publisher = lib.findFirst (p: p.version == pin.version)
+      (throw "Missing TWG publisher checksum for ${pin.version}")
+      (lib.importJSON ../../../packages/atlassian/releases.json);
+  in pkgs.stdenvNoCC.mkDerivation {
+    pname = "twg";
+    inherit (pin) version;
+    passthru.provenance = pin;
+    src = fetch pin;
+    dontUnpack = true;
+    dontStrip = true;
+    nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+    buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+    installPhase = ''
+      tar xzf "$src" package/bin/twg
+      echo "${publisher.sha256.linux-x64}  package/bin/twg" | sha256sum --check
+      install -Dm755 package/bin/twg "$out/bin/twg"
+    '';
+  };
   oxlint = cli "oxlint" "@oxlint/binding-linux-x64-gnu" [ "oxlint" ];
   tsrs = cli "tsrs" "@tsrs/linux-x64-gnu" [ "tsrs-lint" "tsrs" ];
   aws-cdk = cli "aws-cdk" null [ "cdk" ];
