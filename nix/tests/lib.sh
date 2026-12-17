@@ -40,7 +40,9 @@ activate() {
 }
 hm() { nix run --no-update-lock-file "$OFFICE#home-manager" -- "$@"; }
 if [[ $# != 1 ]]; then fail "expected one scenario"; fi
-if [[ $1 == extra:* ]]; then
+if [[ $1 == eval ]]; then
+  nix flake check --no-update-lock-file --no-build "$OFFICE"
+elif [[ $1 == extra:* ]]; then
   export NIX_OFFICE_EXTRA=/extra
   source "/extra/${1#extra:}.sh"
 else
