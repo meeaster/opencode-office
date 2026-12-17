@@ -46,6 +46,7 @@ for id in uv pnpm ghui terragrunt codex claude opencode; do
   snapshot=$(nix-store --add "$PWD")
   report="/out/$id.json"
   if ! office_cli policy admit "$snapshot#$id" --json >"$report"; then
+    jq .reasons "$report"
     jq -e --arg id "$id" 'select(.ok==false) | .tools[$id] | select(.status=="refused" or .status=="pending") | .reason' "$report"
     grep -Eq 'no verified publication|missing evidence|younger than|independent validation|no approved source checksum verifier' "$report" || fail "unexpected refusal: $id"
     echo "REAL REFUSAL: $id"

@@ -86,7 +86,7 @@ export async function select(m: Office, tool: Office["tools"][string], previous:
   if (previous && tool.hold === previous.version) { return previous }
   function wanted(version: string) {
     return stable.test(version) && (tool.hold ? version === tool.hold : !previous || Bun.semver.order(version, previous.version) > 0) &&
-      Object.values(tool.floors).every(floor => Bun.semver.order(version, floor) >= 0)
+      Object.values(tool.floors).every(floor => Bun.semver.satisfies(version, ">=" + floor))
   }
   function young(version: string, time: number) {
     if (time <= cutoff) { return false }
