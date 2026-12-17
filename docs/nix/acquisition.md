@@ -133,7 +133,16 @@ checksum authorities for nine exact pins and use isolated fixture observations;
 their passes are not real admission evidence. Also blocked:
 remote or installing pre-commit hooks, unreviewable Compose builds and
 unadmitted images, Executor catalog and deployment, Hex model installation,
-vendor installers, Claude installation/upgrades and runtime pip/uv acquisition.
+vendor installers, Claude native installation/upgrades and runtime pip/uv acquisition.
+
+
+[Provisioned Claude](agents.md#provision-claude-code) uses the standalone
+`@anthropic-ai/claude-code-linux-x64` npm package (no transitive dependencies
+at 2.1.331). Registry publication and Socket receipts cover that exact tarball,
+not the vendor download or every Claude platform. Interactive Zsh reuses the
+same sfw release as the admission toolchain; its own GitHub digest and release
+age are not a Socket verdict.
+
 ## Screen a changed package set
 
 Use an isolated trusted profile with `office.policy.screening = true;`. Its private

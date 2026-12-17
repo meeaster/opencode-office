@@ -34,7 +34,7 @@ office status
 office check
 ```
 
-For serverless OpenCode, add `imports = [ inputs.office.homeModules.ai-dev ];` to `office.nix`, accepting `inputs` alongside `lib` in its arguments. Override `office.claude.enable = false;` if desired. `opencode` uses the generation's config directory and disables auto-update. The pinned x64 [2.5.1 release](https://github.com/anomalyco/opencode/releases/tag/v2.5.1) was published 2026-12-09 20:39:51 UTC; the derivation pins its release-asset SHA-256. `office-claude` passes a plugin directory, MCP config and instructions to an owner-supplied `claude` with a separate writable config directory. Its argument contract is tested with a fixture; real Claude consumption remains unverified.
+For serverless OpenCode, add `imports = [ inputs.office.homeModules.ai-dev ];` to `office.nix`, accepting `inputs` alongside `lib` in its arguments. Override `office.claude.enable = false;` if desired. `opencode` uses the generation's config directory and disables auto-update. The pinned x64 [2.5.1 release](https://github.com/anomalyco/opencode/releases/tag/v2.5.1) was published 2026-12-09 20:39:51 UTC; the derivation pins its release-asset SHA-256. `office-claude` passes a plugin directory, MCP config and instructions to a [provisioned or owner-installed Claude](agents.md#provision-claude-code) with a separate writable config directory. Its argument contract is tested with a fixture; real Claude consumption remains unverified.
 
 A server additionally needs `office.opencode.server = { enable = true; passwordSecret = "server"; };` and e.g. `office.secrets.server.path = "/run/user/1000/office-password";` pointing to a private, nonempty file. Its unit is **data**, not a Home Manager service. Switching alone does not start or upgrade it. The `cloud-bot` preset is for isolated container networks only. It sets a network listener, `/state/work` and `/state/office` on a writable `/state` volume owned by UID 1000; supply the secret mount at runtime. `office.lib.ociImage pkgs home` returns a Docker image stream script for a `home` produced by `office.lib.mkOffice`. Startup applies seeds, plugin settings and skill links before launching OpenCode, using the host activation steps. Mount `office.secrets` files separately (UID 1000, mode 0400); secretStore, host services, timers, hooks, shell and panels are unsupported. Probe authenticated `/api/info`, `/api/plugin` and `/api/skill` from the isolated network.
 
@@ -163,6 +163,16 @@ See the [independent fixture](../../nix/tests/fixtures/third-party/module.nix) a
 - `nix/helper/commands/<verb>.ts` exports a default function `(manifest, args)`; `args` excludes the verb. Throw on failure. No npm dependencies. `runtime.ts` exports `Manifest`, `secret(path)`, `observe(server)` and `ready(server, seconds)`. The helper reads `~/.local/share/office/current.json`, or `OFFICE_MANIFEST` for a trusted, explicit record. Service entries contain a `unit` store filename and `afterUpgrade`. Use `<stateDir>/approved/receipt.json` for the approved record.
 - Add a Bash scenario at `nix/tests/scenarios/<name>.sh` and area docs in `docs/nix/`. From the repository root run `NIX_OFFICE_STORE=nix-office-dev NIX_OFFICE_OUT=/tmp/office-test-output nix/tests/run.sh foundation` (or `all`). Choose a dedicated output directory and warm volume per worker. With no output directory, logs go to the terminal and temporary exports are discarded. The explicit `lock` operation exports `flake.lock` for review; normal runs require an existing lock. The test runner stages Git-visible sources including untracked files: review `git ls-files -co --exclude-standard` first. The disposable container, not Nix sandboxing, isolates these tests. No host user manager is used.
 
+## Manual steps
+
+Classify each selected prerequisite before deployment: **(a) provisioned**
+by the generation, **(b) automation missing** (host bootstrap, Docker engine,
+Windows client), **(c) interaction** (license approval, credentials, pairing,
+first activation) or **(d) blocked distribution** (unsupported pins, models,
+extensions, unreviewed builds). A provisioned tool still needs successful
+[admission](acquisition.md). See [agents](agents.md), [tools](tools.md) and
+[Windows](windows.md) for selections, prerequisites and unverified steps.
+
 ## Area guides
 
 - [Acquisition policy, screening and evidence classes](acquisition.md)
@@ -197,7 +207,7 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 | `skills list`, `instructions [folder]` | `office-skills list`, `office-skills check`, `office-instructions [folder]`. `office-workflows-check` checks discovery metadata. |
 | `opencode upgrade`, `opencode withdraw` | Change the reviewed derivation, switch, then `office up --upgrade` outside the service. To withdraw, disable dependents and OpenCode, then switch. No native updater. |
 | `opencode inspect`, `opencode context [probe]`, `opencode instructions --session`, `opencode pair`, `opencode gui dev` | Inspect `jq -r .opencodeConfig "$m"` and run `office ready [--timeout SECONDS]` for the live server. `office-panels COMMAND` launches with built panels. No full source inventory, context profiling, stored instruction viewer, pairing or panel watcher yet. |
-| Claude and Codex installation/update | `office-claude` wraps a separately supplied Claude; `office-codex` uses the selected derivation. Change the package pin and switch to update. |
+| Claude and Codex installation/update | `office-claude` uses screened Claude with `provision` and `acceptLicense`, otherwise an installed Claude; `office-codex` uses the selected derivation. Change the package pin and switch to update. |
 | `setup --generate-age-key`, `secrets set/get/remove/list/decrypt` | `office secrets init`, then `office secrets set owner.NAME`, `get owner.NAME`, `remove owner.NAME`, `list`, `decrypt relative/file.enc.json`. Use `office secrets apply`, `clear`, `rekey owner.NAME` for scoped delivery and rotation. No `list --env` export. |
 | Compose-only operations | `office compose up [--upgrade]`, `office compose status`, `office compose check`, `office compose down`. See backup and removal rules in [Services](services.md). |
 | `executor setup`, `executor credentials`, `apps adopt ID`, `apps deploy` | `office apps setup` with `EXECUTOR_OWNER_EMAIL`, `office apps credentials [--password-only]` in the owner's terminal, `office apps rekey`, `office apps adopt ID`, `office apps plan`, `office apps check`, `office apps link`. Deployment and catalog installation are blocked. Finish account consent separately. |

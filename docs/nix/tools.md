@@ -152,7 +152,7 @@ not establish publication age. Require independent evidence for the revision or 
 from a trusted first observation. This includes Git content used as code.
 Supply `passthru.provenance = { source = "upstream-release";
 inherit version url releaseDate hash; };` for custom packages, with ISO UTC
-timestamps. Report extra pins under `office.manifest.acquisitions.<id>`.
+timestamps. Declare every collection release and dependency in `nix/policy/releases.json`. Report extra pins under `office.manifest.acquisitions.<id>`.
 An audit after activation cannot prevent a download.
 
 A signed cache authenticates substitutes, not the publication dates or
@@ -178,10 +178,13 @@ and `shell/interactive.zsh` seeds in the workspace. Set `office.shell.theme`
 to `"disabled"` to omit Powerlevel10k, and `office.shell.plugins` to any
 ordered unique subset of `[ "git" "zsh-autosuggestions" "zsh-bat"
 "fast-syntax-highlighting" ]`. Only zsh-bat requests bat. Update by rebuilding,
-never at startup. WSL uses `wslview` if available.
+never at startup. The theme supplies JetBrainsMono Nerd Font in the Linux
+profile. Windows Terminal needs its own font installation and selection.
+WSL uses `wslview` if available; locked nixpkgs removed archived `wslu`.
 
-Set `office.shell.firewallExecutable` to the absolute path of a separately
-approved `sfw` to route interactive npm, npx, pnpm and cargo through it. The wrappers block pip, pip3, uv and uvx except for version checks. The wrappers reassert precedence on directory changes and
+Interactive npm, npx, pnpm and cargo default to the pinned `sfw` 1.16.0 in
+the generation. `office.shell.firewallExecutable` can name another approved
+absolute path; absence or refusal fails closed. `null` disables wrapping. The wrappers block pip, pip3, uv and uvx except for version checks. The wrappers reassert precedence on directory changes and
 set npm, pnpm, pip and uv age variables. This does not cover noninteractive
 services, Nix itself, cached artifacts or every project shell.
 

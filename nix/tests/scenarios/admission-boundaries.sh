@@ -71,7 +71,7 @@ SCRIPT
   sed -i "1c#!$(command -v bash)" "$exe"
   chmod +x "$exe"
 done
-for pair in "office-deadbolt install" "office-claude -- update" "office-claude -p -- install" "office-claude -- plugin install x" "hex check-for-updates" "office-claude install" "office-claude plugin install foo" "hex model install speech"; do
+for pair in "office-deadbolt install" "office-claude -- update" "office-claude -- -p update" "office-claude -p -- install" "office-claude -- plugin install x" "hex check-for-updates" "office-claude install" "office-claude plugin install foo" "hex model install speech"; do
   if $pair 2>err; then fail "managed installer"; fi
   grep -F 'blocked:' err
   test ! -e "$HOME/children"

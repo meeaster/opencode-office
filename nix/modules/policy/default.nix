@@ -26,7 +26,7 @@ let
             (import ../../policy/coverage.nix { inherit lib; }).admitted url hash
           else pin.source or "" == "upstream-release" && lib.any (p: lib.hasPrefix p url) sources.releases &&
             (if reviewed == null then id == "opencode" && o.opencode.enable && pin == updater
-             else reviewed.hash == hash && reviewed.releaseDate == pin.releaseDate && reviewed.version == pin.version)))) &&
+             else reviewed.url == url && reviewed.hash == hash && reviewed.releaseDate == pin.releaseDate && reviewed.version == pin.version)))) &&
       lib.all (approved null) (pin.dependencies or []);
   gitSource = p:
     if p.type or "" == "github" && !(p ? host) then "github:${p.owner}/${p.repo}"

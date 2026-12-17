@@ -43,7 +43,10 @@ With no configured directory, run manual commands from the configuration
 root. The updater requires the actual active Home Manager profile, not an
 `OFFICE_MANIFEST` override. It refuses calls from a managed service and locks
 per office without waiting. Owner-installed Claude is outside this updater;
-no native agent updater is called.
+no native agent updater is called. Provisioned Claude moves with the Office
+input. Review the new platform package and dependency set, screen it, and
+trust the exact new receipts in the applied helper or local admission state
+before advancing. A floating Office revision alone cannot authorize new bytes.
 
 ## What can advance
 

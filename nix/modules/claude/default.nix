@@ -36,7 +36,7 @@ in {
     };
     office.opencode.environment.OPENCODE_CLAUDE_PATH = lib.mkIf (cfg.provision && config.office.opencode.enable) executable;
     office.agent.runtimes = [ "claude" ];
-    office.manifest.claude = { inherit executable; configDir = "${configDir}"; mcp = "${mcp}"; };
+    office.manifest.claude = { inherit executable; inherit (cfg) provision; configDir = "${configDir}"; mcp = "${mcp}"; };
     home.packages = [ (pkgs.writeShellScriptBin "office-claude" ''
       set -eu
       ${import ../../lib/app-guard.nix "Claude"}

@@ -19,7 +19,7 @@ export interface Office extends Manifest {
   }
   policy: { minimumReleaseAgeHours: number; ages: Record<string, number>; sources?: { flakes: Array<string> } }
   tools: Record<string, Manifest["tools"][string] & { hold?: string; floors: Record<string, string> }>
-  claude?: unknown
+  claude?: { provision: boolean }
 }
 
 interface Pin {

@@ -27,13 +27,21 @@ The MCP commands and skills go through `office.agent`. For `office ready`, also 
 
 | Previously | Nix edition |
 |---|---|
-| `Browser({agent_browser_tools, browse, system_chrome, deadbolt})` | `office.browser.{agentBrowserTools,browse,systemChrome,deadbolt}`. Defaults: `"core"`, `true`, `false`, `false`. Empty tools string disables only the headless MCP. `systemChrome` selects an already maintained `/usr/bin/google-chrome-stable` instead of installing apt packages. |
+| `Browser({agent_browser_tools, browse, system_chrome, deadbolt})` | `office.browser.{agentBrowserTools,browse,systemChrome,deadbolt}`. Defaults: `"core"`, `true`, `false`, `false`. Empty tools string disables only the headless MCP. `systemChrome = false` selects generation-owned Chromium (signed-cache policy, no apt or vendor update); `true` selects an already maintained `/usr/bin/google-chrome-stable` instead of installing apt packages. |
 | `mise run browser:install` and automatic Browse updates | Switch installs the pinned Linux Browse **0.4.0** relay; the launcher sets `OPENCODE_BROWSER_AUTO_UPDATE=0` and `OPENCODE_BROWSER_UPDATE_CHECK=0`. Run `browse pair` once. The Chrome extension still updates separately. If the protocol changes the pair can break: review a matching relay release and hash, rebuild, restart the old relay and check pairing. Do not run a second self-updating relay. |
 | `office up` for Deadbolt | With the owner's WSL CLI already at `~/.local/bin/deadbolt`, `office-deadbolt register`, then `office-deadbolt check`. Registration uses the existing script, compiles the Windows bridge and tests native messaging. The extension and native host must already be registered with the CLI. Office refuses the vendor installer. |
 | `AgentDesktop({version})` | `office.agent-desktop.version`, default `"1.3.1"`. Both archive and executable are verified. `agent-desktop mcp` starts the Windows binary via WSL with the office root's hashed state key. |
 | `Hex({opencode_in_wsl,model,mcp})`, `office up` | `office.hex.{opencodeInWsl,model,mcp}`, then `office-hex apply` and `office-hex check`. The default enables Labs and meetings and leaves the model alone. Setting Labs false leaves that switch alone. Select an already installed model. Office refuses a model download before invoking the installer. `hex` discovers the external Windows app per call; `executable` may instead name an absolute launcher. |
 | `Baku({wsl_hip})` | `office.baku.wslHip`. `ba`, `baku` and `style-pack` move together. With `wslHip` enabled, activation renders a Cycles test **before** replacing the profile; failing stops the switch. The ROCm environment applies only to `ba`. Switch with it false to restore standard `ba`. Shut down old sessions with `ba session.shutdown` before testing a changed backend. |
 | `Desktop({port,system_llvm,runeSource})`, `office desktop …` | `office.desktop.port` defaults to 47831. Nix supplies LLVM, Clang, LLD, cargo-xwin and the pinned Rune source (override `runeSource` only with reviewed public source). Use `office-desktop workspace`, `serve`, `check`, `build`, `open`, `uninstall`. Build and Windows install are explicit, not part of `office up`. Close the window and uninstall before disabling or moving the office. |
+
+## OpenCode Windows client
+
+The official [2.5.1 release](https://github.com/anomalyco/opencode/releases/tag/v2.5.1)
+lists `opencode-desktop-win-x64.exe` with asset timestamp and SHA-256.
+The legacy launcher uses `/S /currentuser` and checks Authenticode. A Nix
+installer still needs version-bound admission, signer, existing-install and
+rollback checks on Windows. This client is separate from Office Desktop.
 
 ## Office Desktop
 

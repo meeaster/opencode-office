@@ -22,8 +22,32 @@ Packages contribute a public directory containing `SKILL.md` via `office.agent.s
 | Enable | Use |
 |---|---|
 | `office.opencode.enable` | `opencode` selects the generated config. `office.opencode.integration.enable` adds Explore, authoring and session skills and the `ignore_claude_synced_skills` / `ignore_skill_folders` filters. Native overrides go in `office.opencode.settings`; replacing generated arrays such as `plugins` can prevent readiness. |
-| `office.claude.enable` | `office-claude` calls your `claude` with a separate config directory, plugin, instructions and MCP. Inside the office it appends the session hook and supplies instruction discovery settings unless you passed `--settings`. Native `claude` stays available. |
+| `office.claude.enable` | `office-claude` calls the selected `claude` with a separate config directory, plugin, instructions and MCP. Inside the office it appends the session hook and supplies instruction discovery settings unless you passed `--settings`. Native `claude` stays available. |
 | `office.codex.enable` | `office-codex` sets `CODEX_HOME` under `~/.local/share/office/<name>/codex` with managed config, skills and AGENTS.md. Native `codex` is also installed. Reviewed nixpkgs updates replace the installer and update timer. |
+
+### Provision Claude Code
+
+```nix
+office.claude = {
+  enable = true;
+  provision = true;
+  acceptLicense = true; # only after reviewing Anthropic’s unfree terms
+};
+```
+
+The Linux x64 generation provides `claude` and `office-claude`. Both disable
+self-update and refuse installer, update and plugin commands even after `--`.
+OpenCode receives the guarded store path in `OPENCODE_CLAUDE_PATH`.
+With `provision = false` (default), supply your own already installed `claude`
+on PATH; `office-claude` still applies the guard. A native owner command
+outside that wrapper is outside Office. Authenticate separately.
+
+The locked nixpkgs `claude-code` 2.1.331 repackages a vendor binary without
+an available signed substitute or an Office age authority for its URL.
+Office instead uses the [screened Linux npm archive](../../nix/policy/packages.json)
+of the same version, directly, without the JS installer. See [updates](updates.md)
+for collection changes. `agent-claude` checks version, consent and recorder
+arguments; `update-input` stages that package via an aged fixture input.
 
 ### Standalone skills
 
