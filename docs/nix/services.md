@@ -94,10 +94,41 @@ The native files are the source of the complete image digests and Git revision. 
 - [Doop](../../packages/design/compose.yaml) [v0.15.0](https://github.com/kgoedecke/doop/releases/tag/v0.15.0): 2026-11-16; Postgres `16-alpine` digest's amd64 image `16.16-alpine3.24` built 2026-11-12; [index publicly recorded by 2026-11-15](https://github.com/docker-library/repo-info/blob/9624f0796c45a8bd21d31073fe5778ff51373338/repos/postgres/remote/16-alpine.md).
 - [Floci](../../packages/aws/compose.yaml) `2.5.0` 2026-11-15, `floci-ui` `0.7.0` 2026-10-15 (Docker Hub tag timestamps); `alpine/socat:1.8.1.3` digest's amd64 build 2026-11-14. Exact historical publication timestamps for the Postgres and socat indexes remain unverified; do not use build dates as release-age proof.
 
+### Offline engine verification
+
+Use the [isolated harness](README.md#integration-harness) with
+`nix/tests/run.sh services-engine-guest`. The outer builder stages a full OCI
+archive from the public GHCR repository, checking the registry, exact Compose
+reference and 72-hour floor before the anonymous download. The
+[fixture record](../../nix/tests/fixtures/engine-image.json) pins the index,
+amd64 descriptor and GitHub release publication time. Every manifest, config
+and layer is checked by SHA-256. The time is evidence for the named release,
+not a separate observation of the upload time of each layer. Hashes establish
+identity, not a malware verdict.
+
+The guest has no external NIC or host socket. It boots from a temporary mount
+so runc can pivot into the container, with subordinate IDs, a writable ext4
+home, a guest user manager, RootlessKit, slirp4netns and Docker's containerd
+image store. The scenario refuses a non-rootless or occupied daemon. It
+loads the archive, starts the real Executor service, changes a Compose label
+on the same image, and exercises hold, upgrade, archive and restore, version
+and health guards, source-less shutdown and retained volumes. Restore copies
+each tar into a new volume on a stopped disposable container, and compares
+separate proof bytes for data and traces. This tests the backup format; it
+does not verify database recovery, schema migration or application accounts.
+The separate `services-compose` scenario still uses a Docker recorder and
+loopback HTTP fixtures.
+
+In TCG, the first cold startup exceeded the ordinary Office probe budget.
+The guest adds a prerequisite in the test hook: Docker must report the image's
+own health check healthy within four minutes **before** the normal hook runs.
+Office still probes the published endpoint; cutting the container's network
+must make `compose check` fail. This does not establish that the normal
+startup timeout suffices for a cold host.
+
 ### Not verified here
 
-- Docker protocol checks use a recorder; HTTP checks use isolated loopback fixtures. For a real health, backup-bytes, upgrade and retention check, in an empty disposable Linux VM with Bun, jq, rootless Docker and Compose v2 run `B5_DISPOSABLE=yes DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock nix/tests/scenarios/services-engine.bash`. It cleans up its own test volumes after checking retention.
-- On an isolated configured host: `office compose up && office compose check`; verify Doop via `curl -fsS http://127.0.0.1:41441/ >/dev/null`, Floci via `AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws --region us-east-1 --endpoint-url http://127.0.0.1:4566 s3 ls`. Socket-dependent resource spawning and backup restore need separate engine tests.
+- On an isolated configured host: `office compose up && office compose check`; verify Doop via `curl -fsS http://127.0.0.1:41441/ >/dev/null`, Floci via `AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws --region us-east-1 --endpoint-url http://127.0.0.1:4566 s3 ls`. Socket-dependent resource spawning and Doop/Floci backup restore need separate engine tests.
 - Real Executor onboarding, catalog, local and contributed apps: run the startup commands above with disposable accounts and screened dependencies. Verify account consent in the dashboard; run `office apps deploy` again and expect no changed uploads.
 - Real systemd bridge ownership and connector access: `codex login`, `office up --upgrade`, `office check`, then `tools["chatgpt-apps"].list_connectors({})` in OpenCode. Real OAuth, Desktop, `twg login`, `pup auth login`, `gh auth status` and remote API access need owner verification. In OpenCode use `/mcps` to connect the OAuth servers.
 

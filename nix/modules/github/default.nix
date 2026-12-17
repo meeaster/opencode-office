@@ -30,6 +30,16 @@ in {
       {
         assertions = [{ assertion = lib.length (lib.unique (map (x: lib.toLower x.repository) cfg.jira)) == lib.length cfg.jira; message = "duplicate GitHub Jira mapping"; }];
         office.desktop.pages.github = lib.mkIf (o.desktop.enable) ../../../packages/github/desktop/ui;
+        office.desktop.apis.github = lib.mkIf (o.desktop.enable) (import ../desktop/adapt.nix {
+          inherit pkgs;
+          name = "github";
+          settings = { inherit (cfg) jira; gh = "${lib.getBin o.tools.gh.package}/bin/gh"; };
+          prepare = ''
+            cp ${../../../packages/github/jira.ts} jira.ts
+            substituteInPlace desktop/server/gh.ts --replace-fail '@office/core/tools/applied' '../../effect.mjs'
+          '';
+        });
+        office.tools.gh = lib.mkIf o.desktop.enable { bins = [ "gh" ]; floors.desktop = "2.104.0"; };
         office.manifest.github = settings;
         office.tools = {
           actionlint = { bins = [ "actionlint" ]; floors.github = "1.7.12"; };
