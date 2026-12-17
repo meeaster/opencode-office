@@ -1,0 +1,4 @@
+{
+  "extends": "../../../helper/tsconfig.json",
+  "include": ["controls.ts"]
+}

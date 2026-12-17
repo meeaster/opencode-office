@@ -1,4 +1,5 @@
-import { gitAge, type GitPolicy } from "../admission-git.ts"
+import { gitAge } from "../admission-git.ts"
+import type { GitPolicy } from "../admission-git.ts"
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import type { Manifest } from "../runtime.ts"

@@ -15,6 +15,8 @@ owner() {
   cd "$HOME/office-config"
   nix flake init -t "$OFFICE"
   git init -q
+  # Trust the two disposable Git sources explicitly, never a wildcard or host checkout.
+  sed -i 's|outputs = inputs@{ office, ... }: {|outputs = inputs@{ office, ... }: let mk = args: office.lib.mkOffice (args // { modules = args.modules ++ [ { office.policy.sources.flakes = [ "file:///src" "file:///home/dev/ticker" ]; } ]; }); in {|;s|= office.lib.mkOffice {|= mk {|' flake.nix
   commit template
   nix flake lock --override-input office "$OFFICE"
   commit lock

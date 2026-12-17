@@ -1,82 +1,258 @@
+import { list, object, parse, string } from "../admission-json.ts"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { createHash } from "node:crypto"
 import { acquisitions } from "./compose.ts"
 import type { Project } from "./compose.ts"
+import { age, artifact, covered, inventory, metadata, parseLedger, publication, screen } from "../admission-packages.ts"
+import type { Ledger } from "../admission-packages.ts"
+import { gitAge, source } from "../admission-git.ts"
+import type { GitPolicy, Lock } from "../admission-git.ts"
+import { nixOptions } from "../admission-nix.ts"
+import { admitImage } from "../admission-images.ts"
+import type { Images } from "../admission-images.ts"
 
 interface Pin {
   source: string
   version: string
-  releaseDate?: string
+  releaseDate: string
+  url: string
   hash?: string
   sha256?: string
-  url?: string
   dependencies?: Array<Pin>
+  artifacts?: Array<string>
+  metadata?: string
 }
-
-interface Admission {
-  compose?: Project
-  workspace?: Record<"repos" | "references", Record<string, { url?: string }>>
-  executor?: { catalogApps: Array<string>; apps: Record<string, { source: string }> }
-  policy: { minimumReleaseAgeHours: number; ages: Record<string, number> }
-  inputDates: Record<string, number | null>
-  acquisitions?: Record<string, Pin>
+type Admission = GitPolicy & Images & {
+  policy: { ages: Record<string, number>; sources: { releases: Array<string> } }
+  admissionLedger: string
+  admissionBin?: string
+  lockedInputs: Record<string, Lock>
+  releases: Record<string, Pin>
   tools: Record<string, { floors: Record<string, string>; provenance: Pin; version: string }>
+  acquisitions?: Record<string, Pin>
+  workspace?: Record<"repos" | "references", Record<string, { usage: string; ref: string; url: string }>>
+  compose?: Project
+  executor?: { catalogApps: Array<string>; apps: Record<string, { source: string }> }
+  claude?: unknown
+  hex?: { executable: string; model?: string }
 }
 
-const gaps = [
-  "flake inputs (Git, tarballs and local sources)",
-  "Nix substituters and cached store paths",
-  "nixpkgs builds, fetchurl and fetchgit",
-  "npm and Cargo fixed-output dependencies, including transitive downloads",
-  "outside Nix: upstream installers, operating-system packages and runtime downloads",
+function parsePin(data: unknown): Pin {
+  const p = object(data)
+  return {
+    source: string(p.source ?? "upstream-release"),
+    url: string(p.url), version: string(p.version), releaseDate: string(p.releaseDate),
+    hash: string(p.hash ?? p.sha256),
+    dependencies: list(p.dependencies ?? []).map(parsePin),
+  }
+}
+
+function readInputs(path: string) {
+  const lock = parse(readFileSync(path, "utf8"))
+  const nodes = object(lock.nodes)
+  const inputs: Record<string, Lock> = {}
+  if (lock.version !== 7 || !object(nodes[string(lock.root)]).inputs) { throw new Error("invalid flake.lock") }
+  for (const [id, entry] of Object.entries(nodes)) {
+    if (id === lock.root) { continue }
+    const p = object(object(entry).locked)
+    inputs[id] = {
+      type: string(p.type), rev: string(p.rev), narHash: string(p.narHash),
+      host: p.host === undefined ? undefined : string(p.host),
+      owner: p.owner === undefined ? undefined : string(p.owner),
+      repo: p.repo === undefined ? undefined : string(p.repo),
+      url: p.url === undefined ? undefined : string(p.url),
+    }
+  }
+  return inputs
+}
+const hash = (p: Pin) => p.hash ?? p.sha256
+const digest = (data: string) => createHash("sha256").update(data).digest("hex")
+const knownBlocks = [
+  "Compose builds and unadmitted images", "Executor catalog installs and app dependency deployment",
+  "Hex model installation", "vendor installers", "Claude installation and upgrades", "runtime pip/uv acquisition",
 ]
 
-const report = (message: string) => process.stdout.write(`${message}\n`)
+function releaseURL(m: Admission, pin: Pin) {
+  const url = new URL(pin.url)
+  if (url.protocol !== "https:" || url.href !== pin.url || url.username || url.password || url.search || url.hash ||
+      !m.policy.sources.releases.some(p => p.endsWith("/") && pin.url.startsWith(p))) {
+    throw new Error("unapproved release URL")
+  }
+  if (!pin.version || !/^([a-f0-9]{64}|sha256-[A-Za-z0-9+/]{43}=)$/.test(hash(pin) ?? "")) {
+    throw new Error("incomplete provenance")
+  }
+}
 
-export default async function policy(manifest: Admission, args: Array<string>) {
-  if (args.length !== 1 || args[0] !== "check") { throw new Error("usage: office policy check") }
-  const minimum = manifest.policy.minimumReleaseAgeHours
+// Only the reviewed manifest and fixed public API paths authorize metadata requests.
+async function release(m: Admission, p: Pin, hours: number, now: number, verify: boolean, observe: boolean) {
+  releaseURL(m, p)
+  const known = m.releases[p.url]
+  if (known && (hash(known) !== hash(p) || known.version !== p.version || known.releaseDate !== p.releaseDate)) {
+    throw new Error("changed release hash or provenance")
+  }
+  const git = p.url.match(/^https:\/\/codeload.github.com\/([^/]+\/[^/]+)\/tar.gz\/([0-9a-f]{40})$/)
+  if (git) {
+    const repo = `github:${git[1]}`
+    const sources = m.policy.sources
+    const policy = { ...m.policy, minimumReleaseAgeHours: hours, sources: { ...sources, flakes: [...sources.flakes, repo] } }
+    return gitAge({ ...m, policy }, repo, git[2], observe, verify, now)
+  }
+  age(p.releaseDate, hours, now)
+  const gh = p.url.match(/^https:\/\/github.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\//)
+  const authority = gh ? `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}` : known?.metadata
+  if (!authority) { throw new Error("missing approved release metadata authority") }
+  if (verify || !known) {
+    if (!gh) { throw new Error("no live verifier for this metadata authority") }
+    const body = parse(await metadata(authority))
+    const asset = list(body.assets).map(object).find(a => a.browser_download_url === p.url)
+    const h = hash(p) ?? ""
+    const hex = h.startsWith("sha256-") ? Buffer.from(h.slice(7), "base64").toString("hex") : h
+    if (body.published_at !== p.releaseDate || asset?.digest !== `sha256:${hex}`) { throw new Error("release metadata mismatch") }
+    age(string(asset.created_at), hours, now)
+  }
+  return { kind: "release-api-time", time: p.releaseDate, metadata: authority }
+}
+
+export default async function policy(m: Admission, args: Array<string>) {
+  const [op, dir] = args
+  const admit = op === "admit"
+  const flags = args.slice(admit ? 2 : 1)
+  if ((admit ? !dir || dir.startsWith("-") : op !== "check") ||
+      flags.some(f => f !== "--json" && (!admit || !["--screen", "--verify-metadata"].includes(f)))) {
+    throw new Error("usage: office policy check [--json] | admit FLAKE-DIR [--json] [--verify-metadata] [--screen]")
+  }
+  const verify = flags.includes("--verify-metadata")
   const now = Date.now()
-  const errors: Array<string> = []
-  function age(id: string, time: number, hours: number) {
-    if (!Number.isFinite(time) || time <= 0) { errors.push(`${id}: missing or invalid release time`) }
-    else if (time > now - hours * 3_600_000) { errors.push(`${id}: younger than ${hours} hours`) }
-    else { report(`${id}: age >= ${hours} hours`) }
+  const hours = m.policy.minimumReleaseAgeHours
+  const paths: Array<{ path: string; classes: Array<string>; evidence?: unknown }> = []
+  const blocked = [...knownBlocks]
+  const reasons: Array<string> = []
+  function row(path: string, classes: Array<string>, evidence?: unknown) { paths.push({ path, classes, evidence }) }
+  async function check(id: string, fn: () => Promise<void> | void) {
+    try { await fn() } catch (error) { reasons.push(`${id}: ${error instanceof Error ? error.message : String(error)}`) }
   }
-  if (!Object.keys(manifest.inputDates).length) { errors.push("missing consumer lock metadata") }
-  for (const [key, seconds] of Object.entries(manifest.inputDates)) {
-    report(`input ${key}: UNSCREENED`)
-    age(`input ${key}`, (seconds ?? 0) * 1000, minimum)
+  let ledger: Ledger = {}
+  const classes = ["source-approved", "locked", "age"]
+  async function pin(id: string, p: Pin, floor: number) {
+    await check(id, async () => {
+      const label = `${id} ${p.version} (${p.source}) ${p.url ?? ""}`
+      if (p.source === "nixpkgs") { row(label, ["signed-cache"]); return }
+      if (p.source === "npm" || p.source === "cargo") {
+        age(p.releaseDate, floor, now)
+        if (!hash(p)) { throw new Error("incomplete provenance") }
+        const receipt = ledger[p.url]
+        if (!receipt) { throw new Error("missing ledger entry") }
+        const a = artifact(p.source, receipt.name, p.version, hash(p) ?? "", p.url)
+        covered(a, ledger, floor, now)
+        row(label, [...classes, "screened"], { kind: "registry-publish-time", ...receipt })
+        for (const url of p.artifacts ?? []) {
+          const r = covered(ledger[url], ledger, floor, now)
+          row(url, [...classes, "screened"], { kind: "registry-publish-time", ...r })
+        }
+      } else {
+        if (p.source !== "upstream-release") { throw new Error("unapproved acquisition type") }
+        row(label, classes, await release(m, p, floor, now, verify, admit))
+      }
+    })
+    for (const [i, child] of (p.dependencies ?? []).entries()) { await pin(`${id} dependency ${i + 1}`, child, floor) }
   }
-  function inspect(id: string, pin: Pin, hours: number) {
-    report(`${id} ${pin.version} (${pin.source}): UNSCREENED ${pin.url ?? ""}`)
-    if (pin.source !== "nixpkgs") {
-      if (!pin.source || !(pin.hash || pin.sha256) || !pin.url || !pin.version) { errors.push(`${id}: incomplete provenance`) }
-      const date = pin.releaseDate ?? ""
-      age(id, /^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(date) ? Date.parse(date) : Number.NaN, hours)
+
+  await check("policy", async () => {
+    if (!Number.isInteger(hours) || hours < 72) { throw new Error("minimum age must be at least 72 hours") }
+    const root = admit ? resolve(dir) : ""
+    const folder = join(root, "nix/policy")
+    const inputs = admit ? readInputs(join(root, "flake.lock")) : m.lockedInputs
+    if (!Object.keys(inputs).length) { throw new Error("missing consumer lock metadata") }
+    for (const [id, lock] of Object.entries(inputs)) {
+      await check(`input ${id}`, async () => {
+        if (!/^sha256-[A-Za-z0-9+/]{43}=$/.test(lock?.narHash)) { throw new Error("missing input narHash") }
+        const repo = source(lock)
+        const evidence = await gitAge(m, repo, lock.rev, admit, verify, now)
+        row(`input ${id}`, classes, { ...evidence, repo, rev: lock.rev })
+      })
     }
-    for (const [i, dependency] of (pin.dependencies ?? []).entries()) {
-      inspect(`${id} dependency ${i + 1}`, dependency, hours)
+    if (admit) {
+      const pins = inventory(root)
+      const file = join(folder, "ledger.json")
+      const seal = join(folder, "ledger.sha256")
+      if (flags.includes("--screen")) {
+        if (!m.admissionBin || !pins.length) { throw new Error("enable office.policy.screening and declare packages") }
+      } else if (pins.length || existsSync(file)) {
+        const data = readFileSync(file, "utf8")
+        ledger = parseLedger(data)
+        if (pins.length && digest(data) !== readFileSync(seal, "utf8").trim()) { throw new Error("modified admission ledger") }
+        for (const a of pins) {
+          const r = covered(a, ledger, hours, now)
+          if (verify && await publication(a) !== r.releaseDate) { throw new Error("registry metadata mismatch") }
+          row(a.url, [...classes, "screened"], { kind: "registry-publish-time", ...r })
+        }
+      }
+      for (const f of [join(root, "pins.json"), join(folder, "releases.json")]) {
+        if (!existsSync(f)) { continue }
+        const declared = parse(readFileSync(f, "utf8"))
+        for (const [id, entry] of Object.entries(object(declared.pins ?? declared))) {
+          await pin(id, parsePin(entry), hours)
+        }
+      }
+      await check("Nix", () => { nixOptions(); row("Nix substituters", ["signed-cache"]) })
+      if (!reasons.length && m.admissionBin && flags.includes("--screen")) {
+        ledger = await screen(pins, m.admissionBin, hours, undefined, folder)
+        const data = JSON.stringify(ledger, null, 2) + "\n"
+        writeFileSync(file, data)
+        writeFileSync(seal, digest(data) + "\n")
+        for (const r of Object.values(ledger)) { row(r.url, [...classes, "screened"], { kind: "registry-publish-time", ...r }) }
+      }
+      return
     }
-  }
-  for (const [id, tool] of Object.entries(manifest.tools)) {
-    const hours = Math.max(minimum, ...Object.keys(tool.floors).map((key) => manifest.policy.ages[key] ?? minimum))
-    if (tool.provenance.version !== tool.version) { errors.push(`${id}: mismatched version`) }
-    inspect(id, tool.provenance, hours)
-  }
-  for (const [id, pin] of Object.entries(manifest.acquisitions ?? {})) { inspect(id, pin, minimum) }
-  if (manifest.compose) {
-    for (const path of await acquisitions(manifest.compose)) { report(`UNSCREENED: Compose ${path}`) }
-  }
-  for (const group of ["repos", "references"] as const) {
-    for (const [name, entry] of Object.entries(manifest.workspace?.[group] ?? {})) {
-      if (entry.url) { report(`UNSCREENED: Git ${group}/${name} ${entry.url}`) }
+    await check("Nix", () => { nixOptions(); row("Nix substituters", ["signed-cache"]) })
+    ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
+    for (const [id, t] of Object.entries(m.tools)) {
+      if (t.provenance.version !== t.version) { reasons.push(`${id}: mismatched version`) }
+      await pin(id, t.provenance, Math.max(hours, ...Object.keys(t.floors).map(k => m.policy.ages[k] ?? hours)))
     }
+    for (const [id, p] of Object.entries(m.acquisitions ?? {})) { await pin(id, p, hours) }
+    for (const group of ["repos", "references"] as const) {
+      for (const [id, entry] of Object.entries(m.workspace?.[group] ?? {})) {
+        const label = `Git ${group}/${id}`
+        if (entry.usage === "workspace") { row(label, [], "workspace content"); continue }
+        await check(label, async () => {
+          const repo = entry.url.match(/^https:\/\/github.com\/([\w.-]+\/[\w.-]+?)\.git$/)?.[1]
+          if (!repo || group !== "references") { throw new Error("mutable executable repository") }
+          row(label, classes, await gitAge(m, "github:" + repo, entry.ref, false, false, now))
+        })
+      }
+    }
+    if (m.compose) {
+      for (const path of await acquisitions(m.compose)) {
+        await check(`Compose ${path}`, () => {
+          if (!path.startsWith("image ")) { throw new Error("blocked build") }
+          row(`Compose ${path}`, classes, admitImage(m, path.slice(path.indexOf(": ") + 2)))
+        })
+      }
+    }
+    if (m.executor) {
+      for (const id of m.executor.catalogApps) { reasons.push(`blocked: Executor catalog ${id}`) }
+      for (const id of Object.keys(m.executor.apps)) { reasons.push(`blocked: Executor app ${id}`) }
+    }
+    for (const [id, bin] of [["Claude", m.claude ? "claude" : ""], ["Hex", m.hex?.executable]] as const) {
+      if (!bin) { continue }
+      await check(id, () => {
+        const child = Bun.spawnSync([bin, "--version"], { env: { ...process.env, DISABLE_AUTOUPDATER: "1" }, timeout: 5000 })
+        const version = child.stdout.toString().match(/\d+\.\d+(?:\.\d+)?/)?.[0]
+        if (!child.success || !version) { throw new Error("owner-installed version not observed") }
+        row(id, ["owner-installed"], { version })
+      })
+    }
+  })
+  const ok = !reasons.length
+  if (flags.includes("--json")) {
+    process.stdout.write(JSON.stringify({ ok, paths, blocked, reasons }) + "\n")
+  } else {
+    process.stdout.write("Path\tEvidence classes\tEvidence\n")
+    for (const p of paths) { process.stdout.write(`${p.path}\t${p.classes.join(", ")}\t${JSON.stringify(p.evidence ?? "")}\n`) }
+    for (const text of blocked) { process.stdout.write(`BLOCKED: ${text}\n`) }
+    for (const reason of reasons) { process.stdout.write(`REJECT: ${reason}\n`) }
   }
-  if (manifest.executor) {
-    for (const name of manifest.executor.catalogApps) { report(`UNSCREENED: Executor catalog ${name}`) }
-    for (const name of Object.keys(manifest.executor.apps)) { report(`UNSCREENED: Executor app ${name} dependencies`) }
-    report("UNSCREENED: Executor workspace uploads and server-side installs")
-  }
-  for (const gap of gaps) { report(`UNSCREENED: ${gap}`) }
-  for (const error of errors) { report(`REJECT: ${error}`) }
-  throw new Error(`cutover blocked: ${errors.length} admission error(s); Socket Firewall coverage missing`)
+  if (!ok) { process.exitCode = 1 }
 }

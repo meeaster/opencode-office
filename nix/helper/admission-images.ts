@@ -1,7 +1,7 @@
 import { age } from "./admission-packages.ts"
 
 export interface Images {
-  policy: { minimumReleaseAgeHours: number; sources: { registries: string[] } }
+  policy: { minimumReleaseAgeHours: number; sources: { registries: Array<string> } }
   imageLedger?: Record<string, { releaseDate: string; metadata: string }>
 }
 

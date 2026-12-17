@@ -1,4 +1,5 @@
-import { admitImage, type Images } from "../admission-images.ts"
+import { admitImage } from "../admission-images.ts"
+import type { Images } from "../admission-images.ts"
 import { createHmac, randomBytes } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { join } from "node:path"
@@ -180,7 +181,7 @@ function admit(m: Office, selected: Project) {
     if ("include" in doc || "models" in doc || "provider" in doc) { throw new Error("blocked: external Compose source") }
     for (const service of Object.values(doc.services)) {
       if ("build" in service || "extends" in service || "provider" in service || "models" in service ||
-          "volumes" in service && Array.isArray(service.volumes) && service.volumes.some(v => v?.type === "image")) {
+          "volumes" in service && Array.isArray(service.volumes) && service.volumes.some((v: unknown) => dict(v) && "type" in v && v.type === "image")) {
         throw new Error("blocked: Compose build or external image source")
       }
       if (!override || "image" in service) { admitImage(m, service.image ?? "") }

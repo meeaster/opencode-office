@@ -1,3 +1,4 @@
+import { list, object, parse, string } from "./admission-json.ts"
 import { createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -39,6 +40,24 @@ export function artifact(source: Artifact["source"], name: string, version: stri
   return { source, name, version, integrity, url: expected }
 }
 
+function parseArtifact(value: unknown) {
+  const p = object(value)
+  if (p.source !== "npm" && p.source !== "cargo") { throw new Error("unapproved package type") }
+  return artifact(p.source, string(p.name), string(p.version), string(p.integrity), string(p.url))
+}
+
+export function parseLedger(text: string) {
+  const ledger: Ledger = {}
+  for (const [url, raw] of Object.entries(parse(text))) {
+    if (url === "images") { continue }
+    const r = object(raw)
+    const pin = parseArtifact(raw)
+    if (pin.url !== url || r.verdict !== "allowed") { throw new Error("invalid ledger entry") }
+    ledger[url] = { ...pin, verdict: r.verdict, sfw: string(r.sfw), admitted: string(r.admitted), releaseDate: string(r.releaseDate) }
+  }
+  return ledger
+}
+
 export function inventory(root: string) {
   const set = new Map<string, Artifact>()
   function add(pin: Artifact) {
@@ -48,17 +67,16 @@ export function inventory(root: string) {
   const policy = join(root, "nix/policy")
   const packages = join(policy, "packages.json")
   if (existsSync(packages)) {
-    const pins: Record<string, Artifact> = JSON.parse(readFileSync(packages, "utf8"))
-    for (const pin of Object.values(pins)) {
-      add(artifact(pin.source, pin.name, pin.version, pin.integrity, pin.url))
+    const pins = parse(readFileSync(packages, "utf8"))
+    for (const item of Object.values(pins)) {
+      const pin = parseArtifact(item)
+      add(pin)
       if (pin.source !== "cargo") { continue }
-      const lock = Bun.TOML.parse(readFileSync(join(policy, pin.name + ".lock"), "utf8")) as {
-        package: Array<{ name: string; version: string; checksum: string; source?: string }>
-      }
-      for (const p of lock.package) {
+      const lock = object(Bun.TOML.parse(readFileSync(join(policy, pin.name + ".lock"), "utf8")))
+      for (const p of list(lock.package).map(object)) {
         if (!p.source && p.name === pin.name && p.version === pin.version) { continue }
         if (p.source !== "registry+https://github.com/rust-lang/crates.io-index") { throw new Error("unapproved crate") }
-        add(artifact("cargo", p.name, p.version, p.checksum))
+        add(artifact("cargo", string(p.name), string(p.version), string(p.checksum)))
       }
     }
   }
@@ -66,13 +84,13 @@ export function inventory(root: string) {
   for (const name of existsSync(tools) ? readdirSync(tools) : []) {
     const file = join(tools, name, "package-lock.json")
     if (!existsSync(file)) { continue }
-    const lock = JSON.parse(readFileSync(file, "utf8"))
+    const lock = parse(readFileSync(file, "utf8"))
     if (lock.lockfileVersion !== 3) { throw new Error("unsupported npm lock") }
-    for (const path of Object.keys(lock.packages)) {
+    for (const [path, raw] of Object.entries(object(lock.packages))) {
       if (!path) { continue }
-      const p = lock.packages[path]
+      const p = object(raw)
       if (!p.resolved) { throw new Error("missing npm URL") }
-      add(artifact("npm", p.name ?? path.split("node_modules/").pop(), p.version, p.integrity, p.resolved))
+      add(artifact("npm", string(p.name ?? path.split("node_modules/").pop()), string(p.version), string(p.integrity), string(p.resolved)))
     }
   }
   return [...set.values()].sort((a, b) => a.url.localeCompare(b.url))
@@ -100,17 +118,17 @@ export async function metadata(url: string) {
 export async function publication(pin: Artifact, query = metadata) {
   const { name, version, integrity } = pin
   if (pin.source === "npm") {
-    const data = JSON.parse(await query(`https://registry.npmjs.org/${name}`))
-    const dist = data.versions[version].dist
+    const data = parse(await query(`https://registry.npmjs.org/${name}`))
+    const dist = object(object(object(data.versions)[version]).dist)
     if (dist.integrity !== integrity || dist.tarball !== pin.url) { throw new Error(`registry mismatch: ${name}`) }
-    return String(data.time[version])
+    return string(object(data.time)[version])
   }
   const id = name.toLowerCase()
   const prefix = id.length < 3 ? String(id.length) : id.length === 3 ? `3/${id[0]}` : `${id.slice(0, 2)}/${id.slice(2, 4)}`
   const text = await query(`https://index.crates.io/${prefix}/${id}`)
-  const p = text.trim().split("\n").map(line => JSON.parse(line)).find(p => p.vers === version)
+  const p = text.trim().split("\n").map(parse).find(p => p.vers === version)
   if (p?.cksum !== integrity) { throw new Error(`registry mismatch: ${name}`) }
-  return String(p.pubtime)
+  return string(p.pubtime)
 }
 
 async function parallel<T>(items: Array<T>, fn: (item: T) => Promise<void>) {
