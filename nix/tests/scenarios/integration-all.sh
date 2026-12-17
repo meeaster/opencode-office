@@ -25,7 +25,7 @@ cat >>office.nix <<'NIX'
     baku.enable = true;
     browser.enable = true;
     chatgpt-apps = { enable = true; executorApp = true; opencodeMcp = true; };
-    claude.enable = true;
+    claude = { enable = true; provision = true; acceptLicense = true; };
     codex.enable = true;
     commit-hooks.enable = true;
     compose.enable = true;
@@ -93,6 +93,8 @@ cp policy /out/policy-check.txt
 grep 'cargo-xwin dependency 1 .*anomalyco/rune' policy
 grep 'baku dependency 1 .*anomalyco/baku' policy
 grep 'opencode .*opencode-linux-x64' policy
+grep -F "claude 2.1.331 (npm)" policy | grep "age, screened"
+grep -F "codex 0.171.0 (nixpkgs)" policy | grep "signed-cache"
 grep "Compose image executor: ghcr.io" policy
 grep "Compose build doop: https://github.com/kgoedecke/doop" policy
 grep "Git references/floci" policy

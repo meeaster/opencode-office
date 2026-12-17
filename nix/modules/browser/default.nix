@@ -78,6 +78,9 @@ in {
     deadbolt = lib.mkEnableOption "Windows Chrome native messaging bridge";
   };
   config = lib.mkIf cfg.enable {
+    office.manifest.acquisitions.chromium = lib.mkIf (!cfg.systemChrome) {
+      source = "nixpkgs"; inherit (pkgs.chromium) version;
+    };
     office.tools.agent-browser = { package = agent; bins = [ "agent-browser" ]; floors.browser = "0.43.0"; };
     office.tools.browse = lib.mkIf cfg.browse { package = browse; bins = [ "browse" ]; floors.browser = "0.4.0"; };
     office.agent.skills.browser-automation.source = skill;

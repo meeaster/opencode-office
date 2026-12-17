@@ -1,6 +1,9 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.office.shell;
+  firewall = import ../../policy/firewall.nix { inherit pkgs; toolchain = false; };
+  bundled = "${firewall}/bin/sfw";
+  font = pkgs.nerd-fonts.jetbrains-mono;
   hours = config.office.policy.minimumReleaseAgeHours;
   days = builtins.div (hours + 23) 24;
   wrappers = pkgs.runCommand "office-screened-commands" {} ''
@@ -21,6 +24,10 @@ let
         done
         rest="''${rest#:}"
         export PATH="''${rest%:}"
+        [[ -x ${lib.escapeShellArg cfg.firewallExecutable} ]] || {
+          echo "blocked: Socket Firewall executable unavailable" >&2
+          exit 1
+        }
         exec ${lib.escapeShellArg cfg.firewallExecutable} "''${0##*/}" "$@"
       ''} "$out/bin/$name"
     done
@@ -55,8 +62,8 @@ in {
     editZshrc = lib.mkEnableOption "appending the Office source line to the user's .zshrc";
     firewallExecutable = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "/.+");
-      default = null;
-      description = "Absolute path to an independently installed Socket Firewall executable.";
+      default = bundled;
+      description = "Socket Firewall executable for interactive wrapping; null disables wrappers.";
     };
     plugins = lib.mkOption { type = lib.types.listOf (lib.types.enum choices); default = choices; };
     theme = lib.mkOption { type = lib.types.enum [ "disabled" "powerlevel10k" ]; default = "powerlevel10k"; };
@@ -70,7 +77,10 @@ in {
     office.tools.bat = lib.mkIf (use "zsh-bat") { bins = [ "bat" ]; floors.shell = "0.26.1"; };
     office.seeds.shell.source = ../../../packages/shell/seed;
     office.manifest.acquisitions.zsh-bat = lib.mkIf (use "zsh-bat") batPin;
-    home.packages = [ pkgs.zsh ];
+    office.manifest.acquisitions.sfw = lib.mkIf (cfg.firewallExecutable == bundled && !config.office.policy.screening)
+      firewall.provenance;
+    office.manifest.acquisitions.shell-font = lib.mkIf theme { source = "nixpkgs"; inherit (font) version; };
+    home.packages = [ pkgs.zsh ] ++ lib.optional theme font;
     home.file.".local/share/office/init.zsh".text = ''
       [[ -o interactive ]] || return 0
       typeset -U path fpath

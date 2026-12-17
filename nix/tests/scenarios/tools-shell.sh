@@ -8,6 +8,11 @@ activate
 cmp "$ZDOTDIR/.zshrc" "$HOME/original"
 test ! -e "$HOME/.zshrc"
 pass "no startup edit without consent"
+jq -e '.acquisitions.sfw.version=="1.16.0" and .acquisitions["shell-font"].source=="nixpkgs"' "$MANIFEST"
+find -L "$HOME/.nix-profile/share/fonts" -iname '*JetBrainsMono*.ttf' -print -quit | grep JetBrainsMono
+screen=$(zsh -fic 'source "$HOME/.local/share/office/init.zsh"; whence -p npm')
+grep -E 'exec .?/nix/store/[^ ]+-office-sfw-1.16.0/bin/sfw' "$screen"
+pass "default wrappers bind the pinned firewall and the theme supplies a Nerd Font"
 # With or without the separate seeds module, exercise the actual prompt.
 cp "$(jq -r .seeds.shell "$MANIFEST")/p10k.zsh" "$HOME/office/shell/p10k.zsh"
 echo 'export FROM_SEED=yes' >"$HOME/office/shell/interactive.zsh"
@@ -32,13 +37,19 @@ PATH="$HOME/fake:$PATH" zsh -ic '
 cat "$HOME/output"
 test ! -e "$HOME/network"
 test -s "$HOME/.cache/fast-syntax-highlighting/secondary_theme.zsh"
+if zsh -ic 'npm --version' >"$HOME/missing" 2>&1; then fail "missing firewall"; fi
+grep -F "blocked: Socket Firewall executable unavailable" "$HOME/missing"
 printf '#!%s\necho "$@ $pnpm_config_minimum_release_age" > "$HOME/firewall"; exit 39\n' "$(command -v bash)" >"$HOME/fake/sfw"
 chmod +x "$HOME/fake/sfw"
 status=0
 zsh -ic 'path=("$HOME/fake" $path); cd /tmp; npm --version' || status=$?
 test "$status" = 39
 grep -Fx 'npm --version 4320' "$HOME/firewall"
-pass "firewall refusal propagated after changing directory"
+status=0
+zsh -ic 'cd /tmp; cargo --version' || status=$?
+test "$status" = 39
+grep -Fx 'cargo --version 4320' "$HOME/firewall"
+pass "missing firewall fails closed and npm and cargo propagate refusal after changing directory"
 grep -E '^cat=.*/bat$' "$HOME/output"
 pass "real prompt and four plugins, WSL fixture, no curl or wget at startup"
 sed -i '2i\  office.shell.theme = "disabled"; office.shell.plugins = [ "zsh-autosuggestions" "git" ];' office.nix

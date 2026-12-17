@@ -2,13 +2,15 @@ source /src/nix/modules/tools/admit.bash
 owner
 sed -i '$d' office.nix
 cat >>office.nix <<'NIX'
-  office.browser.enable = true;
+  office.browser = { enable = true; systemChrome = false; };
   office.agent-desktop.enable = true;
   office.opencode.enable = true;
 }
 NIX
 commit selected
 activate
+jq -e '.acquisitions.chromium.source=="nixpkgs" and .ownerInstalled.chrome==null' "$MANIFEST"
+grep -E 'AGENT_BROWSER_EXECUTABLE_PATH.*/nix/store/[^ ]+-chromium-[^ ]+/bin/chromium' "$(command -v agent-browser)"
 agent-browser --version
 browse --version
 if agent-desktop --version 2>"$HOME/absent"; then fail "unexpected Windows host"; fi

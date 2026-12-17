@@ -1,4 +1,4 @@
-{ pkgs }:
+{ pkgs, toolchain ? true }:
 let
   pin = pkgs.lib.importJSON ./sfw.json;
   sfw = pkgs.stdenvNoCC.mkDerivation {
@@ -12,7 +12,7 @@ let
     installPhase = ''install -Dm755 "$src" "$out/bin/sfw"'';
     passthru.provenance = pin;
   };
-in pkgs.buildEnv {
+in if !toolchain then sfw else pkgs.buildEnv {
   name = "office-admission";
   paths = [ sfw pkgs.nodejs_26 pkgs.cargo pkgs.rustc pkgs.gnutar pkgs.gzip pkgs.coreutils ];
 }
