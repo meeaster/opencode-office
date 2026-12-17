@@ -127,6 +127,32 @@ office up --upgrade
 office ready | jq -e '.loaded.skills | index("ticker") != null'
 rolled=$(pid)
 test "$rolled" != "$second"
+
+# Keep only future fixture inputs alive in the guest's private store overlay.
+# The old generation must really disappear, not just lose its profile link.
+plan=/nix/store/$(basename "$(jq -r .applied "$manifest")")
+cp "$manifest" old.json
+"$v2/activate"
+test "$plan" != "/nix/store/$(basename "$(jq -r .applied "$manifest")")"
+for future in "$restart" "$disabled"; do
+  nix-store --realise "$future" --add-root "$HOME/keep-$(basename "$future")"
+done
+for profile in "$HOME/.local/state/nix/profiles/home-manager" /nix/var/nix/profiles/per-user/dev/home-manager "$HOME/.nix-profile"; do
+  if [[ -L $profile ]]; then nix-env --profile "$profile" --delete-generations old; fi
+done
+nix-store --query --roots "$gen"
+nix-store --delete "$gen"
+test ! -e "$gen"
+nix-store --gc --max-freed 1
+nix-store --query --roots "$plan" | grep -F "$approved/"
+test -s "$(jq -r .plugins.scratch.bundle "$plan")"
+test "$(pid)" = "$rolled"
+kill -9 "$rolled"
+OFFICE_MANIFEST=$HOME/old.json office ready --timeout 150 | jq -e --argjson old "$rolled" '
+  .pid != $old and (.loaded.skills | index("ticker")) != null and
+  (.loaded.plugins | index("office.core.scratch")) != null'
+rolled=$(pid)
+pass "expired profiles and GC preserve the approved plugin closure across crash restart"
 "$restart/activate"
 test "$(pid)" != "$rolled"
 office ready | jq -e '.loaded.skills | index("signal") != null'

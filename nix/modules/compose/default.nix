@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 let
   inherit (lib) mkOption types;
   o = config.office;
@@ -7,6 +7,7 @@ let
 in {
   options.office.compose = {
     enable = lib.mkEnableOption "held Docker Compose projects";
+    dockerDirectory = mkOption { type = types.strMatching "/[^:]*"; default = "/usr/bin"; };
     services = mkOption {
       default = {};
       type = types.attrsOf (types.submodule {
@@ -41,7 +42,10 @@ in {
         services = lib.mapAttrs (_: s: s // { source = "${s.source}"; }) cfg.services;
         override = if cfg.override == null then null else "${cfg.override}";
       };
-      office.checks.compose = "office compose check";
+      office.lifecycle.compose = "${pkgs.writeShellScript "office-compose" ''
+        export PATH=${lib.escapeShellArg cfg.dockerDirectory}:"$PATH"
+        exec ${pkgs.callPackage ../../pkgs/office.nix {}}/bin/office compose "$@"
+      ''}";
     })
   ];
 }

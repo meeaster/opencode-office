@@ -133,8 +133,11 @@ jq '.compose.services.other = (.compose.services.worker | .secretFiles = {} | .s
 if OFFICE_MANIFEST=$HOME/bad office compose up; then fail scope; fi
 test ! -e "$HOME/docker.log"
 pass "one service group cannot interpolate another group's private variable"
-office compose up
+office up
 office compose check
+office status | jq -e '.providers.compose | contains("running: executor,worker")'
+if office check >"$HOME/check" 2> "$HOME/diagnostic"; then fail "executor setup not checked"; fi
+grep "run office apps setup first" "$HOME/diagnostic"
 old=$(<"$HOME/current")
 test "$(cat "$state/data/executor/highest-version")" = 2.0.0-beta.90
 test ! -e "$HOME/writes"
@@ -151,7 +154,7 @@ if office compose up --upgrade; then fail inspect; fi
 cmp "$record" "$HOME/old"
 rm "$HOME/fail"
 : >"$HOME/docker.log"
-office compose up --upgrade
+office up --upgrade
 awk '/ stop executor$/{s=NR} /^volume inspect .*executor-/{if (!s || up) exit 1; n++} /^cp -a/{cp++} / up -d /{if(n!=2||cp!=2)exit 1;up=1} END{exit !(s&&up&&n==2&&cp==2)}' "$HOME/docker.log"
 test "$(find "$state/compose/backups" -name '*.tar' | wc -l)" = 2
 if OFFICE_MANIFEST=$MANIFEST office compose up --upgrade; then fail downgrade; fi
@@ -231,7 +234,9 @@ test -e "$(<"$HOME/current")"
 pass "withdrawn service drops immediately and prunes plaintext; re-enable restores delivery"
 rm "$HOME/upgrade.yaml" worker.yaml
 mv "$workspace" "$HOME/offline"
-office compose down
+office down
+office release
+test ! -e "$HOME/.local/state/office/machine.json"
 test ! -e "$(<"$HOME/current")"
 grep ' down --remove-orphans$' "$HOME/docker.log"
 if grep -E ' down .* (-v|--volumes)|volume rm' "$HOME/docker.log"; then fail retention; fi

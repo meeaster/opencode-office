@@ -46,7 +46,7 @@ export async function claim(m: Manifest) {
   }
 }
 
-function object(value: unknown): value is { name?: unknown; stateDir?: unknown; dir?: unknown; unit?: unknown; services?: unknown; jobPrograms?: unknown } {
+function object(value: unknown): value is { name?: unknown; stateDir?: unknown; dir?: unknown; unit?: unknown; services?: unknown; lifecycle?: unknown; jobPrograms?: unknown } {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
@@ -109,9 +109,28 @@ async function verify(m: Manifest, id: string, approved: Approval, previous?: st
   return { pid, invocation }
 }
 
+// Provider programs receive the same recorded OFFICE_MANIFEST as the caller.
+// Status must stay a single JSON document even when a provider is unavailable.
+export function providers(m: Manifest, action: "up" | "down" | "status" | "check" | "withdraw", mode?: string, keep?: Manifest["lifecycle"]) {
+  const results: Record<string, string | { unavailable: string }> = {}
+  for (const [id, program] of Object.entries(m.lifecycle)) {
+    if (keep && Object.hasOwn(keep, id)) { continue }
+    const args = mode === "--upgrade" ? [action, mode] : [action]
+    const result = Bun.spawnSync([program, ...args], {
+      stderr: "inherit", stdout: action === "status" ? "pipe" : "inherit",
+    })
+    if (!result.success) {
+      if (action !== "status") { throw new Error(`${id}: ${action} failed`) }
+      results[id] = { unavailable: `${id} status failed` }
+    } else if (action === "status") { results[id] = result.stdout?.toString().trim() ?? "" }
+  }
+  return results
+}
+
 export async function up(m: Manifest, mode?: string) {
   if (!m.machine.managing) { return }
   await claim(m)
+  if (mode !== "--activation") { providers(m, "up", mode) }
   const approvals = records(m)
   mkdirSync(base(m), { recursive: true, mode: 0o700 })
   mkdirSync(directory, { recursive: true })
@@ -186,6 +205,7 @@ export function liveUnits(m: Manifest) {
 }
 
 export async function check(m: Manifest) {
+  providers(m, "check")
   const approvals = records(m)
   for (const id of Object.keys(m.services)) {
     if (!approvals[id] && !(id === "opencode" && m.opencode)) {
@@ -200,17 +220,18 @@ export async function check(m: Manifest) {
   checkTimers(m)
 }
 
-type Withdrawal = Pick<Manifest, "stateDir" | "name" | "services"> & { jobPrograms: Record<string, string> }
+type Withdrawal = Pick<Manifest, "stateDir" | "name" | "services" | "lifecycle"> & { jobPrograms: Record<string, string> }
 
 export function withdrawal(input: unknown): input is Withdrawal {
   return object(input) && typeof input.stateDir === "string" && typeof input.name === "string" &&
-    object(input.services) && object(input.jobPrograms)
+    object(input.services) && object(input.lifecycle) && object(input.jobPrograms)
 }
 
 export async function down(m: Manifest, next?: Withdrawal) {
   const approvals = records(m)
   const same = next?.stateDir === m.stateDir && next.name === m.name
-  if (!Object.keys(approvals).length && !existsSync(marker(m))) { return }
+  if (next && !existsSync(m.machine.claim)) { return }
+  if (!Object.keys(approvals).length && !Object.keys(m.lifecycle).length && !existsSync(marker(m))) { return }
   await claim(m)
   const failures: Array<string> = []
   if (existsSync(marker(m))) {
@@ -248,4 +269,5 @@ export async function down(m: Manifest, next?: Withdrawal) {
     } catch (error) { failures.push(String(error)) }
   }
   if (failures.length) { throw new Error(failures.join("; ")) }
+  providers(m, next ? "withdraw" : "down", undefined, same ? next.lifecycle : undefined)
 }

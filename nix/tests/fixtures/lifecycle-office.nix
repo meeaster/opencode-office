@@ -3,6 +3,8 @@
   office = {
     name = "personal";
     opencode.enable = true;
+    scratch.enable = true;
+    opencode.bundles.scratch.settings.revision = "ticker";
     opencode.server = {
       enable = true;
       passwordSecret = "server";

@@ -194,10 +194,10 @@ function hooks(m: Workspace, check: boolean) {
   if (!target && (check || !stat(receipt))) { return }
   const path = join(m.dir, ".git/hooks/pre-commit")
   const saved: unknown = stat(receipt)?.isFile() ? JSON.parse(readFileSync(receipt, "utf8")) : null
-  if (saved && (typeof saved !== "object" || !("dir" in saved) || typeof saved.dir !== "string" ||
+  if (saved !== null && (typeof saved !== "object" || !("dir" in saved) || typeof saved.dir !== "string" ||
     !("target" in saved) || typeof saved.target !== "string")) { throw new Error("invalid hook receipt") }
   const previous = saved ? saved.target : null
-  if (!check && saved && saved.dir !== m.dir) {
+  if (!check && saved && typeof saved.dir === "string" && saved.dir !== m.dir) {
     const old = join(saved.dir, ".git/hooks/pre-commit")
     if (stat(saved.dir)?.isDirectory() && stat(join(saved.dir, ".git"))?.isDirectory() &&
       directory(dirname(old)) && stat(old)?.isSymbolicLink() && readlinkSync(old) === previous) { rmSync(old) }

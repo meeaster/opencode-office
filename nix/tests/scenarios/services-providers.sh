@@ -18,6 +18,7 @@ sed -i '/office.atlassian/d;/office.datadog/d' office.nix
 sed -i '/office.design/d;$d' office.nix
 cat >>office.nix <<'NIX'
   office.name = "fixture-services";
+  office.compose.dockerDirectory = "/home/dev/fake";
   office.design = { enable = true; port = 48100; };
   office.aws = { enable = true; emulator = true; storage = "persistent"; };
   office.atlassian = { enable = true; twg = false; opencodeMcp = false; };

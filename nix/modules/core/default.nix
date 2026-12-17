@@ -10,7 +10,7 @@ let
   registry = type: mkOption { type = types.attrsOf type; default = {}; };
   record = options: registry (types.submodule { inherit options; });
   str = mkOption { type = types.str; };
-  managing = o.machine.manage || o.tools != {} || o.services != {} || o.agent.runtimes != [] ||
+  managing = o.machine.manage || o.tools != {} || o.services != {} || o.lifecycle != {} || o.agent.runtimes != [] ||
     lib.any (job: job.enable) (lib.attrValues o.jobs);
   claim = "${config.home.homeDirectory}/.local/state/office/machine.json";
   identity = pkgs.writeText "office-owner.json" (builtins.toJSON {
@@ -40,6 +40,7 @@ in {
     };
     checks = registry types.str;
     secrets = record { path = mkOption { type = runtimePath; }; };
+    lifecycle = registry types.str;
     services = record {
       unit = str;
       afterUpgrade = mkOption { type = types.enum [ "hold" "restart" ]; default = "hold"; };
@@ -55,7 +56,7 @@ in {
     }) o.jobs;
     home.packages = lib.optional o.helper.enable helper;
     office.manifest = {
-      inherit (o) name dir stateDir jobs services policy;
+      inherit (o) name dir stateDir jobs services lifecycle policy;
       machine = { inherit claim managing; };
       seeds = lib.mapAttrs (_: seed: "${seed.source}") o.seeds;
       secrets = lib.mapAttrs (_: secret: secret.path) o.secrets;

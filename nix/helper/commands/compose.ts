@@ -311,7 +311,7 @@ function backup(project: string, dir: string, groups: Array<Group>) {
 }
 
 export default async function (m: Office, args: Array<string>) {
-  if (!["up", "up --upgrade", "down", "check", "status"].includes(args.join(" "))) {
+  if (!["up", "up --upgrade", "down", "withdraw", "check", "status"].includes(args.join(" "))) {
     throw new Error("usage: office compose up [--upgrade]|down|check|status")
   }
   const [op, upgrade] = args
@@ -322,7 +322,7 @@ export default async function (m: Office, args: Array<string>) {
     throw new Error("invalid applied Compose record")
   }
   const previous = projectFiles(m, old, join(root, "previous"))
-  if (op === "down") {
+  if (op === "down" || op === "withdraw") {
     if (previous.services.size) {
       previous.run(["down", "--remove-orphans"])
     }
@@ -330,6 +330,7 @@ export default async function (m: Office, args: Array<string>) {
       sweep(group)
     }
     prune(root)
+    if (op === "withdraw") { rmSync(receipt, { force: true }) }
     return
   }
   const desired = await definitions(m.compose)
