@@ -1,8 +1,12 @@
 import { list, object, parse, string } from "./admission-json.ts"
 import { metadata } from "./admission-packages.ts"
 
+export function approvedBranch(repo: string) {
+  return repo === "github:NixOS/nixpkgs" ? "nixos-26.11" : repo === "github:nix-community/home-manager" ? "release-26.11" : "HEAD"
+}
+
 export function compareURL(repo: string, rev: string) {
-  const branch = repo === "github:NixOS/nixpkgs" ? "nixos-26.11" : repo === "github:nix-community/home-manager" ? "release-26.11" : "HEAD"
+  const branch = approvedBranch(repo)
   return `https://api.github.com/repos/${repo.slice(7)}/compare/${branch}...${rev}?per_page=1`
 }
 

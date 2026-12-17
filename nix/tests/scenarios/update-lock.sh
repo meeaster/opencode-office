@@ -36,3 +36,58 @@ grep -Fx dirty unrelated
 test "$(git -C "$HOME/ticker" rev-parse HEAD)" = "$(jq -r .nodes.ticker.locked.rev flake.lock)"
 build
 pass "Git persists exactly two updater-owned files, preserves unrelated work and rebuilds frozen"
+# Graft an upstream lock with a new local, approved dependency. Only the test
+# process advances time; observations are actual ancestor checks in the fixture.
+mkdir "$HOME/graph" "$HOME/upstream"
+cp flake.lock "$HOME/graph/"
+git init -q "$HOME/dependency"
+(cd "$HOME/dependency"; echo '{ outputs = _: {}; }' >flake.nix; commit new)
+(cd "$HOME/upstream"; echo '{ inputs.dep.url = "git+file:///home/dev/dependency"; outputs = _: {}; }' >flake.nix; nix flake lock)
+jq '.policy.sources.flakes+=["file:///home/dev/dependency"] | .stateDir="/home/dev/graph-test"' \
+  "$(build)/home-files/.local/share/office/current.json" >"$HOME/graph-manifest"
+export OFFICE_MANIFEST="$HOME/graph-manifest"
+cat >"$HOME/graph-test.ts" <<'TS'
+import { importGraph } from "/src/nix/helper/update-source.ts"
+import assert from "node:assert/strict"
+const dir = "/home/dev/graph"
+const file = dir+"/flake.lock"
+const lock = await Bun.file(file).json()
+const check = (...args) => {
+  const child = Bun.spawnSync(["bun","--no-install","/src/nix/helper/main.ts","policy","admit",dir,"--json",...args])
+  return JSON.parse(child.stdout.toString())
+}
+const initial = check()
+assert.equal(initial.ok,false)
+assert.equal(initial.reasons.length,2)
+const first = await Bun.file("/home/dev/graph-test/admission/first-seen.json").json()
+const now = Math.max(...Object.values(first).map(r=>Date.parse(r.time))) + 72*3600000
+await Bun.write("/home/dev/clock.js","Date.now = () => Number(process.env.FIXTURE_TIME)")
+process.env.FIXTURE_TIME = String(now)
+function timed(...args) {
+  const child = Bun.spawnSync(["bun","--no-install","--preload","/home/dev/clock.js","/src/nix/helper/main.ts","policy","admit",dir,"--json",...args])
+  return JSON.parse(child.stdout.toString())
+}
+const hash = lock.nodes.ticker.locked.narHash
+delete lock.nodes.ticker.locked.narHash
+await Bun.write(file, JSON.stringify(lock))
+assert.equal(timed().ok,false)
+const before = timed("--before-prefetch=ticker")
+assert.equal(before.ok,false)
+assert.equal(before.prefetchAllowed,true)
+lock.nodes.ticker.locked.narHash = hash
+importGraph(lock,"ticker","/home/dev/upstream")
+await Bun.write(file, JSON.stringify(lock))
+const pending = timed()
+assert.equal(pending.ok,false)
+assert.deepEqual(pending.reasons,["input dep: younger than 72 hours"])
+const row = pending.paths.find(p=>p.path==="input dep")
+assert.equal(row.evidence.kind,"first-seen-pending")
+assert.equal(Date.parse(row.evidence.eligibleFrom),now+72*3600000)
+process.env.FIXTURE_TIME = String(now+72*3600000-1)
+assert.equal(timed().ok,false)
+process.env.FIXTURE_TIME = String(now+72*3600000)
+assert.equal(timed().ok,true)
+assert.equal(lock.nodes.ticker.inputs.dep,"dep")
+console.log("PASS: revision gate before hash; full transitive lock deferred then eligible at 72h")
+TS
+bun --no-install "$HOME/graph-test.ts"

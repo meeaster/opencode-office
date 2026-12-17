@@ -51,7 +51,7 @@ function parsePin(data: unknown): Pin {
   }
 }
 
-function readInputs(path: string) {
+function readInputs(path: string, prefetch?: string) {
   const lock = parse(readFileSync(path, "utf8"))
   const nodes = object(lock.nodes)
   const inputs: Record<string, Lock> = {}
@@ -69,13 +69,14 @@ function readInputs(path: string) {
     if (id === lock.root) { continue }
     const p = object(object(entry).locked)
     inputs[id] = {
-      type: string(p.type), rev: string(p.rev), narHash: string(p.narHash),
+      type: string(p.type), rev: string(p.rev), narHash: id === prefetch && p.narHash === undefined ? "" : string(p.narHash),
       host: p.host === undefined ? undefined : string(p.host),
       owner: p.owner === undefined ? undefined : string(p.owner),
       repo: p.repo === undefined ? undefined : string(p.repo),
       url: p.url === undefined ? undefined : string(p.url),
     }
   }
+  if (prefetch && inputs[prefetch]?.narHash !== "") { throw new Error("expected one unhashed prefetch input") }
   return inputs
 }
 const hash = (p: Pin) => p.hash ?? p.sha256
@@ -147,8 +148,9 @@ export default async function policy(m: Admission, args: Array<string>) {
   const [op, dir] = args
   const admit = op === "admit"
   const flags = args.slice(admit ? 2 : 1)
-  if ((admit ? !dir || dir.startsWith("-") : op !== "check") ||
-      flags.some(f => f !== "--json" && (!admit || !["--screen", "--verify-metadata"].includes(f)))) {
+  const prefetch = flags.find(f => /^--before-prefetch=[\w.-]+$/.test(f))?.split("=")[1]
+  if ((prefetch && (!admit || !flags.includes("--json") || flags.includes("--screen"))) || (admit ? !dir || dir.startsWith("-") : op !== "check") ||
+      flags.some(f => f !== "--json" && !(prefetch && f === `--before-prefetch=${prefetch}`) && (!admit || !["--screen", "--verify-metadata"].includes(f)))) {
     throw new Error("usage: office policy check [--json] | admit FLAKE-DIR [--json] [--verify-metadata] [--screen]")
   }
   const verify = flags.includes("--verify-metadata")
@@ -212,13 +214,17 @@ export default async function policy(m: Admission, args: Array<string>) {
     if (!Number.isInteger(hours) || hours < 72) { throw new Error("minimum age must be at least 72 hours") }
     const root = admit ? resolve(dir) : ""
     const folder = join(root, "nix/policy")
-    const inputs = admit ? readInputs(join(root, "flake.lock")) : m.lockedInputs
+    const inputs = admit ? readInputs(join(root, "flake.lock"), prefetch) : m.lockedInputs
     if (!Object.keys(inputs).length) { throw new Error("missing consumer lock metadata") }
     for (const [id, lock] of Object.entries(inputs)) {
       await check(`input ${id}`, async () => {
-        if (!/^sha256-[A-Za-z0-9+/]{43}=$/.test(lock?.narHash)) { throw new Error("missing input narHash") }
+        if (id !== prefetch && !/^sha256-[A-Za-z0-9+/]{43}=$/.test(lock?.narHash)) { throw new Error("missing input narHash") }
         const repo = source(lock)
         const evidence = await gitAge(m, repo, lock.rev, admit, verify, now)
+        if (id === prefetch) {
+          row(`input ${id}`, ["source-approved", "age"], { ...evidence, repo, rev: lock.rev })
+          return
+        }
         if (evidence.narHash && evidence.narHash !== lock.narHash) { throw new Error("changed input narHash") }
         row(`input ${id}`, classes, { ...evidence, repo, rev: lock.rev, narHash: lock.narHash })
       })
@@ -344,7 +350,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   }
   const ok = !reasons.length
   if (flags.includes("--json")) {
-    process.stdout.write(JSON.stringify({ ok, paths, blocked, reasons, traffic }) + "\n")
+    process.stdout.write(JSON.stringify({ ok: ok && !prefetch, prefetchAllowed: prefetch && ok, paths, blocked, reasons, traffic }) + "\n")
   } else {
     process.stdout.write(`${traffic.metadata}\n${traffic.downloads}\n`)
     process.stdout.write("Path\tEvidence classes\tEvidence\n")

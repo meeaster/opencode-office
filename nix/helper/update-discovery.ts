@@ -1,3 +1,4 @@
+import { approvedBranch, compareURL } from "./admission-authority.ts"
 import type { GitRecord } from "./admission-git.ts"
 import type { Manifest } from "./runtime.ts"
 
@@ -42,7 +43,8 @@ interface Revision {
 }
 export interface Lock {
   root: string
-  nodes: Record<string, { inputs: Record<string, string>; original: Revision; locked: Revision }>
+  version: number
+  nodes: Record<string, { flake?: boolean; inputs: Record<string, string | string[]>; original: Revision; locked: Revision }>
 }
 export type Pins = Record<string, Pin>
 export type Seen = Record<string, GitRecord>
@@ -97,80 +99,115 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
   const deferred: Array<string> = []
   const inputs: Array<string> = []
   const hours = Math.max(72, m.policy.minimumReleaseAgeHours)
+  const outcomes: Record<string, string> = {}
+  function blocked(label: string, error: unknown) {
+    const reason = error instanceof Error ? error.message : "metadata query failed"
+    outcomes[label] = reason.startsWith("blocked:") ? reason : "blocked: " + reason
+  }
   for (const [id, pin] of Object.entries(pins)) {
-    if (id !== "opencode" || pin.recipe !== "github-release" || pin.source !== "upstream-release" ||
-        !stable.test(pin.version) || pin.url !== releaseUrl(pin.version) || pin.metadata !== metadata(pin.version) ||
-        !/^[0-9a-f]{64}$/.test(pin.hash) || !date(pin.releaseDate)) {
-      throw new Error("blocked: invalid pins.json release provenance")
-    }
-    const tool = m.tools[id]
-    if (!tool || tool.hold) { continue }
-    if (tool.version !== pin.version) { throw new Error("conflict: applied OpenCode differs from pins.json") }
-    const minimum = Math.max(hours, ...Object.keys(tool.floors).map(key => m.policy.ages[key] ?? 0))
-    const releases = await get(`${api}${repo}/releases?per_page=100`)
-    if (!Array.isArray(releases) || !releases.every(release)) { throw new Error("invalid releases") }
-    let best = pin
-    for (const release of releases) {
-      const tag = release.tag_name
-      const version = tag.slice(1)
-      if (release.draft !== false || release.prerelease !== false || !tag.startsWith("v") || !stable.test(version) ||
-          Bun.semver.order(version, best.version) <= 0) { continue }
-      if (date(release.published_at) > now - minimum * 3_600_000) {
-        deferred.push(`${id} ${version}: younger than ${minimum}h`)
-        continue
+    const label = "pin " + id
+    outcomes[label] = "current"
+    try {
+      if (id !== "opencode" || pin.recipe !== "github-release" || pin.source !== "upstream-release" ||
+          !stable.test(pin.version) || pin.url !== releaseUrl(pin.version) || pin.metadata !== metadata(pin.version) ||
+          !/^[0-9a-f]{64}$/.test(pin.hash) || !date(pin.releaseDate)) {
+        throw new Error("blocked: invalid pins.json release provenance")
       }
-      if (Object.values(tool.floors).some(floor => Bun.semver.order(version, floor) < 0)) { continue }
-      const file = release.assets.find(a => a.name === asset)
-      if (!file || file.browser_download_url !== releaseUrl(version) || !/^sha256:[0-9a-f]{64}$/.test(file.digest)) {
-        throw new Error("blocked: invalid OpenCode release asset")
+      const tool = m.tools[id]
+      if (!tool || tool.hold) { outcomes[label] = tool ? "held" : "disabled"; continue }
+      if (tool.version !== pin.version) { throw new Error("conflict: applied OpenCode differs from pins.json") }
+      const minimum = Math.max(hours, ...Object.keys(tool.floors).map(key => m.policy.ages[key] ?? 0))
+      const releases = await get(`${api}${repo}/releases?per_page=100`)
+      if (!Array.isArray(releases) || !releases.every(release)) { throw new Error("invalid releases") }
+      let best = pin
+      for (const release of releases) {
+        const tag = release.tag_name
+        const version = tag.slice(1)
+        if (release.draft !== false || release.prerelease !== false || !tag.startsWith("v") || !stable.test(version) ||
+            Bun.semver.order(version, best.version) <= 0) { continue }
+        if (date(release.published_at) > now - minimum * 3_600_000) {
+          deferred.push(`${id} ${version}: younger than ${minimum}h`)
+          continue
+        }
+        if (Object.values(tool.floors).some(floor => Bun.semver.order(version, floor) < 0)) { continue }
+        const file = release.assets.find(a => a.name === asset)
+        if (!file || file.browser_download_url !== releaseUrl(version) || !/^sha256:[0-9a-f]{64}$/.test(file.digest)) {
+          throw new Error("blocked: invalid OpenCode release asset")
+        }
+        if (date(file.created_at) > now - minimum * 3_600_000) {
+          deferred.push(`${id} ${version}: asset younger than ${minimum}h`)
+          continue
+        }
+        best = { ...pin, version, releaseDate: release.published_at, url: file.browser_download_url,
+          metadata: metadata(version), hash: file.digest.slice(7) }
       }
-      if (date(file.created_at) > now - minimum * 3_600_000) {
-        deferred.push(`${id} ${version}: asset younger than ${minimum}h`)
-        continue
-      }
-      best = { ...pin, version, releaseDate: release.published_at, url: file.browser_download_url,
-        metadata: metadata(version), hash: file.digest.slice(7) }
-    }
-    if (best !== pin) {
-      changes.push(`${id} ${pin.version} -> ${best.version}`)
-      pins[id] = best
-    }
+      if (best !== pin) {
+        changes.push(`${id} ${pin.version} -> ${best.version}`)
+        pins[id] = best
+        outcomes[label] = "available"
+      } else if (deferred.some(d => d.startsWith(id + " "))) { outcomes[label] = "deferred" }
+    } catch (error) { blocked(label, error) }
   }
   for (const [id, source] of Object.entries(m.update.inputs)) {
-    const key = lock.nodes[lock.root].inputs[id]
-    const node = typeof key === "string" && lock.nodes[key]
-    if (!node || !m.policy.sources?.flakes.includes("github:" + source) || !/^[\w.-]+$/.test(id) || !/^[\w.-]+\/[\w.-]+$/.test(source) ||
-        ![node.locked, node.original].every(r => r.type === "github" && !r.host && `${r.owner}/${r.repo}` === source) ||
-        !/^[0-9a-f]{40}$/.test(node.locked.rev ?? "")) { throw new Error("blocked: unexpected flake source") }
-    if (node.original.rev) { continue }
-    const ref = node.original.ref ? `&sha=${encodeURIComponent(node.original.ref)}` : ""
-    const commits = await get(`${api}${source}/commits?per_page=100${ref}`)
-    if (!Array.isArray(commits) || !commits.every(commit)) { throw new Error("invalid commits") }
-    const current = commits.findIndex(c => c.sha === node.locked.rev)
-    if (current < 0) { throw new Error(`blocked: ${id} baseline outside GitHub history window`) }
-    let selected: Commit | undefined
-    for (const c of commits.slice(0, current)) {
-      if (!/^[0-9a-f]{40}$/.test(c.sha)) { throw new Error("blocked: invalid GitHub revision") }
-      const identity = `github:${source}/${c.sha}`
-      const url = `${api}${source}/commits/${c.sha}`
-      if (!seen[identity] && c === commits[0]) {
-        const observed = await get(url)
-        if (Array.isArray(observed) || observed.sha !== c.sha) { throw new Error("blocked: GitHub revision mismatch") }
-        seen[identity] = { kind: "first-seen", time: new Date(clock()).toISOString(), metadata: url }
+    const label = "input " + id
+    outcomes[label] = "current"
+    try {
+      const key = lock.nodes[lock.root].inputs[id]
+      const node = typeof key === "string" && lock.nodes[key]
+      if (!node || !m.policy.sources?.flakes.includes("github:" + source) || !/^[\w.-]+$/.test(id) || !/^[\w.-]+\/[\w.-]+$/.test(source) ||
+          ![node.locked, node.original].every(r => r.type === "github" && !r.host && `${r.owner}/${r.repo}` === source) ||
+          !/^[0-9a-f]{40}$/.test(node.locked.rev ?? "")) { throw new Error("blocked: unexpected flake source") }
+      if (node.original.rev) { outcomes[label] = "fixed"; continue }
+      const repository = "github:" + source
+      const branch = approvedBranch(repository)
+      if (node.original.ref && node.original.ref !== branch) {
+        throw new Error("blocked: branch requires owner review")
       }
-      const evidence = seen[identity]
-      if (!evidence || evidence.kind !== "first-seen" || evidence.metadata !== url) { continue }
-      const first = Date.parse(evidence.time)
-      if (!Number.isSafeInteger(first) || first <= 0) { throw new Error("blocked: invalid first-seen ledger") }
-      if (first <= now - hours * 3_600_000) { selected = c; break }
-    }
-    if (selected) {
-      node.locked.rev = selected.sha
-      node.locked.lastModified = date(selected.commit.committer.date) / 1000
-      delete node.locked.narHash
-      inputs.push(key)
-      changes.push(`${id} -> ${selected.sha}`)
-    } else if (current) { deferred.push(`${id}: first seen less than ${hours}h ago`) }
+      // Anchor subsequent pages to the initial tip even if the branch moves.
+      const history: Array<Commit> = []
+      let current = -1
+      for (let page = 1; current < 0; page++) {
+        const ref = history[0]?.sha ?? branch
+        const suffix = page === 1 ? "" : `&page=${page}`
+        const commits = await get(`${api}${source}/commits?per_page=100&sha=${encodeURIComponent(ref)}${suffix}`)
+        if (!Array.isArray(commits) || !commits.every(commit) ||
+            commits.some(c => !/^[0-9a-f]{40}$/.test(c.sha))) { throw new Error("invalid commits") }
+        if (page > 1 && commits[0]?.sha === history[0].sha) { throw new Error("non-advancing history") }
+        history.push(...commits)
+        current = history.findIndex(c => c.sha === node.locked.rev)
+        if (current < 0 && commits.length < 100) { throw new Error("blocked: baseline not in approved history") }
+      }
+      let selected: Commit | undefined
+      let next = Infinity
+      for (const c of history.slice(0, current)) {
+        const identity = `${repository}/${c.sha}`
+        const url = compareURL(repository, c.sha)
+        if (seen[identity]?.metadata !== url && c === history[0]) {
+          const observed = await get(`${api}${source}/commits/${c.sha}`)
+          if (Array.isArray(observed) || observed.sha !== c.sha) { throw new Error("blocked: GitHub revision mismatch") }
+          // The branch listing, not the object lookup, establishes membership.
+          seen[identity] = { kind: "first-seen", time: new Date(clock()).toISOString(), metadata: url }
+        }
+        const evidence = seen[identity]
+        if (!evidence || evidence.kind !== "first-seen" || evidence.metadata !== url) { continue }
+        const first = Date.parse(evidence.time)
+        if (!Number.isSafeInteger(first) || first <= 0) { throw new Error("blocked: invalid first-seen ledger") }
+        next = Math.min(next, first + hours * 3_600_000)
+        if (first <= now - hours * 3_600_000) { selected = c; break }
+      }
+      if (selected) {
+        const lastModified = date(selected.commit.committer.date) / 1000
+        node.locked.rev = selected.sha
+        node.locked.lastModified = lastModified
+        delete node.locked.narHash
+        inputs.push(key)
+        changes.push(`${id} -> ${selected.sha}`)
+        outcomes[label] = "available"
+      } else if (current) {
+        outcomes[label] = `deferred: eligible from ${new Date(next).toISOString()}`
+        deferred.push(`${id}: ${outcomes[label]}`)
+      }
+    } catch (error) { blocked(label, error) }
   }
-  return { changes, deferred, inputs }
+  return { changes, deferred, inputs, outcomes }
 }

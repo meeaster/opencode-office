@@ -56,17 +56,34 @@ release.assets[0].created_at = "2026-12-17T00:00:00Z"
 assert.equal((await check(now+72*3600000)).changes.length,1)
 release.assets[0].created_at = release.published_at
 m.policy.sources.flakes = []
-await assert.rejects(check(now), /unexpected flake source/)
+const partial = await check(now+72*3600000)
+assert.match(partial.outcomes["input test"], /blocked: unexpected flake source/)
+assert.deepEqual(partial.changes, ["opencode 2.5.1 -> 2.5.2"])
 m.policy.sources.flakes = ["github:example/test"]
 console.log("PASS: stricter consumer age, floor, replacement asset age and unapproved source")
 release.assets[0].digest = "bad"
-await assert.rejects(check(now+72*3600000), /invalid OpenCode release asset/)
+const other = await check(now+72*3600000)
+assert.match(other.outcomes["pin opencode"], /blocked: invalid OpenCode release asset/)
+assert.deepEqual(other.changes, ["test -> "+commits[0].sha])
 delete release.published_at
-await assert.rejects(check(now), /invalid metadata date/)
+assert.match((await check(now)).outcomes["pin opencode"], /invalid metadata date/)
 pins.opencode.url = "https://example.invalid/"
-await assert.rejects(check(now), /invalid pins.json/)
+assert.match((await check(now)).outcomes["pin opencode"], /invalid pins.json/)
 console.log("PASS: exact hold, rejected hash, date and provenance")
 server.stop()
+const busy = Array.from({length:207}, (_,i) => ({...commits[0],sha:(i+1).toString(16).padStart(40,"0")}))
+busy.push(...commits)
+const pages = []
+const advanced = await discover(m, structuredClone(lock), {}, seen, () => now+72*3600000, async url => {
+  if (url.endsWith("/"+busy[0].sha)) return busy[0]
+  const page = Number(new URL(url).searchParams.get("page") ?? "1")
+  pages.push(page)
+  if (page>1) assert.equal(new URL(url).searchParams.get("sha"), busy[0].sha)
+  return busy.slice((page-1)*100,page*100)
+})
+assert.deepEqual(pages,[1,2,3])
+assert.deepEqual(advanced.changes,["test -> "+commits[0].sha])
+console.log("PASS: previously observed eligible tip reached behind 207 fresh commits; blocked sources independent")
 TS
 cd "$HOME"
 bun discover.ts

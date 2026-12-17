@@ -120,3 +120,57 @@ export function candidateManifest(value: unknown): value is Office {
     record(value.services) && record(value.jobPrograms) && record(value.lifecycle) && record(value.update) &&
     record(value.machine) && record(value.tools)
 }
+
+// Merge the prefetched input's lock as data. Running `nix flake update` here
+// could fetch a newly introduced transitive input before we've seen its lock.
+export function importGraph(lock: Lock, name: string, path: string) {
+  const id = lock.nodes[lock.root].inputs[name]
+  if (typeof id !== "string") { throw new Error("invalid root input") }
+  const parent = lock.nodes[id]
+  const file = join(path, "flake.lock")
+  if (!existsSync(file)) {
+    if (Object.keys(parent.inputs ?? {}).length) { throw new Error("input lost its transitive lock; review manually") }
+    return
+  }
+  if (realpathSync(file) !== file) { throw new Error("linked input lock") }
+  const incoming = json(file, sourceLock)
+  if (incoming.version !== 7) { throw new Error("unsupported transitive lock") }
+  const old = parent.inputs ?? {}
+  delete parent.inputs
+  // Keep nodes shared with other roots. Unshared names can be reused.
+  const keep = new Set<string>()
+  function visit(key: string) {
+    if (keep.has(key)) { return }
+    keep.add(key)
+    for (const edge of Object.values(lock.nodes[key].inputs ?? {})) {
+      if (typeof edge === "string") { visit(edge) }
+    }
+  }
+  visit(lock.root)
+  for (const key of Object.keys(lock.nodes)) {
+    if (!keep.has(key)) { delete lock.nodes[key] }
+  }
+  const ids = new Map([[incoming.root, id]])
+  for (const key of Object.keys(incoming.nodes)) {
+    if (key === incoming.root) { continue }
+    let unique = key
+    for (let n = 2; keep.has(unique); n++) { unique = `${key}_${n}` }
+    keep.add(unique)
+    ids.set(key, unique)
+  }
+  for (const [key, node] of Object.entries(incoming.nodes)) {
+    const root = key === incoming.root
+    const target = root ? parent : structuredClone(node)
+    if (node.inputs) {
+      target.inputs = Object.fromEntries(Object.entries(node.inputs).map(([input, edge]) => {
+        if (root && Array.isArray(old[input]) && old[input][0] !== name) {
+          throw new Error("consumer follows override requires owner review")
+        }
+        const mapped = Array.isArray(edge) ? [name, ...edge] : ids.get(edge)
+        if (!mapped) { throw new Error("missing transitive lock edge") }
+        return [input, mapped]
+      }))
+    }
+    if (!root) { Object.defineProperty(lock.nodes, ids.get(key)!, { value: target, configurable: true, writable: true, enumerable: true }) }
+  }
+}

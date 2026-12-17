@@ -19,6 +19,7 @@ cat >"$HOME/discover.ts" <<'TS'
 import update from "/src/nix/helper/commands/update.ts"
 const m = await Bun.file(process.env.MANIFEST).json()
 const {opencode:pin} = await Bun.file("/src/nix/modules/update/pins.json").json()
+m.update.inputs.unapproved = "fixture/unknown"
 const hash = process.argv[2] === "corrupt" ? "0".repeat(64) : pin.hash
 await update(m, [], async () => [{
   tag_name:"v"+pin.version, draft:false, prerelease:false, published_at:pin.releaseDate,
@@ -33,6 +34,7 @@ test "$(opencode --version)" = 'opencode v2.5.0'
 pass "real policy admit refused altered release before build"
 bun --no-install "$HOME/discover.ts"
 test "$(opencode --version)" = 'opencode v2.5.1'
+jq -e '.outcomes["input unapproved"]=="blocked: unexpected flake source" and .outcomes["pin opencode"]=="updated"' "$(jq -r .stateDir "$MANIFEST")/updates/last.json"
 cmp pins.json /src/nix/modules/update/pins.json
 test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = pins.json
 office policy check --json | jq -e '.ok'

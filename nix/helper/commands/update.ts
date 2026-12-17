@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
+import { copyFileSync, readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { guardUpdate, reconcileServices, snapshotServices } from "../lifecycle.ts"
@@ -6,7 +6,7 @@ import type { Lock, Office, Pins, Seen } from "../update-discovery.ts"
 import { discover, github } from "../update-discovery.ts"
 import { observationPath, observations } from "../admission-git.ts"
 import { nixOptions } from "../admission-nix.ts"
-import { checkout, json, run, write, candidateManifest, sourceLock, sourcePins, generationList } from "../update-source.ts"
+import { checkout, importGraph, json, run, write, candidateManifest, sourceLock, sourcePins, generationList } from "../update-source.ts"
 import { secret } from "../runtime.ts"
 
 const manifest = ".local/share/office/current.json"
@@ -25,14 +25,18 @@ function linkedGeneration(value: unknown): value is { gen: string; profileLink: 
     "profileLink" in value && typeof value.profileLink === "string"
 }
 
-function admit(m: Office, source: string) {
-  const child = Bun.spawnSync([...m.update.admitCommand, source, "--json"], { stderr: "inherit" })
-  const verdict: unknown = child.success && JSON.parse(child.stdout.toString())
-  if (!verdict || typeof verdict !== "object" || !("ok" in verdict) || verdict.ok !== true) {
-    throw new Error("blocked: policy admission refused")
+function admit(m: Office, source: string, beforePrefetch?: string) {
+  const args = beforePrefetch ? [`--before-prefetch=${beforePrefetch}`] : []
+  const child = Bun.spawnSync([...m.update.admitCommand, source, "--json", ...args], { stderr: "inherit" })
+  const verdict = JSON.parse(child.stdout.toString() || "null")
+  if (child.success && (verdict?.ok === true || (beforePrefetch && verdict?.prefetchAllowed === true))) { return }
+  const pending = verdict?.paths?.filter((p: { evidence?: { kind?: string } }) => p.evidence?.kind === "first-seen-pending")
+  if (pending?.length && pending.length === verdict.reasons?.length) {
+    const dates = pending.map((p: { evidence: { eligibleFrom: string } }) => p.evidence.eligibleFrom)
+    throw new Error(`deferred: eligible from ${dates.sort().at(-1)}`)
   }
+  throw new Error("policy admission refused: " + (verdict?.reasons?.join("; ") ?? "no verdict"))
 }
-
 const keys = (value: Office["services"] | Office["jobPrograms"]) => Object.keys(value).sort().join("\0")
 function preflight(m: Office, next: Office, gen: string, pins: Pins) {
   if (m.name !== next.name || m.dir !== next.dir || m.stateDir !== next.stateDir ||
@@ -65,7 +69,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
   const history = join(state, "history.json")
   const ledger = observationPath(m.stateDir)
   const seen: Seen = observations(m.stateDir)
-  const result = { phase: "baseline", changes: [] as Array<string>, deferred: [] as Array<string>, pending: [] as Array<string>,
+  const result = { outcomes: {} as Record<string, string>, phase: "baseline", changes: [] as Array<string>, deferred: [] as Array<string>, pending: [] as Array<string>,
     outside: m.claude ? ["owner-installed Claude"] : [] }
   function report(status: string) {
     const record = { ...result, status, at: new Date().toISOString() }
@@ -88,9 +92,13 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       const latest = observations(m.stateDir)
       write(ledger, { ...seen, ...latest })
     }
+    result.outcomes = plan.outcomes
     result.changes = plan.changes
     result.deferred = plan.deferred
-    if (!plan.changes.length) { return report(plan.deferred.length ? "deferred" : "current") }
+    if (!plan.changes.length) {
+      if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: discovery refused") }
+      return report(plan.deferred.length ? "deferred" : "current")
+    }
     if (action === "--check") { return report("available") }
     if (action === "--timer" && u.mode === "notify") {
       result.phase = "notification"
@@ -101,30 +109,62 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     dir = mkdtempSync(join(state, "generation-"))
     const stage = join(dir, "source")
     owner.unchanged(stage)
-    const files: Array<string> = []
-    if (plan.inputs.length) {
-      files.push("flake.lock")
-    }
-    if (plan.changes.length > plan.inputs.length) {
-      files.push("pins.json")
-      write(join(stage, "pins.json"), pins)
-    }
     result.phase = "admission"
-    // Admit the complete base graph before acquiring any newly eligible tree.
-    // A revision has no NAR hash until prefetch. Re-admit the finished lock below.
-    admit(m, stage)
     const options = nixOptions()
     const nix = (...args: Array<string>) => run(["nix", ...options, ...args], stage)
-    if (plan.inputs.length) {
-      for (const id of plan.inputs) {
-        const input = lock.nodes[id].locked
+    const lockPath = join(stage, "flake.lock")
+    const pinPath = join(stage, "pins.json")
+    const files: Array<string> = []
+    const accepted: Array<string> = []
+    const reject = (label: string, error: unknown) => {
+      const message = error instanceof Error ? error.message : "admission failed"
+      if (message.startsWith("deferred:")) {
+        plan.deferred.push(`${label}: ${message}`)
+        plan.outcomes[label] = message
+      } else { plan.outcomes[label] = "blocked: " + message }
+    }
+    if (plan.changes.length > plan.inputs.length) {
+      write(pinPath, pins)
+      try {
+        admit(m, stage)
+        files.push("pins.json")
+        accepted.push(plan.changes[0])
+      } catch (error) {
+        reject("pin opencode", error)
+        copyFileSync(file, pinPath)
+        Object.assign(pins, json(file, sourcePins))
+      }
+    }
+    for (const id of plan.inputs) {
+      const name = Object.keys(m.update.inputs).find(key => lock.nodes[lock.root].inputs[key] === id)!
+      const input = lock.nodes[id].locked
+      const previous = readFileSync(lockPath)
+      try {
+        const staged = json(lockPath, sourceLock)
+        staged.nodes[id].locked = input
+        write(lockPath, staged)
+        admit(m, stage, id)
         const ref = `github:${input.owner}/${input.repo}/${input.rev}`
         const data: unknown = JSON.parse(nix("flake", "prefetch", "--json", ref))
-        if (!data || typeof data !== "object" || !("hash" in data) || typeof data.hash !== "string" || !data.hash.startsWith("sha256-")) { throw new Error("missing flake content hash") }
+        if (!data || typeof data !== "object" || !("hash" in data) || typeof data.hash !== "string" ||
+            !/^sha256-[A-Za-z0-9+/]{43}=$/.test(data.hash) || !("storePath" in data) || typeof data.storePath !== "string") {
+          throw new Error("missing flake content hash or path")
+        }
         input.narHash = data.hash
+        if (staged.nodes[id].flake !== false) { importGraph(staged, name, data.storePath) }
+        write(lockPath, staged)
+        admit(m, stage)
+        if (!files.includes("flake.lock")) { files.push("flake.lock") }
+        accepted.push(`${name} -> ${input.rev}`)
+      } catch (error) {
+        writeFileSync(lockPath, previous)
+        reject("input " + name, error)
       }
-      write(join(stage, "flake.lock"), lock)
-      admit(m, stage)
+    }
+    result.changes = accepted
+    if (!accepted.length) {
+      if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: policy admission refused") }
+      return report("deferred")
     }
     result.phase = "build"
     const candidate = join(dir, "candidate")
@@ -150,7 +190,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const backup = join(dir, "approved")
     mkdirSync(backup)
     const snapshot = await snapshotServices(m, backup, options)
-    const receipt = { dir, old, gen, snapshot, head: owner.head, baseline: owner.digest, changes: plan.changes }
+    const receipt = { dir, old, gen, snapshot, head: owner.head, baseline: owner.digest, changes: accepted }
     write(join(dir, "receipt.json"), receipt)
     const generations: Array<string> = existsSync(history) ? json(history, generationList) : []
     result.phase = "activation"
@@ -180,6 +220,9 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const commit = owner.persist(stage, files, u.commit)
     restore = undefined
     retain = true
+    for (const [id, status] of Object.entries(result.outcomes)) {
+      if (status === "available") { result.outcomes[id] = "updated" }
+    }
     result.phase = "retention"
     write(join(dir, "receipt.json"), { ...receipt, profileLink, commit, pending: result.pending })
     generations.push(dir)
@@ -203,7 +246,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     report("updated")
   } catch (error) {
     const reason = error instanceof Error ? error.message : "unknown failure"
-    let status = reason.startsWith("conflict:") ? "conflict" : result.phase === "admission" || reason.startsWith("blocked:")
+    let status = result.phase === "retention" ? "updated, retention failed" : reason.startsWith("conflict:") ? "conflict" : result.phase === "admission" || reason.startsWith("blocked:")
       ? "blocked" : result.phase === "notification" ? "delivery failed" : "failed"
     if (restore) {
       try {
