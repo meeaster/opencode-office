@@ -49,6 +49,11 @@ umask 077
 cat /proc/sys/kernel/random/uuid >"$HOME/password"
 activate
 pass "offline plugin build and activation"
+office-workflows-check 2>"$HOME/workflow-warnings"
+grep -F 'demo/skill/SKILL.md: missing README.md' "$HOME/workflow-warnings"
+if grep -Fq 'Sample body' "$HOME/workflow-warnings"; then fail "workflow content in diagnostics"; fi
+grep -q 'office.nix' "$(jq -r .applied "$MANIFEST")/office/package/skills/office/SKILL.md"
+pass "workflow warnings without exposing content; scoped Nix guidance"
 start() {
   local unit command
   unit=$(jq -r .services.opencode.unit "$MANIFEST")
