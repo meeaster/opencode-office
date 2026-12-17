@@ -91,7 +91,9 @@ binary, not a wrapper, as `office.opencode.package`. Stop any other supervisor e
 Home Manager owns the persistent timer and oneshot. An activation can switch
 the schedule of an already started office. `office up` enables scheduling after
 service checks. Unlike the legacy timers, enabled jobs also need the Office machine claim. `office down` clears the scheduling marker. Persistent timers
-can catch up for missed time; manual runs are independent of the schedule.
+can catch up for missed time. The oneshot refuses direct starts, including
+a duplicate start during a Home Manager switch. Use `office run-job ID` for
+manual runs independent of the schedule.
 
 `command` is Bash source, stored publicly. Both triggers use the active
 generation's PATH, `OFFICE_STATE`, `OFFICE_CRON_COMMAND`, optional Git author
@@ -117,7 +119,9 @@ host manager, host cgroups or extra container capabilities are needed.
   restart the distribution, then run `office status`, `office check` and
   `systemctl --user list-timers`.
 - A version-to-version OpenCode binary update: change `office.opencode.package`
-  to a second reviewed release, switch, compare `office status` before and
-  after `office up --upgrade`, and run `office check`.
+  to a second reviewed release. From the consumer checkout run
+  `home-manager switch --flake .#personal --no-update-lock-file`, then
+  `office status; office up --upgrade && office status && office check`.
+  The guest switches real server definitions and loaded skills on one pinned binary.
 - The legacy Desktop cron score page, native service registration and mutable
   upstream update timer are not provided by these modules.

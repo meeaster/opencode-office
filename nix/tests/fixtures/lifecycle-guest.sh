@@ -83,7 +83,7 @@ test -s office/runs
 systemctl --user stop "$timer"
 systemctl --user stop "${timer%.timer}.service"
 count=$(wc -l <office/runs)
-systemctl --user start "${timer%.timer}.service"
+refuse "may be requested by dependency only" systemctl --user start "${timer%.timer}.service"
 test "$(wc -l <office/runs)" = "$count"
 pass "an independent oneshot start cannot duplicate a timer firing"
 office run-job sample

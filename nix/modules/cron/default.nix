@@ -36,13 +36,14 @@ in {
     }) o.jobs;
     office.manifest.jobPrograms = lib.mapAttrs (id: job: "${program id job}") jobs;
     systemd.user.services = units (id: _: {
-      Unit.Description = "Office job ${id}";
+      Unit = {
+        Description = "Office job ${id}";
+        # Only a timer may start the oneshot. Manual runs use office run-job.
+        RefuseManualStart = true;
+        X-RestartIfChanged = false;
+      };
       Service = {
         Type = "oneshot";
-        # A Home Manager switch can restart the oneshot separately from its timer.
-        ExecCondition = "${pkgs.writeShellScript "office-trigger-${id}" ''
-          [[ $TRIGGER_UNIT == ${unit id}.timer ]]
-        ''}";
         UMask = "0077";
         ExecStart = "${helper}/bin/office run-job ${id} --timer ${program id jobs.${id}}";
       };
