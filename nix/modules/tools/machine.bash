@@ -174,17 +174,17 @@ case "$1 $2" in
   'api user') echo '{"login":"fixture"}' ;;
   'api graphql')
     printf '%s\n' "$@" >>"$HOME/search"
-    echo '{"data":{"search":{"nodes":[],"issueCount":0,"pageInfo":{"hasNextPage":false,"endCursor":null}}}}'
-    printf q >"$HOME/keys" ;;
+    echo '{"data":{"search":{"nodes":[],"issueCount":0,"pageInfo":{"hasNextPage":false,"endCursor":null}}}}' ;;
   *) exit 1 ;;
 esac
 SH
 chmod +x fake/gh
-mkfifo "$HOME/keys"
-exec 3<>"$HOME/keys"
+# The nixpkgs launcher hardwires its own gh ahead of PATH. Exercise the
+# installed UI entry point with the mock endpoint in this fixture only.
+ghui_bin=$(jq -er '.tools.ghui.bins.ghui' "$MANIFEST")
+export UI=${ghui_bin%/bin/ghui}/lib/ghui/dist/index.js
 PATH="$PWD/fake:$PATH" TERM=xterm-256color GHUI_PR_PAGE_SIZE=7 timeout 15 \
-  script -qec 'stty rows 30 cols 110; exec ghui' /dev/null <&3 >ui.log || { tail -c 1700 ui.log; cat "$HOME/search"; exit 1; }
-exec 3>&-
+  python3 /src/nix/modules/tools/ghui.py
 grep -Fx first=7 "$HOME/search"
 check ghui "PTY sends paged search to a fixture gh"
 

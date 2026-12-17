@@ -12,5 +12,5 @@ jq -e '
   (.floors | length == 22 and all(.[]; .satisfied and (.bins | length > 0)))' /out/tool-map.json
 pass "37 tool comparisons, 38 selections and 22 package floors"
 nix eval --no-update-lock-file --json "$OFFICE#devShells.x86_64-linux.default.provenance" >/out/project-pins.json
-jq -e 'length == 2 and all(.[]; .metadataUrl and .releaseDate and (.hash | length == 64))' /out/project-pins.json
+jq -e 'length == 2 and all(.[]; .metadata and .releaseDate and (.hash | length == 64))' /out/project-pins.json
 pass "shell exposes both release pins"

@@ -14,9 +14,8 @@ office.policy.ages.typescript-lint = 96;
 
 Build and switch as in [Start with no agents](README.md). Run `office check`,
 `office policy check`, `jq --version` and `typescript-lint path/to/file.ts`.
-**Policy check exits nonzero even with eligible dates**: these acquisition
-paths lack Socket Firewall coverage. Do not use this setup in place of a
-screened machine yet.
+Resolve acquisition failures before building. An eligible publication
+date alone does not establish Socket Firewall coverage.
 
 ## Select and update tools
 
@@ -40,7 +39,10 @@ is opt-in. Use the following keys, dropping old `aqua:`, `github:`, `npm:`,
 Setting a hold does not fetch that release. Nixpkgs versions may differ from
 former pins. A module needing just `jq` declares
 `office.tools.jq = { bins = [ "jq" ]; floors.my-module = "1.7"; };`.
-Every enabled consumer contributes a floor. For catalog entries that are
+Every enabled consumer contributes a floor. Numeric prerelease identifiers
+sort numerically, text identifiers lexically, and a prerelease is below
+the corresponding stable release (for example, `rc.2 < rc.10 < stable`).
+Build metadata does not change this ordering. For catalog entries that are
 not same-name nixpkgs attributes, use the matching derivation from the catalog
 as `lib.mkDefault` on the package. For example, a module taking `inputs`,
 `pkgs` and `lib` can select the non-default version like this:
@@ -77,31 +79,89 @@ install tools. Use `home.sessionVariables` for public settings such as
 `IMPECCABLE_NO_TELEMETRY = "1"; IMPECCABLE_NO_UPDATE_CHECK = "1";` and set
 them explicitly in services that do not load a login environment.
 
+### Reproduce the comparison
+
+The [baseline](../../nix/modules/tools/baselines.nix) is comparison metadata,
+never a hold, a minimum or an acquisition exception. It describes 37 machine
+tools, with two selections for Zig. Nixpkgs is the default. To see the actual
+difference at the reviewed lock, use a dedicated test store and output
+directory as in [the integration harness](README.md#integration-harness):
+
+```sh
+nix/tests/run.sh tools-compat-map tools-compat-floors tools-compat-refusal tools-compat-machine
+jq -r '.tools | to_entries[] | .key as $tool | .value as $row |
+  $row.variants[] | [$tool,.baseline,.shipped,.source,
+  (.executables|join(",")),.difference,(.consumers|join(",")),$row.verdict] |
+  @tsv' "$NIX_OFFICE_OUT/compat-34.json"
+```
+
+`tool-map.json` comes from evaluation alone: `unrun` for each row, plus a
+separate `floors` object for the 22 package-tool minima. `compat-34.json`
+joins the offline results with that evaluation, checking the activated
+versions, provenance source, executable names and absence of exact holds.
+`tools-compat-full` additionally requires admitted npm and Cargo inputs
+and produces `compat-37.json`. A `fixture-pass` covers the behavior in
+[the machine cases](../../nix/modules/tools/machine.bash) and
+[native cases](../../nix/modules/tools/native.bash), not all commands or
+consumer projects. Internet sockets are denied during the cases. Acquisition
+and building the environment are separate steps.
+
+At this lock, 14 rows match, 22 are older and ImageMagick has a newer
+release revision. In particular, ripgrep 15 vs 16 is checked with JSON
+matches and ignored/globbed file lists, gdu 5 vs 6 with a noninteractive
+directory scan. Rust builds a Windows library with the MSVC standard
+library. Both Zig compilers build objects; the terminal-control build
+checks for Zig 0.15.2 before compiling Ghostty. The full suite also reads
+and writes through openwiki's own rebuilt `better-sqlite3`, runs a local
+Effect with opencode-drive and captures terminal output. The installed `ghui` UI
+entry point runs in a PTY against a fixture `gh` (the nixpkgs launcher
+would force its own GitHub client); `kind` and `xurl` generate completions;
+`k9s` resolves its configuration. No cluster, deployment or account is
+needed for these checks.
+
+### Project selections
+
+After admission, `nix develop --no-update-lock-file` in **this repository**
+selects Bun 1.4.5 and pnpm 12.28.0, independently of the machine versions
+1.4.4 and 12.9.0. [Project release pins](../../nix/modules/tools/project-pins.json)
+record the release API publication time, asset URL and SHA-256. The build
+compares those pins with `mise.toml` and checks the executables. Refresh
+both together, then admit the exact assets before building. Without matching
+`nix/policy/releases.json` records keyed by URL and approved source prefixes
+in `nix/policy/sources.json`, the build refuses the archive. Direct asset
+integrity and publication evidence do not screen the repository's npm tree.
+Do not run online installs from an unprotected dev shell.
+
+Nix does not activate mise's `self_update.auto`, `auto_install` or
+`npm.package_manager = "pnpm"` settings. There is no implicit installation
+when entering a directory, no mise self-update and no mise npm backend.
+Projects own their toolchain choices. In particular the machine Rust
+derivation is not rustup: another repository's `rust-toolchain.toml` does
+not switch it. Use that repository's reviewed, admitted dev shell with
+the requested channel, targets and components, or stop before building.
+The same applies to vendored package-manager pins, Python constraints and
+Terraform `required_version`. A passing fixture is not a project override.
+
 ## Policy boundaries
 
 `office policy check` audits the activated generation. Pass `inputs` to
-`mkOffice` as the template does. Missing consumer lock data, missing input
-timestamps and too-recent dates are errors. The default and minimum are 72
+`mkOffice` as the template does. Require a consumer lock and independent
+age evidence before acquisition. The default and minimum are 72
 hours; raise `office.policy.minimumReleaseAgeHours` or add stricter consumer
 hours in `office.policy.ages`. Shared pins use the strictest floor consumer's
-age, including holds. `lastModified` dates the locked input, not each package
-it contains. Supply `passthru.provenance = { source = "upstream-release";
+age, including holds. Git author/committer times and `lastModified` do
+not establish publication age. Require independent evidence for the revision or wait the full age
+from a trusted first observation. This includes Git content used as code.
+Supply `passthru.provenance = { source = "upstream-release";
 inherit version url releaseDate hash; };` for custom packages, with ISO UTC
 timestamps. Report extra pins under `office.manifest.acquisitions.<id>`.
 An audit after activation cannot prevent a download.
 
-| Acquisition path | Screening and age limits |
-|---|---|
-| Flake Git, local inputs, archives | Unscreened; lock times only |
-| Nix substitutes, store cache, nixpkgs builds | Unscreened; no per-artifact date proof |
-| fetchurl, fetchgit, platform binaries, shell archives and Zig packages | Unscreened; declared release dates checked |
-| Cargo and npm dependency fetches | Unscreened; direct pins and explicit native bindings dated, transitive lock integrity is not age evidence |
-| Runtime downloads, system packages and external installers | Unscreened by this helper; require separate admission |
-
-For source snapshots the date is the commit/archive time, rounded up where
-only minute or day resolution is available. For mirrored Zig archives and the
-AWS CLI zip it is the publisher's Last-Modified timestamp. These are not
-independent attestations of first publication. Some CLIs (including pup and
+A signed cache authenticates substitutes, not the publication dates or
+malware screening of each transitive source. Fixed-output hashes verify
+bytes; Office-owned npm and Cargo trees separately require Socket Firewall
+admission and age evidence for every locked artifact. Do not use a source
+snapshot timestamp as a substitute. Some CLIs (including pup and
 sops) query version information even on a version probe.
 
 ## Shell, hooks and lint
@@ -142,14 +202,23 @@ and node_modules. Add `--effect` for Effect projects.
 
 ## Not verified here
 
+- The full machine suite requires successful admission first:
+  `nix/tests/run.sh tools-compat-full tools-catalog`. In particular the
+  native npm and Cargo cases are unverified until that succeeds.
+- Run `nix/tests/run.sh tools-compat-project` after adding the two direct
+  release sources to the approved set and admitting the pins. It requires
+  a screened offline pnpm store for the frozen repository install before
+  `bash bin/test ./src/features/machine/test/host-env.test.ts`. A clean
+  container with no admitted store cannot complete this test. Do not
+  remove `--offline` to make it work.
+- Cluster creation, interactive cluster access, real GitHub and X accounts,
+  media downloads, live infrastructure and cloud deployment. The fixture
+  commands above deliberately operate on local inputs only.
 - Policy-equivalent admission, transitive release dates and live firewall
   behavior. In an approved disposable profile run `office policy check` and
   `zsh -ic 'cd /tmp; whence -a npm; npm --version'`.
 - Real Windows linking, WSL browser launch and interactive prompt rendering:
   `cargo xwin build --target x86_64-pc-windows-msvc` in a test project,
   `zsh -ic 'wslview https://example.org'`, then `zsh -i`.
-- Run `NIX_OFFICE_STORE=nix-office-tools nix/tests/run.sh tools-catalog`
-  to build the full catalog and exercise executables. A catalog listing alone
-  proves neither that every build succeeds nor equality with previous pins.
 
 `terminal-control` 1.2.1 uses the pinned crate and Ghostty sources in `nix/modules/tools/cargo.nix`. Its PTY driver tests race at default concurrency; the check phase sets `RUST_TEST_THREADS=1` and runs the full upstream suite.

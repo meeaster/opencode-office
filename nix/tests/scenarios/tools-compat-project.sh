@@ -1,7 +1,6 @@
-# The staged collection is trusted test code. Refuse acquisition without its admission gate.
-bun --no-install --no-env-file /src/nix/helper/main.ts policy admit /src --json >"$HOME/admission.json" || fail "collection admission required"
-jq -e .ok "$HOME/admission.json"
+source /src/nix/modules/tools/admit.bash
 cd /src
+jq -e --slurpfile reviewed nix/policy/releases.json 'all(.[]; . as $pin | $reviewed[0][$pin.url] == $pin)' nix/modules/tools/project-pins.json
 nix develop --no-update-lock-file "$OFFICE" --command python3 nix/modules/tools/offline.py bash -eu <<'SCRIPT'
 test "$(bun --version)" = "$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)"
 test "$(pnpm --version)" = "$(sed -n 's/^pnpm = "\(.*\)"/\1/p' mise.toml)"
