@@ -46,5 +46,13 @@
     "releaseDate": "2026-12-07T02:58:01.116317Z",
     "source": "cargo",
     "url": "https://static.crates.io/crates/cargo-fframes/cargo-fframes-1.4.4.crate"
+  },
+  "@anthropic-ai/claude-code-linux-x64": {
+    "name": "@anthropic-ai/claude-code-linux-x64",
+    "version": "2.1.331",
+    "integrity": "sha512-IpvZ9c/NopO/sr8ThWLVAUDXVAFT3auLWrhbR6wq1dgkuJfZYdTtoXf6GajE5KL9R58iTt/86OPXrJAsM4+l8g==",
+    "releaseDate": "2026-11-23T18:38:18.017Z",
+    "source": "npm",
+    "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.331.tgz"
   }
 }

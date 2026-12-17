@@ -341,7 +341,7 @@ export default async function policy(m: Admission, args: Array<string>) {
       for (const id of m.executor.catalogApps) { await check(`Executor catalog ${id}`, () => { throw new Error("blocked: server-side installation") }) }
       for (const id of Object.keys(m.executor.apps)) { await check(`Executor app ${id}`, () => { throw new Error("blocked: dependency deployment") }) }
     }
-    const installed = { ...m.ownerInstalled, Claude: m.claude ? "claude" : "", Hex: m.hex?.executable }
+    const installed = { ...m.ownerInstalled, Claude: m.claude && !m.tools.claude ? "claude" : "", Hex: m.hex?.executable }
     for (const [id, bin] of Object.entries(installed)) {
       if (!bin) { continue }
       await check(id, () => {

@@ -76,7 +76,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
   const ledger = observationPath(m.stateDir)
   const seen: Seen = observations(m.stateDir)
   const result = { outcomes: {} as Record<string, string>, phase: "baseline", changes: [] as Array<string>, deferred: [] as Array<string>, pending: [] as Array<string>,
-    outside: m.claude ? ["owner-installed Claude"] : [] }
+    outside: m.claude && !m.tools.claude ? ["owner-installed Claude"] : [] }
   function report(status: string) {
     const record = { ...result, status, at: new Date().toISOString() }
     write(join(state, "last.json"), record)

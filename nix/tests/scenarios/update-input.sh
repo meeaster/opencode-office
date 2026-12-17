@@ -24,7 +24,7 @@ cp nix/template/office.nix .
 sed -i '/^  office.name/a\  office.policy.sources.flakes = [ "github:example/ticker" "file:///home/dev/dep" ];\n  office.update = { directory = "/home/dev/config"; mode = "automatic"; inputs.ticker = "example/ticker"; };' office.nix
 sed -i '/^  inputs = {/a\    ticker.url = "github:example/ticker";
 s/outputs = { self,/outputs = inputs@{ ticker, self,/
- /^      overlays.default/i\      homeConfigurations.personal = self.lib.mkOffice { inherit inputs; modules = [ ./office.nix { home.file."ticker".text = ticker.version; } ]; };' flake.nix
+ /^      overlays.default/i\      homeConfigurations.personal = self.lib.mkOffice { inherit inputs; modules = [ ./office.nix { home.file."ticker".text = ticker.version; office.claude = { enable = true; provision = ticker.version == "two"; acceptLicense = true; }; } ]; };' flake.nix
 # A clock only in this disposable helper; log gate order across child processes.
 cat >"$HOME/time.mjs" <<'JS'
 import {appendFileSync,readFileSync} from "node:fs"
@@ -56,6 +56,7 @@ unchanged() {
   git diff --exit-code HEAD -- flake.lock
   test "$(jq -r .nodes.ticker.locked.rev flake.lock)" = "$base"
   test "$(cat "$HOME/ticker")" = one
+  jq -e '.tools.claude==null and .claude.executable=="claude"' "$MANIFEST"
 }
 observe() {
   office update --timer
@@ -86,6 +87,11 @@ git init -q "$HOME/dep"
   echo '{ inputs.dep.url = "git+file:///home/dev/dep"; outputs = { self, dep }: { inherit (dep) version; }; }' >flake.nix
   jq '.blocked.url="https://static.rust-lang.org/dist/fixture" | {pending:.blocked}' nix/policy/releases.json >tmp
   mv tmp nix/policy/releases.json
+  # The fixture module selects a real screened native package. Its input
+  # revision must age independently of this older registry publication.
+  jq 'with_entries(select(.key|contains("claude-code")))' /src/nix/policy/packages.json >nix/policy/packages.json
+  jq 'with_entries(select(.key|contains("claude-code")))' /src/nix/policy/ledger.json >nix/policy/ledger.json
+  sha256sum nix/policy/ledger.json | cut -d" " -f1 >nix/policy/ledger.sha256
   nix flake lock
   commit changed
 )
@@ -107,6 +113,9 @@ office update --timer
 jq -e '.status=="updated" and .outcomes["input ticker"]=="updated"' "$last"
 jq -e --arg rev "$good" --arg dep "$(git -C "$HOME/dep" rev-parse HEAD)" '.nodes.ticker.locked.rev==$rev and .nodes[.nodes.ticker.inputs.dep].locked.rev==$dep' flake.lock
 test "$(cat "$HOME/ticker")" = two
+jq -e '.tools.claude.version=="2.1.331" and .claude.executable==.tools.claude.bins.claude' "$MANIFEST"
+test -x "$(jq -er .claude.executable "$MANIFEST")"
+pass "fixture observations: aged input stages screened Claude; a younger input leaves it absent"
 test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = flake.lock
 git diff --exit-code HEAD -- flake.lock
 grep -E -- "^(--before-prefetch=ticker|archive|full) $good" "$HOME/events" | head -3 >actual

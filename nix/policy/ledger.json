@@ -1065,5 +1065,16 @@
     "sfw": "1.16.0",
     "verdict": "allowed",
     "admitted": "2026-12-17T15:12:51.941Z"
+  },
+  "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.331.tgz": {
+    "source": "npm",
+    "name": "@anthropic-ai/claude-code-linux-x64",
+    "version": "2.1.331",
+    "integrity": "sha512-IpvZ9c/NopO/sr8ThWLVAUDXVAFT3auLWrhbR6wq1dgkuJfZYdTtoXf6GajE5KL9R58iTt/86OPXrJAsM4+l8g==",
+    "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.331.tgz",
+    "releaseDate": "2026-11-23T18:38:18.017Z",
+    "sfw": "1.16.0",
+    "verdict": "allowed",
+    "admitted": "2026-12-17T18:12:03.467Z"
   }
 }
