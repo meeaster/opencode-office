@@ -15,7 +15,11 @@ export function listener(server: Server) {
       try {
         if (readlinkSync(`/proc/${pid}/exe`) !== exe) { continue }
         for (const fd of readdirSync(`/proc/${pid}/fd`)) {
-          if (readlinkSync(`/proc/${pid}/fd/${fd}`) === `socket:[${sockets[0][9]}]`) { return Number(pid) }
+          // A request socket may close between readdir and readlink. Continue
+          // inspecting this executable's remaining descriptors, not the next PID.
+          try {
+            if (readlinkSync(`/proc/${pid}/fd/${fd}`) === `socket:[${sockets[0][9]}]`) { return Number(pid) }
+          } catch { continue }
         }
       } catch { continue }
     }

@@ -33,7 +33,15 @@ export async function takeover(server: Server) {
   }
   process.kill(pid, "SIGTERM")
   for (let i = 0; i < 100; i++) {
-    if (!listener(server)) { return }
+    // The kernel can still list a closing socket after /proc/<pid>/fd has
+    // disappeared. Require an empty port before starting the replacement.
+    try {
+      const current = listener(server)
+      if (!current) { return }
+      if (current !== pid) { throw new Error("listener changed during takeover") }
+    } catch (error) {
+      if (i === 99) { throw error }
+    }
     await Bun.sleep(100)
   }
   throw new Error("OpenCode did not release its port")
