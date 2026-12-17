@@ -17,7 +17,10 @@ disabled=$(build)
 grep cgroup /proc/mounts
 grep CapEff /proc/self/status
 mkdir "$HOME/guest"
-vm="$gen/home-path"
+vm=$(realpath "$gen/home-path")
+# Nix treats every store path in /proc/*/environ as a GC root. Pass test
+# inputs as unexported shell assignments so expiring the profiles is real.
+printf 'gen=%s\nv2=%s\nrestart=%s\ndisabled=%s\n' "$gen" "$v2" "$restart" "$disabled" >"$HOME/guest/inputs"
 cat >"$HOME/guest/session" <<EOS
 #!/bin/sh
 set -eu
@@ -26,8 +29,7 @@ export NIX_CONFIG='$NIX_CONFIG
 substituters =
 flake-registry ='
 export XDG_RUNTIME_DIR=/run/user/1000
-export vm=$vm gen=$gen
-export v2=$v2 restart=$restart disabled=$disabled
+export vm=$vm PAGER=cat NIX_PAGER=cat
 EOS
 cat >>"$HOME/guest/session" <<'EOS'
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR" /run/systemd/system /etc /tmp /var /usr/bin /dev/pts
