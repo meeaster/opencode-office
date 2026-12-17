@@ -42,8 +42,20 @@ former pins. A module needing just `jq` declares
 `office.tools.jq = { bins = [ "jq" ]; floors.my-module = "1.7"; };`.
 Every enabled consumer contributes a floor. For catalog entries that are
 not same-name nixpkgs attributes, use the matching derivation from the catalog
-as `lib.mkDefault` on the package. Use private dependencies directly in
-derivations. Build checks each requested bin. The last shared consumer's
+as `lib.mkDefault` on the package. For example, a module taking `inputs`,
+`pkgs` and `lib` can select the non-default version like this:
+
+```nix
+office.tools.act = {
+  package = lib.mkDefault
+    (import (inputs.office + "/nix/modules/tools/catalog.nix") { inherit pkgs; }).act.package;
+  bins = [ "act" ];
+  floors.ci = "0.2.99";
+};
+```
+
+Use private dependencies directly in derivations. Build checks each requested bin.
+The last shared consumer's
 withdrawal removes it from the profile; previous generations can still root it.
 Remove obsolete holds too.
 
@@ -82,9 +94,15 @@ An audit after activation cannot prevent a download.
 |---|---|
 | Flake Git, local inputs, archives | Unscreened; lock times only |
 | Nix substitutes, store cache, nixpkgs builds | Unscreened; no per-artifact date proof |
-| fetchurl, fetchgit, platform binaries, shell archives | Unscreened; declared release dates checked |
+| fetchurl, fetchgit, platform binaries, shell archives and Zig packages | Unscreened; declared release dates checked |
 | Cargo and npm dependency fetches | Unscreened; direct pins and explicit native bindings dated, transitive lock integrity is not age evidence |
 | Runtime downloads, system packages and external installers | Unscreened by this helper; require separate admission |
+
+For source snapshots the date is the commit/archive time, rounded up where
+only minute or day resolution is available. For mirrored Zig archives and the
+AWS CLI zip it is the publisher's Last-Modified timestamp. These are not
+independent attestations of first publication. Some CLIs (including pup and
+sops) query version information even on a version probe.
 
 ## Shell, hooks and lint
 
@@ -115,6 +133,8 @@ with `.pre-commit-config.yaml`. Existing hooks and `core.hooksPath` are
 preserved and diagnosed by `office check`. `secret-scanning` provides
 gitleaks alone. Together they contribute an editable local hook config
 with redaction and staged-file scanning, without cloning a hook repo.
+Withdrawing the hook module removes the unmodified dispatcher, leaving
+the editable configuration in place.
 Keep existing configs and merge [the hook](../../nix/modules/secret-scanning/pre-commit.yaml)
 yourself if needed. `typescript-lint` provides the CLI and agent skill using
 the vendored preset, with type-aware checks for projects with a tsconfig

@@ -12,6 +12,19 @@ bin=$(jq -er '.tools.bat | select(.hold == .version and .floors.extra == "0.25" 
 )
 test "$(readlink -f "$bin")" = "$(readlink -f "$HOME/.nix-profile/bin/bat")"
 pass "two consumers, exact hold and immutable resolution from a hostile PATH"
+cat >project.nix <<'EOF'
+let
+  office = builtins.getFlake "git+file:///src";
+  pkgs = import office.inputs.nixpkgs {};
+in pkgs.mkShell {
+  packages = [ (pkgs.writeShellScriptBin "bat" "echo project") ];
+}
+EOF
+nix develop --impure --expr "$(cat project.nix)" --command bash -ec '
+  test "$(bat)" = project
+  "$1" --version | grep 0.26.1
+' bash "$bin"
+pass "project dev shell overrides the interactive tool but not the applied executable"
 sed -i 's/0.25/0.27/' office.nix
 if build >error 2>&1; then fail "unsatisfied merged floor"; fi
 grep 'extra needs >= 0.27' error

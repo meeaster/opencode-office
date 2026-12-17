@@ -1,9 +1,15 @@
 { pkgs }:
 let
   inherit (pkgs) lib;
+  # Don't merge the private node_modules trees into a single profile.
+  cli = name: (pkgs.writeShellScriptBin name ''
+    exec ${pkgs.${name}}/bin/${name} "$@"
+  '') // { inherit (pkgs.${name}) version; };
   packages = pkgs // (import ./npm.nix { inherit pkgs; }) // (import ./locked.nix { inherit pkgs; })
     // (import ./releases.nix { inherit pkgs; }) // (import ./cargo.nix { inherit pkgs; }) // {
       node = pkgs.nodejs_26;
+      shadcn = cli "shadcn";
+      wrangler = cli "wrangler";
       python = pkgs.python315;
       rust = pkgs.callPackage ../../pkgs/rust-windows.nix {};
       helm = pkgs.kubernetes-helm;

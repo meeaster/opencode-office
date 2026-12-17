@@ -25,9 +25,9 @@ let
         (cd node_modules/better-sqlite3 && ${nodejs}/bin/node \
           ${nodejs}/lib/node_modules/npm/node_modules/node-gyp/bin/node-gyp.js rebuild --nodedir=${nodejs})
       '' + ''
-        mkdir -p "$out/lib" "$out/bin"
-        cp -rL node_modules "$out/lib/"
-        makeWrapper "$out/lib/node_modules/${pname}/${script}" "$out/bin/${pname}" \
+        mkdir -p "$out/libexec/${pname}" "$out/bin"
+        cp -rL node_modules "$out/libexec/${pname}/"
+        makeWrapper "$out/libexec/${pname}/node_modules/${pname}/${script}" "$out/bin/${pname}" \
           --prefix PATH : ${pkgs.lib.makeBinPath [ nodejs pkgs.bun ]}
       '';
     };

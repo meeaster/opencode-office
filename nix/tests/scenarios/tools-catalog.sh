@@ -14,8 +14,10 @@ failed=()
 while read -r name bin; do
   case "$name" in
     flux) args=(version --client) ;;
-    go|gitleaks|kind|helm|k9s|twg) args=(version) ;;
-    ffmpeg|ffprobe|kubeconform) args=(-version) ;;
+    go|gitleaks|kind|helm|k9s|zig|zig-0.15) args=(version) ;;
+    ffmpeg|ffprobe) args=(-version) ;;
+    kubeconform) args=(-v) ;;
+    openwiki) args=(-qec "$bin --help" /dev/null); bin=$(command -v script) ;;
     termctrl|cargo-fframes|opencode-drive|agent-browser|ghui|tsrs-lint) args=(--help) ;;
     *) args=(--version) ;;
   esac
