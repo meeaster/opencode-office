@@ -1,4 +1,4 @@
-// Functional tests only: model a future checksum authority for the ten known
+// Functional tests only: model a future checksum authority for the nine known
 // unsupported declarations. No CLI/config option or fixture in the real helper.
 import { mock } from "bun:test"
 import { dirname, join } from "node:path"
@@ -8,8 +8,8 @@ const { observer } = await import(file)
 const pins = await globalThis.Bun.file(process.env.FIXTURE_RELEASES ?? "/src/nix/policy/releases.json").json()
 if (process.env.HOME !== "/home/dev") { throw Error("disposable fixture only") }
 const unsupported = Object.values(pins).filter(({url}) =>
-  /^https:\/\/(awscli\.amazonaws\.com|teamwork-graph\.atlassian\.com|repo\.radeon\.com|download\.blender\.org|codeload\.github\.com\/anomalyco\/baku)\//.test(url))
-if (unsupported.length !== 10) { throw Error("review fixture observer set") }
+  /^https:\/\/(awscli\.amazonaws\.com|teamwork-graph\.atlassian\.com|repo\.radeon\.com|codeload\.github\.com\/anomalyco\/baku)\//.test(url))
+if (unsupported.length !== 9) { throw Error("review fixture observer set") }
 mock.module(file, () => ({
   observer(url, hex) {
     const pin = unsupported.find(p => p.url === url)
@@ -20,4 +20,4 @@ mock.module(file, () => ({
     return () => { throw Error("no live fixture authority") }
   },
 }))
-process.stderr.write("FIXTURE ONLY: simulated checksum authority for ten exact pins\n")
+process.stderr.write("FIXTURE ONLY: simulated checksum authority for nine exact pins\n")

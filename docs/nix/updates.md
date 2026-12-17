@@ -100,7 +100,7 @@ It reads [the entire locked input policy](acquisition.md), including transitive
 module releases, package locks and image ledgers. Eligible trees missing from
 the store can be prefetched at this point. Pending observations defer an input
 with its path and the latest eligibility time; a hard refusal blocks it and
-restores the preceding staged lock. **The ten unsupported collection pins
+restores the preceding staged lock. **The nine unsupported collection pins
 currently prevent every consumer of this revision from advancing**, even a
 pin-only update or a profile with those tools disabled. `--check` does not
 establish that a selected update can pass admission. The build uses explicit signed-cache settings and

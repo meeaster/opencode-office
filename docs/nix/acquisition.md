@@ -114,18 +114,18 @@ signature claim. Observations live in `<stateDir>/admission/first-seen.json`.
 The command never pre-ages them. Losing state restarts the wait. Applied
 `check` only reports existing observations; it cannot start the clock.
 
-**Currently blocked:** AWS CLI, twg, the Baku tag source archive, Windows
-Blender and all six Radeon repository packages (comgr, hip-runtime-amd,
+**Currently blocked:** AWS CLI, twg, the Baku tag source archive
+and all six Radeon repository packages (comgr, hip-runtime-amd,
 hsa-rocr, rocm-core, rocminfo and rocprofiler-register) lack a supported
 source digest/time verifier. Browse and the six Rust archives start pending.
-These ten unsupported and seven pending pins block **every consumer of this
+These nine unsupported and seven pending pins block **every consumer of this
 collection**, even after the consumer's Git and image waits finish. Only the
 seven pending pins can mature without further verifier work. Unsupported URLs
 remain blocked even with an old first-seen record. `admission-cli` exports the
 real `policy-admit.json` refusal and checks that distinction. `integration-all`
 exports an applied `policy-check.txt`, not a passing admission. Functional
 fixtures (`tools-compat-full`, `integration-all`, update rehearsals) model
-checksum authorities for ten exact pins and use isolated fixture observations;
+checksum authorities for nine exact pins and use isolated fixture observations;
 their passes are not real admission evidence. Also blocked:
 remote or installing pre-commit hooks, unreviewable Compose builds and
 unadmitted images, Executor catalog and deployment, Hex model installation,

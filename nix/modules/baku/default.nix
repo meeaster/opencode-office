@@ -1,7 +1,6 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.office.baku;
-  windows = import ./windows.nix { inherit pkgs lib; office = config.office; };
   hip = import ./hip.nix { inherit pkgs lib; };
   version = "0.6.1";
   pin = {
@@ -23,7 +22,7 @@ let
   baku = pkgs.stdenvNoCC.mkDerivation {
     pname = "baku";
     inherit version;
-    passthru.provenance = pin // { dependencies = [ skills ] ++ lib.optionals cfg.wslHip hip.provenance ++ windows.provenance; };
+    passthru.provenance = pin // { dependencies = [ skills ] ++ lib.optionals cfg.wslHip hip.provenance; };
     src = pkgs.fetchurl { inherit (pin) url sha256; };
     nativeBuildInputs = [ pkgs.zstd pkgs.patchelf pkgs.makeWrapper ];
     dontFixup = true;
@@ -57,12 +56,8 @@ in {
   options.office.baku = {
     enable = lib.mkEnableOption "Baku headless Blender";
     wslHip = lib.mkEnableOption "Cycles HIP with WSL ROCm";
-    windowsBlender = lib.mkOption { type = lib.types.either lib.types.bool (lib.types.strMatching "/.+"); default = false; };
-    hipDevice = lib.mkOption { type = lib.types.str; default = ""; };
   };
   config = lib.mkIf cfg.enable {
-    home.packages = lib.optional (cfg.windowsBlender != false) windows.command;
-    office.agent.instructions.baku-windows = lib.mkIf (cfg.windowsBlender != false) "For Windows Cycles HIP use office-baku-render scene.blend output.png [frame] or scene.blend frames-dir first last.";
     office.tools.baku = { package = baku; bins = [ "ba" ]; floors.baku = version; };
     office.agent.skills = lib.genAttrs [ "baku" "style-pack" ] (id: { source = "${baku}/runtime/skills/${id}"; });
     office.agent.instructions.baku = lib.mkIf cfg.wslHip "For Cycles set device: 'GPU' and check that the result reports HIP.";

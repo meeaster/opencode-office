@@ -66,6 +66,8 @@ NIX
 commit inventory
 activate
 no_removed_tools
+test ! -e "$HOME/.nix-profile/bin/office-baku-render"
+jq -e '[ .. | strings | select(test("download[.]blender[.]org|blender[.]exe";"i")) ] == []' "$MANIFEST"
 jq -e '
   .machine.managing and .tools.jq and .tools.gitleaks and .tools.tsrs and .tools.baku and
   .tools.opencode.provenance.hash and .claude and .codex and .desktop and

@@ -73,10 +73,10 @@ const production = Bun.spawnSync(["bun","--no-install","--preload","/home/dev/cl
 assert.equal(production.exitCode,1)
 const refused = JSON.parse(production.stdout.toString())
 assert.equal(refused.ok,false)
-assert.equal(refused.reasons.length,10)
+assert.equal(refused.reasons.length,9)
 assert(refused.reasons.every(reason=>reason.startsWith("input office: ") && reason.includes("declared-unverified")))
 assert.equal(refused.paths.filter(p=>p.path.startsWith("input office: ") && p.classes.includes("screened")).length,97)
-console.log("PASS: fixture observations: production admission still refuses ten unsupported collection pins")
+console.log("PASS: fixture observations: production admission still refuses nine unsupported collection pins")
 const hash = lock.nodes.ticker.locked.narHash
 delete lock.nodes.ticker.locked.narHash
 await Bun.write(file, JSON.stringify(lock))

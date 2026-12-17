@@ -203,7 +203,7 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 | `executor setup`, `executor credentials`, `apps adopt ID`, `apps deploy` | `office apps setup` with `EXECUTOR_OWNER_EMAIL`, `office apps credentials [--password-only]` in the owner's terminal, `office apps rekey`, `office apps adopt ID`, `office apps plan`, `office apps check`, `office apps link`. Deployment and catalog installation are blocked. Finish account consent separately. |
 | `desktop build/open/serve/uninstall` | `office-desktop build`, `open`, `serve`, `uninstall`; `office-desktop workspace` prints the Rust workspace and `office-desktop check` probes the API. |
 | Browser installation, Deadbolt and Hex onboarding | Switch, `browse pair`, `office-deadbolt register` / `check`, `office-hex apply` / `check` for an already installed model. Agent Desktop uses `agent-desktop mcp` under WSL. |
-| `mise run baku:render`, lint and artifact scripts | `office-baku-render install` then `office-baku-render scene.blend still.png 1`; `typescript-lint PATH…`; `office-artifacts --settings`, `office-artifacts OUTPUT`, `office-artifacts --prepare`. |
+| Lint and artifact scripts | `typescript-lint PATH…`; `office-artifacts --settings`, `office-artifacts OUTPUT`, `office-artifacts --prepare`. |
 | Rollback | `home-manager generations`, then run the chosen generation's `activate`. Restore its lock and private overlay for reproduction. Review `office status` before `office up --upgrade`: held processes, data, migrations and external accounts do not roll back together. |
 
 ## Integration harness

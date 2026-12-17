@@ -6,7 +6,7 @@ cp nix/template/office.nix .
 sed -i '/^  office.name/a\  office.opencode.enable = true;\n  office.update.directory = "/home/dev/config";' office.nix
 sed -i '/^      overlays.default/i\      homeConfigurations.personal = self.lib.mkOffice { inputs = { inherit self; }; modules = [ ./office.nix ]; };' flake.nix
 cp "$TESTS/fixtures/update-previous.json" pins.json
-# This disposable helper alone models the ten missing checksum authorities.
+# This disposable helper alone models the nine missing checksum authorities.
 sed -i 's|--config=/dev/null|--config=/dev/null --preload /src/nix/tests/fixtures/admission/observer.mjs|' nix/pkgs/office.nix
 git init -q
 commit old

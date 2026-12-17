@@ -42,9 +42,3 @@ if "$gen/activate" >"$HOME/hip.log" 2>&1; then fail "activated without GPU"; fi
 grep 'WSL2 /dev/dxg' "$HOME/hip.log"
 test "$before" = "$(readlink -f "$(command -v ba)")"
 pass "built private ROCm and refused GPU switch before replacing ba"
-sed -i 's/wslHip = true/windowsBlender = true/' office.nix
-commit windows
-activate
-if office-baku-render install 2>"$HOME/windows.log"; then fail "Windows setup without WSL"; fi
-grep "Windows Blender requires WSL interop" "$HOME/windows.log"
-pass "verified pinned Windows Blender archive and missing Windows host diagnostic"

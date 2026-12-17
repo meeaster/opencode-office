@@ -39,14 +39,6 @@
     "url": "https://codeload.github.com/fdellwing/zsh-bat/tar.gz/467337613c1c220c0d01d69b19d2892935f43e9f",
     "metadata": "https://api.github.com/repos/fdellwing/zsh-bat/commits/467337613c1c220c0d01d69b19d2892935f43e9f"
   },
-  "https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip": {
-    "source": "upstream-release",
-    "version": "5.3.1",
-    "releaseDate": "2026-12-08T10:09:00Z",
-    "hash": "7545c1e6e505297e8ba63d2cd6939daeba6c90c91946a8f6b7ef741e334b8005",
-    "url": "https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip",
-    "metadata": "https://download.blender.org/release/Blender5.3/"
-  },
   "https://github.com/DataDog/pup/releases/download/v3.2.1/pup_3.2.1_Linux_x86_64.tar.gz": {
     "source": "upstream-release",
     "version": "3.2.1",
