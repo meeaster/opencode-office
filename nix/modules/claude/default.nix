@@ -24,6 +24,7 @@ in {
       set -eu
       export DISABLE_AUTOUPDATER=1 CLAUDE_CONFIG_DIR=${lib.escapeShellArg "${stateDir}/claude"}
       mkdir -p "$CLAUDE_CONFIG_DIR"
+      ${import ../../lib/claude.nix { inherit lib pkgs; inherit (config.office) dir; }}
       exec claude --plugin-dir ${configDir} --mcp-config ${mcp} \
         ${lib.optionalString (agent.instructionsFile != null) "--append-system-prompt-file ${agent.instructionsFile}"} "$@"
     '') ];
