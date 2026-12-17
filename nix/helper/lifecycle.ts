@@ -149,6 +149,7 @@ export async function up(m: Manifest, mode?: string) {
   mkdirSync(base(m), { recursive: true, mode: 0o700 })
   mkdirSync(directory, { recursive: true })
   for (const [id, desired] of Object.entries(m.services)) {
+    if (mode === "--activation" && process.env.OFFICE_UPDATE_TRANSACTION === "1") { continue }
     const old = approvals[id]
     if (mode === "--activation" && (!old || desired.afterUpgrade !== "restart" || old.unit === desired.unit)) { continue }
     const before = inspect(m, id, old)
@@ -285,4 +286,70 @@ export async function down(m: Manifest, next?: Withdrawal) {
   }
   if (failures.length) { throw new Error(failures.join("; ")) }
   providers(m, next ? "withdraw" : "down", undefined, same ? next.lifecycle : undefined)
+}
+
+export function guardUpdate(m: Manifest) {
+  for (const id of Object.keys(m.services)) { protectCaller(process.pid, name(m, id)) }
+  for (const [id, approval] of Object.entries(records(m))) {
+    const state = inspect(m, id, approval)
+    protectCaller(Number(state.MainPID), name(m, id), state.InvocationID)
+  }
+}
+
+export async function snapshotServices(m: Manifest, backup: string, options: Array<string>) {
+  if (m.machine.managing) { await claim(m) }
+  guardUpdate(m)
+  const approvals = records(m)
+  const active: Record<string, string> = {}
+  for (const [id, approval] of Object.entries(approvals)) {
+    const state = inspect(m, id, approval)
+    if (state.ActiveState === "active") { active[id] = (await verify(m, id, approval)).invocation }
+    else if (state.ActiveState !== "inactive") { throw new Error(`unstable service: ${id}`) }
+    for (const path of [approval.unit, ...(approval.retained ?? [])]) {
+      run("nix-store", ...options, "--realise", path, "--add-root", join(backup, basename(path)))
+    }
+  }
+  return { approvals, active, scheduled: existsSync(marker(m)) }
+}
+
+export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnType<typeof snapshotServices>>,
+  rollback: boolean, options: Array<string>) {
+  if (m.machine.managing) { await claim(m) }
+  const approvals = records(m)
+  const pending: Array<string> = []
+  for (const [id, old] of Object.entries(snapshot.approvals)) {
+    const desired = m.services[id]
+    const current = approvals[id]
+    if (!desired || !current) { throw new Error(`${id}: service ownership changed`) }
+    const unit = name(m, id)
+    const state = inspect(m, id, current)
+    const active = state.ActiveState === "active"
+    const expected = snapshot.active[id]
+    const replace = !rollback && expected && desired.afterUpgrade === "restart"
+    const target: Approval = replace ? { unit: desired.unit, server: id === "opencode" ? m.opencode : undefined } : { ...old }
+    const changed = current.unit !== target.unit
+    if (!rollback && (current.unit !== old.unit || !!expected !== active)) { throw new Error(`${id}: service changed during update`) }
+    if (changed || active !== !!expected) { protectCaller(Number(state.MainPID), unit, state.InvocationID) }
+    if (changed) {
+      for (const path of [target.unit, ...(target.retained ?? [])]) {
+        run("nix-store", ...options, "--realise", path, "--add-root", root(m, path))
+      }
+      delete target.verified
+      approvals[id] = target
+      write(join(directory, unit), readFileSync(target.unit, "utf8"))
+      save(m, approvals)
+      ctl("daemon-reload")
+      inspect(m, id, target)
+    }
+    if (expected) {
+      if (changed || !active) { ctl("restart", unit) }
+      target.verified = await verify(m, id, target, changed ? state.InvocationID : undefined)
+    } else if (active) { ctl("stop", unit) }
+    approvals[id] = target
+    save(m, approvals)
+    releaseRoots(m, approvals, [current.unit, ...(current.retained ?? [])])
+    if (target.unit !== desired.unit) { pending.push(id) }
+  }
+  if (snapshot.scheduled) { checkTimers(m) }
+  return pending
 }

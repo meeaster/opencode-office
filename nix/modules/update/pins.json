@@ -1,0 +1,11 @@
+{
+  "opencode": {
+    "recipe": "github-release",
+    "source": "upstream-release",
+    "version": "2.5.1",
+    "releaseDate": "2026-12-09T20:39:51Z",
+    "metadata": "https://api.github.com/repos/anomalyco/opencode/releases/tags/v2.5.1",
+    "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-x64.tar.gz",
+    "hash": "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def"
+  }
+}
