@@ -110,7 +110,7 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
     const repo = `github:${git[1]}`
     const sources = m.policy.sources
     const policy = { ...m.policy, minimumReleaseAgeHours: hours, sources: { ...sources, flakes: [...sources.flakes, repo] } }
-    return gitAge({ ...m, policy }, repo, git[2], observe, verify, now)
+    return gitAge({ ...m, policy }, repo, git[2], observe, verify, Date.now)
   }
   const gh = p.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\//)
   const h = hash(p) ?? ""
@@ -144,6 +144,7 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
   if (!evidence || evidence.metadata !== p.url) { throw new Error("declared-unverified: no verified publication or observation") }
   return { ...eligible(evidence, hours, now), hash: hex }
 }
+
 export default async function policy(m: Admission, args: Array<string>) {
   const [op, dir] = args
   const admit = op === "admit"
@@ -220,7 +221,7 @@ export default async function policy(m: Admission, args: Array<string>) {
       await check(`input ${id}`, async () => {
         if (id !== prefetch && !/^sha256-[A-Za-z0-9+/]{43}=$/.test(lock?.narHash)) { throw new Error("missing input narHash") }
         const repo = source(lock)
-        const evidence = await gitAge(m, repo, lock.rev, admit, verify, now)
+        const evidence = await gitAge(m, repo, lock.rev, admit, verify, Date.now)
         if (id === prefetch) {
           row(`input ${id}`, ["source-approved", "age"], { ...evidence, repo, rev: lock.rev })
           return
@@ -253,7 +254,8 @@ export default async function policy(m: Admission, args: Array<string>) {
       }
       if (Object.keys(m.imageLedger ?? {}).some(image => !Object.hasOwn(records, image))) {
         throw new Error("missing trusted image receipt")
-      }      if (flags.includes("--screen")) {
+      }
+      if (flags.includes("--screen")) {
         if (realpathSync(folder) !== folder) { throw new Error("refusing symlinked ledger directory") }
         if (!m.admissionBin || !pins.length) { throw new Error("enable office.policy.screening and declare packages") }
       } else if (pins.length || existsSync(file)) {

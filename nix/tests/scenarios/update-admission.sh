@@ -39,3 +39,18 @@ cmp pins.json /src/nix/modules/update/pins.json
 test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = pins.json
 office policy check --json | jq -e '.ok'
 pass "default admission, frozen build, activation and commit of the reviewed next version"
+
+# Force retention to reject a malformed history entry only after persistence.
+cp "$TESTS/fixtures/update-previous.json" pins.json
+commit previous
+activate
+state=$(jq -r .stateDir "$MANIFEST")/updates
+echo '["outside-the-generation-directory"]' >"$state/history.json"
+if bun --no-install "$HOME/discover.ts" >"$HOME/retention" 2>&1; then fail "retention error hidden"; fi
+grep -F 'invalid update history' "$HOME/retention"
+jq -e '.status=="updated, retention failed" and .phase=="retention"' "$state/last.json"
+test -f "$state/transaction.json"
+test "$(opencode --version)" = 'opencode v2.5.1'
+git diff --exit-code HEAD -- pins.json
+cmp pins.json /src/nix/modules/update/pins.json
+pass "post-commit retention failure preserves the verified switch and names the recovery phase"

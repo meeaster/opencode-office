@@ -117,7 +117,7 @@ export async function checkouts(m: Workspace, groups: Array<Group>, check = fals
         if (!repo || !ref || group !== "references") {
           throw new Error("executable Git needs a pinned GitHub reference, not a mutable working repository")
         }
-        await gitAge(m, "github:" + repo, ref, !check, false, Date.now())
+        await gitAge(m, "github:" + repo, ref, !check, false, Date.now)
       }
       if (!url) {
         if (check && (!stat(join(dir, ".git")) || git(bin, dir, "rev-parse", "--show-toplevel") !== realpathSync(dir))) {

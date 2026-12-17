@@ -81,6 +81,7 @@ no native agent updater is called.
   A failed discovery or deferred input does not prevent an unrelated update
   on an otherwise admissible baseline. `--check` and notify inspect metadata
   only; transitive checks require staging on apply. No partial lock is built.
+
 ## Transaction and recovery
 
 The updater snapshots Git-tracked working bytes, including unrelated local

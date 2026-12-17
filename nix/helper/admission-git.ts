@@ -85,7 +85,8 @@ export function observeExact(state: string, key: string, url: string, now = Date
   return seen[key]
 }
 
-export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: boolean, verify: boolean, now: number, query = metadata) {
+export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: boolean, verify: boolean, clock: number | (() => number), query = metadata) {
+  const now = typeof clock === "number" ? () => clock : clock
   if (!m.policy.sources.flakes.includes(repo)) { throw new Error("unapproved Git source") }
   if (!/^[0-9a-f]{40}$/.test(rev)) { throw new Error("missing locked Git revision") }
   const key = `${repo}/${rev}`
@@ -97,19 +98,20 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
     const checked = verify || !receipt ? await forge(repo, rev, event.metadata, query) : receipt
     if (checked.kind !== "forge-event" || checked.time !== event.time || checked.metadata !== event.metadata ||
         checked.reachable !== url) { throw new Error("forge event mismatch") }
-    return eligible({ ...event, reachable: url }, m.policy.minimumReleaseAgeHours, now)
+    return eligible({ ...event, reachable: url }, m.policy.minimumReleaseAgeHours, now())
   }
   let evidence = observations(m.stateDir)[key]
   if (verify || (observe && (!local || evidence?.metadata !== url))) {
     if (local) {
-      const result = Bun.spawnSync(["git", "--no-replace-objects", "--no-lazy-fetch", "-C", fileURLToPath(repo), "merge-base", "--is-ancestor", rev, "HEAD"],
+      const git = (...args: Array<string>) => Bun.spawnSync(["git", "--no-replace-objects", "--no-lazy-fetch", "-C", fileURLToPath(repo), ...args],
         { env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }, stderr: "ignore" })
-      if (!result.success) { throw new Error("local Git revision not reachable from HEAD") }
+      const type = git("cat-file", "-t", rev)
+      if (!type.success || type.stdout.toString().trim() !== "commit" || !git("merge-base", "--is-ancestor", rev, "HEAD").success) { throw new Error("local Git revision not reachable from HEAD") }
     } else {
       await reachable(repo, rev, query)
     }
-    if (observe) { evidence = observeExact(m.stateDir, key, url, query === metadata && !local ? Date.now() : now) }
+    if (observe) { evidence = observeExact(m.stateDir, key, url, now()) }
   }
   if (!evidence || evidence.metadata !== url) { throw new Error("missing independent Git age evidence") }
-  return eligible(evidence, m.policy.minimumReleaseAgeHours, now)
+  return eligible(evidence, m.policy.minimumReleaseAgeHours, now())
 }
