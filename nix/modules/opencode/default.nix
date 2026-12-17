@@ -37,7 +37,7 @@ let
   passwordFile = o.secrets.${toString server.passwordSecret}.path or null;
   command = pkgs.writeShellScript "office-${o.name}-opencode" ''
     set -eu
-    export PATH=${config.home.path}/bin:${lib.makeBinPath [ pkgs.coreutils pkgs.bash pkgs.gitMinimal ]}
+    export PATH=${lib.makeBinPath [ launcher pkgs.coreutils pkgs.bash pkgs.gitMinimal ]}:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}
     ${lib.optionalString (server.stateDir != null) ''
       state=${lib.escapeShellArg server.stateDir}
       export HOME="$state/home" XDG_DATA_HOME="$state/data" XDG_STATE_HOME="$state/state" XDG_CACHE_HOME="$state/cache"

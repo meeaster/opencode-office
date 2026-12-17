@@ -11,8 +11,8 @@ pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 commit() { git add -A; git commit -qm "$1"; }
 owner() {
-  mkdir "$HOME/office"
-  cd "$HOME/office"
+  mkdir "$HOME/office-config"
+  cd "$HOME/office-config"
   nix flake init -t "$OFFICE"
   git init -q
   commit template

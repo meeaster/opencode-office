@@ -1,12 +1,14 @@
 { config, lib, pkgs, ... }:
 let
   inherit (config.office) agent stateDir;
+  json = pkgs.formats.json {};
   configDir = pkgs.linkFarm "office-claude" (lib.mapAttrsToList (id: skill: {
     name = "skills/${id}"; path = skill.source;
-  }) agent.skills ++ lib.optional (agent.instructionsFile != null) {
-    name = "CLAUDE.md"; path = agent.instructionsFile;
-  });
-  mcp = (pkgs.formats.json {}).generate "office-mcp.json" {
+  }) agent.skills ++ [ {
+    name = ".claude-plugin/plugin.json";
+    path = json.generate "plugin.json" { name = "office-${config.office.name}"; };
+  } ]);
+  mcp = json.generate "office-mcp.json" {
     mcpServers = lib.mapAttrs (_: m: {
       command = lib.head m.launch;
       args = lib.tail m.launch;

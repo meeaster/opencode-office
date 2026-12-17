@@ -64,13 +64,19 @@ in {
     office.manifestFile = json.generate "office-${o.name}.json" o.manifest;
     home.file.".local/share/office/current.json".source = o.manifestFile;
     home.activation.officeGuard = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
-      if [[ -e ${lib.escapeShellArg claim} ]] && ! ${pkgs.diffutils}/bin/cmp -s ${identity} ${lib.escapeShellArg claim}; then
-        echo "Another office owns this user. Run office release from that office before switching." >&2
-        exit 1
+      officeClaimFile=${lib.escapeShellArg claim}
+      if [[ -e "$officeClaimFile" ]]; then
+        officeOwner=$(${pkgs.jq}/bin/jq -er '.name | strings' "$officeClaimFile")
+        if [[ "$officeOwner" != ${lib.escapeShellArg o.name} ]]; then
+          echo "Office $officeOwner owns this user ($officeClaimFile). Stop its services and activate $officeOwner without machine contributions to withdraw the claim. Use office release from $officeOwner when available." >&2
+          exit 1
+        fi
       fi
     '';
-    home.activation.officeClaim = lib.mkIf managing (lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${pkgs.coreutils}/bin/install -Dm600 ${identity} ${lib.escapeShellArg claim}
+    home.activation.officeClaim = lib.hm.dag.entryAfter [ "writeBoundary" ] (if managing then ''
+      run ${pkgs.coreutils}/bin/install -Dm600 ${identity} "$officeClaimFile"
+    '' else ''
+      run ${pkgs.coreutils}/bin/rm -f "$officeClaimFile"
     '');
   };
 }

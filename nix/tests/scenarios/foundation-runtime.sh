@@ -27,6 +27,20 @@ office status | jq -e '.running.unavailable and .approved == null'
 if office ready --timeout 0; then fail "stopped server ready"; fi
 pass "held definition is data and stopped server is not ready"
 
+sed -i '/ticker.enable/a\    tools.jq = { bins = [ "jq" ]; floors.test = "1.7"; };' local.nix
+commit unrelated-tool
+activate
+jq -e --arg unit "$unit" '.tools.jq.bins.jq and .services.opencode.unit == $unit' "$MANIFEST"
+pass "unrelated tool change leaves the held server unit identical"
+git revert --no-edit HEAD
+activate
+wrapper=$(jq -r .mcpServers.ticker.command "$(jq -r .claude.mcp "$MANIFEST")")
+chmod 644 "$HOME/password"
+if "$wrapper" true 2>"$HOME/mcp-error.log"; then fail "accepted readable secret"; fi
+grep -F "$HOME/password" "$HOME/mcp-error.log" | grep -F 'mode 400 or 600'
+chmod 600 "$HOME/password"
+pass "MCP wrapper diagnoses insecure secret permissions"
+
 mkdir "$HOME/bin"
 cat >"$HOME/bin/claude" <<'SCRIPT'
 #!/usr/bin/env bash
@@ -34,6 +48,7 @@ set -eu
 test "$CLAUDE_CONFIG_DIR" = "$HOME/.local/state/office/personal/claude"
 test "$DISABLE_AUTOUPDATER" = 1
 test "$1" = --plugin-dir
+jq -e '.name == "office-personal"' "$2/.claude-plugin/plugin.json"
 test -s "$2/skills/ticker/SKILL.md"
 test "$3" = --mcp-config
 jq -e '.mcpServers.ticker.command' "$4"
@@ -53,7 +68,8 @@ cat "$HOME/ready.log"
 jq -e --argjson pid "$pid" '.pid == $pid and .version == "2.5.1" and
   (.loaded.skills | index("ticker")) != null and (.loaded.mcp | index("ticker")) != null and
   (.loaded.plugins | index("example.ticker")) != null' "$HOME/ready.log"
-jq -e --argjson pid "$pid" '.version == "1.0" and .pid == $pid' ticker-loaded.json
+jq -e --argjson pid "$pid" '.version == "1.0" and .pid == $pid' "$HOME/office/ticker-loaded.json"
+test ! -e ticker-loaded.json
 test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/api/info)" = 401
 pass "authenticated real server reports active plugin, connected MCP and loaded skill"
 echo 'throw "untrusted project evaluated"' >flake.nix

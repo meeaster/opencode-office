@@ -1,5 +1,11 @@
 owner
 third_party
+echo '{}' >local.nix
+activate
+jq -e '.tools == {} and .checks == {} and .agent == null and (.machine.managing | not)' "$MANIFEST"
+! command -v ticker || fail "disabled ticker installed"
+test ! -e "$HOME/.local/state/office/machine.json"
+pass "importing a third-party module without enabling it contributes nothing"
 cat >local.nix <<'NIX'
 { inputs, ... }: {
   imports = [ inputs.office.homeModules.ai-dev ];

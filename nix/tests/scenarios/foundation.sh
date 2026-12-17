@@ -33,4 +33,22 @@ jq -e '.name == "work"' "$HOME/.local/state/office/machine.json"
 pass "agent-free work consumer activates separately"
 if activate personal >"$HOME/claim" 2>&1; then fail "second office replaced claim"; fi
 grep 'office release' "$HOME/claim"
+claim="$HOME/.local/state/office/machine.json"
+grep -F "Office work owns this user ($claim)" "$HOME/claim"
+jq -e '.name == "work"' "$claim"
 pass "claim rejects takeover"
+sed -i 's|/home/dev/work|/home/dev/moved|; /office.dir/a\  office.stateDir = "/home/dev/moved-state";' work.nix
+activate work
+jq -e '.name == "work" and .dir == "/home/dev/moved" and .stateDir == "/home/dev/moved-state"' "$claim"
+pass "moving the same office updates its claim"
+sed -i 's/office.homeModules.notes //' flake.nix
+activate work
+jq -e '.name == "work" and .machine.managing == false' "$MANIFEST"
+test ! -e "$claim"
+echo '{ office.tools.ripgrep = { bins = [ "rg" ]; floors.personal = "14"; }; }' >personal.nix
+git add personal.nix
+sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./personal.nix ];|' flake.nix
+activate personal
+jq -e '.name == "personal" and .machine.managing' "$MANIFEST"
+jq -e '.name == "personal"' "$claim"
+pass "withdrawal releases the claim for another managing office"

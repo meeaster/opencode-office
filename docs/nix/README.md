@@ -35,6 +35,10 @@ For serverless OpenCode, add `imports = [ inputs.office.homeModules.ai-dev ];` t
 
 A server additionally needs `office.opencode.server = { enable = true; passwordSecret = "server"; };` and e.g. `office.secrets.server.path = "/run/user/1000/office-password";` pointing to a private, nonempty file. Its unit is **data**, not a Home Manager service. Switching alone does not start or upgrade it. The `cloud-bot` preset is for isolated container networks only. It sets a network listener, `/work` and `/state`; supply the secret mount at runtime. `office.lib.ociImage pkgs home` returns a Docker image stream script for a `home` produced by `office.lib.mkOffice`.
 
+The machine claim at `~/.local/state/office/machine.json` identifies the office by name. Keep that name unique and unchanged when moving the workspace or state directory. Activation records the new paths; move the data yourself. To hand over to a different office, stop the old services and activate the owning office with all machine contributions withdrawn (including `office.machine.manage`). That removes its claim.
+
+The held server pins the OpenCode launcher, its configuration, coreutils, Bash and Git. Its PATH then searches the stable Home Manager profile bin directory. Other tools **are not held**: a profile switch changes the tools available to new subprocesses without requiring a server upgrade. Plugins should resolve executables through the activated manifest's generation-bound `tools.<id>.bins.<bin>` paths.
+
 ## Extend the collection
 
 An author writes an ordinary Home Manager module. Add `./search.nix` to the `modules` array of the chosen profile, track it, and set `office.search.enable = true;` there:
@@ -66,7 +70,7 @@ Only helper commands with files in [commands](../../nix/helper/commands/) are av
 | Previous operation | Nix edition |
 |---|---|
 | `init`, `install`, `install --resolve` | `nix flake init -t`, frozen `nix build --no-update-lock-file`, explicit `nix flake lock` for new inputs |
-| `update`, `packages update`, `skills update` | `nix flake update office` or the named input. Change explicit source revisions in the flake first. Review and commit the lock. |
+| `update`, `packages update`, `skills update` | Until publication repeat the local override: `nix flake update office --override-input office "$collection"`. For published inputs use `nix flake update <input>`. Change explicit source revisions in the flake first. Review and commit the lock. |
 | `pin`, `bump`, `upgrade-tools`, `tools postinstall` | Review derivations, hashes, versions, holds and lock changes; rebuild. No mutable installer step. `office policy check` (*integration*) |
 | `typecheck`, `plan` | `nix flake check --no-update-lock-file` **and** build the chosen activation package. Inspect `result` before switching. Check plugin code with its own tools. |
 | `setup`, `refresh`, `sync`, `sync --packages` | Review prerequisites, build, Home Manager `switch`, separately start services and check. Mutable refresh is explicit: `office workspace sync`, `office references update` (*integration*). |

@@ -12,7 +12,13 @@ pkgs.dockerTools.streamLayeredImage {
   name = "office-${o.name}";
   tag = "office";
   contents = [ c.home.path ];
-  extraCommands = "mkdir -p tmp .${s.stateDir} .${o.dir} && chmod 1777 tmp";
+  extraCommands = ''
+    mkdir -p tmp .${s.stateDir} .${o.dir}
+    chmod 1777 tmp
+    # The image has no Home Manager activation to publish the server's profile.
+    mkdir -p ${pkgs.lib.escapeShellArg ".${builtins.dirOf c.home.profileDirectory}"}
+    ln -s ${c.home.path} ${pkgs.lib.escapeShellArg ".${c.home.profileDirectory}"}
+  '';
   fakeRootCommands = "chown 1000:1000 .${s.stateDir} .${o.dir}";
   config = {
     User = "1000:1000";

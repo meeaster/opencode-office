@@ -21,7 +21,10 @@ let
         set -eu
         ${lib.concatStrings (lib.mapAttrsToList (var: key: ''
           file=${lib.escapeShellArg (secrets.${key}.path or "/missing")}
-          [[ -s $file && -O $file && $(${pkgs.coreutils}/bin/stat -c %a "$file") =~ ^[46]00$ ]] || exit 1
+          [[ -f $file && -s $file && -O $file && $(${pkgs.coreutils}/bin/stat -c %a "$file") =~ ^[46]00$ ]] || {
+            echo "MCP secret $file must be a nonempty file owned by the current user with mode 400 or 600" >&2
+            exit 1
+          }
           export ${var}="$(< "$file")"
         '') config.secretEnv)}
         exec "$@"
