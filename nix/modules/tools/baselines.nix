@@ -1,0 +1,42 @@
+# Historical machine selections for comparison only. Consumers describe fixture scope.
+let tool = baseline: consumers: { inherit baseline consumers; };
+in {
+  node = tool "26.15.0" [ "npm" "openwiki" ];
+  bun = tool "1.4.5" [ "Office scripts" "OpenCode" ];
+  pnpm = tool "12.29.0" [ "JS workspaces" ];
+  python = tool "3.15.3" [ "scripts" ];
+  uv = tool "0.13.15" [ "Python projects" ];
+  go = tool "1.27.5" [ "Go builds" ];
+  rust = tool "1.100.1" [ "Windows libraries" "Cargo projects" ];
+  ripgrep = tool "16.0.0" [ "OpenCode grep and glob" ];
+  jq = tool "1.8.2" [ "manifest readers" ];
+  fd = tool "10.5.2" [ "file search" ];
+  sqlite = tool "3.55.0" [ "SQL scripts" ];
+  usage = tool "7.6.0" [ "shell completions" ];
+  yt-dlp = tool "2026.12.12" [ "media metadata" ];
+  gdu = tool "6.0.0" [ "disk usage" ];
+  zig = tool "0.17.1" [ "Zig projects" ];
+  zig-0_15 = tool "0.15.2" [ "terminal-control" ];
+  terraform = tool "1.17.3" [ "infrastructure" ];
+  terragrunt = tool "1.2.4" [ "infrastructure" ];
+  kind = tool "0.33.0" [ "cluster CLI" ];
+  kubeconform = tool "0.8.0" [ "manifest validation" ];
+  helm = tool "4.3.3" [ "chart templates" ];
+  flux2 = tool "2.10.2" [ "GitOps" ];
+  k9s = tool "0.60.0" [ "cluster UI configuration" ];
+  shfmt = tool "3.15.0" [ "shell scripts" ];
+  oxfmt = tool "0.82.0" [ "JS formatting" ];
+  tflint = tool "0.66.0" [ "Terraform lint" ];
+  yamllint = tool "1.38.0" [ "YAML lint" ];
+  ghui = tool "0.9.1" [ "GitHub UI" ];
+  glow = tool "3.1.0" [ "Markdown" ];
+  imagemagick = tool "7.1.2_31" [ "image conversion" ];
+  ffmpeg = tool "9.1.0" [ "media encoding" ];
+  git-filter-repo = tool "2.47.0" [ "history cleanup" ];
+  wrangler = tool "4.173.1" [ "Workers" ];
+  shadcn = tool "4.24.1" [ "UI projects" ];
+  opencode-drive = tool "2.5.0" [ "OpenCode automation" ];
+  openwiki = tool "0.9.0" [ "native SQLite" ];
+  xurl = tool "1.3.4" [ "X CLI" ];
+  terminal-control = tool "1.2.1" [ "PTY automation" ];
+}
