@@ -1,6 +1,6 @@
 # Replace only the remote GitHub URL in the disposable collection, before locking.
 (cd /src
- sed -i '/chmod -R u+w plugin/a\    if test -f plugin/index.ts; then chmod u+w plugin/index.ts; sed -i "s|https://api.githubcopilot.com/mcp/|http://127.0.0.1:41440/github|g" plugin/index.ts; fi' nix/modules/secrets/plugin.nix
+ sed -i 's|https://api.githubcopilot.com/mcp/|http://127.0.0.1:41440/github|g' packages/github/plugin/index.ts
  commit endpoint)
 owner
 sed -i '$d' office.nix

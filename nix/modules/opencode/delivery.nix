@@ -20,6 +20,8 @@ let
     id = prefix + b.id;
     entry = import ../../lib/plugin.nix {
       inherit pkgs name prefix;
+      identity = o.secretStore.identity;
+      sops = o.tools.sops.package or pkgs.sops;
       inherit (b) source dependencies id;
       core = b.origin == "core";
     };
@@ -31,6 +33,7 @@ let
   }) cfg.bundles;
   plan = json.generate "office-plugins.json" {
     inherit plugins;
+    inherit (cfg) serviceSettings;
     inherit (o) dir stateDir name;
     inherit (cfg) overlayRevision;
   };
@@ -50,6 +53,7 @@ let
   }];
 in {
   options.office.opencode = {
+    serviceSettings = mkOption { type = types.attrsOf json.type; default = {}; internal = true; };
     bundles = mkOption { type = types.attrsOf bundle; default = {}; };
     overlayRevision = mkOption { type = types.ints.unsigned; default = 0; };
     panels = mkOption { type = types.attrsOf types.path; default = {}; };
@@ -71,7 +75,7 @@ in {
           message = "OpenCode bundle IDs must be unique"; }
       ];
       home.activation.officePlugins = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        ${if cfg.bundles == {} then ''
+        ${if cfg.bundles == {} && cfg.serviceSettings == {} then ''
           if [[ -f ${lib.escapeShellArg "${o.stateDir}/applied/current.json"} ]]; then run ${run}; fi
         '' else "run ${run}"}
       '';
@@ -81,9 +85,11 @@ in {
         inherit (cfg.integration) ignore_claude_synced_skills ignore_skill_folders;
       };
     })
-    (lib.mkIf (cfg.bundles != {}) {
+    (lib.mkIf (cfg.bundles != {} || cfg.serviceSettings != {}) {
       office.manifest.applied = applied;
       office.checks.plugins = "${run} check";
+    })
+    (lib.mkIf (cfg.bundles != {}) {
       # Root all plugin and asset inputs in the held unit's closure.
       office.opencode.environment.OFFICE_PLUGIN_PLAN = "${plan}";
       office.agent.plugins = lib.mapAttrs' (name: b: lib.nameValuePair b.id {

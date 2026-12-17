@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path"
 import { randomUUID } from "node:crypto"
 
 const [file, action] = process.argv.slice(2)
-const { plugins, stateDir, dir, name } = JSON.parse(readFileSync(file, "utf8"))
+const { plugins, serviceSettings, stateDir, dir, name } = JSON.parse(readFileSync(file, "utf8"))
 const checking = action === "check"
 const generation = basename(file)
 const applied = join(stateDir, "applied")
@@ -70,8 +70,9 @@ function merge(base, local) {
 directory(applied)
 directory(dirname(current))
 const local = overlay()
-const packages = Object.fromEntries(Object.entries(plugins).map(([key, plugin]) =>
-  [key, merge(plugin.settings, local[key] ?? {})]))
+const defaults = { ...serviceSettings, ...Object.fromEntries(Object.entries(plugins).map(([key, plugin]) => [key, plugin.settings])) }
+const packages = Object.fromEntries(Object.entries(defaults).map(([key, settings]) =>
+  [key, merge(settings, local[key] ?? {})]))
 const snapshot = JSON.stringify({ name, generation, packages })
 const previous = stat(receipt) && JSON.parse(privateFile(receipt))
 if (previous && !/^[a-z0-9]{32}-office-plugins\.json$/.test(previous.generation))
@@ -87,6 +88,13 @@ function materialize(root, create) {
   }
   directory(root)
   put(join(root, "settings.json"), snapshot)
+  // Standalone services use the unmodified SDK and start in this generation.
+  if (Object.keys(serviceSettings).length) {
+    const runtime = join(root, ".office/runtime")
+    directory(runtime)
+    put(join(root, "package.json"), JSON.stringify({ office: { format: 1 } }))
+    put(join(runtime, "settings.json"), snapshot)
+  }
   for (const [key, plugin] of Object.entries(plugins)) {
     const folder = join(root, key)
     const assets = join(folder, "package")

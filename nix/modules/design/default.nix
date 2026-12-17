@@ -1,8 +1,8 @@
 { config, lib, pkgs, ... }:
 let
+  o = config.office;
   inherit (lib) mkOption types;
   cfg = config.office.design;
-  plugin = import ../secrets/plugin.nix { inherit config lib pkgs; };
   settings = { inherit (cfg) port url oauth; executor_app = cfg.executorApp; opencode_mcp = cfg.opencodeMcp; };
   keys = {
     DOOP_DB_PASSWORD.generate = "hex";
@@ -19,7 +19,7 @@ in {
     opencodeMcp = mkOption { type = types.bool; default = !cfg.executorApp; };
   };
   config = lib.mkIf cfg.enable (lib.mkMerge [
-    (plugin "design" settings)
+    { office.opencode.bundles.design = lib.mkIf o.opencode.enable { inherit settings; }; }
     {
       office.compose.enable = lib.mkDefault true;
       office.compose.services.design = {

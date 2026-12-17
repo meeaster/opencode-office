@@ -3,7 +3,6 @@ let
   inherit (lib) types mkOption;
   o = config.office;
   cfg = o.chatgpt-apps;
-  plugin = import ../secrets/plugin.nix { inherit config lib pkgs; };
   settings = {
     inherit (cfg) connectors;
     bridge_port = cfg.bridgePort;
@@ -16,7 +15,7 @@ let
     set -eu
     export PATH=${lib.makeBinPath [ helper pkgs.coreutils pkgs.bash ]}:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}:$PATH
     unset BUN_OPTIONS NODE_OPTIONS NODE_PATH
-    cd ${lib.escapeShellArg "${o.stateDir}/integrations/chatgpt-apps-${toString cfg.bridgePort}"}
+    cd ${lib.escapeShellArg o.manifest.applied}
     exec ${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${../../../packages/chatgpt-apps/bridge/dist/main.js}
   '';
   probe = pkgs.writeText "chatgpt-ready.js" ''
@@ -43,7 +42,7 @@ in {
     showUnselectedConnectors = lib.mkEnableOption "other linked connectors in the MCP picker";
   };
   config = lib.mkIf cfg.enable (lib.mkMerge [
-    (plugin "chatgpt-apps" settings)
+    { office.opencode.bundles.chatgpt-apps = lib.mkIf o.opencode.enable { inherit settings; }; }
     {
       assertions = [{ assertion = lib.unique cfg.connectors == cfg.connectors; message = "office.chatgpt-apps.connectors must be unique"; }];
       office.executor.apps.chatgpt-apps = lib.mkIf cfg.executorApp { source = ../../../packages/chatgpt-apps/executor-app; inherit settings; };
@@ -52,6 +51,7 @@ in {
         "chatgpt-apps.CHATGPT_APPS_BRIDGE_KEY".generate = "hex";
         "chatgpt-apps.CHATGPT_APPS_OPENCODE_KEY".generate = "hex";
       };
+      office.opencode.serviceSettings.chatgpt-apps = settings;
       office.services.chatgpt-apps.unit = "${pkgs.writeText "chatgpt-apps.service" ''
         [Unit]
         Description=ChatGPT connector MCP service

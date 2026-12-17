@@ -3,7 +3,6 @@ let
   inherit (lib) mkOption types;
   o = config.office;
   cfg = o.github;
-  plugin = import ../secrets/plugin.nix { inherit config lib pkgs; };
   tools = import ../aws/tools.nix { inherit pkgs lib; };
   settings = { inherit (cfg) act readonly jira; opencode_mcp = cfg.opencodeMcp; executor_app = cfg.executorApp; };
 in {
@@ -24,7 +23,7 @@ in {
     };
   };
   config = lib.mkIf cfg.enable (lib.mkMerge [
-    (plugin "github" settings)
+    { office.opencode.bundles.github = lib.mkIf o.opencode.enable { inherit settings; }; }
     {
       assertions = [{ assertion = lib.length (lib.unique (map (x: lib.toLower x.repository) cfg.jira)) == lib.length cfg.jira; message = "duplicate GitHub Jira mapping"; }];
       office.manifest.github = settings;

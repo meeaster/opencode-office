@@ -3,7 +3,6 @@ let
   inherit (lib) mkOption types;
   o = config.office;
   cfg = o.executor;
-  plugin = import ../secrets/plugin.nix { inherit config lib pkgs; };
   settings = { inherit (cfg) port; catalog_apps = cfg.catalogApps; owner_store = cfg.ownerStore; };
 in {
   options.office.executor = {
@@ -30,7 +29,7 @@ in {
       { assertion = lib.unique cfg.catalogApps == cfg.catalogApps; message = "office.executor.catalogApps must be unique"; }
     ]; }
     (lib.mkIf cfg.enable (lib.mkMerge [
-      (plugin "executor" settings)
+      { office.opencode.bundles.executor = lib.mkIf o.opencode.enable { inherit settings; }; }
       {
         office.secretStore.enable = lib.mkDefault true;
         office.compose.enable = lib.mkDefault true;
