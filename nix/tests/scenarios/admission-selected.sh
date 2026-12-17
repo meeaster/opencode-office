@@ -6,9 +6,11 @@ sed -i '/^      overlays.default/i\
       homeConfigurations = let mk = mod: self.lib.mkOffice { inputs = { inherit self; }; modules = [ ./nix/template/office.nix mod ]; }; in {\
         notes = mk ./nix/presets/notes.nix;\
         aws = mk { office.aws.enable = true; };\
+        cpu = mk { office.baku.enable = true; };\
         gpu = mk { office.baku = { enable = true; wslHip = true; }; };\
         hidden = mk ({ pkgs, ... }: { home.packages = [ (pkgs.runCommand "hidden" { src = pkgs.fetchurl { url = "https://example.invalid/hidden"; hash = "sha256-gfVzwqCs5wz7l6pNAUwXy9YFywTLrQmtvHqvnAl5ro4="; }; } "touch $out") ]; });\
       };' flake.nix
+git init -q; commit reviewed
 export OFFICE_MANIFEST="$HOME/trusted.json"
 nix eval --offline --no-update-lock-file --json "path:$PWD#homeConfigurations.notes.config.office.manifest" >"$OFFICE_MANIFEST"
 admit() {
@@ -17,6 +19,9 @@ admit() {
 admit notes || { cat /out/notes.json; fail "notes admission"; }
 jq -e '.ok and .tools.ripgrep.status=="stock" and ([.paths[] | select(.path|contains("https://"))] | length == 0)' /out/notes.json
 pass "actual admission: minimal notes passes with no catalog veto"
+admit cpu || { cat /out/cpu.json; fail "CPU admission"; }
+jq -e '.ok and .tools.baku.status=="admitted" and any(.paths[]; .path=="profile cpu" and (.evidence.leaves | length)==2)' /out/cpu.json
+pass "CPU selects two approved releases and no HIP edges"
 for name in aws gpu hidden; do
   if admit "$name"; then fail "admitted $name"; fi
   jq '.reasons' "/out/$name.json"

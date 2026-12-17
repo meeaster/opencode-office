@@ -66,3 +66,25 @@ for change in 's|github.com|example.invalid|' 's|sha256-.|sha256-X|'; do
   jq -e '.tools.xurl.status=="refused" and (.ok|not)' "$HOME/report"
 done
 pass "warm fixed output cannot authorize a different publisher or digest"
+cp "$HOME/original" tools.lock.json
+sed -i 's/exit 1/exit 2/' lib/tool.nix
+if admit >"$HOME/report"; then fail "same hash with replacement builder"; fi
+jq -e 'any(.reasons[]; contains("undeclared or changed fixed output"))' "$HOME/report"
+pass "cached source alias with replacement builder fails exact derivation comparison"
+sed -i 's/exit 2/exit 1/' lib/tool.nix
+jq '.policy.ages.test=100000' "$OFFICE_MANIFEST" >"$HOME/strict"
+if OFFICE_MANIFEST="$HOME/strict" admit >"$HOME/report"; then fail "unused age floor"; fi
+jq -e '.tools.xurl.status=="pending" and .tools.xurl.eligibleAt' "$HOME/report"
+pass "independent publisher evidence must clear the selected consumer age before reuse"
+
+# npm-kind fixture with the real public declaration but no staged receipt or
+# screening toolchain. The static catalog's receipt cannot stand in for one.
+sed -i 's/sha256/sha512/' lib/tool.nix
+sed -i 's/upstream-release/npm/;s/xurl/linux/g;s/github-release/npm/;s|xdevplatform/linux|@tsrs/linux-x64-gnu|;s|v{version}/linux_Linux_x86_64.tar.gz|@tsrs/linux-x64-gnu|' flake.nix
+jq '."@tsrs/linux-x64-gnu" | {version:1, tools:{linux:{published:.releaseDate,version,systems:{"x86_64-linux":{hash:.integrity,url}}}}}' /src/nix/policy/packages.json >tools.lock.json
+jq --arg lib "$(nix eval --offline --no-update-lock-file --raw "path:$PWD#library")" \
+   --argjson recipe "$(nix eval --offline --no-update-lock-file --json "path:$PWD#recipe")" \
+   '.admissionLibrary=$lib | .admissionRecipes={linux:$recipe}' "$OFFICE_MANIFEST" >"$HOME/npm"
+if OFFICE_MANIFEST="$HOME/npm" admit >"$HOME/report"; then fail "absent npm screening"; fi
+jq -e '.tools.linux.status=="refused" and (.tools.linux.reason|contains("missing cold Socket Firewall receipt"))' "$HOME/report" || { cat "$HOME/report"; fail "wrong refusal"; }
+pass "standalone npm lock cannot use the collection receipt or bypass the cold screen"

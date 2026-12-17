@@ -1,6 +1,6 @@
 import { evaluate, frontier, matchLeaves, sri } from "../admission-profile.ts"
 import type { Request } from "../admission-profile.ts"
-import { lockedRequest, stage } from "../admission-stage.ts"
+import { lockedRequest, npmReceipt, stage } from "../admission-stage.ts"
 import { list, object, parse, string } from "../admission-json.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -8,7 +8,7 @@ import { createHash } from "node:crypto"
 import { atomic } from "./secrets.ts"
 import { acquisitions } from "./compose.ts"
 import type { Project } from "./compose.ts"
-import { age, artifact, covered, inventory, parseLedger, policyPath, publication, screen } from "../admission-packages.ts"
+import { TooYoung, age, artifact, covered, inventory, parseLedger, policyPath, publication, screen } from "../admission-packages.ts"
 import type { Ledger } from "../admission-packages.ts"
 import { assetEvidence } from "../admission-authority.ts"
 import { eligible, gitAge, observations, observeExact, Pending, source } from "../admission-git.ts"
@@ -31,7 +31,7 @@ interface Pin {
 }
 type Admission = GitPolicy & Images & {
   policy: { ages: Record<string, number>; sources: { releases: Array<string> } }
-  admissionRecipes: Record<string, unknown>
+  admissionRecipes: ReturnType<typeof object>
   admissionLibrary: string
   admissionLedger: string
   admissionBin?: string
@@ -95,6 +95,11 @@ const knownBlocks = [
   "Hex model installation", "vendor installers", "Claude native installation and upgrades", "runtime pip/uv acquisition",
 ]
 
+function floor(value: unknown) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) { throw new Error("invalid age floor") }
+  return value
+}
+
 function releaseURL(m: Admission, pin: Pin) {
   const url = new URL(pin.url)
   if (url.protocol !== "https:" || url.href !== pin.url || url.username || url.password || url.search || url.hash || pin.url.includes("%") ||
@@ -128,12 +133,14 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
         !(gh[1] === "openai/codex" && gh[2] === `rust-v${p.version}`) &&
         !(gh[1] === "oven-sh/bun" && gh[2] === `bun-v${p.version}`)) { throw new Error("release tag/version mismatch") }
     const authority = `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}`
-    const receipt = m.verified?.[p.url]
+    const file = join(m.stateDir, "admission", "assets", digest(JSON.stringify([p.url, hex])))
+    const receipt = m.verified?.[p.url] ?? (existsSync(file) ? parse(readFileSync(file, "utf8")) : undefined)
     const evidence = verify || !receipt ? await assetEvidence(p.url, authority, hex, p.releaseDate) : receipt
     if (evidence.kind !== "github-release-api-time" || evidence.metadata !== authority ||
         evidence.hash !== hex || evidence.time !== p.releaseDate) { throw new Error("release metadata mismatch") }
     age(evidence.time, hours, now)
     age(string(evidence.created), hours, now)
+    if (observe && (verify || !receipt)) { atomic(file, JSON.stringify(evidence)) }
     return evidence
   }
   const confirm = observer(p.url, hex)
@@ -154,22 +161,33 @@ export default async function policy(m: Admission, args: Array<string>) {
   const prefetch = flags.find(f => /^--before-prefetch=[\w.-]+$/.test(f))?.split("=")[1]
   if ((prefetch && (!admit || !flags.includes("--json") || flags.includes("--screen"))) || (admit ? !dir || dir.startsWith("-") : op !== "check") ||
       flags.some(f => f !== "--json" && !(prefetch && f === `--before-prefetch=${prefetch}`) && (!admit || !["--screen", "--verify-metadata"].includes(f)))) {
-    throw new Error("usage: office policy check [--json] | admit FLAKE-DIR [--json] [--verify-metadata] [--screen]")
+    throw new Error("usage: office policy check [--json] | admit FLAKE-DIR[#PROFILE] [--json] [--verify-metadata] [--screen]")
   }
   const [directory, profile] = (dir ?? "").split("#")
   if (admit && dir.includes("#") && (!directory || !profile || !/^[A-Za-z0-9_-]+$/.test(profile) ||
       dir !== directory + "#" + profile || flags.includes("--screen"))) { throw new Error("expected FLAKE-DIR#PROFILE") }
-  const tools: Record<string, { status: string; reason: string; eligibleAt?: string }> = Object.create(null)
+  const tools: Record<string, { status: string; reason: string; eligibleAt?: string }> = Object.fromEntries([])
   const verify = flags.includes("--verify-metadata")
   const now = Date.now()
   const hours = m.policy.minimumReleaseAgeHours
   const paths: Array<{ path: string; classes: Array<string>; evidence?: unknown }> = []
   const blocked = [...knownBlocks]
   const reasons: Array<string> = []
+  const delays = new Map<number, string>()
+  function refusal(start: number) {
+    const failures = reasons.slice(start)
+    const reason = failures.join("; ")
+    const dates = failures.flatMap((_, index) => delays.get(start + index) ?? [])
+    return dates.length === failures.length
+      ? { status: "pending", reason, eligibleAt: dates.sort().at(-1) }
+      : { status: "refused", reason }
+  }
   function row(path: string, classes: Array<string>, evidence?: unknown) { paths.push({ path, classes, evidence }) }
   async function check(id: string, fn: () => Promise<void> | void, kind = "blocked") {
     try { await fn() } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
+      if (Pending.is(error)) { delays.set(reasons.length, error.eligibleFrom) }
+      if (TooYoung.is(error)) { delays.set(reasons.length, error.eligibleAt) }
       reasons.push(`${id}: ${reason}`)
       if (Pending.is(error)) {
         row(id, ["source-approved", "locked"], { ...error.evidence, kind: "first-seen-pending", eligibleFrom: error.eligibleFrom })
@@ -200,6 +218,10 @@ export default async function policy(m: Admission, args: Array<string>) {
       if (p.source === "npm" || p.source === "cargo") {
         age(p.releaseDate, floor, now)
         if (!hash(p)) { throw new Error("incomplete provenance") }
+        if (!admit && p.source === "npm") {
+          const file = npmReceipt(m.stateDir, p.url, string(hash(p)))
+          if (existsSync(file)) { ledger[p.url] = parseLedger(readFileSync(file, "utf8"))[p.url] }
+        }
         const receipt = ledger[p.url]
         if (!receipt) { throw new Error("missing ledger entry") }
         const a = artifact(p.source, receipt.name, p.version, hash(p) ?? "", p.url)
@@ -220,10 +242,11 @@ export default async function policy(m: Admission, args: Array<string>) {
   await check("policy", async () => {
     if (!Number.isInteger(hours) || hours < 72) { throw new Error("minimum age must be at least 72 hours") }
     const root = admit ? resolve(directory) : ""
+    if (profile && realpathSync(root) !== root) { throw new Error("linked flake directory") }
     let options: Array<string> | undefined
     await check("Nix", () => { options = nixOptions(); row("Nix substituters", ["signed-cache"]) })
     const trees = new Map<string, string>()
-    const inputs = admit ? readInputs(join(root, "flake.lock"), prefetch) : m.lockedInputs
+    const inputs = admit ? readInputs(policyPath(root, "flake.lock"), prefetch) : m.lockedInputs
     if (!Object.keys(inputs).length) { throw new Error("missing consumer lock metadata") }
     for (const [id, lock] of Object.entries(inputs)) {
       await check(`input ${id}`, async () => {
@@ -255,89 +278,8 @@ export default async function policy(m: Admission, args: Array<string>) {
       })
     }
     if (admit) {
-      if (profile && prefetch) { return }
-      if (profile) {
-        if (!options || reasons.length) { return }
-        const settings = options
-        const stock = Object.keys(inputs).find(id => source(inputs[id]) === "github:NixOS/nixpkgs")
-        const nixpkgs = stock && trees.get(stock)
-        if (!nixpkgs) { throw new Error("missing approved locked nixpkgs") }
-        const selected = evaluate(root, profile, inputs, options)
-        const system = string(selected.system)
-        const policy = object(selected.policy)
-        const floor = (value: unknown) => {
-          if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) { throw new Error("invalid age floor") }
-          return value
-        }
-        const minimum = Math.max(hours, floor(policy.minimumReleaseAgeHours))
-        const declared = new Map<string, Request>()
-        const upstream = new Map<string, { request: Request; hours: number }>()
-        ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
-        function declare(p: Pin) {
-          if (p.source === "upstream-release" || p.source === "npm" || p.source === "cargo") {
-            if (p.source === "upstream-release" && !m.releases[p.url]) { throw new Error(`unreviewed release: ${p.url}`) }
-            declared.set(p.url, { url: p.url, hash: string(hash(p)) })
-          }
-          for (const url of p.artifacts ?? []) { declared.set(url, { url, hash: string(ledger[url]?.integrity) }) }
-          for (const child of p.dependencies ?? []) { declare(child) }
-        }
-        for (const [id, raw] of Object.entries(object(selected.tools))) {
-          const start = reasons.length
-          const t = object(raw)
-          const provenance = object(t.provenance)
-          await check(id, async () => {
-            const consumers = Object.keys(object(t.floors))
-            const ages = object(policy.ages)
-            const required = Math.max(minimum, ...consumers.flatMap(key => [floor(m.policy.ages[key] ?? 0), floor(ages[key] ?? 0)]))
-            if (string(t.version) !== provenance.version || (t.hold != null && t.hold !== t.version)) { throw new Error("version or hold mismatch") }
-            if (t.source === "upstream") {
-              const request = lockedRequest(root, string(t.recipe), m.admissionRecipes, system, provenance)
-              declared.set(request.url, request)
-              upstream.set(id, { request, hours: required })
-              if (provenance.source === "npm") { return }
-            }
-            if (provenance.source === "nixpkgs") {
-              if (provenance.url || provenance.hash || provenance.sha256 || provenance.dependencies) { throw new Error("false stock claim") }
-              return
-            }
-            if (provenance.source === "local" && inputs[id]) {
-              await gitAge({ ...m, policy: { ...m.policy, minimumReleaseAgeHours: required } }, source(inputs[id]), inputs[id].rev, false, false, now)
-              return
-            }
-            const p = parsePin(provenance)
-            if (t.source !== "upstream") { declare(p) }
-            await pin(id, p, required)
-          })
-          const problem = reasons.slice(start).join("; ")
-          tools[id] = problem ? { status: "refused", reason: problem } :
-            { status: t.hold ? "held" : provenance.source === "nixpkgs" ? "stock" : "admitted", reason: "selected evidence verified" }
-        }
-        for (const [id, raw] of Object.entries(object(selected.acquisitions))) {
-          const p = parsePin(raw)
-          declare(p)
-          await pin(id, p, minimum)
-        }
-        const leaves = frontier(selected, nixpkgs, options)
-        const matches = matchLeaves(leaves, declared, m.admissionLibrary, nixpkgs, system, options)
-        row(`profile ${profile}`, ["selected-closure"], { drvPath: selected.drvPath, outPath: selected.output, leaves })
-        if (reasons.length) { return }
-        for (const [id, { request, hours }] of upstream) {
-          const start = reasons.length
-          await check(id, async () => {
-            const leaf = matches.get(request.url)
-            if (!leaf) { throw new Error("missing selected fixed output") }
-            const evidence = await stage(m, request, hours, leaf.path, settings)
-            row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
-          })
-          if (reasons.length > start) { tools[id] = { status: "refused", reason: reasons[start] } }
-        }
-        return
-      }
-      const candidateAge = Math.max(hours, ...Object.values(m.policy.ages))
-      const receipts = join(m.stateDir, "admission", "receipts")
-      const inspect = async (root: string, prefix: string) => {
-        const folder = join(root, "nix/policy")
-        const pins = inventory(root)
+      const inspectImages = async (root: string, prefix: string) => {
+        const folder = policyPath(root, "nix", "policy")
         const file = policyPath(folder, "ledger.json")
         const seal = policyPath(folder, "ledger.sha256")
         const existing = existsSync(file) ? readFileSync(file, "utf8") : undefined
@@ -359,6 +301,88 @@ export default async function policy(m: Admission, args: Array<string>) {
         if (!prefix && Object.keys(m.imageLedger ?? {}).some(image => !Object.hasOwn(records, image))) {
           throw new Error("missing trusted image receipt")
         }
+        return { folder, file, seal, existing, images }
+      }
+      if (profile && prefetch) { return }
+      if (profile) {
+        if (!options || reasons.length) { return }
+        const settings = options
+        const stock = Object.keys(inputs).find(id => source(inputs[id]) === "github:NixOS/nixpkgs")
+        const nixpkgs = stock && trees.get(stock)
+        if (!nixpkgs) { throw new Error("missing approved locked nixpkgs") }
+        const selected = evaluate(root, profile, inputs, options)
+        const system = string(selected.system)
+        const policy = object(selected.policy)
+        const minimum = Math.max(hours, floor(policy.minimumReleaseAgeHours))
+        if (selected.compose) { await inspectImages(root, "") }
+        const declared = new Map<string, Request>()
+        const upstream = new Map<string, { request: Request; hours: number }>()
+        ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
+        function declare(p: Pin) {
+          if (p.source === "upstream-release" || p.source === "npm" || p.source === "cargo") {
+            if (p.source === "upstream-release" && !m.releases[p.url]) { throw new Error(`unreviewed release: ${p.url}`) }
+            declared.set(p.url, { url: p.url, hash: string(hash(p)) })
+          }
+          if (p.artifacts?.length && p.source !== "npm" && p.source !== "cargo") { throw new Error("unexpected package artifacts") }
+          for (const url of p.artifacts ?? []) { declared.set(url, { url, hash: string(ledger[url]?.integrity) }) }
+          for (const child of p.dependencies ?? []) { declare(child) }
+        }
+        for (const [id, raw] of Object.entries(object(selected.tools))) {
+          const start = reasons.length
+          const t = object(raw)
+          const provenance = object(t.provenance)
+          await check(id, async () => {
+            const consumers = Object.keys(object(t.floors))
+            const ages = object(policy.ages)
+            const required = Math.max(minimum, ...consumers.flatMap(key => [floor(m.policy.ages[key] ?? 0), floor(ages[key] ?? 0)]))
+            if (string(t.version) !== provenance.version || (t.hold !== undefined && t.hold !== null && t.hold !== t.version)) { throw new Error("version or hold mismatch") }
+            if (t.source === "upstream") {
+              const request = lockedRequest(root, string(t.recipe), m.admissionRecipes, system, provenance)
+              declared.set(request.url, request)
+              upstream.set(id, { request, hours: required })
+              if (provenance.source === "npm") { return }
+            }
+            if (provenance.source === "nixpkgs") {
+              if (provenance.url || provenance.hash || provenance.sha256 || provenance.dependencies) { throw new Error("false stock claim") }
+              return
+            }
+            if (provenance.source === "local" && inputs[id]) {
+              await gitAge({ ...m, policy: { ...m.policy, minimumReleaseAgeHours: required } }, source(inputs[id]), inputs[id].rev, false, false, now)
+              return
+            }
+            const p = parsePin(provenance)
+            if (t.source !== "upstream") { declare(p) }
+            await pin(id, p, required)
+          })
+          tools[id] = reasons.length > start ? refusal(start) :
+            { status: t.hold ? "held" : provenance.source === "nixpkgs" ? "stock" : "admitted", reason: "selected evidence verified" }
+        }
+        for (const [id, raw] of Object.entries(object(selected.acquisitions))) {
+          const p = parsePin(raw)
+          declare(p)
+          await pin(id, p, minimum)
+        }
+        const leaves = frontier(selected, nixpkgs, options)
+        const matches = matchLeaves(leaves, declared, m.admissionLibrary, nixpkgs, system, options)
+        row(`profile ${profile}`, ["selected-closure"], { drvPath: selected.drvPath, outPath: selected.output, leaves })
+        if (reasons.length) { return }
+        for (const [id, { request, hours }] of upstream) {
+          const start = reasons.length
+          await check(id, async () => {
+            const leaf = matches.get(request.url)
+            if (!leaf) { throw new Error("missing selected fixed output") }
+            const evidence = await stage(m, request, hours, leaf.path, settings)
+            row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
+          })
+          if (reasons.length > start) { tools[id] = refusal(start) }
+        }
+        return
+      }
+      const candidateAge = Math.max(hours, ...Object.values(m.policy.ages))
+      const receipts = join(m.stateDir, "admission", "receipts")
+      const inspect = async (root: string, prefix: string) => {
+        const pins = inventory(root)
+        const { folder, file, seal, existing, images } = await inspectImages(root, prefix)
         if (!prefix && flags.includes("--screen")) {
           if (realpathSync(folder) !== folder) { throw new Error("refusing symlinked ledger directory") }
           if (!m.admissionBin || !pins.length) { throw new Error("enable office.policy.screening and declare packages") }
@@ -461,7 +485,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   const ok = !reasons.length
   if (profile && !ok) {
     for (const tool of Object.values(tools)) {
-      if (tool.status === "admitted" || tool.status === "held") { tool.status = "refused"; tool.reason = reasons.join("; ") }
+      if (tool.status !== "refused" && tool.status !== "pending") { tool.status = "refused"; tool.reason = reasons.join("; ") }
     }
     for (const reason of reasons) {
       const id = reason.match(/office\.tools(?:\.|: )([\w-]+)/)?.[1]

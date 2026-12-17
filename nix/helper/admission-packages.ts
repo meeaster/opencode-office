@@ -19,12 +19,24 @@ export interface Receipt extends Artifact {
 }
 export type Ledger = Record<string, Receipt>
 
+export class TooYoung extends Error {
+  static is(error: unknown): error is TooYoung {
+    return error instanceof Error && error.constructor === TooYoung
+  }
+
+  constructor(readonly eligibleAt: string, hours: number) {
+    super(`younger than ${hours} hours`)
+  }
+}
+
 export function age(time: string, hours: number, now: number) {
   const t = Date.parse(time)
   if (!Number.isFinite(t) || t <= 0 || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(time) ||
       new Date(t).toISOString().slice(0, 19) !== time.slice(0, 19)) { throw new Error("missing or invalid release time") }
   if (t > now) { throw new Error("future time") }
-  if (t > now - Math.max(72, hours) * 3_600_000) { throw new Error(`younger than ${hours} hours`) }
+  const eligible = t + Math.max(72, hours) * 3_600_000
+  if (!Number.isFinite(eligible) || !Number.isFinite(now)) { throw new Error("invalid release clock") }
+  if (eligible > now) { throw new TooYoung(new Date(eligible).toISOString(), hours) }
 }
 
 export function artifact(source: Artifact["source"], name: string, version: string, integrity: string, url?: string): Artifact {
@@ -141,6 +153,9 @@ export async function publication(pin: Artifact, query = metadata, standalone = 
   if (pin.source === "npm") {
     const data = parse(await query(`https://registry.npmjs.org/${name}`))
     const release = object(object(data.versions)[version])
+    if (standalone && (data.name !== name || release.name !== name || release.version !== version)) {
+      throw new Error("registry package mismatch")
+    }
     if (standalone && ["dependencies", "optionalDependencies", "peerDependencies"].some(key => Object.keys(object(release[key] ?? {})).length)) {
       throw new Error("recipe requires a standalone npm archive; transitive dependencies need a screened lock")
     }

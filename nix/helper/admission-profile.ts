@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { list, object, parse, string } from "./admission-json.ts"
 import { source } from "./admission-git.ts"
 import type { Lock } from "./admission-git.ts"
@@ -19,7 +20,8 @@ export function evaluate(root: string, profile: string, inputs: Record<string, L
     return lock.type === "github" ? `${repo}/${lock.rev}?narHash=${hash}` : `git+${repo}?narHash=${hash}&rev=${lock.rev}`
   })
   if (!/^[\w./-]+$/.test(root) || uris.some(uri => /\s/.test(uri))) { throw new Error("unsupported flake path") }
-  const target = `path:${root}#homeConfigurations.${profile}`
+  const scheme = existsSync(root + "/.git") ? "git+file://" : "path:"
+  const target = `${scheme}${root}#homeConfigurations.${profile}`
   return parse(run(["nix", ...options, ...offline, "--option", "restrict-eval", "true", "--option", "allowed-uris", uris.join(" "),
     "eval", "--no-update-lock-file", "--json", target, "--apply", `c: let
       a = c.activationPackage;
@@ -49,7 +51,7 @@ function stock(nixpkgs: string, system: string, hints: Array<string>, options: A
   if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(nixpkgs) || !/^(x86_64|aarch64)-linux$/.test(system)) {
     throw new Error("unsupported stock input or system")
   }
-  const names = hints.filter(name => /^[a-zA-Z0-9_-]+$/.test(name)).map(name => JSON.stringify(name)).join(" ")
+  const names = hints.flatMap(name => /^[a-zA-Z0-9_-]+$/.test(name) ? [JSON.stringify(name)] : []).join(" ")
   const reference = `let
     p = import ${nixpkgs} { system = "${system}"; config = {}; overlays = []; };
     maybe = name: let r = builtins.tryEval (p.\${name}.drvPath or null); in if r.success then r.value else null;
@@ -63,7 +65,7 @@ function stock(nixpkgs: string, system: string, hints: Array<string>, options: A
     ] ++ [ ${names} ]);
   }`
   const ref = parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--expr", reference]))
-  const roots = list(ref.roots).filter(Boolean).map(string)
+  const roots = list(ref.roots).flatMap(value => value ? [string(value)] : [])
   return { empty: string(ref.empty), paths: new Set(run(["nix-store", ...options, "--query", "--requisites", ...roots]).split("\n")) }
 }
 

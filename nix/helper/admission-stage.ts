@@ -7,7 +7,7 @@ import { artifact, covered, parseLedger, policyPath, screen } from "./admission-
 import type { Request } from "./admission-profile.ts"
 import { atomic } from "./commands/secrets.ts"
 
-export function lockedRequest(root: string, id: string, recipes: Record<string, unknown>, system: string,
+export function lockedRequest(root: string, id: string, recipes: ReturnType<typeof object>, system: string,
   provenance: ReturnType<typeof object>): Request {
   const lock = parse(readFileSync(policyPath(root, "tools.lock.json"), "utf8"))
   if (lock.version !== 1 || !Object.hasOwn(recipes, id)) { throw new Error(`unapproved recipe: ${id}`) }
@@ -38,8 +38,9 @@ function verify(path: string, hash: string) {
   }
 }
 
+const get = (uri: string) => fetch(uri, { redirect: "manual", signal: AbortSignal.timeout(180_000) })
+
 async function download(url: string, path: string) {
-  const get = (uri: string) => fetch(uri, { redirect: "manual", signal: AbortSignal.timeout(180_000) })
   let response = await get(url)
   if (response.status === 302) {
     const location = new URL(string(response.headers.get("location")))
@@ -52,14 +53,18 @@ async function download(url: string, path: string) {
   await Bun.write(path, response)
 }
 
+export function npmReceipt(state: string, url: string, hash: string) {
+  const key = createHash("sha256").update(JSON.stringify([url, hash])).digest("hex")
+  return join(state, "admission", "npm", key)
+}
+
 export async function stage(m: { stateDir: string; admissionBin?: string }, request: Request,
   hours: number, path: string, options: Array<string>) {
   const { hash, url } = request
   const recipe = object(request.recipe)
   const pin = object(request.pin)
   const npm = recipe.kind === "npm"
-  const key = createHash("sha256").update(JSON.stringify([url, hash])).digest("hex")
-  const receipt = join(m.stateDir, "admission", "npm", key)
+  const receipt = npmReceipt(m.stateDir, url, hash)
   const warm = Bun.spawnSync(["nix-store", ...options, "--check-validity", path], { stderr: "ignore" }).success
   if (warm) {
     verify(path, hash)
