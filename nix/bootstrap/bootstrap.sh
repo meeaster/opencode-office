@@ -66,7 +66,7 @@ reviewed() {
 # The seed's only two external inputs are sealed by their full lock (including
 # narHashes). Event times and reachability come from the reviewed verifier output.
 seed() {
-  check "$here/pins.json" de273b0367ab8385a7663ed64e2b66c163a7309035da1ac0d8e5279e4f24da4c
+  check "$here/pins.json" f067e34273dad3fbb9a2fa07c1fbc91f3ec0e819482277d4eeaf53383b0711fc
   check "$here/nix.conf" 25763e691f4a1cbd714f3be6ea008c26f32a18681510b5312294a12b03aedee3
   check "$root/flake.lock" "$(pin lock)"
   check "$root/flake.nix" "$(pin flake)"

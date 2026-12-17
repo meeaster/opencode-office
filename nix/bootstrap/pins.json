@@ -9,7 +9,7 @@
     "age": "first-seen"
   },
   "trustedSeed": {
-    "flake": "ef927523cc500ac5948809667e1628b4d036ca5417a9c159d8394c17d6f20e3b",
+    "flake": "ec005274722872b3f92177e169fff37e0e616bbdf99a856cda84d2f82113fd58",
     "lock": "c67e48f3d068fc55a2f6491f44f905cefcb8debe9a62306301c35a1593b4c6ab",
     "nixpkgsEvent": "2026-12-11T23:35:19Z",
     "homeManagerEvent": "2026-12-12T01:51:39Z"

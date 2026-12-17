@@ -24,7 +24,7 @@ if test -e "$HOME/pending"; then
   exit 1
 fi
 if test -e "$HOME/allow"; then
-  echo '{"ok":true,"tools":{"opencode":{"status":"admitted","reason":"fixture"},"mock":{"status":"held","reason":"explicit hold"}}}'
+  echo '{"ok":true,"paths":[{"path":"profile personal","evidence":{"outPath":"fixture"}}],"tools":{"opencode":{"status":"admitted","reason":"fixture"},"mock":{"status":"held","reason":"explicit hold"}}}'
   exit 0
 fi
 echo '{"ok":false,"tools":{"opencode":{"status":"refused","reason":"fixture digest mismatch"},"mock":{"status":"held","reason":"explicit hold"}}}'

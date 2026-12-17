@@ -29,7 +29,10 @@ test "$2" = --json
 test "$1" != "$HOME/office-config"
 test -e "${1%#personal}/flake.lock"
 test ! -e "$HOME/block"
-echo '{"ok":true,"tools":{"opencode":{"status":"admitted","reason":"fixture"}}}'
+if test -f "$HOME/fail-build"; then out=fixture; else
+  out=$(nix eval --offline --no-update-lock-file --raw "path:${1%#personal}#homeConfigurations.personal.activationPackage.outPath")
+fi
+echo '{"ok":true,"tools":{"opencode":{"status":"admitted","reason":"fixture"}}}' | jq --arg out "$out" '.paths=[{path:"profile personal",evidence:{outPath:$out}}]'
 SH
 cat >"$HOME/preflight" <<'SH'
 #!/bin/sh
@@ -78,9 +81,11 @@ git restore flake.lock
 touch "$HOME/block"
 reject blocked admission
 rm "$HOME/block"
+touch "$HOME/fail-build"
 echo 'throw "intentional build failure"' >>update.nix
 reject failed build
 git restore update.nix
+rm "$HOME/fail-build"
 touch "$HOME/fail-preflight"
 reject failed preflight
 rm "$HOME/fail-preflight"

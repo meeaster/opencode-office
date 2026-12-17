@@ -56,7 +56,11 @@ function admit(m: Office, stage: string, beforePrefetch?: string) {
     }
     if (pending.length && !reasons.length) { throw new Error("deferred: " + pending.join("; ")) }
     reasons.push(...pending)
-    if (child.success && verdict.ok === true && !reasons.length) { return }
+    if (child.success && verdict.ok === true && !reasons.length) {
+      const matches = list(verdict.paths ?? []).map(object).filter(row => row.path === `profile ${m.update.profile}`)
+      if (matches.length !== 1) { throw new Error("missing unique admitted profile") }
+      return string(object(matches[0].evidence).outPath)
+    }
   }
   const dates = list(verdict.paths ?? []).map(object).flatMap(path => {
     if (!path.evidence || typeof path.evidence !== "object") { return [] }
@@ -157,12 +161,12 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const pinPath = join(stage, "tools.lock.json")
     // Keep admission, build and persistence on one immutable snapshot even
     // when a later input fails and its staging edits have to be discarded.
-    let admitted: string | undefined
+    let admitted: { snapshot: string; output: string } | undefined
     function approve() {
       const snapshot = run(["nix-store", ...options, "--add", stage])
       if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(snapshot)) { throw new Error("invalid staged source") }
-      admit(m, snapshot)
-      admitted = snapshot
+      const output = string(admit(m, snapshot))
+      admitted = { snapshot, output }
     }
     const files: Array<string> = []
     const accepted: Array<string> = []
@@ -232,8 +236,9 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     result.phase = "build"
     const candidate = join(dir, "candidate")
     nix("--offline", "build", "--no-update-lock-file", "--no-write-lock-file", "--out-link", candidate,
-      `path:${admitted}#homeConfigurations.${u.profile}.activationPackage`)
+      `path:${admitted.snapshot}#homeConfigurations.${u.profile}.activationPackage`)
     const gen = realpathSync(candidate)
+    if (gen !== admitted.output) { throw new Error("built activation differs from admitted profile") }
     result.phase = "preflight"
     const next: Office = json(join(gen, "home-files", manifest), candidateManifest)
     preflight(m, next, gen, pins)
@@ -280,7 +285,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     result.phase = "persistence"
     mark()
     const profileLink = readlinkSync(profile)
-    const commit = owner.persist(admitted, files, u.commit)
+    const commit = owner.persist(admitted.snapshot, files, u.commit)
     restore = undefined
     retain = true
     for (const [id, status] of Object.entries(result.outcomes)) {

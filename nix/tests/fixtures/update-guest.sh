@@ -53,7 +53,8 @@ cat >admit <<'SH'
 set -eu
 test "$2" = --json
 jq -e --slurpfile new /tests/new.json '. == $new[0]' "${1%#personal}/tools.lock.json" >/dev/null
-echo '{"ok":true,"tools":{"opencode":{"status":"admitted","reason":"guest fixture"}}}'
+out=$(nix eval --offline --no-update-lock-file --raw "path:${1%#personal}#homeConfigurations.personal.activationPackage.outPath")
+echo '{"ok":true,"tools":{"opencode":{"status":"admitted","reason":"guest fixture"}}}' | jq --arg out "$out" '.paths=[{path:"profile personal",evidence:{outPath:$out}}]'
 SH
 chmod +x notify admit
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=api.github.com \
