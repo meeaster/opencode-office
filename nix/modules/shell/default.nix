@@ -118,7 +118,7 @@ in {
       ${lib.optionalString (use "fast-syntax-highlighting") ''
         # The plugin fetches its secondary theme when this cache is absent.
         if [[ ! -e $FAST_WORK_DIR/secondary_theme.zsh ]]; then
-          mkdir -p "$FAST_WORK_DIR" && command cat ${pkgs.zsh-fast-syntax-highlighting.src}/share/free_theme.zsh > "$FAST_WORK_DIR/secondary_theme.zsh" || return 1
+          mkdir -p "$FAST_WORK_DIR" && command cat ${import ../../lib/zsh-theme.nix pkgs} > "$FAST_WORK_DIR/secondary_theme.zsh" || return 1
         fi
       ''}
       plugins=(${lib.concatStringsSep " " cfg.plugins})

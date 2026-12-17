@@ -28,6 +28,7 @@ interface Pin {
   dependencies?: Array<Pin>
   artifacts?: Array<string>
   metadata?: string
+  fetchName?: string
 }
 type Admission = GitPolicy & Images & {
   policy: { ages: Record<string, number>; sources: { releases: Array<string> } }
@@ -46,6 +47,11 @@ type Admission = GitPolicy & Images & {
   ownerInstalled?: Record<string, string>
   claude?: { provision: boolean }
   hex?: { executable: string; model?: string }
+}
+
+function stockVersion(p: ReturnType<typeof object>) {
+  if (Object.keys(p).sort().join(",") !== "source,version") { throw new Error("false stock claim") }
+  return string(p.version)
 }
 
 function parsePin(data: unknown): Pin {
@@ -168,6 +174,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   if (admit && dir.includes("#") && (!directory || !profile || !/^[A-Za-z0-9_-]+$/.test(profile) ||
       dir !== directory + "#" + profile || flags.includes("--screen"))) { throw new Error("expected FLAKE-DIR#PROFILE") }
   const tools: Record<string, { status: string; reason: string; eligibleAt?: string }> = Object.fromEntries([])
+  const verifiedTools = new Set<string>()
   const verify = flags.includes("--verify-metadata")
   const now = Date.now()
   const hours = m.policy.minimumReleaseAgeHours
@@ -324,10 +331,23 @@ export default async function policy(m: Admission, args: Array<string>) {
         function declare(p: Pin) {
           if (p.source === "upstream-release" || p.source === "npm" || p.source === "cargo") {
             if (p.source === "upstream-release" && !m.releases[p.url]) { throw new Error(`unreviewed release: ${p.url}`) }
-            declared.set(p.url, { url: p.url, hash: string(hash(p)) })
+            const crate = ledger[p.url]
+            const name = crate?.source === "cargo" ? `${crate.name}-${crate.version}.tar.gz` : m.releases[p.url]?.fetchName
+            declared.set(p.url, { url: p.url, hash: string(hash(p)), name })
           }
           if (p.artifacts?.length && p.source !== "npm" && p.source !== "cargo") { throw new Error("unexpected package artifacts") }
-          for (const url of p.artifacts ?? []) { declared.set(url, { url, hash: string(ledger[url]?.integrity) }) }
+          for (const url of p.artifacts ?? []) {
+            const receipt = ledger[url]
+            const hash = string(receipt?.integrity)
+            if (receipt.source === "cargo") {
+              // nixpkgs importCargoLock uses the CDN's /download spelling.
+              const { name, version } = receipt
+              const download = `https://static.crates.io/crates/${name}/${version}/download`
+              declared.set(download, { url: download, hash, name: `crate-${name}-${version}.tar.gz` })
+            } else {
+              declared.set(url, { url, hash })
+            }
+          }
           for (const child of p.dependencies ?? []) { declare(child) }
         }
         for (const [id, raw] of Object.entries(object(selected.tools))) {
@@ -346,7 +366,7 @@ export default async function policy(m: Admission, args: Array<string>) {
               if (provenance.source === "npm") { return }
             }
             if (provenance.source === "nixpkgs") {
-              if (provenance.url || provenance.hash || provenance.sha256 || provenance.dependencies) { throw new Error("false stock claim") }
+              stockVersion(provenance)
               return
             }
             if (provenance.source === "local" && inputs[id]) {
@@ -361,13 +381,22 @@ export default async function policy(m: Admission, args: Array<string>) {
             { status: t.hold ? "held" : provenance.source === "nixpkgs" ? "stock" : "admitted", reason: "selected evidence verified" }
         }
         for (const [id, raw] of Object.entries(object(selected.acquisitions))) {
+          const acquisition = object(raw)
+          if (acquisition.source === "nixpkgs") {
+            row(`${id} ${stockVersion(acquisition)} (nixpkgs)`, ["signed-cache"])
+            continue
+          }
           const p = parsePin(raw)
           declare(p)
           await pin(id, p, minimum)
         }
-        const leaves = frontier(selected, nixpkgs, options)
+        const leaves = frontier(selected, nixpkgs, m.admissionLibrary, options)
         const matches = matchLeaves(leaves, declared, m.admissionLibrary, nixpkgs, system, options)
         row(`profile ${profile}`, ["selected-closure"], { drvPath: selected.drvPath, outPath: selected.output, leaves })
+        // Only the recipe tools still need staging after the closure matches.
+        for (const id of Object.keys(tools)) {
+          if (!upstream.has(id)) { verifiedTools.add(id) }
+        }
         if (reasons.length) { return }
         for (const [id, { request, hours }] of upstream) {
           const start = reasons.length
@@ -375,6 +404,7 @@ export default async function policy(m: Admission, args: Array<string>) {
             const leaf = matches.get(request.url)
             if (!leaf) { throw new Error("missing selected fixed output") }
             const evidence = await stage(m, request, hours, leaf.path, settings, verify)
+            verifiedTools.add(id)
             row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
           })
           if (reasons.length > start) { tools[id] = refusal(start) }
@@ -487,8 +517,9 @@ export default async function policy(m: Admission, args: Array<string>) {
   }
   const ok = !reasons.length
   if (profile && !ok) {
-    for (const tool of Object.values(tools)) {
-      if (tool.status !== "refused" && tool.status !== "pending") { tool.status = "refused"; tool.reason = reasons.join("; ") }
+    for (const [id, tool] of Object.entries(tools)) {
+      if (verifiedTools.has(id)) { continue }
+      if (tool.status !== "refused" && tool.status !== "pending") { tool.status = "refused"; tool.reason = `profile blocked before verification: ${reasons[0]}` }
     }
     for (const reason of reasons) {
       const id = reason.match(/office\.tools(?:\.|: )([\w-]+)/)?.[1]

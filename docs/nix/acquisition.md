@@ -29,7 +29,12 @@ office policy check
    candidate overlays. A stock label, a cache hit or an output hash alone
    is insufficient. Compare fixed-output recipes against the trusted
    library or a reconstructed `fetchurl`, including the exact derivation
-   and output path. Unknown and unsupported edges fail closed, even if
+   and output path. Chromium and the shell font declare only stock source
+   and version, checked against locked nixpkgs. The shell theme is extracted
+   by an independently reconstructed recipe; directly exposing the plugin's
+   recursive source still fails. Explicit archive names come from controller
+   release records or screened crate identities, including the exact CDN
+   download URL used by nixpkgs for Cargo dependencies. Unknown and unsupported edges fail closed, even if
    hidden in `home.packages` or already in the store. A native package
    outside the recognized stock set can require extending the independent
    stock evaluation. No substitute availability or build success is implied.
@@ -55,7 +60,10 @@ JSON includes `ok`, `paths` (including the activation derivation, output and
 fixed-output edges), `reasons`, `blocked` (unavailable operations, even when
 not requested), `traffic` and `tools`. Each selected tool reports `status`
 (`stock`, `admitted`, `held`, `pending` or `refused`), `reason` and, when
-known for a delay, `eligibleAt`. Input or evaluation errors can prevent
+known for a delay, `eligibleAt`. Once the closure matches, verified tools
+keep their individual results even if a different acquisition blocks the
+profile. Unstaged recipes remain refused. A tool result alone never authorizes
+a profile build. Input or evaluation errors can prevent
 selection entirely. Require both exit zero and `ok: true`. Re-admit if the
 snapshot, system, trusted policy or profile changes.
 

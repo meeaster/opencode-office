@@ -47,17 +47,24 @@ export function sri(hash: string) {
 
 // Candidate overlays and package labels never establish origin. Hints only
 // broaden the set of stock derivations we can recognize by exact identity.
-function stock(nixpkgs: string, system: string, hints: Array<string>, options: Array<string>) {
+function stock(nixpkgs: string, system: string, hints: Array<string>, library: string, options: Array<string>) {
   if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(nixpkgs) || !/^(x86_64|aarch64)-linux$/.test(system)) {
     throw new Error("unsupported stock input or system")
   }
   const names = hints.flatMap(name => /^[a-zA-Z0-9_-]+$/.test(name) ? [JSON.stringify(name)] : []).join(" ")
   const reference = `let
-    p = import ${nixpkgs} { system = "${system}"; config = {}; overlays = []; };
+    p = import ${nixpkgs} { system = "${system}"; config.allowUnfreePredicate = pkg: pkg.pname or "" == "terraform"; overlays = []; };
     maybe = name: let r = builtins.tryEval (p.\${name}.drvPath or null); in if r.success then r.value else null;
   in {
     empty = p.emptyDirectory.drvPath;
-    roots = [ ((p.formats.toml {}).generate "reference.toml" {}).drvPath ] ++ map maybe ([
+    versions = { shell-font = p.nerd-fonts.jetbrains-mono.version; chromium = p.chromium.version; };
+    roots = [
+      p.nerd-fonts.jetbrains-mono.drvPath
+      (import ${library}/zsh-theme.nix p).drvPath
+      ((p.formats.toml {}).generate "reference.toml" {}).drvPath
+    ] ++ map maybe ([
+      "git" "chromium" "tree" "zsh" "zsh-autosuggestions" "zsh-fast-syntax-highlighting" "zsh-powerlevel10k" "oh-my-zsh"
+      "clang" "lld" "llvm" "typescript" "esbuild"
       "systemd" "shared-mime-info" "jq" "sd-switch" "desktop-file-utils" "nixos-render-docs"
       "util-linux" "bun" "ripgrep" "gnupg" "libxkbcommon" "numactl" "libxi" "vulkan-loader"
       "libxxf86vm" "dpkg" "autoPatchelfHook" "unzip" "nodejs_26" "python315" "gitMinimal"
@@ -66,14 +73,21 @@ function stock(nixpkgs: string, system: string, hints: Array<string>, options: A
   }`
   const ref = parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--expr", reference]))
   const roots = list(ref.roots).flatMap(value => value ? [string(value)] : [])
-  return { empty: string(ref.empty), paths: new Set(run(["nix-store", ...options, "--query", "--requisites", ...roots]).split("\n")) }
+  return { versions: object(ref.versions), empty: string(ref.empty), paths: new Set(run(["nix-store", ...options, "--query", "--requisites", ...roots]).split("\n")) }
 }
 
 // A direct fixed output is still an acquisition when its output path also
 // occurs in a stock recipe. Never skip an edge just because it's warm.
-export function frontier(result: ReturnType<typeof evaluate>, nixpkgs: string, options: Array<string>) {
+export function frontier(result: ReturnType<typeof evaluate>, nixpkgs: string, library: string, options: Array<string>) {
+  if (!/^\/nix\/store\/[a-z0-9]{32}-lib$/.test(library)) { throw new Error("missing trusted recipe library") }
   const system = string(result.system)
-  const reference = stock(nixpkgs, system, Object.keys(object(result.tools)), options)
+  const reference = stock(nixpkgs, system, Object.keys(object(result.tools)), library, options)
+  for (const [id, raw] of Object.entries(object(result.acquisitions))) {
+    const pin = object(raw)
+    if (pin.source === "nixpkgs" && (!Object.hasOwn(reference.versions, id) || reference.versions[id] !== pin.version)) {
+      throw new Error(`false stock claim: ${id}`)
+    }
+  }
   const root = string(result.drvPath)
   const leaves: Array<Leaf> = []
   const seen = new Set<string>()
@@ -115,6 +129,7 @@ export function frontier(result: ReturnType<typeof evaluate>, nixpkgs: string, o
 export interface Request {
   url: string
   hash: string
+  name?: string
   recipe?: object
   pin?: object
 }
@@ -123,13 +138,12 @@ export function matchLeaves(leaves: Array<Leaf>, declared: Map<string, Request>,
   system: string, options: Array<string>) {
   const matched = new Map<string, Leaf>()
   if (!declared.size && !leaves.length) { return matched }
-  if (!/^\/nix\/store\/[a-z0-9]{32}-lib$/.test(library)) { throw new Error("missing trusted recipe library") }
   const json = JSON.stringify(JSON.stringify([...declared.values()])).replaceAll("${", "\\${")
   const expression = `let
     pkgs = import ${nixpkgs} { system = "${system}"; config = {}; overlays = []; };
     leaf = r: let
       f = if r ? recipe then (import ${library}/tool.nix { inherit pkgs; inherit (r) recipe pin; }).src
-          else pkgs.fetchurl ({ inherit (r) url; } // (if pkgs.lib.hasPrefix "sha" r.hash
+          else pkgs.fetchurl ({ inherit (r) url; } // pkgs.lib.optionalAttrs (r ? name) { inherit (r) name; } // (if pkgs.lib.hasPrefix "sha" r.hash
             then { inherit (r) hash; } else { sha256 = r.hash; }));
     in { inherit (r) url; inherit (f) drvPath; output = f.outPath; };
   in map leaf (builtins.fromJSON ${json})`
