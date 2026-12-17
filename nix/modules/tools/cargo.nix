@@ -40,6 +40,7 @@ in {
       # Zig's setup hook would take over Cargo's buildPhase.
       preBuild = ''
         export PATH="${pkgs.zig_0_15}/bin:$PATH"
+        test "$(zig version)" = "0.15.2"
         export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig"
         export GHOSTTY_SOURCE_DIR="$TMPDIR/ghostty"
         export GHOSTTY_ZIG_SYSTEM_DIR="$TMPDIR/zig-system"
