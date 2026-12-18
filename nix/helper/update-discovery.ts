@@ -56,11 +56,39 @@ function commit(value: unknown): value is Commit {
     record(value.commit.committer) && typeof value.commit.committer.date === "string"
 }
 
+const unavailable = Symbol("publisher unavailable")
+function publisherError(reason: string) {
+  return Object.assign(new Error("publisher metadata: " + reason), { [unavailable]: true })
+}
+
 export const github: Metadata = async url => {
   const response = await fetchMetadata(url)
+  if (response.status === 429 || response.status >= 500) {
+    throw publisherError(`HTTP ${response.status}`)
+  }
   if (!response.ok) { throw new Error(`publisher metadata: HTTP ${response.status}`) }
   const value: unknown = await response.json()
   return Array.isArray(value) ? value.map(object) : object(value)
+}
+
+const networkErrors = new Set([
+  "ETIMEDOUT", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EAI_FAIL",
+  "TimeoutError", "ConnectionClosed", "ConnectionReset", "DNSLookupFailed",
+])
+
+function publisher(get: Metadata): Metadata {
+  return async url => {
+    try {
+      return await get(url)
+    } catch (error) {
+      const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error
+      if (cause instanceof Error) {
+        const code = "code" in cause && typeof cause.code === "string" ? cause.code : cause.name
+        if (networkErrors.has(code)) { throw publisherError(code) }
+      }
+      throw error
+    }
+  }
 }
 
 // Only metadata is read here. Even a perfectly valid Git date is NOT an age witness.
@@ -85,7 +113,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
       if (!key || !Object.hasOwn(pins, key)) { throw new Error("missing tools.lock.json entry; run office update --lock") }
       const pin = pins[key]
       const start = deferred.length
-      const best = await select(m, tool, pin, now, get, deferred)
+      const best = await select(m, tool, pin, now, publisher(get), deferred)
       if (!tool.hold) { latestEligible[id] = best.version }
       if (best !== pin) {
         candidates[key] = best
@@ -94,7 +122,10 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
       } else {
         outcomes[label] = tool.hold ? `held at ${tool.hold}` : deferred.length > start ? "deferred" : "current"
       }
-    } catch (error) { blocked(label, error) }
+    } catch (error) {
+      if (error instanceof Error && unavailable in error) { outcomes[label] = "retry: " + error.message }
+      else { blocked(label, error) }
+    }
   }
   for (const [id, source] of Object.entries(m.update.inputs)) {
     const label = "input " + id

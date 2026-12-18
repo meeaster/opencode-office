@@ -27,10 +27,12 @@ const release = {
   tag_name: "v2.5.2", draft: false, prerelease:false, published_at:"2026-12-16T00:00:00Z",
   assets:[{ name:"opencode-linux-x64.tar.gz", created_at:"2026-12-16T00:00:00Z", digest:`sha256:${"c".repeat(64)}`, browser_download_url:pin.url.replace("2.5.1","2.5.2") }]
 }
+let failure = 0
 const requests = []
 const server = Bun.serve({hostname:"127.0.0.1",port:0,fetch(req) {
   const path = new URL(req.url).pathname
   requests.push(path)
+  if (failure && path.endsWith("/releases")) return new Response(null,{status:failure})
   if (path.endsWith("/"+commits[0].sha)) return Response.json(commits[0])
   if (path.endsWith("/commits")) return Response.json(commits)
   if (path.endsWith("/releases")) return Response.json([release])
@@ -45,6 +47,20 @@ assert.equal(eligible.changes.length,2)
 assert.equal(eligible.candidates.opencode.version,"2.5.2")
 assert.equal(requests.length,7)
 console.log("PASS: fixture observations: backdated commit and release deferred at 71h59m, eligible at 72h from first sight/publication; metadata only")
+for (failure of [429, 500, 504, 403, 404]) {
+  const result = await check(now)
+  const status = failure === 429 || failure >= 500 ? "retry" : "blocked"
+  assert.equal(result.outcomes["pin opencode"], status+": publisher metadata: HTTP "+failure)
+  assert.deepEqual(result.candidates,{})
+}
+failure = 0
+for (const code of ["ECONNRESET","EAI_AGAIN","ENOTFOUND","ETIMEDOUT","TimeoutError"]) {
+  const result = await discover(m, structuredClone(lock), pins.tools, seen, () => now, async () => {
+    throw Object.assign(new Error(),{code})
+  })
+  assert.equal(result.outcomes["pin opencode"],"retry: publisher metadata: "+code)
+  assert.match(result.outcomes["input test"],/^blocked:/)
+}
 m.tools.opencode.hold = "2.5.1"
 assert.equal((await check(now + 72*3600000)).changes.length,1)
 delete m.tools.opencode.hold

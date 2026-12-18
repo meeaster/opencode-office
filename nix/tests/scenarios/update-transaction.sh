@@ -1,5 +1,5 @@
 owner
-cp "$TESTS/fixtures/n3/new.json" tools.lock.json
+jq '.tools.uv = .tools.opencode | .tools.uv.systems["x86_64-linux"].url = "https://github.com/astral-sh/uv/releases/download/2.5.1/uv-x86_64-unknown-linux-musl.tar.gz"' "$TESTS/fixtures/n3/new.json" >tools.lock.json
 sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./update.nix ];|' flake.nix
 cat >update.nix <<'NIX'
 { lib, pkgs, ... }:
@@ -9,6 +9,7 @@ let
 in {
   office.tools.opencode = { package = tool; bins = [ "fixture" ]; floors.fixture = "2.5.0"; };
   office.manifest.tools.opencode = { source = lib.mkForce "upstream"; recipe = lib.mkForce "opencode"; };
+  office.manifest.tools.uv = { source = "upstream"; recipe = "uv"; version = "2.5.1"; floors = {}; bins = {}; };
   office.update = {
     directory = "/home/dev/office-config";
     admitCommand = [ "/home/dev/admit" ];
@@ -32,7 +33,7 @@ test ! -e "$HOME/block"
 if test -f "$HOME/fail-build"; then out=fixture; else
   out=$(nix eval --offline --no-update-lock-file --raw "path:${1%#personal}#homeConfigurations.personal.activationPackage.outPath")
 fi
-echo '{"ok":true,"tools":{"opencode":{"status":"admitted","reason":"fixture"}}}' | jq --arg out "$out" '.paths=[{path:"profile personal",evidence:{outPath:$out}}]'
+echo '{"ok":true,"tools":{"uv":{"status":"admitted"},"opencode":{"status":"admitted","reason":"fixture"}}}' | jq --arg out "$out" '.paths=[{path:"profile personal",evidence:{outPath:$out}}]'
 SH
 cat >"$HOME/preflight" <<'SH'
 #!/bin/sh
@@ -44,17 +45,21 @@ SH
 chmod +x "$HOME"/{admit,preflight}
 # The executable is a version-printing fixture. No packaged release is fetched.
 cat >"$HOME/run.ts" <<'TS'
+import { github } from "/src/nix/helper/update-discovery.ts"
 import update from "/src/nix/helper/commands/update.ts"
 const m = await Bun.file(process.env.MANIFEST!).json()
 // Fixture selection stands in for the upstream module. The candidate manifest
 // supplies the same selection via the fixture module below.
 const version = process.argv[2]
 const file = "opencode-linux-x64.tar.gz"
-await update(m, [], async () => [{
+const server = Bun.serve({ hostname:"127.0.0.1", port:0, fetch:() => new Response(null,{status:504}) })
+try {
+await update(m, [], async url => url.includes("astral-sh/uv") ? github(server.url.href) : [{
   tag_name: `v${version}`, draft: false, prerelease: false, published_at: "2020-01-01T00:00:00Z",
   assets: [{ name: file, created_at: "2020-01-01T00:00:00Z", digest: `sha256:${"a".repeat(64)}`,
     browser_download_url: `https://github.com/anomalyco/opencode/releases/download/v${version}/${file}` }],
 }])
+} finally { server.stop() }
 TS
 touch unrelated staged
 commit fixture
@@ -105,6 +110,8 @@ rm "$HOME/edit-on-switch"
 pass "dirty lock, refused admission, build, preflight, concurrent edit and failed activation"
 for i in {2..8}; do
   bun "$HOME/run.ts" "2.5.$i"
+  jq -e '.outcomes["pin uv"]=="retry: publisher metadata: HTTP 504" and .outcomes["pin opencode"]=="updated"' "$state/last.json"
+  jq -e '.tools.uv.version=="2.5.1"' tools.lock.json
   test "$(fixture)" = "2.5.$i"
   test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = tools.lock.json
   test "$(git ls-files -s staged)" = "$entry"

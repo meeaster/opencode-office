@@ -19,7 +19,7 @@ import update from "/src/nix/helper/commands/update.ts"
 const m = await Bun.file(process.env.MANIFEST).json()
 const pin = (await Bun.file("/src/nix/tests/fixtures/n3/new.json").json()).tools.opencode
 const {url,hash:sri} = pin.systems["x86_64-linux"]
-m.update.inputs.unapproved = "fixture/unknown"
+if (process.argv[2] === "unapproved") m.update.inputs.unapproved = "fixture/unknown"
 const hash = process.argv[2] === "corrupt" ? "0".repeat(64) : Buffer.from(sri.slice(7),"base64").toString("hex")
 await update(m, [], async () => [{
   tag_name:"v"+pin.version, draft:false, prerelease:false, published_at:pin.published,
@@ -32,9 +32,11 @@ jq -e '.status=="blocked" and .phase=="admission"' "$(jq -r .stateDir "$MANIFEST
 git diff --exit-code HEAD -- tools.lock.json
 test "$(opencode --version)" = 'opencode v2.5.0'
 pass "fixture discovery, real admission: policy admit refused altered release before build"
+if bun --no-install "$HOME/discover.ts" unapproved; then fail "ignored policy refusal"; fi
+git diff --exit-code HEAD -- tools.lock.json
 bun --no-install "$HOME/discover.ts"
 test "$(opencode --version)" = 'opencode v2.5.1'
-jq -e '.outcomes["input unapproved"]=="blocked: unexpected flake source" and .outcomes["pin opencode"]=="updated"' "$(jq -r .stateDir "$MANIFEST")/updates/last.json"
+jq -e '.outcomes["pin opencode"]=="updated"' "$(jq -r .stateDir "$MANIFEST")/updates/last.json"
 cmp tools.lock.json /src/nix/tests/fixtures/n3/new.json
 test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = tools.lock.json
 office policy check --json | jq -e '.ok'

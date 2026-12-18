@@ -142,8 +142,8 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     result.outcomes = plan.outcomes
     result.changes = plan.changes
     result.deferred = plan.deferred
+    if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: discovery refused") }
     if (!plan.changes.length) {
-      if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: discovery refused") }
       return report(plan.deferred.length ? "deferred" : "current")
     }
     if (action === "--check") { return report("available") }
@@ -231,8 +231,8 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       }
     }
     result.changes = accepted
+    if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: policy admission refused") }
     if (!accepted.length) {
-      if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: policy admission refused") }
       return report("deferred")
     }
     if (!admitted) { throw new Error("missing admitted snapshot") }

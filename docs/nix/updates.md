@@ -127,8 +127,10 @@ no native agent updater is called.
   workspace updates require separate owner action.
 * `.updates.last.outcomes` lists each requested source independently, including
   fixed, held, current, available, blocked, deferred and updated sources.
-  A failed discovery or deferred input does not prevent an unrelated update
-  on an otherwise admissible baseline. `--check` and notify inspect metadata
+  A tool publisher's HTTP 429, 5xx, timeout, connection reset or DNS failure
+  appears as `retry: publisher metadata: …`. The pin stays in place until the
+  next run. Other eligible updates can proceed. Hard discovery and admission
+  refusals block the whole run, even with another update available. `--check` and notify inspect metadata
   only; transitive checks require staging on apply. No partial lock is built.
 
 ## Transaction and recovery
