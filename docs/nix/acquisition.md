@@ -232,11 +232,11 @@ The ZIP’s Last-Modified date is not independent age evidence.
 
 **Currently blocked:** the AWS CLI ZIP lacks an approved digest and age
 verifier. The [ROCm verifier](amd.md) covers comgr, hip-runtime-amd,
-hsa-rocr, rocm-core, rocminfo and rocprofiler-register, but refuses all six
-until the AMD signing key is independently validated. No ROCm clock starts
-while the key is untrusted. Browse and the six Rust archives start pending.
-These seven unsupported and seven pending pins block the **whole-collection audit** and affect profiles that select them. Only the
-seven pending pins can mature with the current trust policy. Unsupported URLs
+hsa-rocr, rocm-core, rocminfo and rocprofiler-register. Each starts pending
+after verification against AMD's signed APT index and needs at least 72 hours
+from its own observation. Browse and the six Rust archives also start pending.
+Pending or unsupported pins block the **whole-collection audit** and affect
+profiles that select them. Unsupported URLs
 remain blocked even with an old first-seen record. `admission-cli` exports the
 real `policy-admit.json` refusal and checks that distinction. `integration-all`
 exports an applied `policy-check.txt`, not a passing admission. Functional

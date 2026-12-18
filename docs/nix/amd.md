@@ -5,11 +5,12 @@
 doesn't select those dependencies. The collection-wide pre-build gate
 still checks every declared pin, including unused ones.
 
-**Blocked: no independent authentication of the AMD key.** The reviewed
-[policy](../../nix/policy/amd.json) records the candidate fingerprint
-`CA8BB4727A47B4D09B4EE8969386B48A1A693C5C`, with `independentlyVerified`
-false. Resolution fails even if an old observation exists. A matching
-signature from a key served beside the repository is insufficient.
+The reviewed [policy](../../nix/policy/amd.json) trusts AMD's documented
+HTTPS key distribution for this APT repository. It pins the primary key
+`CA8BB4727A47B4D09B4EE8969386B48A1A693C5C`. Ownership was not independently
+corroborated. A changed source, replacement key or additional primary key
+fails verification. Rotation requires a new trust review. The bridge still
+requires its own GitHub release evidence.
 
 ## Key evidence (2026-12-17)
 
@@ -30,10 +31,6 @@ signature from a key served beside the repository is insufficient.
   (advanced host unresolved; direct lookup redirected and retrieval failed).
   Keyserver availability alone does not establish AMD ownership.
 
-Require independent evidence binding the full signing fingerprint to AMD's
-ROCm repository before approving a policy change. No observation or eligibility
-date follows from this investigation.
-
 ## Verification and age
 
 The [verifier](../../nix/helper/admission-amd.ts) uses only the trusted
@@ -51,19 +48,12 @@ The owner trusts the account and all writers of
 a matching entry retains its local timestamp even when metadata is rechecked.
 A writer could fabricate elapsed time.
 
-When independent validation succeeds:
+Start with fresh protected state. Before reusing state from an earlier
+policy, stop concurrent writers and remove old `https://repo.radeon.com/`
+observations, preserving unrelated records and private permissions. Never
+import timestamps from research or fixture runs.
 
-1. The owner records the independent binding of the full fingerprint to AMD
-   and sets `independentlyVerified` to `true` in `nix/policy/amd.json` in a
-   reviewed commit. Deploy the trusted helper built from that commit.
-2. Before any admission with that helper, stop concurrent writers and discard
-   every existing `https://repo.radeon.com/` entry from each local first-seen
-   file, preserving unrelated records and private permissions. This is a
-   manual prerequisite; the helper does not reset them automatically.
-3. Only then run the tooling below with the real, accurate system clock.
-   Never copy a timestamp from earlier observations or research.
-
-After trust is established, `office policy admit FLAKE-DIR --verify-metadata --json`
+`office policy admit FLAKE-DIR --verify-metadata --json`
 rechecks metadata and records each successful observation separately in the
 trusted state's `admission/first-seen.json` via `observeExact`. Each key is
 `<exact URL>#sha256=<lowercase hex>` and the value is
