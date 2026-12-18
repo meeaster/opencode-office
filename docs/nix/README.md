@@ -229,12 +229,18 @@ export NIX_OFFICE_STORE=nix-office-review-$(date +%s)
 export NIX_OFFICE_OUT=$(mktemp -d)
 nix/tests/run.sh --cold eval                # frozen flake check --no-build, no activation
 nix/tests/run.sh --jobs 2 fast
+nix/tests/run.sh --plan affected            # working tree vs HEAD
+nix/tests/run.sh --plan affected HEAD~1     # include the last commit
+nix/tests/run.sh affected HEAD~1
+nix/tests/run.sh --plan --kvm lifecycle-manager update-manager
 nix/tests/run.sh --plan slow               # inspect before scheduling nix/tests/run.sh slow
 NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh workspace-hooks workspace-seeds
 NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh --jobs 2 'workspace-*'
 ```
 
 Preflight each command with `--list` (alias `--plan`) before launching any. It validates selectors including `extra:name` against `$NIX_OFFICE_EXTRA/name.sh` and prints tier, step and last recorded duration in `$NIX_OFFICE_OUT/runs.jsonl` (`-` if unknown). Quote a trailing `*` to select a prefix. Unknown and duplicate selections fail.
+
+`affected [BASE]` compares the checkout (including staged changes, deletions and nonignored new files) with a commit. Inspect the paths on stderr and the resolved list before executing. It adds `eval` to focused scenario, manager fixture, workspace and updater selections; [the rules](../../nix/tests/affected.sh) fall back to `eval` plus every scenario for shared, unknown or empty diffs. Check external consumers separately. A typo in BASE fails preflight.
 
 Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast](../../nix/tests/fast.txt) covers evaluation, refusals, the bootstrap recorder and seed checks, and local updater logic. It is development feedback, **not release evidence**: no real systemd, engine, reboot, version-to-version upgrade or large catalog. Every other `scenarios/*.sh`, including new ones, defaults to slow. `eval`, `lock` and consumer scripts are separate. `native-examples` exercises the template, first-lock metadata and local package. `native-releases` uses real discovery and profile admission, including cold Socket Firewall for npm, then builds and replays each selected executable offline; inspect its per-tool JSON and any `REAL REFUSAL` lines. `tools-upstream` uses synthetic payloads.
 
@@ -251,9 +257,15 @@ Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast
 
 Run affected slow checks whenever a change reaches those paths. For shared or uncertain impact require the whole slow tier; the final cold `all` below covers it without a duplicate run. Queue guests, large builds and the legacy suite one at a time across workers. Use a disk-backed `TMPDIR` with room for staging.
 
-The runner builds the test tools once per invocation, then gives each scenario a fresh container, home, source copy and export directory. Keep the same store name after a successful run for warm checks. The runner checks the volume's Office label and reserves the Docker name `$NIX_OFFICE_STORE-run` for the whole run. Never mount or garbage-collect that store elsewhere during a run.
+The runner builds the test tools once per invocation, then gives each scenario a fresh container, home, source copy and export directory. Group selectors in one invocation. Keep the same store name after a successful run for warm checks. The first prepare initializes store ownership; subsequent prepares rebuild the locked boot target as its owner without recursively changing ownership. `tools-catalog` roots its latest realization in that volume and exports `catalog-cache.json`: activation closure paths present before the build vs newly realized (built or substituted), and build seconds. Admission, activation, executable probes and Rust compilation still run on a complete hit. The runner checks the volume's Office label and reserves the Docker name `$NIX_OFFICE_STORE-run` for the whole run. Never mount or garbage-collect that store elsewhere during a run.
 
-`--jobs 1` is the default. `--jobs 2` runs adjacent independent scenarios in pairs, each capped at two CPUs and 4 GiB (at most 8 GiB for the pair on a 15 GiB machine). They share Nix builds but have private temporary roots, per-user profiles and automatic GC links. A failure stops new work after the current pair, lists remaining scenarios as `not run` and returns nonzero. Artifacts are beside that run’s logs (`$NIX_OFFICE_OUT` first, then its run ID subdirectory). The serial barriers in `run.sh` are:
+`--jobs 1` is the default. `--jobs 2` runs adjacent independent scenarios in pairs, each capped at two CPUs and 4 GiB (at most 8 GiB for the pair on a 15 GiB machine). They share Nix builds but have private temporary roots, per-user profiles and automatic GC links. A failure stops new work after the current pair, lists remaining scenarios as `not run` and returns nonzero. Artifacts are beside that run’s logs (`$NIX_OFFICE_OUT` first, then its run ID subdirectory). For a batch of consumer scripts, each `extra:NAME` gets its own log and export subdirectory to avoid collisions.
+
+For the two manager guests, `--kvm` explicitly grants their containers read/write access to the Docker host’s KVM device; use only on a trusted disposable setup with working KVM. Otherwise omit it for software emulation. Both use fresh VMs, private writable overlays, loopback only, and the same admission and systemd checks. Logs separate setup, generation builds and guest milestones.
+
+Only for an explicit pair on a local Docker host with spare capacity, use `NIX_OFFICE_PEER_STORE=nix-office-second nix/tests/run.sh --jobs 2 lifecycle-manager update-manager` after preflight. It requires a second idle, labelled, previously prepared store, reserved independently. Both stores are prepared serially; each VM sees only its own store, even during GC. Each container gets at most three CPUs and 6 GiB with no additional swap. The runner requires 14 GiB available RAM, 2 GiB free swap and Docker with at least 16 GiB and six CPUs; without headroom or a usable peer it runs serially. Keep other heavy workloads off this machine. Failed checks still fail the run.
+
+The usual serial barriers in `run.sh` are:
 
 - `lifecycle-manager`, `lifecycle-reboot`, `services-engine-guest`, `update-manager` (QEMU/systemd) and `update-transaction` (store deletion and GC).
 - `agent-runtime`, `foundation-runtime`, `services-compose`, `services-plugins`, `services-tools`, `windows-browser`, `windows-desktop*` and `workspace-parallel` (live readiness or concurrency deadlines).

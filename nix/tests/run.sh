@@ -6,9 +6,11 @@ die() { echo "$*" >&2; exit 2; }
 plan=false
 jobs=1
 cold=false
+kvm=false
 while (($#)); do
   case $1 in
     --list|--plan) plan=true; shift ;;
+    --kvm) kvm=true; shift ;;
     --cold) cold=true; shift ;;
     --jobs) [[ ${2:-} =~ ^[12]$ ]] || die "Expected --jobs 1 or --jobs 2"; jobs=$2; shift 2 ;;
     *) break ;;
@@ -24,6 +26,12 @@ while read -r name; do
   fast+=("$name")
 done <nix/tests/fast.txt
 is_fast() { [[ " ${fast[*]} " == *" $1 "* ]]; }
+if [[ ${1:-} == affected ]]; then
+  (($# <= 2)) || die "Expected affected [BASE]"
+  source nix/tests/affected.sh
+  affected "${2-HEAD}"
+  set -- "${selected[@]}"
+fi
 if (($# <= 1)); then
   case ${1-all} in
     all) set -- nix/tests/scenarios/*.sh ;;
@@ -64,9 +72,16 @@ for file in "$@"; do
   done
 done
 
+manager_pair() {
+  ((jobs == 2)) && [[ ${scenarios[*]} == 'lifecycle-manager update-manager' || ${scenarios[*]} == 'update-manager lifecycle-manager' ]]
+}
 steps=("${scenarios[@]}")
 if [[ ${steps[0]} != lock ]]; then steps=(prepare "${steps[@]}"); fi
 if $plan; then
+  if $kvm; then echo "manager guests: require /dev/kvm" >&2; fi
+  if manager_pair; then
+    echo "Managers serial unless a dedicated warm NIX_OFFICE_PEER_STORE and resource checks allow a second prepare and parallel guests" >&2
+  fi
   history=/dev/null
   if [[ -n ${NIX_OFFICE_OUT:-} && -f $NIX_OFFICE_OUT/runs.jsonl ]]; then history=$NIX_OFFICE_OUT/runs.jsonl; fi
   for name in "${steps[@]}"; do
@@ -119,7 +134,8 @@ fi
 
 # Reserve the old single-container name across the whole run, including GC.
 guard=$(docker create --name "$store-run" --label office.run="$id" "$image" true)
-trap 'docker rm -v "$guard" >/dev/null; rm -rf "$stage"' EXIT
+guards=("$guard")
+trap 'docker rm -v "${guards[@]}" >/dev/null; rm -rf "$stage"' EXIT
 kind=cold
 if docker volume inspect "$store" >/dev/null 2>&1; then
   $cold && die "Cold run needs a new NIX_OFFICE_STORE volume: $store already exists"
@@ -135,34 +151,48 @@ echo "run $id store $store ($kind) logs $out"
 logs=$out
 if [[ -e $out/runs.jsonl ]]; then logs=$out/$id; mkdir "$logs"; fi
 mkdir "$stage/results"
-boot=
 run() {
-  local scenario=$1 start status=0 artifact export_dir log=$logs/$1.log
+  local scenario=$1 start status=0 artifact export_dir dest=$logs log
+  if [[ $scenario == extra:* && ${#scenarios[@]} -gt 1 ]]; then
+    dest=$logs/$scenario
+    mkdir "$dest"
+  fi
+  log=$dest/$scenario.log
   shift
   start=$(date +%s%3N)
   echo "== $scenario"
   # Only an empty export directory crosses the host boundary, never earlier evidence.
   export_dir=$(mktemp -d "$stage/exports.XXXXXXXX")
   chmod 777 "$export_dir"
+  local entry=$scenario
+  if [[ $scenario == prepare-peer ]]; then entry=prepare; fi
+  case $entry in
+    prepare)
+      if [[ $kind == warm ]] && docker run --rm --label office.run="$id" -v "$store:/nix:ro" "$image" test -f /nix/.office-dev-store; then
+        set -- --user 1000:1000 -e HOME=/tmp -e USER=dev --tmpfs /src:uid=1000,gid=1000 "$@"
+      fi ;;
+    lifecycle-manager|update-manager)
+      if $kvm; then set -- --device /dev/kvm:/dev/kvm:rw "$@"; fi ;;
+  esac
   docker run --rm --label office.run="$id" --name "$id-${scenario/:/-}" \
     "$@" -e "BOOT=$boot" "${extra[@]}" -v "$store:/nix" -v "$stage/src.tar:/src.tar:ro" -v "$export_dir:/out" \
-    "$image" bash -euc 'mkdir -p /src; cd /src; tar xf /src.tar; exec bash nix/tests/container/boot.sh "$@"' bash "$scenario" \
+    "$image" bash -euc 'mkdir -p /src; cd /src; tar xf /src.tar; exec bash nix/tests/container/boot.sh "$@"' bash "$entry" \
     2>&1 | tee "$log" || status=$?
   if grep -E 'channels\.nixos\.org|flake-registry\.json|nixexprs\.tar\.' "$log"; then
     echo "Unpinned registry or channel acquisition in $scenario" >&2
     status=1
   fi
   if ((status == 0)); then
-    if [[ $scenario == prepare ]]; then
-      cp "$export_dir/boot" "$stage/boot" || status=$?
+    if [[ $entry == prepare ]]; then
+      cp "$export_dir/boot" "$stage/$scenario.boot" || status=$?
     else
       while IFS= read -r -d '' artifact; do
-        cp -- "$artifact" "$logs/" || status=$?
+        cp -- "$artifact" "$dest/" || status=$?
       done < <(find "$export_dir" -maxdepth 1 -type f -print0)
     fi
   fi
-  jq -cn --arg name "$scenario" --arg log "$log" --argjson status "$status" \
-    --argjson ms "$(($(date +%s%3N) - start))" '{name:$name,log:$log,status:$status,ms:$ms}' >"$stage/results/$scenario"
+  jq -cn --arg name "$scenario" --arg store "$store" --arg log "$log" --argjson status "$status" \
+    --argjson ms "$(($(date +%s%3N) - start))" '{name:$name,store:$store,log:$log,status:$status,ms:$ms}' >"$stage/results/$scenario"
   return "$status"
 }
 
@@ -178,6 +208,24 @@ independent() {
   esac
 }
 
+# A VM sees the entire store over 9p, including its SQLite DB. Never
+# overlap a manager with any other user of that store, even during builds.
+peer=${NIX_OFFICE_PEER_STORE:-}
+headroom() {
+  awk '/^MemAvailable:/ {m=$2} /^SwapFree:/ {s=$2} END {exit !(m>=14680064 && s>=2097152)}' /proc/meminfo &&
+    docker info --format '{{.MemTotal}} {{.NCPU}}' | awk '$1>=17179869184 && $2>=6 {ok=1} END {exit !ok}'
+}
+reserve_peer() {
+  local token users
+  [[ $kind == warm && $peer =~ ^nix-office-[a-z0-9-]+$ && $peer != "$store" ]] || return 1
+  headroom || return 1
+  [[ $(docker volume inspect -f '{{index .Labels "office.store"}}' "$peer") == "$peer" ]] || return 1
+  token=$(docker create --name "$peer-run" --label office.run="$id" "$image" true) || return 1
+  guards+=("$token")
+  users=$(docker ps -q --filter "volume=$peer") || return 1
+  [[ -z $users ]]
+}
+
 pids=()
 results=()
 failed=0
@@ -186,9 +234,28 @@ drain() {
   for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
   pids=()
 }
+pair=false
+if manager_pair; then
+  if reserve_peer; then
+    pair=true
+    steps=(prepare prepare-peer "${scenarios[@]}")
+  else
+    echo "Managers serial: need two free warm stores, 14 GiB available, 2 GiB free swap and Docker >=16 GiB/6 CPUs"
+  fi
+fi
 for scenario in "${steps[@]}"; do
   options=()
-  if ((jobs > 1)) && independent "$scenario"; then
+  volume=$store
+  boot=
+  if [[ $scenario == prepare-peer ]]; then volume=$peer; fi
+  if $pair && [[ $scenario == "${scenarios[0]}" ]] && ! headroom; then
+    echo "Managers serial: headroom changed"
+    pair=false
+  fi
+  if $pair && [[ $scenario == *-manager ]]; then
+    options=(--cpus=3 --memory=6g --memory-swap=6g)
+    if [[ $scenario == "${scenarios[1]}" ]]; then volume=$peer; fi
+  elif ((jobs > 1)) && independent "$scenario"; then
     # PID-based temp roots and absolute profile/GC links are container-local.
     options=(--cpus=2 --memory=4g)
     for path in temproots profiles/per-user gcroots/auto gcroots/per-user; do
@@ -199,10 +266,13 @@ for scenario in "${steps[@]}"; do
   fi
   (( ! failed )) || break
   results+=("$stage/results/$scenario")
-  run "$scenario" "${options[@]}" &
+  case $scenario in
+    prepare|prepare-peer|lock) ;;
+    *) if [[ $volume == "$store" ]]; then boot=$(<"$stage/prepare.boot"); else boot=$(<"$stage/prepare-peer.boot"); fi ;;
+  esac
+  store=$volume run "$scenario" "${options[@]}" &
   pids+=("$!")
   if ((${#options[@]} == 0 || ${#pids[@]} == jobs)); then drain; fi
-  if [[ $scenario == prepare && $failed == 0 ]]; then boot=$(<"$stage/boot"); fi
 done
 drain
 jq -cs --arg id "$id" --arg commit "$commit" --argjson dirty "$dirty" --arg kind "$kind" \

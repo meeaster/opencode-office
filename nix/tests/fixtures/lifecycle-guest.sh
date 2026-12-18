@@ -23,7 +23,7 @@ approved=$HOME/.local/state/office/personal/approved
 pid() { systemctl --user show -p MainPID --value "$unit"; }
 invocation() { systemctl --user show -p InvocationID --value "$unit"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
-pass() { echo "PASS: $*"; }
+pass() { echo "PASS: $* (guest +${SECONDS}s)"; }
 refuse() {
   local text=$1
   shift

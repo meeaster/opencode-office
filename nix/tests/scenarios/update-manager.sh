@@ -1,3 +1,4 @@
+echo "phase: admission and fixture setup"
 (source "$TESTS/fixtures/n3/stage.sh" old new)
 owner
 cp "$TESTS"/fixtures/lifecycle-{vm.nix,init.sh} .
@@ -12,7 +13,7 @@ cat >>office.nix <<'NIX'
     tools.opencode.source = "upstream";
     update = {
       mode = "notify";
-      schedule = "*-*-* *:*:00/45";
+      schedule = "*-*-* *:*:00/15";
       directory = "/home/dev/config";
       notifyCommand = [ "/home/dev/notify" ];
       admitCommand = [ "/home/dev/admit" ];
@@ -25,6 +26,7 @@ NIX
 sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./lifecycle-vm.nix ];|' flake.nix
 cp "$TESTS/fixtures/n3/old.json" tools.lock.json
 commit manager
+echo "phase: generation builds at ${SECONDS}s"
 gen=$(build)
 sed -i '/schedule =/c\      schedule = "2099-01-01 00:00:00";' office.nix
 quiet=$(build)
@@ -36,9 +38,13 @@ sed -i 's/ticker/signal/g' office.nix skill/SKILL.md
 hold=$(build)
 sed -i 's/"hold"/"restart"/' office.nix
 restart=$(build)
-sed -i 's|agent.skills.signal.source = ./skill|agent.skills.absent.source = ./lifecycle-caller|;s/readinessTimeout = 150/readinessTimeout = 90/' office.nix
+# Only the deliberately impossible skill uses a short failure deadline.
+# Both guests must observe the missing skill, not merely a timeout.
+failure_timeout=45
+if [[ -c /dev/kvm ]]; then failure_timeout=15; fi
+sed -i 's|agent.skills.signal.source = ./skill|agent.skills.absent.source = ./lifecycle-caller|;s/readinessTimeout = 150/readinessTimeout = '"$failure_timeout"'/' office.nix
 broken=$(build)
-sed -i 's|agent.skills.absent.source = ./lifecycle-caller|agent.skills.signal.source = ./skill|;s/readinessTimeout = 90/readinessTimeout = 150/;s/"notify"/"automatic"/' office.nix
+sed -i 's|agent.skills.absent.source = ./lifecycle-caller|agent.skills.signal.source = ./skill|;s/readinessTimeout = '"$failure_timeout"'/readinessTimeout = 150/;s/"notify"/"automatic"/' office.nix
 sed -i '/schedule =/c\      schedule = "*-*-* *:*:00/45";' office.nix
 automatic=$(build)
 cp "$HOME/guest/old.json" tools.lock.json
@@ -98,5 +104,6 @@ if setpriv --reuid=1000 --regid=1000 --clear-groups bash /tests/run </dev/null; 
 /bin/poweroff -f
 EOS
 cp "$TESTS/fixtures/update-guest.sh" "$HOME/guest/run"
+echo "phase: guest at ${SECONDS}s"
 timeout 1500 "$vm/bin/guest" | stdbuf -oL tr -d '\r' | tee "$HOME/console"
 grep -qx GUEST-PASS "$HOME/console"

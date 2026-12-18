@@ -1,3 +1,4 @@
+echo "phase: admission and fixture setup"
 owner
 cp "$TESTS"/fixtures/lifecycle-{vm.nix,init.sh} .
 sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./lifecycle-vm.nix ];|' flake.nix
@@ -7,12 +8,17 @@ cp -r "$TESTS/fixtures/third-party/skill" .
 cp -r "$TESTS/fixtures/lifecycle-caller" .
 sed -i '/agent.skills/i\    agent.plugins."example.caller".opencode.source = ./lifecycle-caller;' office.nix
 commit manager
+echo "phase: generation builds at ${SECONDS}s"
 gen=$(build)
 sed -i "s/ticker/signal/g; s|00/15|00/20|" office.nix skill/SKILL.md
 v2=$(build)
 sed -i "s/hold/restart/" office.nix
 restart=$(build)
-sed -i "s|agent.skills.signal.source = ./skill|agent.skills.absent.source = ./lifecycle-caller|;s/restart/hold/;s/readinessTimeout = 150/readinessTimeout = 90/" office.nix
+# Only the deliberately impossible skill uses a short failure deadline.
+# Both guests must observe the missing skill, not merely a timeout.
+failure_timeout=45
+if [[ -c /dev/kvm ]]; then failure_timeout=15; fi
+sed -i "s|agent.skills.signal.source = ./skill|agent.skills.absent.source = ./lifecycle-caller|;s/restart/hold/;s/readinessTimeout = 150/readinessTimeout = $failure_timeout/" office.nix
 sed -i "/jobs.sample = {/a\\      enable = false;" office.nix
 disabled=$(build)
 grep cgroup /proc/mounts
@@ -52,5 +58,6 @@ if setpriv --reuid=1000 --regid=1000 --clear-groups bash /tests/run </dev/null; 
 /bin/poweroff -f
 EOS
 cp "$TESTS/fixtures/lifecycle-guest.sh" "$HOME/guest/run"
+echo "phase: guest at ${SECONDS}s"
 timeout 1500 "$vm/bin/guest" | stdbuf -oL tr -d '\r' | tee "$HOME/console"
 grep -qx GUEST-PASS "$HOME/console"

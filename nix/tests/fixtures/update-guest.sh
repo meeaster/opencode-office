@@ -23,7 +23,7 @@ approved=$HOME/.local/state/office/personal/approved
 pid() { systemctl --user show -p MainPID --value "$unit"; }
 invocation() { systemctl --user show -p InvocationID --value "$unit"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
-pass() { echo "PASS: $*"; }
+pass() { echo "PASS: $* (guest +${SECONDS}s)"; }
 refuse() {
   local text=$1
   shift
@@ -94,7 +94,8 @@ refuse 'delivery failed' office update --timer
 rm refuse-notify
 test "$(pid)" = "$old"
 pass "persistent notify timer, sanitized delivery, concurrent manual refusal and delivery failure"
-sleep 48
+# Miss a complete 15-second interval while the persistent timer is stopped.
+sleep 16
 systemctl --user start "$timer"
 for _ in {1..25}; do [[ $(wc -l <messages) == 2 ]] && break; sleep 1; done
 systemctl --user stop "$timer"
@@ -120,6 +121,7 @@ pass "2.5.0 held through crash with 2.5.1 desired and in-unit update refused"
 git -C config revert --no-edit HEAD
 cp /tests/broken.nix config/flake.nix
 refuse 'failed, rolled back' office update
+grep -F 'missing skills: absent' refusal
 office status | jq -e '.running.version == "2.5.0" and .running.problems == [] and
   .approved.opencode.unit == .desired.units.opencode.unit and .updates.last.phase == "readiness"'
 pass "missing skill triggers verified automatic rollback from 2.5.1 to 2.5.0"

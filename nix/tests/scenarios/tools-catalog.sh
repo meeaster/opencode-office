@@ -5,7 +5,17 @@ nix eval --no-update-lock-file --json .#homeConfigurations.personal.config.offic
 jq -r 'to_entries[] | [.key,.value.version,.value.provenance.source,(.value.bins|keys|join(","))] | @tsv' tools.json
 jq -e 'length == 56 and all(.[]; (.version | length > 0) and .provenance.version == .version and (.provenance.source == "nixpkgs" or (.provenance.releaseDate and .provenance.hash and .provenance.url)))' tools.json
 pass "whole catalog resolves with versions and provenance"
-gen=$(nix build --keep-going --no-update-lock-file --no-link --print-out-paths .#homeConfigurations.personal.activationPackage)
+# Count valid paths before realization, not log lines (which include retries
+# and omit quiet substitutions). Root only the last successful realization.
+export LC_ALL=C
+nix path-info --all | sort -u >before
+start=$SECONDS
+gen=$(nix build --keep-going --no-update-lock-file --out-link "$NIX_CACHE_HOME/catalog" --print-out-paths .#homeConfigurations.personal.activationPackage)
+elapsed=$((SECONDS-start))
+nix-store -qR "$gen" | sort -u >closure
+comm -13 before closure >added
+jq -n --arg generation "$gen" --argjson total "$(wc -l <closure)" --argjson added "$(wc -l <added)" --argjson seconds "$elapsed" \
+  '{generation:$generation,paths:$total,new:$added,reused:($total-$added),buildSeconds:$seconds}' | tee /out/catalog-cache.json
 "$gen/activate"
 hash -r
 no_removed_tools
