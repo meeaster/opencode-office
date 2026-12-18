@@ -42,6 +42,8 @@ test("Explore follows registered servers while explicit rules take priority", as
         return registered;
       }) },
     });
+    rules = load();
+    expect(decision("search")).toBe("allow");
     yield* prompt;
     expect(decision("issue-tracker_read")).toBe("allow");
     expect(decision("issue-tracker_write")).toBe("deny");
@@ -49,6 +51,7 @@ test("Explore follows registered servers while explicit rules take priority", as
     servers = ["logs.eu"];
     yield* prompt;
     expect(decision("issue-tracker_read")).toBe("deny");
+    expect(decision("search")).toBe("allow");
     expect(decision("logs_eu_search")).toBe("allow");
     expect(decision("logs_eu_export")).toBe("ask");
   })));

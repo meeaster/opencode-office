@@ -27,7 +27,7 @@ export const explore = Effect.fn("opencode.explore")(function* (ctx: ExploreHost
         return;
       }
 
-      agent.permissions.splice(base + 1, 0, ...actions.map(action => ({ action, resource: "*", effect: "allow" as const })));
+      agent.permissions.splice(base + 1, 0, ...["search", ...actions].map(action => ({ action, resource: "*", effect: "allow" as const })));
     });
   });
 

@@ -24,7 +24,7 @@ In `office check`, the outside-the-office inventory counts as one passed check; 
 
 Its server plugin offers `opencode-plugin` for building and verifying plugins and desktop panels, and `opencode-sessions` for searching conversation history.
 
-In an office, the `explore` subagent can research external services through MCP. The plugin refreshes server permissions on each prompt, so adding or removing a server needs no separate agent configuration. Explicit OpenCode permission rules still take precedence. Read-only use is an instruction to the agent, not a technical restriction on what a server can do.
+In an office, the `explore` subagent can discover tools with Code Mode `search` and research external services through MCP. The plugin refreshes server permissions on each prompt, so adding or removing a server needs no separate agent configuration. Explicit OpenCode permission rules still take precedence. Read-only use is an instruction to the agent, not a technical restriction on what a server can do.
 
 In office folders, the plugin hides `~/.claude/skills/synced` by default and keeps other Claude skills available. Configure `ignore_claude_synced_skills` and `ignore_skill_folders` under `opencode` in `Office.Standard`. For example, `yield* Office.Standard({ opencode: { ignore_skill_folders: ["~/.agents/skills/unwanted"] } })` excludes an additional folder. Run `office sync`, then `office check --verbose` to see the applied exclusions.
 

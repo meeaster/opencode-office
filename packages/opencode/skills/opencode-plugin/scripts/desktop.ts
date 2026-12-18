@@ -1,3 +1,4 @@
+// Legacy Electron only. For Rune see ../references/headless-desktop.md.
 // Runs the OpenCode desktop app for Linux headless, isolated in a folder of its own, with one package's panel
 // registered and a session open on a test project, so an agent can see the panel render over CDP.
 //

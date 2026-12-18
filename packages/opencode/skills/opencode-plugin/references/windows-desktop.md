@@ -1,4 +1,6 @@
-# The panel in the user's Windows app
+# Legacy Electron only: Windows CDP
+
+For Rune 2.6.3 use [headless Windows verification](headless-desktop.md).
 
 The final check, when the user runs the desktop app on Windows and the office in WSL. It looks at the copy `office sync` installed in `%LOCALAPPDATA%\office\gui\<name>\` and registered in `%USERPROFILE%\.config\opencode\opencode.json`, in the user's own app. The app is theirs: read from it, and leave closing or restarting it to them.
 
