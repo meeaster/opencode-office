@@ -1,0 +1,6 @@
+id = "office-warming"
+name = "Office Warming"
+version = "1.0.0"
+contract = "1.21"
+description = "Check cache costs and switch warming on or off for this session."
+capabilities = ["server-write"]

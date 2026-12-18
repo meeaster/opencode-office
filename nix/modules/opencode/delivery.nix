@@ -40,17 +40,13 @@ let
   generation = builtins.unsafeDiscardStringContext (builtins.baseNameOf "${plan}");
   applied = "${o.stateDir}/applied/${generation}";
   run = "${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${./apply.mjs} ${plan}";
-  panels = lib.mapAttrs (name: file: pkgs.linkFarm "office-panel-${name}" [
-    { name = "gui-experimental.cjs"; path = file; }
-    { name = "package.json"; path = json.generate "package.json" {
-      name = "office-${name}";
-      exports."./gui-experimental" = "./gui-experimental.cjs";
-    }; }
-  ]) cfg.panels;
-  gui = pkgs.linkFarm "office-gui-config" [{
-    name = "opencode.json";
-    path = json.generate "opencode.json" { plugins = lib.mapAttrsToList (_: dir: "file://${dir}") panels; };
-  }];
+  # Rune confines icon and module paths to each plugin's own directory.
+  gui = pkgs.runCommand "office-rune-plugins" {} (''
+    mkdir -p "$out"
+  '' + lib.concatStrings (lib.mapAttrsToList (name: dir: ''
+    test -s ${dir}/plugin.toml
+    cp -R ${dir} "$out/office-${name}"
+  '') cfg.panels));
 in {
   options.office.opencode = {
     serviceSettings = mkOption { type = types.attrsOf json.type; default = {}; internal = true; };
@@ -103,8 +99,7 @@ in {
       office.manifest.panelConfig = "${gui}";
       home.packages = [ (pkgs.writeShellScriptBin "office-panels" ''
         set -eu
-        export OPENCODE_CONFIG_DIR=${gui}
-        exec "$@"
+        exec "$@" --plugin-dir ${gui}
       '') ];
     })
   ];

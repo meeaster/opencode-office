@@ -56,13 +56,13 @@ office-instructions "$root/repos/example" | grep 'Office root'
 test -z "$(office-instructions "$HOME")"
 pass "knowledge scanner models and provenance checker, guidance scope and fanout flags"
 office-panels bash -euc '
-  panel=$(jq -er ".plugins[0]" "$OPENCODE_CONFIG_DIR/opencode.json")
-  dir=${panel#file://}
-  jq -e ".name == \"office-warming\"" "$dir/package.json"
-  bundle=$(jq -er ".exports[\"./gui-experimental\"]" "$dir/package.json")
-  test -s "$dir/$bundle"
-'
-pass "native panel config references actual warming GUI export"
+  test "$1" = --plugin-dir
+  dir="$2/office-warming"
+  grep -Fx "id = \"office-warming\"" "$dir/plugin.toml"
+  test -s "$dir/init.js"
+  test -s "$dir/icons/flame.svg"
+' probe
+pass "Rune launcher supplies the warming plugin folder, entry and icon"
 mkdir -p "$root/artifacts/report"
 printf '# Sample report\n\nBody.\n' >"$root/artifacts/report/index.md"
 office-artifacts --settings | jq -e '.theme == "paper"'

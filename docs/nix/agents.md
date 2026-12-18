@@ -92,7 +92,7 @@ Before activating, ignore `/office.local.json`, `/.office/` and `/.agents/skills
 
 For `office settings get` read the bundle entry in `<workspace>/.office/runtime/settings.json` (current, private). `~/.local/share/office/current.json` names the activated `applied` directory under `<stateDir>/applied/<generation>`. The bound reader sees only that plugin's retained settings and linked assets. The server unit references the public plan to keep its closure alive while approved. Retained directories are not collected automatically. Withdraw by disabling the contributor and switching, then upgrading any held service. This does not erase storage.
 
-`office.opencode.panels.<name>` takes a built GUI CJS file. `office-panels <desktop-command>` sets the native config directory with panel package exports for a local app. The manifest's `panelConfig` points to that directory. This does not edit another machine's settings.
+`office.opencode.panels.<name>` takes a Rune plugin directory (`plugin.toml`, `init.js`, optional `icons/`) with ID `office-<name>`. `office-panels opencode-desktop` appends `--plugin-dir` with the manifest's `panelConfig` directory. Only select reviewed plugins: this launch flag skips the installed-plugin approval prompt. For a separate stable Windows desktop copy the individual folders to `%APPDATA%\\rune-opencode.stable\\plugins` and approve them in Rune. The launcher never writes there. `office.warming.panel` defaults to `office.warming.enable`; select it independently for a remote warming server.
 
 ## Package switches
 
