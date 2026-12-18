@@ -1,7 +1,8 @@
 import { compareURL, forge, reachable } from "./admission-authority.ts"
 import { object, parse, string } from "./admission-json.ts"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
 import { atomic } from "./commands/secrets.ts"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { age, metadata } from "./admission-packages.ts"
@@ -85,6 +86,35 @@ export function observeExact(state: string, key: string, url: string, now = Date
   return seen[key]
 }
 
+function localRevision(repo: string, rev: string) {
+  const git = (...args: Array<string>) => Bun.spawnSync(["git", "--no-replace-objects", "--no-lazy-fetch", "-C", fileURLToPath(repo), ...args],
+    { env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }, stderr: "ignore" })
+  const type = git("cat-file", "-t", rev)
+  if (!type.success || type.stdout.toString().trim() !== "commit" || !git("merge-base", "--is-ancestor", rev, "HEAD").success) { throw new Error("local Git revision not reachable from HEAD") }
+}
+
+// Never read a review from the flake, its manifest or a configurable stateDir.
+export function ownerInput(m: GitPolicy, repo: string, lock: Lock, root: string) {
+  if (lock.type !== "git" || !repo.startsWith("file:///")) { return false }
+  const path = join(homedir(), ".local/state/office/owner-inputs.json")
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info) { return false }
+  if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0 ||
+      realpathSync(path) !== path || (root && path.startsWith(root + "/"))) {
+    throw new Error("expected a private owner-inputs.json outside the candidate")
+  }
+  const reviews = parse(readFileSync(path, "utf8"))
+  const key = `${repo}#${lock.rev}`
+  if (!Object.hasOwn(reviews, key)) { return false }
+  if (!m.policy.sources.flakes.includes(repo)) { throw new Error("unapproved Git source") }
+  if (!/^file:\/\/\/[\w./-]+$/.test(repo) || !/^[0-9a-f]{40}$/.test(lock.rev) ||
+      reviews[key] !== lock.narHash || !lock.narHash) { throw new Error("owner review does not match locked input") }
+  const directory = fileURLToPath(repo)
+  if (realpathSync(directory) !== directory || path.startsWith(directory + "/")) { throw new Error("expected independent canonical Git source") }
+  localRevision(repo, lock.rev)
+  return true
+}
+
 export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: boolean, verify: boolean, clock: number | (() => number), query = metadata) {
   const now = typeof clock === "number" ? () => clock : clock
   if (!m.policy.sources.flakes.includes(repo)) { throw new Error("unapproved Git source") }
@@ -103,10 +133,7 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
   let evidence = observations(m.stateDir)[key]
   if (verify || (observe && (!local || evidence?.metadata !== url))) {
     if (local) {
-      const git = (...args: Array<string>) => Bun.spawnSync(["git", "--no-replace-objects", "--no-lazy-fetch", "-C", fileURLToPath(repo), ...args],
-        { env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }, stderr: "ignore" })
-      const type = git("cat-file", "-t", rev)
-      if (!type.success || type.stdout.toString().trim() !== "commit" || !git("merge-base", "--is-ancestor", rev, "HEAD").success) { throw new Error("local Git revision not reachable from HEAD") }
+      localRevision(repo, rev)
     } else {
       await reachable(repo, rev, query)
     }

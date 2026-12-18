@@ -9,6 +9,12 @@ the consumer flake. It rejects symlinks and compares its bytes with the
 evaluated `office.toolsLock`. The updater and status use the root location.
 Remove the old OpenCode `pins.json` when adopting this format.
 
+Staged updates use the same [owner input reviews](acquisition.md#review-owner-code)
+as admission. A tool update can reuse the exact reviewed local inputs.
+Discovery never grants ownership, changes a local input or waives the
+review of automatic source and lock changes. A pending input can stop
+admission before tool selection; see the input delay in the update result.
+
 ### First lock or changed selection
 
 Review the local modules and locked inputs first. From a trusted checkout

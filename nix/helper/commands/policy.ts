@@ -11,10 +11,10 @@ import type { Project } from "./compose.ts"
 import { TooYoung, age, artifact, covered, inventory, parseLedger, policyPath, publication, screen } from "../admission-packages.ts"
 import type { Ledger } from "../admission-packages.ts"
 import { assetEvidence } from "../admission-authority.ts"
-import { eligible, gitAge, observations, observeExact, Pending, source } from "../admission-git.ts"
+import { eligible, gitAge, observations, observeExact, ownerInput, Pending, source } from "../admission-git.ts"
 import type { GitPolicy, Lock } from "../admission-git.ts"
 import { observer } from "../admission-observer.ts"
-import { inputTree, nixOptions } from "../admission-nix.ts"
+import { inputTree, nixOptions, ownerTree } from "../admission-nix.ts"
 import { admitImage, observeImage } from "../admission-images.ts"
 import type { Images } from "../admission-images.ts"
 
@@ -280,6 +280,15 @@ export default async function policy(m: Admission, args: Array<string>) {
       await check(`input ${id}`, async () => {
         if (id !== prefetch && !/^sha256-[A-Za-z0-9+/]{43}=$/.test(lock?.narHash)) { throw new Error("missing input narHash") }
         const repo = source(lock)
+        if (ownerInput(m, repo, lock, root)) {
+          if (!options) { throw new Error("cannot verify reviewed input without trusted Nix settings") }
+          const path = ownerTree(options, repo, lock.rev, lock.narHash)
+          trees.set(id, path)
+          row(`input ${id}`, ["source-approved", "locked", "owner-reviewed"], {
+            kind: "owner-reviewed", repo, rev: lock.rev, narHash: lock.narHash,
+          })
+          return
+        }
         const tree = (pending: boolean) => {
           if (!admit || !options || prefetch) { return }
           const path = inputTree(options, repo, lock.rev, lock.narHash, pending)
@@ -390,7 +399,7 @@ export default async function policy(m: Admission, args: Array<string>) {
               return
             }
             if (provenance.source === "local" && inputs[id]) {
-              await gitAge({ ...m, policy: { ...m.policy, minimumReleaseAgeHours: required } }, source(inputs[id]), inputs[id].rev, false, false, now)
+              await gitAge({ ...m, policy: { ...m.policy, minimumReleaseAgeHours: required } }, source(inputs[id]), inputs[id].rev, inputs[id].type === "git", false, Date.now)
               return
             }
             const p = parsePin(provenance)

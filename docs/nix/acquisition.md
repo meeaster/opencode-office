@@ -11,12 +11,52 @@ office policy admit ./candidate --json
 office policy check
 ```
 
+## Review owner code
+
+A local Git input you control can qualify immediately. Keep using the
+trusted controller's `office.policy.sources.flakes` allowlist. Neither that
+list, its applied lock nor `reviewedLocks` asserts ownership. Remote inputs
+and unreviewed local inputs still need ordinary age evidence.
+
+1. Outside the candidate, identify the canonical `file:///...` source and
+   full commit from your own repository. Review the committed tree and the
+   diff from the previous review, including modes, links and dependency
+   changes. Check the lock graph separately. Never classify imported or
+   vendored software as your code. Establish its eligibility separately;
+   if you cannot, do not grant the exception. Office cannot identify copied
+   third-party bytes by inspecting a Git tree.
+2. For that local source only, inspect `git -C /path/to/repo rev-parse
+   'REV^{tree}'` and `nix --offline flake prefetch --json
+   'git+file:///path/to/repo?rev=REV'`. Compare `hash` with `nix hash path`
+   on the returned `storePath` and with the lock's `narHash`. Review the
+   actual files there. Do not generate approvals from candidate locks.
+3. Manually record each decision in the controller user's private regular
+   file `~/.local/state/office/owner-inputs.json` (mode 0600, no symlinks,
+   outside all checkouts). Example shape, with placeholders:
+
+   ```json
+   {"file:///path/to/repo#FULL_COMMIT": "sha256-BASE64_NAR_HASH"}
+   ```
+
+   This independent record binds only that input. Changes require a new
+   review for immediate eligibility. Remove the entry to withdraw it.
+   Protect this file like other controller state; it cannot protect against
+   another process acting as the owner.
+4. Run `office policy admit ./candidate#personal --json`. Look for
+   `owner-reviewed` with the exact `repo`, `rev` and `narHash`, not an `age`
+   claim. Admission verifies HEAD ancestry, resolves the pinned Git revision
+   offline and hashes the actual store tree before importing candidate code.
+   Applied `policy check` repeats this, so keep those repositories available.
+   Reviews never authorize another input, a local tool package, a download
+   or a transitive dependency. Screening, release ages, fixed outputs and
+   [automatic update review](updates.md) remain separate gates.
+
 ## Profile admission
 
-1. Check effective Nix settings, approved Git sources, independent age and
+1. Check effective Nix settings, approved Git sources, independent eligibility and
    exact revision/NAR hash bindings for **every** `flake.lock` input before
    importing candidate code. A new tree without a binding in the trusted
-   helper's Git evidence, applied lock or reviewed lock digests needs review, even when cached.
+   helper's Git evidence, applied lock, owner review or reviewed lock digests needs review, even when cached.
    This includes unused flake inputs: keep optional release assets out of
    the evaluation input graph.
 2. Evaluate `homeConfigurations.<profile>.activationPackage` and its Office
@@ -99,7 +139,7 @@ admission state, store and daemon. A hash does not establish screening.
 
 | Path | Required controls and evidence | Boundary |
 | --- | --- | --- |
-| Flake inputs | `source-approved`, `locked` revision and narHash, `age` from a forge event or first observation | Git author/committer dates and `lastModified` never establish eligibility. Local Git must be explicitly approved; first observation checks for the exact commit without lazy fetching. |
+| Flake inputs | `source-approved`, `locked` revision and narHash, `age` from a forge event or first observation, or `owner-reviewed` above | Git author/committer dates and `lastModified` never establish eligibility. Local Git must be explicitly approved; first observation checks for the exact commit without lazy fetching. |
 | Nix substitutes | `signed-cache` policy: only `https://cache.nixos.org/`, published cache key, `require-sigs=true`. Empty substituters stay empty. | Inspect ambient and explicit client settings; the system administrator must also enforce daemon policy. Content-addressed paths are exempt from Nix signatures. No per-source age or screening claim for nixpkgs and its own transitive sources. |
 | Direct releases | `source-approved` HTTPS directory, `locked` SHA-256, `age` from verified GitHub asset metadata or an eligible exact observation | See [release declarations](../../nix/policy/releases.json). GitHub release verification checks the release timestamp and asset URL, age and digest. Unknown or unsupported live authorities fail verification. Nix checks bytes when realizing the derivation. No Socket verdict. |
 | Git archives | Approved codeload path, content hash, independent evidence for full revisions | Commit dates in old pin descriptions aren't used. A missing observation blocks the path. |
@@ -140,7 +180,7 @@ edit. Even an image-only ledger needs the seal and the exact trusted records.
 Use the same private state directory for admission and runtime.
 
 For an input building its own tool, `{ source = "local"; inherit version; }`
-requires a same-name locked flake input and inherits its Git checks.
+requires a same-name locked flake input and requires ordinary Git age even when the module has an owner review.
 
 ## What the clocks prove
 

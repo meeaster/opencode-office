@@ -41,6 +41,7 @@ function admit(m: Office, stage: string, beforePrefetch?: string) {
   if (!beforePrefetch) {
     for (const [id, tool] of Object.entries(m.tools)) {
       if (tool.source !== "upstream") { continue }
+      if (!Object.hasOwn(tools, id) && reasons.length) { continue }
       const row = object(tools[id] ?? {})
       if (row.status === "admitted" || (row.status === "held" && tool.hold)) { continue }
       const reason = `${id}: ${row.reason ?? "missing admission result"}`
