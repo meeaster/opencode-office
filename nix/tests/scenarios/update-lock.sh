@@ -47,6 +47,8 @@ jq '.policy.sources.flakes+=["file:///home/dev/dependency"] | .stateDir="/home/d
   "$(build)/home-files/.local/share/office/current.json" >"$HOME/graph-manifest"
 export OFFICE_MANIFEST="$HOME/graph-manifest"
 bun --no-install "$TESTS/fixtures/admission/state.mjs" "$OFFICE_MANIFEST" releases
+gpg=$(nix build --no-link --print-out-paths --impure --expr '(builtins.getFlake "git+file:///src").inputs.nixpkgs.legacyPackages.x86_64-linux.gnupg.out')
+ln -s "$gpg" /src/nix/gnupg
 cat >"$HOME/graph-test.ts" <<'TS'
 import { importGraph } from "/src/nix/helper/update-source.ts"
 import assert from "node:assert/strict"

@@ -23,8 +23,9 @@ sed -i '/^      overlays.default/i\
 git init -q; commit reviewed
 export OFFICE_MANIFEST="$HOME/trusted.json"
 nix eval --offline --no-update-lock-file --json "path:$PWD#homeConfigurations.notes.config.office.manifest" >"$OFFICE_MANIFEST"
+helper=$(nix build --no-update-lock-file --no-link --print-out-paths /src#checks.x86_64-linux.empty)/home-path/bin/office
 admit() {
-  bun --no-install --no-env-file /src/nix/helper/main.ts policy admit ".#$1" --json >"/out/$1.json"
+  "$helper" policy admit ".#$1" --json >"/out/$1.json"
 }
 admit notes || { cat /out/notes.json; fail "notes admission"; }
 jq -e '.ok and .tools.ripgrep.status=="stock" and ([.paths[] | select(.path|contains("https://"))] | length == 0)' /out/notes.json
