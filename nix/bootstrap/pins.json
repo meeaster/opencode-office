@@ -6,7 +6,10 @@
     "url": "https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz",
     "hash": "c4d1aed088f62aa729823cffa3269e880de6ce6102fecb8909f2821eedb2f2eb",
     "metadata": "https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz.sha256",
-    "age": "first-seen"
+    "age": "upstream-publication",
+    "publicationMetadata": "https://nix-releases.s3.amazonaws.com/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz.sha256",
+    "publicationTime": "2026-11-19T21:00:57Z",
+    "publicationETag": "23c4380dd13783549fc2ee42a8d7a944"
   },
   "trustedSeed": {
     "flake": "ec005274722872b3f92177e169fff37e0e616bbdf99a856cda84d2f82113fd58",

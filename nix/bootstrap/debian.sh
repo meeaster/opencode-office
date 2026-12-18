@@ -72,6 +72,7 @@ verify_generation() {
   [[ $(id -gn "$builder") == nixbld && ! -w $state/generation ]]
   echo "real daemon build: client $UID, builder $builder, output read-only"
 }
+release_age() { age=first-seen; }
 review=fixture
 yes=--yes docker=yes
 host

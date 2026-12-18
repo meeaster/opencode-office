@@ -41,7 +41,7 @@ Bash. Alternatively, the administrator can inspect the approved revision’s
 root-only directory), then use `--admin-copy` on apply and uninstall.
 `plan` prints the exact Bash-quoted sudo command for installation. Compare
 the arguments before approval; let bootstrap supply the verified archive on
-stdin after the wait. Withdrawal uses the same copy with `uninstall` and
+stdin after admission. Withdrawal uses the same copy with `uninstall` and
 the recorded inventory on stdin. This still trusts the account for the
 request and inventory. Remove the copy separately after withdrawal.
 
@@ -59,7 +59,7 @@ content-addressed paths. Cache presence and hashes alone grant no admission.
 Supply an approved local Linux image with systemd enabled (`[boot]` /
 `systemd=true` in `/etc/wsl.conf`), a dedicated ordinary account with initial
 sudo access, CA roots, Bash, GNU coreutils, find, grep, sed, awk, diffutils,
-Git, curl, tar, xz and local account tools. No OS package download is automated.
+Git, curl 7.84+ (response header output), tar, xz and local account tools. No OS package download is automated.
 For the Docker option the image must also supply root-owned setuid
 `/usr/bin/newuidmap` and `/usr/bin/newgidmap`. Start in PowerShell:
 
@@ -94,8 +94,6 @@ read -r -p 'Approved REV:SHA256: ' review
 args=("$review")  # or args=("$review" --rootless-docker)
 nix/bootstrap/install plan "${args[@]}"
 nix/bootstrap/install apply "${args[@]}"
-# Expected first exit: first-seen pending. Wait until the reported eligibleFrom UTC.
-nix/bootstrap/install apply "${args[@]}"
 nix/bootstrap/install verify "${args[@]}"
 nix/bootstrap/install apply "${args[@]}"   # verifies existing outputs
 ```
@@ -123,10 +121,20 @@ Follow [the consumer instructions](README.md#start-with-no-agents) separately.
 [The pins](../../nix/bootstrap/pins.json) are sealed in the reviewed script.
 The official [Nix 2.36.0 archive](https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz)
 has an [upstream SHA-256 sidecar](https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz.sha256).
-`releaseDate` is the archive's HTTP Last-Modified declaration, **not age
-evidence**. Admission uses the same first-seen rule as Rust sidecars: a direct
-HTTPS match for this exact URL and digest, protected local observation, then
-at least 259200 seconds. After the wait, verify bytes before extraction.
+`plan` displays the reviewed publication pin without making a network request.
+Before installation, `apply` reads [that checksum directly from S3](https://nix-releases.s3.amazonaws.com/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz.sha256)
+in the `nix-releases` bucket named by [Nix's release uploader](https://github.com/NixOS/nix/blob/2.36.0/maintainers/upload-release.pl).
+One HTTPS 200 response must carry the exact 64-byte SHA-256, pinned ETag
+and S3-managed Last-Modified time (`2026-11-19T21:00:57Z`). The ETag identifies
+the checksum object; it is not the archive hash. The 72 hours elapsed on
+`2026-11-22T21:00:57Z`, so a fresh machine can proceed immediately.
+The archive's `releaseDate` alone never establishes age.
+
+Missing, changed or young publication evidence stops installation, even on
+retry. Only a release explicitly pinned as `first-seen` instead uses a local
+clock: `apply` checks the official sidecar and records the exact URL and digest.
+If it reports `first-seen pending`, repeat `apply` at or after `eligibleFrom`
+(259200 seconds later). Both paths check the downloaded archive before escalation.
 The administrator rechecks the archive in a private directory, copies its
 store paths and imports its `.reginfo` with the pinned `nix-store --load-db`.
 No channel, shell startup file or upstream setup script is run. No release signature or Socket verdict claimed.
@@ -212,7 +220,7 @@ disables the daemon, removes its unit, restores account files including ID
 ranges, and removes the dedicated store and system config. Only then does the
 user delete the private runtime profile, generation links and receipts under
 `~/.office-bootstrap`. A pending observation alone needs no sudo to withdraw.
-Reinstallation starts a fresh observation.
+Reinstallation rechecks publication or starts a fresh local observation.
 
 Resume `apply` or withdraw at the verified pre-build checkpoint. The inventory
 tracks top-level store entries and private runtime paths, with content checks
@@ -281,7 +289,7 @@ nix/tests/run.sh bootstrap-recorder bootstrap-seed
 nix/bootstrap/test-container  # preflights and runs bootstrap-stage
 ```
 
-The fast recorder simulates checksum responses, bytes and time and mutates a
+The fast recorder simulates S3 publication, local observation, bytes and time and mutates a
 real module in Git. The seed scenario evaluates both profiles without building.
 The standalone fixture exports only existing Nix 2.36.0 and Bash closures
 from the pinned harness, with registration data. It runs the administrator
@@ -303,6 +311,6 @@ checks `/nix` disappears. No production observation is created.
 
 The separately scheduled `nix/tests/run.sh --plan bootstrap-build` then
 `nix/tests/run.sh bootstrap-build` realizes the full inactive seed with the
-harness client. Official release installation after a genuine 72-hour wait,
+harness client. Official release installation with live publication evidence,
 WSL systemd enablement, sandbox operation, lingering, real engine startup and
 Windows connectivity remain for the disposable rehearsal above.

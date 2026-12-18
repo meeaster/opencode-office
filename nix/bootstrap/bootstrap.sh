@@ -66,7 +66,7 @@ reviewed() {
 # The seed's only two external inputs are sealed by their full lock (including
 # narHashes). Event times and reachability come from the reviewed verifier output.
 seed() {
-  check "$here/pins.json" f067e34273dad3fbb9a2fa07c1fbc91f3ec0e819482277d4eeaf53383b0711fc
+  check "$here/pins.json" a3e02ea468bda4d7bd304a358c6a0489a2b575b1f4c0b4b562424d3442c3673f
   check "$here/nix.conf" 25763e691f4a1cbd714f3be6ea008c26f32a18681510b5312294a12b03aedee3
   check "$root/flake.lock" "$(pin lock)"
   check "$root/flake.nix" "$(pin flake)"
@@ -81,6 +81,35 @@ seed() {
   metadata=$(pin metadata)
   [[ $url == "https://releases.nixos.org/nix/nix-$version/nix-$version-x86_64-linux.tar.xz" &&
      $metadata == "$url.sha256" && $hash =~ ^[0-9a-f]{64}$ ]] || die "missing release pin"
+  release_age
+}
+
+release_age() {
+  age=$(pin age)
+  case $age in
+    first-seen) ;;
+    upstream-publication)
+      authority=$(pin publicationMetadata)
+      published=$(pin publicationTime)
+      etag=$(pin publicationETag)
+      [[ $authority == "https://nix-releases.s3.amazonaws.com/${metadata#https://releases.nixos.org/}" &&
+         $etag =~ ^[0-9a-f]{32}$ && -n $published ]] || die "missing publication pin"
+      epoch=$(date -u -d "$published" +%s)
+      [[ $(date -u -d "@$epoch" +%FT%TZ) == "$published" ]] || die "invalid publication time"
+      echo "Upstream publication: $published ($authority); apply checks live evidence."
+      ;;
+    *) die "missing release age policy" ;;
+  esac
+}
+
+publication() {
+  local response modified
+  # Read storage-managed time and the exact checksum in one S3 GET, without redirects.
+  response=$(fetch "$authority" --max-filesize 64 -w ' %{response_code} %{size_download} %header{last-modified} %header{etag}') ||
+    die "publication evidence unavailable"
+  modified=$(date -u -d "@$epoch" '+%a, %d %b %Y %T GMT')
+  [[ $response == "$hash 200 64 $modified \"$etag\"" ]] || die "publication evidence mismatch"
+  (( $(clock) >= epoch + 259200 )) || die "young upstream publication"
 }
 
 inspect() {
@@ -122,20 +151,30 @@ inspect() {
   if exists "$state/seen"; then
     private "$state/seen" 600
     read -r first identity <"$state/seen"
-    [[ $first =~ ^[1-9][0-9]{9}$ && $identity == "$url $hash" ]] || die "invalid first-seen"
+    [[ $first =~ ^[1-9][0-9]{9}$ && $identity == "$url $hash" ]] || die "invalid age receipt"
+    if [[ $age == upstream-publication ]]; then
+      [[ $first == "$epoch" ]] || die "publication receipt mismatch"
+    fi
     eligible=$((first + 259200))
     echo "eligibleFrom: $(date -u -d "@$eligible" +%FT%TZ)"
   fi
 }
 
 admit() {
-  if [[ ! -v eligible ]]; then
+  local start checksum
+  if [[ $age == upstream-publication && ! -f $state/installed ]]; then
+    consent "Verify upstream publication and record the release in $state?"
+    publication
+    start=$epoch
+  elif [[ ! -v eligible ]]; then
     consent "Create private receipt and observe $metadata; wait at least 72 hours."
-    local checksum
     checksum=$(fetch "$metadata") || die "upstream checksum unavailable or mismatched"
     [[ $checksum == "$hash" ]] || die "upstream checksum unavailable or mismatched"
+    start=$(clock)
+  fi
+  if [[ ! -v eligible ]]; then
     if ! exists "$state"; then mkdir "$state"; printf '%s\n' "$receipt" >"$state/receipt"; fi
-    printf '%s %s %s\n' "$(clock)" "$url" "$hash" >"$state/seen"
+    printf '%s %s %s\n' "$start" "$url" "$hash" >"$state/seen"
     inspect
   fi
   (( $(clock) >= eligible )) || die "first-seen pending; retry apply at or after eligibleFrom"

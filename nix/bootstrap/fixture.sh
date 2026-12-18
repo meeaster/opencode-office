@@ -30,7 +30,13 @@ fresh() { absent "$store"; }
 clock() { echo $(( $(date +%s) + $(<"$fixture/advance") )); }
 fetch() {
   echo "fetch $1" >>"$fixture/actions"
-  if [[ $1 == "$metadata" ]]; then
+  if [[ $1 == "$authority" ]]; then
+    local value="$hash 200 64 Thu, 19 Nov 2026 21:00:57 GMT \"23c4380dd13783549fc2ee42a8d7a944\""
+    if [[ -e $fixture/bad-sidecar ]]; then value="${value/$hash/$(printf '%064d' 0)}"; fi
+    if [[ -e $fixture/no-time ]]; then value="$hash 200 64  \"$etag\""; fi
+    echo "$value"
+    if [[ -e $fixture/failed-transfer ]]; then return 18; fi
+  elif [[ $1 == "$metadata" ]]; then
     if [[ -e $fixture/failed-transfer ]]; then echo "$hash"; return 18; fi
     if [[ -e $fixture/bad-sidecar ]]; then echo wrong; else echo "$hash"; fi
   else
@@ -39,6 +45,10 @@ fetch() {
   fi
 }
 admin() { die "unexpected escalation"; }
+if [[ -e $fixture/local-age ]]; then release_age() { age=first-seen; authority=; }; fi
+if [[ -e $fixture/elapsed ]]; then
+  clock() { if [[ -v epoch ]]; then echo $((epoch + $(<"$fixture/elapsed"))); else date +%s; fi; }
+fi
 main "$@"
 RECORDER
 cd "$tmp"
@@ -72,6 +82,20 @@ approval="$rev:$(printf '%064d' 0)"
 reject apply 'needs review'
 approval=$rev:${digest%% *}
 test ! -e actions
+touch failed-transfer; reject apply 'publication evidence unavailable'; rm failed-transfer
+touch bad-sidecar; reject apply 'publication evidence mismatch'; rm bad-sidecar
+touch no-time; reject apply 'publication evidence mismatch'; rm no-time
+echo 259199 >elapsed
+reject apply 'young upstream publication'
+test ! -e "$HOME/.office-bootstrap"
+echo 259200 >elapsed
+reject apply 'unreviewed or changed'
+rm elapsed
+grep -Fx "fetch https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz" actions
+touch no-time; reject apply 'publication evidence mismatch'; rm no-time
+run uninstall
+touch local-age
+: >actions
 touch failed-transfer; reject apply 'checksum unavailable'; rm failed-transfer
 touch bad-sidecar; reject apply 'checksum unavailable'; rm bad-sidecar
 reject apply 'first-seen pending'
