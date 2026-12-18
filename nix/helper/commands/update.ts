@@ -6,6 +6,7 @@ import { guardUpdate, reconcileServices, snapshotServices } from "../lifecycle.t
 import type { Lock, Office, Seen } from "../update-discovery.ts"
 import { discover, github } from "../update-discovery.ts"
 import { observationPath, observations } from "../admission-git.ts"
+import { runNix, step, summary } from "../ui.ts"
 import { nixOptions } from "../admission-nix.ts"
 import { checkout, importGraph, json, run, write, candidateManifest, sourceLock, reviewed, generationList } from "../update-source.ts"
 import { list, object, parse, string } from "../admission-json.ts"
@@ -117,6 +118,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     outside: m.claude && !m.claude.provision ? ["owner-installed Claude"] : [] }
   function report(status: string) {
     const record = { ...result, status, at: new Date().toISOString() }
+    summary(`${status} · ${result.changes.length} changes · ${result.deferred.length} deferred`)
     write(join(state, "last.json"), record)
     process.stdout.write(JSON.stringify(record) + "\n")
   }
@@ -129,7 +131,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const file = join(owner.dir, "tools.lock.json")
     const pins: Pins = existsSync(file) ? readPins(file) : {}
     result.phase = "discovery"
-    const plan = await discover(m, lock, pins, seen, Date.now, get)
+    const plan = await step("Check releases", () => discover(m, lock, pins, seen, Date.now, get))
     if (plan.inputs.length || Object.keys(m.update.inputs).length) {
       mkdirSync(join(m.stateDir, "admission"), { recursive: true, mode: 0o700 })
       // Don't drop observations a policy check wrote during network requests.
@@ -157,14 +159,14 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     if (action === "--timer") { reviewed(stage, u.reviewedSource) }
     result.phase = "admission"
     const options = nixOptions()
-    const nix = (...args: Array<string>) => run(["nix", ...options, ...args], stage)
+    const nix = (label: string, ...args: Array<string>) => runNix(label, ["nix", ...options, ...args], stage)
     const lockPath = join(stage, "flake.lock")
     const pinPath = join(stage, "tools.lock.json")
     // Keep admission, build and persistence on one immutable snapshot even
     // when a later input fails and its staging edits have to be discarded.
     let admitted: { snapshot: string; output: string } | undefined
-    function approve() {
-      const snapshot = run(["nix-store", ...options, "--add", stage])
+    async function approve() {
+      const snapshot = await runNix("Stage source", ["nix-store", ...options, "--add", stage])
       if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(snapshot)) { throw new Error("invalid staged source") }
       const output = string(admit(m, snapshot))
       admitted = { snapshot, output }
@@ -183,7 +185,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       const proposed = { ...pins, ...plan.candidates }
       writeFileSync(pinPath, lockText(proposed))
       try {
-        approve()
+        await approve()
         files.push("tools.lock.json")
         accepted.push(...plan.changes.slice(0, plan.changes.length - plan.inputs.length))
         Object.assign(pins, plan.candidates)
@@ -208,7 +210,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
         write(lockPath, staged)
         admit(m, stage, id)
         const ref = `github:${input.owner}/${input.repo}/${input.rev}`
-        const data: unknown = JSON.parse(nix("flake", "prefetch", "--json", ref))
+        const data: unknown = JSON.parse(await nix("Prefetch input", "flake", "prefetch", "--json", ref))
         if (!data || typeof data !== "object" || !("hash" in data) || typeof data.hash !== "string" ||
             !/^sha256-[A-Za-z0-9+/]{43}=$/.test(data.hash) || !("storePath" in data) || typeof data.storePath !== "string") {
           throw new Error("missing flake content hash or path")
@@ -220,7 +222,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
           const hash = createHash("sha256").update(readFileSync(lockPath)).digest("hex")
           if (!u.reviewedLocks.includes(hash)) { throw new Error(`candidate flake.lock needs review (sha256 ${hash})`) }
         }
-        approve()
+        await approve()
         if (!files.includes("flake.lock")) { files.push("flake.lock") }
         accepted.push(`${name} -> ${input.rev}`)
       } catch (error) {
@@ -236,7 +238,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     if (!admitted) { throw new Error("missing admitted snapshot") }
     result.phase = "build"
     const candidate = join(dir, "candidate")
-    nix("--offline", "build", "--no-update-lock-file", "--no-write-lock-file", "--out-link", candidate,
+    await nix("Build generation", "--offline", "build", "--no-update-lock-file", "--no-write-lock-file", "--out-link", candidate,
       `path:${admitted.snapshot}#homeConfigurations.${u.profile}.activationPackage`)
     const gen = realpathSync(candidate)
     if (gen !== admitted.output) { throw new Error("built activation differs from admitted profile") }
@@ -247,15 +249,15 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     owner.unchanged()
     const profile = profilePath(m)
     const old = realpathSync(profile)
-    function expire(saved: { profileLink: string; gen: string }) {
+    async function expire(saved: { profileLink: string; gen: string }) {
       const number = /^home-manager-([0-9]+)-link$/.exec(saved.profileLink)?.[1]
       const link = `${profile}-${number}-link`
       if (number && existsSync(link) && realpathSync(link) === saved.gen && readlinkSync(profile) !== saved.profileLink) {
-        run(["nix-env", ...options, "--profile", profile, "--delete-generations", number])
+        await runNix("Expire generation", ["nix-env", ...options, "--profile", profile, "--delete-generations", number])
       }
     }
     const root = join(dir, "previous")
-    run(["nix-store", ...options, "--realise", old, "--add-root", root])
+    await runNix("Protect previous generation", ["nix-store", ...options, "--realise", old, "--add-root", root])
     const backup = join(dir, "approved")
     mkdirSync(backup)
     const snapshot = await snapshotServices(m, backup, options)
@@ -273,10 +275,10 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       // A partial HM activation can advance the profile before updating its
       // current-home marker. Re-activating the old marker then skips the profile.
       if (realpathSync(profile) === gen && old !== gen) {
-        run(["nix-env", ...options, "--profile", profile, "--set", old])
+        await runNix("Restore generation", ["nix-env", ...options, "--profile", profile, "--set", old])
       }
       if (realpathSync(profilePath(m)) !== old) { throw new Error("previous profile not restored") }
-      if (gen !== old) { expire({ profileLink: failed, gen }) }
+      if (gen !== old) { await expire({ profileLink: failed, gen }) }
     }
     activate(gen)
     result.phase = "readiness"
@@ -303,7 +305,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       }
       if (!keep.includes(entry)) {
         const saved = json(join(entry, "receipt.json"), linkedGeneration)
-        expire(saved)
+        await expire(saved)
         rmSync(entry, { recursive: true })
       }
       else if (entry !== dir) {

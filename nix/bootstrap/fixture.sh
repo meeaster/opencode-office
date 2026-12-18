@@ -41,6 +41,7 @@ fetch() {
     if [[ -e $fixture/bad-sidecar ]]; then echo wrong; else echo "$hash"; fi
   else
     [[ $1 == "$url" && $2 == -o ]]
+    [[ $TMPDIR == "$runtime/tmp" && $3 == "$TMPDIR/"* ]]
     echo damaged >"$3"
   fi
 }

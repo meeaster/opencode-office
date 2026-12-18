@@ -9,7 +9,7 @@ unsupported releases remain blocked.
 ## Administrator approval during initial setup
 
 `plan` is local and read-only. Inspect [admin.sh](../../nix/bootstrap/admin.sh)
-and the plan. After release eligibility, `apply` asks for each of these actions:
+and the plan. `apply` lists the release checks, administrator actions and seed build, then asks once for `yes`. Installation requires release eligibility.
 
 1. Create root-owned `/nix` and `/etc/nix`. Save account databases and their
    backup files (including shadow) under root-only `/etc/nix/rollback`.
@@ -29,10 +29,12 @@ and the plan. After release eligibility, `apply` asks for each of these actions:
    free and the account unassigned.
 7. With that option, enable lingering for the account (must be off initially).
 
-These approvals authorize **one** `sudo -k` invocation of the reviewed script
+This confirmation authorizes **one** `sudo -k` invocation of the reviewed script
 from the approved Git object, in a clean environment. The archive arrives on
 stdin. No sudoers entry, privileged helper or periodic root setup is installed.
-`--yes` answers the script prompts, not administrator authentication.
+`uninstall` also asks once for the listed rollback. `--yes` answers the script
+prompt, not administrator authentication. Allow disk space for the download
+in `~/.office-bootstrap/runtime/tmp` and separate root extraction in `/var/tmp`.
 
 The default approval trusts the invoking account: the owner is also the
 administrator. The sudo prompt cannot authenticate the script passed to

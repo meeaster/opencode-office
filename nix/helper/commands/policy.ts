@@ -299,15 +299,15 @@ export default async function policy(m: Admission, args: Array<string>) {
           })
           return
         }
-        const tree = (pending: boolean) => {
+        const tree = async (pending: boolean) => {
           if (!admit || !options || prefetch) { return }
-          const path = inputTree(options, repo, lock.rev, lock.narHash, pending)
+          const path = await inputTree(options, repo, lock.rev, lock.narHash, pending)
           if (path) { trees.set(id, path) }
         }
-        const evidence = await gitAge(m, repo, lock.rev, admit, verify, Date.now).catch((error: unknown) => {
+        const evidence = await gitAge(m, repo, lock.rev, admit, verify, Date.now).catch(async (error: unknown) => {
           if (Pending.is(error)) {
             // Local inspection is optional until the age gate opens.
-            try { tree(true) } catch { throw error }
+            try { await tree(true) } catch { throw error }
           }
           throw error
         })
@@ -320,7 +320,7 @@ export default async function policy(m: Admission, args: Array<string>) {
           applied.rev === lock.rev && applied.narHash === lock.narHash && source(applied) === repo)) {
           throw new Error("no reviewed revision and tree hash binding")
         }
-        tree(false)
+        await tree(false)
         row(`input ${id}`, classes, { ...evidence, repo, rev: lock.rev, narHash: lock.narHash })
       })
     }

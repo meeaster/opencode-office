@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
+import { summary } from "../ui.ts"
 import { observe } from "../runtime.ts"
 import { liveUnits, providers, records } from "../lifecycle.ts"
 
@@ -48,6 +49,7 @@ export default async function (manifest: Office) {
   const running = server
     ? await observe(server).catch((error: unknown) => ({ unavailable: String(error) }))
     : null
+  summary(`${name} · ${Object.keys(approved).length}/${Object.keys(services).length} services approved · ${Object.keys(manifest.tools).length} tools`)
   process.stdout.write(JSON.stringify({
     name, tools: tools(manifest, last),
     updates: { last, recoveryRequired: existsSync(state + "transaction.json"),

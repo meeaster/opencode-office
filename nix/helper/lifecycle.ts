@@ -1,3 +1,4 @@
+import { runNix } from "./ui.ts"
 import { nixOptions } from "./admission-nix.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -21,6 +22,10 @@ const root = (m: Manifest, unit: string) => join(base(m), basename(unit))
 const marker = (m: Manifest) => join(base(m), "jobs")
 const timers = (m: Pick<Manifest, "name"> & { jobPrograms?: Record<string, string> }) =>
   Object.keys(m.jobPrograms ?? {}).map(id => `office-${m.name}-job-${id}.timer`)
+
+async function retain(...args: Array<string>) {
+  await runNix("Protect service unit", ["nix-store", ...args], undefined, `failed: nix-store ${args.join(" ")}`)
+}
 
 function run(...cmd: Array<string>) {
   const result = Bun.spawnSync(cmd, { stderr: "inherit" })
@@ -163,7 +168,7 @@ export async function up(m: Manifest, mode?: string) {
       await takeover(target.server)
     }
     if (replace) {
-      run("nix-store", ...nixOptions(), "--realise", target.unit, "--add-root", root(m, target.unit))
+      await retain(...nixOptions(), "--realise", target.unit, "--add-root", root(m, target.unit))
       write(join(directory, unit), readFileSync(target.unit, "utf8"))
       if (old) { target.retained = [...(old.retained ?? []), old.unit] }
       approvals[id] = target
@@ -306,7 +311,7 @@ export async function snapshotServices(m: Manifest, backup: string, options: Arr
     if (state.ActiveState === "active") { active[id] = (await verify(m, id, approval)).invocation }
     else if (state.ActiveState !== "inactive") { throw new Error(`unstable service: ${id}`) }
     for (const path of [approval.unit, ...(approval.retained ?? [])]) {
-      run("nix-store", ...options, "--realise", path, "--add-root", join(backup, basename(path)))
+      await retain(...options, "--realise", path, "--add-root", join(backup, basename(path)))
     }
   }
   return { approvals, active, scheduled: existsSync(marker(m)) }
@@ -332,7 +337,7 @@ export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnTyp
     if (changed || active !== !!expected) { protectCaller(Number(state.MainPID), unit, state.InvocationID) }
     if (changed) {
       for (const path of [target.unit, ...(target.retained ?? [])]) {
-        run("nix-store", ...options, "--realise", path, "--add-root", root(m, path))
+        await retain(...options, "--realise", path, "--add-root", root(m, path))
       }
       delete target.verified
       approvals[id] = target

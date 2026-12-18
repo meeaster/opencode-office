@@ -4,6 +4,7 @@ admission-publication
 # Local installer recorder and evaluation of the frozen seed; no installation.
 bootstrap-recorder
 bootstrap-seed
+helper-ui
 tools-compat-map
 tools-compat-refusal
 tools-selection

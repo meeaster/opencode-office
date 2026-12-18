@@ -163,11 +163,9 @@ inspect() {
 admit() {
   local start checksum
   if [[ $age == upstream-publication && ! -f $state/installed ]]; then
-    consent "Verify upstream publication and record the release in $state?"
     publication
     start=$epoch
   elif [[ ! -v eligible ]]; then
-    consent "Create private receipt and observe $metadata; wait at least 72 hours."
     checksum=$(fetch "$metadata") || die "upstream checksum unavailable or mismatched"
     [[ $checksum == "$hash" ]] || die "upstream checksum unavailable or mismatched"
     start=$(clock)
@@ -249,8 +247,8 @@ admin() {
   sudo -k /usr/bin/env -i /bin/bash -c "$script" office-admin "${admin_args[@]}"
 }
 installer() {
-  scratch=$(mktemp -d /tmp/office-bootstrap.XXXXXXXX)
-  trap 'rm -rf -- "$scratch"' EXIT
+  scratch=$(mktemp -d "$TMPDIR/office-bootstrap.XXXXXXXX")
+  trap 'rm -rf -- "$scratch"; rmdir "$TMPDIR"' EXIT
   fetch "$url" -o "$scratch/nix.tar.xz"
   check "$scratch/nix.tar.xz" "$hash"
   admin <"$scratch/nix.tar.xz"
@@ -328,12 +326,14 @@ withdraw() {
   else
     [[ -f $state/checkpoint && $(inventory) == "$(<"$state/checkpoint")" ]] || die "incomplete or changed store"
   fi
-  consent "Administrator: stop and disable daemon, remove unit, restore account files and optional lingering, delete dedicated /nix and /etc/nix?"
   admin <"$recorded"
 }
 uninstall() {
   if ! exists "$state"; then echo "Nothing installed"; return; fi
-  consent "Remove private receipts, runtime profile and seed generation links?"
+  if exists "$store"; then
+    echo "Administrator: stop and disable daemon, remove unit, restore account files and optional lingering, delete dedicated /nix and /etc/nix."
+  fi
+  consent "Remove private receipts, runtime profile and seed generation links and perform the listed rollback?"
   if exists "$store"; then withdraw; fi
   rm -f "$state"/{helper,manager,generation,installed,inventory,checkpoint,seen,receipt}
   rm -rf --one-file-system "$runtime"
@@ -356,6 +356,28 @@ main() {
   seed
   run
 }
+summary() {
+  if [[ $age == upstream-publication ]]; then
+    echo "User: verify upstream publication and record the release in $state."
+  else
+    echo "User: observe $metadata and record a private receipt; wait at least 72 hours."
+  fi
+  if ! exists "$store"; then
+    approvals=(
+      "Create root-owned /nix and /etc/nix; save protected account rollback files."
+      "Create system group nixbld and non-login system users nixbld1 through nixbld4."
+      "Install pinned Nix $version from the verified archive into /nix/store; register database and GC root."
+      "Write root-owned /etc/nix/nix.conf as below."
+      "Write /etc/systemd/system/nix-daemon.service; reload, enable and start it."
+    )
+    if [[ $docker == yes ]]; then
+      approvals+=("Assign $USER 1000000-1065535 in /etc/subuid and /etc/subgid." "Enable lingering for $USER.")
+    fi
+    printf 'Administrator approval: %s\n' "${approvals[@]}"
+    cat "$here/nix.conf"
+  fi
+  echo "User: trust this reviewed seed and build locked Home Manager, Office helper and empty personal generation (no switch)."
+}
 run() {
   receipt="Nix $version $url $hash
 $owner $UID $root $review docker=$docker
@@ -365,34 +387,28 @@ $store (dedicated, including .office-owner)"
   identity_sum=${identity_sum%% *}
   inspect
   echo "$receipt"
-  approvals=(
-    "Create root-owned /nix and /etc/nix; save protected account rollback files."
-    "Create system group nixbld and non-login system users nixbld1 through nixbld4."
-    "Install pinned Nix $version from the verified archive into /nix/store; register database and GC root."
-    "Write root-owned /etc/nix/nix.conf as below."
-    "Write /etc/systemd/system/nix-daemon.service; reload, enable and start it."
-  )
-  if [[ $docker == yes ]]; then
-    approvals+=("Assign $USER 1000000-1065535 in /etc/subuid and /etc/subgid." "Enable lingering for $USER.")
-  fi
-  printf 'Administrator approval: %s\n' "${approvals[@]}"
-  cat "$here/nix.conf"
-  echo "User: build locked Home Manager, Office helper and empty personal generation (no switch)."
   case $action in
+    uninstall) uninstall; return ;;
     plan)
+      summary
       admin_command apply
       echo "Alternative --admin-copy (after eligibility; bootstrap supplies verified archive on stdin):"
       printf '%q ' "${copy_command[@]}"
       printf '\n'
       return ;;
-    uninstall) uninstall; return ;;
-    apply) admit ;;
+    apply)
+      if ! exists "$state/installed"; then
+        summary
+        consent "Perform the listed actions?"
+      fi
+      admit ;;
   esac
   export HOME="$runtime" NIX_REMOTE=daemon PATH="/nix/office/bin:$PATH"
+  export TMPDIR="$runtime/tmp"
   if [[ $action == verify ]] || exists "$state/installed"; then verify; return; fi
+  if exists "$TMPDIR"; then private "$TMPDIR" 700; fi
+  mkdir -p "$TMPDIR"
   if ! exists "$store"; then
-    for approval in "${approvals[@]}"; do consent "$approval"; done
-    if ! exists "$runtime"; then mkdir "$runtime"; fi
     installer
   fi
   daemon
@@ -403,7 +419,6 @@ $store (dedicated, including .office-owner)"
     inventory >"$state/checkpoint"
   fi
   for path in "$state"/{helper,manager,generation,inventory}; do absent "$path"; done
-  consent "Trust this exact reviewed seed and build its three roots from the frozen lock?"
   build
   outputs >"$state/installed"
   verify

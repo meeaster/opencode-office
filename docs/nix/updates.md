@@ -236,3 +236,12 @@ delivery and recovery from machine failure. Run `office update --check`,
 `office update` and `office status` in a disposable, policy-configured
 consumer before considering deployment. A fixture admission verdict is not
 evidence that production acquisition is permitted.
+
+## Terminal progress and logs
+
+Interactive commands show progress on stderr. Redirected output, `--json`
+and timer runs omit terminal framing. Nix build, prefetch and service-root
+diagnostics go to a timestamped private file in `~/.local/state/office/logs/`
+(`logs/` inside a custom `stateDir`). A failed Nix command prints its log path
+and last 20 lines. Use `office --verbose update` or `OFFICE_VERBOSE=1` to see
+diagnostics as they arrive.

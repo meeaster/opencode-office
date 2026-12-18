@@ -64,7 +64,7 @@ preflight() {
 }
 install_nix() {
   preflight
-  scratch=$(mktemp -d /tmp/nix-admin.XXXXXXXX)
+  scratch=$(mktemp -d /var/tmp/nix-admin.XXXXXXXX)
   trap 'rm -rf -- "$scratch"' EXIT
   cat >"$scratch/release"
   [[ $(sha256sum <"$scratch/release") == "$digest  -" ]] || fail "archive changed"
