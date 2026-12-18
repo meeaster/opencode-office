@@ -1,23 +1,26 @@
 # opencode-office
 
-## Design decisions
+## Design and ownership
 
-- Prefer deep modules with narrow interfaces: when several callers need the same internal rule, give one module ownership and expose only what callers need to decide or do.
-- Before design or architecture work, read [VISION.md](VISION.md): what the project is for and where it is going.
-- **Enable, don't wrap.** An office manages a workspace of other programs: tools, services, agent runtimes. Office supplies only what it alone can (selection, settings, delivery, records) and leaves the rest to each program's own API and docs, which agents already know. A package's OpenCode plugin is written against OpenCode's plugin API and reads delivered settings and assets through `@office/core/sdk/applied-settings`; an Executor app is an ordinary Executor app, and Office supplies its selection, settings values, deploy and account links, not a framework of its own. Before adding an Office-specific API, layer or format, name what it saves; a few repeated lines across packages don't justify one ([VISION.md](VISION.md) goal 7).
-- **Stage: exploration.** The project is still working out its architecture, features and API. Scope each design and slice to the main path: prove the architecture and deliver something that works and is useful. Give failures one plain rule, stop and name what broke. Park hardening (recovery from partial failure, rare edge cases, concurrent runs, version skew, migration) as a named later item, and say in the proposal what was parked. This sets scope and order, not quality: what is built is still well designed and tested.
-- The CLI holds no migration or compatibility code: an office or machine in a state an earlier release wrote gets the ordinary error (unknown key, conflict, missing file) or is left as it is. A migration that is needed is a script run outside the CLI.
-- A brainstorm is a design session: explain the user-visible tradeoff and recommend an option. Wait for the user to choose before building; delegation needs approval for that piece of work.
-- Build office-specific integrations in the consuming office. Offices can share packages through workspace or Git collections. All packages are opt-in. The `office` package owns workspace guidance; `opencode` owns its runtime, plugin delivery and server unit. An office need not have working repositories or Executor apps.
-- `template/` is copied once. Put guidance every office should receive on update in the `office` package’s plugin; put owner-selected settings in `office.ts`. If an existing office needs a template change, call out the adoption step.
-- The OpenCode package registers a systemd user unit on the host when `office.ts` configures `opencode.server`; an office without it has no OpenCode server. Compose services, including the optional `executor` package, run in Docker containers, which reach the host's server through `host.docker.internal`. Agents are deliberately unrestricted: the OpenCode server's own configuration supplies the boundary. Add agent permission rules only on request.
-- Bind published ports to loopback. Services that need the office's Executor key use `${OFFICE_STATE}/data/executor/office-executor.env`; keep other service credentials in Executor. This is a public repository: use portable examples without personal paths, identities or credentials.
+- Read [VISION.md](VISION.md) before design or architecture work. For brainstorming, explain the user-visible tradeoff, recommend an option and wait for a choice before building. Delegate only with approval for that work.
+- Prefer deep modules with narrow interfaces. Give each shared rule one owner. Use native APIs for OpenCode plugins, Executor apps and other integrations. Before adding an Office abstraction, name what it saves beyond a few repeated lines.
+- During exploration, prove the useful main path with tests. Stop on failures and name the cause. Identify deferred hardening explicitly. Preserve existing safety and recovery guarantees. Keep migrations outside the CLI.
+- Build owner-specific integrations in the consuming flake. Keep modules opt-in, including agents, working repositories and Executor. Put reusable defaults in modules and presets. The template is copied once; document any adoption steps for existing consumers.
+- This repository is public. Use portable paths and examples. Keep personal identities, credentials and private overlays out of source and the Nix store. Bind published ports to loopback. Add agent permission rules only on request.
+
+## Native implementation
+
+- Read [nix/AGENTS.md](nix/AGENTS.md) for module, acquisition, service and test rules. Work in `nix/modules/`, `nix/pkgs/` and `nix/helper/`. Home Manager owns generations and timers. The helper manages approved service definitions, readiness and holds. Keep the OpenCode server optional; running sessions may span a switch.
+- For initial installation follow [bootstrap](docs/nix/bootstrap.md). Review trust roots before evaluation. For acquisition and `office update`, enforce [admission](docs/nix/acquisition.md) before building and preserve owner edits and rollback roots. Never substitute a hash for screening or age evidence.
+- Use `nix/helper/ui.ts` for Clack-style progress on stderr. Keep JSON stdout clean and noninteractive paths usable by timers. For Windows OpenCode installation and Rune delivery see `office opencode-desktop` and `sync-plugins` in [agent delivery](docs/nix/agents.md).
+- For native tests use only the [isolated harness](docs/nix/README.md#integration-harness). Plan selectors first; give each worker a dedicated store and output directory. Inspect a built generation before any authorized switch. Keep adoption in a consumer separate and commit it only on request.
+- Check the [retirement ledger](docs/nix/retirement.md) before removing legacy assets. Some plugin sources, settings readers, skills and build inputs still ship. Edit their sources, never generated deliveries.
 
 ## Documentation
 
 - `docs/` describes the tool as it is now, for someone learning it: how to use it and its features, and how it is built. Update a doc in the same change as the behavior it describes. The same holds for every `AGENTS.md` (root, `src/`, `packages/`, `.github/workflows/`): when a change makes a line stale, fix or remove it in that change. Designs, plans, handoffs and research live outside the repository; carry a lasting rule they produce into the nearest `AGENTS.md`, as `src/AGENTS.md` does for terminal rendering.
 
-## Verification and adoption
+## Legacy TypeScript development and verification\n\nThese rules apply when working on the retained TypeScript implementation. Use the native harness above for Nix changes. For legacy Compose integrations, containers reach the host through `host.docker.internal`. Use `${OFFICE_STATE}/data/executor/office-executor.env` for the Office Executor key and keep other service credentials in Executor.
 
 Compiled lifecycle coverage:
 

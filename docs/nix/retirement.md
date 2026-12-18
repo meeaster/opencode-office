@@ -1,8 +1,20 @@
 # Retirement ledger
 
-**This branch deletes no legacy code.** The live owner still relies on the legacy path. Retire it only after a reversible cutover, then prune dependencies and rebuild the installed collection.
+## Deployment status • 2026-12-18
 
-## Isolated gates closed
+Personal Office is live on Nix-native **Generation 2**. Keep the recovery
+path until restore has been verified and the owner approves retirement.
+Before deleting legacy code, trace the current build inputs, port remaining
+runtime consumers, rerun the affected scenarios and verify the rebuilt
+collection in a separate consumer.
+
+## Phase-one baseline • recorded here 2026-12-18
+
+The checks, blockers, classifications and line counts below describe the
+earlier inventory preserved from revision `1390abd5`. Recheck each gate
+against the current tree before using it to justify removal.
+
+### Isolated gates closed
 
 - `services-engine-guest`: real rootless Docker and Compose in an offline guest; restore both volume archives into fresh volumes. A fixture waits for container health before the production probe.
 - `update-manager`: real OpenCode 2.5.0 → 2.5.1, hold, restart and rollback. `update-admission` and `update-input` exercise the transactions with fixture observations. See `admission-cli` and its `policy-admit.json` for real approval evidence and refusals.
@@ -14,7 +26,7 @@ Production admission requires the [AWS CLI observation interval](acquisition.md#
 The [bootstrap](bootstrap.md) recorder and seed evaluation do not establish
 a real installation, first activation or engine startup on the target host.
 
-## Scope (historical phase-one counts)
+### Scope (historical phase-one counts)
 
 From the repository root, sum `wc -l` over Git-tracked files (newline counts, including blanks and comments). For example `git ls-files -z nix/modules | xargs -0 wc -l`. The left side counts **all** edition files, separating tests and docs. For code comparisons use only `.nix`, `.ts`, `.mjs` and `.sh` outside tests on that side, versus all `.ts` in `src/`, `sdk/`, `packages/` excluding `test/`, `tests/`, `vendor/`, `*.test.ts` and `*.d.ts`. Count each legacy file once, using the first matching row below. Excludes legacy launch scripts, locks, guides, native UI, data and other languages. No projection of net deletions from these counts.
 
@@ -29,7 +41,7 @@ From the repository root, sum `wc -l` over Git-tracked files (newline counts, in
 | `docs/nix/` including this ledger + `nix/AGENTS.md` | 872 + 8 |
 | **New code only** (subset of above) | **5,669** |
 
-## Must be retained — runtime code reused in place
+### Must be retained — runtime code reused in place
 
 | Legacy paths | Lines | Why |
 | --- | ---: | --- |
@@ -43,7 +55,7 @@ Support paths relative to `packages/`, all `.ts`: `baku/settings`, `browser/tool
 
 Keep their non-TS inputs too, including seeds, skills, maintenance scripts, Compose files, Rust app/page crates, bridge and panel distributions, package exports and host dependency pins (`package.json`, `pnpm-lock.yaml`, `test/plugin-host/package.json`). The bundler stages entire package and SDK trees. Staging is not proof of a runtime import. Remove type-only SDK references or rebind them before dropping their declarations.
 
-## Replaceable after a named unrun check passes
+### Replaceable after a named unrun check passes
 
 Paths below exclude retained rows. A check includes porting missing behavior or obtaining an explicit decision to drop it; a fixture is insufficient.
 
@@ -57,7 +69,7 @@ Paths below exclude retained rows. A check includes porting missing behavior or 
 | `packages/{tools,shell,mise-integration,typescript-lint,secret-scanning,commit-hooks}/` | 596 | Screened tool inventory and project-local override rehearsal with approved versions on the target host |
 | **Gated** | **26,480** | |
 
-## Replaceable now on the Nix path
+### Replaceable now on the Nix path
 
 | Remaining paths | Lines | Replacement |
 | --- | ---: | --- |
