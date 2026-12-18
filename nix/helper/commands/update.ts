@@ -108,6 +108,88 @@ function activate(gen: string) {
   }
 }
 
+type Snapshot = Awaited<ReturnType<typeof snapshotServices>>
+type Admitted = { snapshot: string; output: string }
+
+async function admitGeneration(m: Office, stage: string, options: Array<string>) {
+  const snapshot = await runNix("Stage source", ["nix-store", ...options, "--add", stage])
+  if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(snapshot)) { throw new Error("invalid staged source") }
+  const output = string(admit(m, snapshot))
+  return { snapshot, output }
+}
+
+async function buildGeneration(m: Office, admitted: Admitted, dir: string, options: Array<string>, pins: Pins, beforePreflight: () => void) {
+  const candidate = join(dir, "candidate")
+  await runNix("Build generation", ["nix", ...options, "--offline", "build", "--no-update-lock-file", "--no-write-lock-file", "--out-link", candidate,
+    `path:${admitted.snapshot}#homeConfigurations.${m.update.profile}.activationPackage`])
+  const gen = realpathSync(candidate)
+  if (gen !== admitted.output) { throw new Error("built activation differs from admitted profile") }
+  beforePreflight()
+  const next: Office = json(join(gen, "home-files", manifest), candidateManifest)
+  preflight(m, next, gen, pins)
+  if (next.opencode) { await secret(next.opencode.passwordFile) }
+  return { gen, next }
+}
+
+async function protectGeneration(m: Office, dir: string, old: string, options: Array<string>) {
+  const root = join(dir, "previous")
+  await runNix("Protect previous generation", ["nix-store", ...options, "--realise", old, "--add-root", root])
+  const backup = join(dir, "approved")
+  mkdirSync(backup)
+  const snapshot = await snapshotServices(m, backup, options)
+  return snapshot
+}
+
+async function activateGeneration(next: Office, gen: string, snapshot: Snapshot, options: Array<string>,
+  restart: ReadonlyArray<string>, afterActivation: () => void) {
+  activate(gen)
+  afterActivation()
+  const pending = await reconcileServices(next, snapshot, false, options, restart)
+  if (realpathSync(profilePath(next)) !== gen) { throw new Error("candidate profile not active") }
+  return pending
+}
+
+async function restoreGeneration(m: Office, next: Office, profile: string, gen: string, old: string,
+  snapshot: Snapshot, options: Array<string>, restart: ReadonlyArray<string> = []) {
+  guardUpdate(next)
+  activate(old)
+  await reconcileServices(m, snapshot, true, options, restart)
+  // A partial HM activation can advance the profile before updating its
+  // current-home marker. Re-activating the old marker then skips the profile.
+  if (realpathSync(profile) === gen && old !== gen) {
+    await runNix("Restore generation", ["nix-env", ...options, "--profile", profile, "--set", old])
+  }
+  if (realpathSync(profilePath(m)) !== old) { throw new Error("previous profile not restored") }
+}
+
+// A reviewed migration supplies its own staging and final health gates under the updater lock.
+export async function switchReviewed(m: Office, stage: string, dir: string, restart: ReadonlyArray<string>,
+  verify: (gen: string, snapshot: Snapshot) => Promise<void>) {
+  const journal = join(m.stateDir, "updates/transaction.json")
+  if (existsSync(journal)) { throw new Error("interrupted update; inspect transaction") }
+  const profile = profilePath(m)
+  const old = realpathSync(profile)
+  const options = nixOptions()
+  const admitted = await admitGeneration(m, stage, options)
+  const pins = readPins(join(admitted.snapshot, "tools.lock.json"))
+  const { gen, next } = await buildGeneration(m, admitted, dir, options, pins, () => {})
+  const snapshot = await protectGeneration(m, dir, old, options)
+  if (restart.some(id => !snapshot.active[id])) { throw new Error("requested service is inactive") }
+  const receipt = { dir, old, gen, snapshot, phase: "reviewed switch" }
+  write(join(dir, "receipt.json"), receipt)
+  write(journal, receipt)
+  try {
+    const pending = await activateGeneration(next, gen, snapshot, options, restart, () => {})
+    if (pending.length) { throw new Error("unapproved service changes: " + pending.join(", ")) }
+    await verify(gen, snapshot)
+  } catch (error) {
+    await restoreGeneration(m, next, profile, gen, old, snapshot, options, restart)
+    rmSync(journal)
+    throw error
+  }
+  rmSync(journal)
+}
+
 async function transaction(m: Office, state: string, action: string, get: typeof github) {
   const u = m.update
   const journal = join(state, "transaction.json")
@@ -169,10 +251,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     // when a later input fails and its staging edits have to be discarded.
     let admitted: { snapshot: string; output: string } | undefined
     async function approve() {
-      const snapshot = await runNix("Stage source", ["nix-store", ...options, "--add", stage])
-      if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(snapshot)) { throw new Error("invalid staged source") }
-      const output = string(admit(m, snapshot))
-      admitted = { snapshot, output }
+      admitted = await admitGeneration(m, stage, options)
     }
     const files: Array<string> = []
     const accepted: Array<string> = []
@@ -240,15 +319,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     }
     if (!admitted) { throw new Error("missing admitted snapshot") }
     result.phase = "build"
-    const candidate = join(dir, "candidate")
-    await nix("Build generation", "--offline", "build", "--no-update-lock-file", "--no-write-lock-file", "--out-link", candidate,
-      `path:${admitted.snapshot}#homeConfigurations.${u.profile}.activationPackage`)
-    const gen = realpathSync(candidate)
-    if (gen !== admitted.output) { throw new Error("built activation differs from admitted profile") }
-    result.phase = "preflight"
-    const next: Office = json(join(gen, "home-files", manifest), candidateManifest)
-    preflight(m, next, gen, pins)
-    if (next.opencode) { await secret(next.opencode.passwordFile) }
+    const { gen, next } = await buildGeneration(m, admitted, dir, options, pins, () => { result.phase = "preflight" })
     owner.unchanged()
     const profile = profilePath(m)
     const old = realpathSync(profile)
@@ -259,11 +330,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
         await runNix("Expire generation", ["nix-env", ...options, "--profile", profile, "--delete-generations", number])
       }
     }
-    const root = join(dir, "previous")
-    await runNix("Protect previous generation", ["nix-store", ...options, "--realise", old, "--add-root", root])
-    const backup = join(dir, "approved")
-    mkdirSync(backup)
-    const snapshot = await snapshotServices(m, backup, options)
+    const snapshot = await protectGeneration(m, dir, old, options)
     const receipt = { dir, old, gen, snapshot, head: owner.head, baseline: owner.digest, changes: accepted }
     write(join(dir, "receipt.json"), receipt)
     const generations: Array<string> = existsSync(history) ? json(history, generationList) : []
@@ -272,22 +339,13 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     mark()
     restore = async () => {
       const failed = readlinkSync(profile)
-      guardUpdate(next)
-      activate(old)
-      await reconcileServices(m, snapshot, true, options)
-      // A partial HM activation can advance the profile before updating its
-      // current-home marker. Re-activating the old marker then skips the profile.
-      if (realpathSync(profile) === gen && old !== gen) {
-        await runNix("Restore generation", ["nix-env", ...options, "--profile", profile, "--set", old])
-      }
-      if (realpathSync(profilePath(m)) !== old) { throw new Error("previous profile not restored") }
+      await restoreGeneration(m, next, profile, gen, old, snapshot, options)
       if (gen !== old) { await expire({ profileLink: failed, gen }) }
     }
-    activate(gen)
-    result.phase = "readiness"
-    mark()
-    result.pending = await reconcileServices(next, snapshot, false, options)
-    if (realpathSync(profilePath(next)) !== gen) { throw new Error("candidate profile not active") }
+    result.pending = await activateGeneration(next, gen, snapshot, options, [], () => {
+      result.phase = "readiness"
+      mark()
+    })
     result.phase = "persistence"
     mark()
     const profileLink = readlinkSync(profile)
@@ -364,6 +422,10 @@ export default async function update(m: Office, args: Array<string>, get = githu
     throw new Error("usage: office update [--check | --lock] [--json]")
   }
   if (action === "--timer" && m.update.mode === "manual") { throw new Error("manual updates only") }
+  await withUpdateLock(m, state => transaction(m, state, action, get))
+}
+
+export async function withUpdateLock(m: Office, work: (state: string) => Promise<void>) {
   if (process.env.OFFICE_MANIFEST) { throw new Error("update requires the activated profile") }
   process.env.PATH = `${m.update.path}:${process.env.PATH}`
   guardUpdate(m)
@@ -375,7 +437,8 @@ export default async function update(m: Office, args: Array<string>, get = githu
     if ((await lock.stdout.getReader().read()).done) {
       throw new Error(await lock.exited === 75 ? "update already running" : "cannot lock updates")
     }
-    await transaction(m, state, action, get)
+    if (existsSync(join(state, "transaction.json"))) { throw new Error("intervention required: interrupted update or failed rollback") }
+    await work(state)
   } finally {
     await lock.stdin.end()
     await lock.exited

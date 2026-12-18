@@ -321,7 +321,7 @@ export async function snapshotServices(m: Manifest, backup: string, options: Arr
 }
 
 export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnType<typeof snapshotServices>>,
-  rollback: boolean, options: Array<string>) {
+  rollback: boolean, options: Array<string>, restart: ReadonlyArray<string> = []) {
   if (m.machine.managing) { await claim(m) }
   const approvals = records(m)
   const pending: Array<string> = []
@@ -333,11 +333,12 @@ export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnTyp
     const state = inspect(m, id, current)
     const active = state.ActiveState === "active"
     const expected = snapshot.active[id]
-    const replace = !rollback && expected && desired.afterUpgrade === "restart"
+    const renew = !!expected && restart.includes(id)
+    const replace = !rollback && expected && (renew || desired.afterUpgrade === "restart")
     const target: Approval = replace ? { unit: desired.unit, server: id === "opencode" ? m.opencode : undefined } : { ...old }
     const changed = current.unit !== target.unit
     if (!rollback && (current.unit !== old.unit || !!expected !== active)) { throw new Error(`${id}: service changed during update`) }
-    if (changed || active !== !!expected) { protectCaller(Number(state.MainPID), unit, state.InvocationID) }
+    if (renew || changed || active !== !!expected) { protectCaller(Number(state.MainPID), unit, state.InvocationID) }
     if (changed) {
       for (const path of [target.unit, ...(target.retained ?? [])]) {
         await retain(...options, "--realise", path, "--add-root", root(m, path))
@@ -350,8 +351,8 @@ export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnTyp
       inspect(m, id, target)
     }
     if (expected) {
-      if (changed || !active) { ctl("restart", unit) }
-      target.verified = await verify(m, id, target, changed ? state.InvocationID : undefined)
+      if (renew || changed || !active) { ctl("restart", unit) }
+      target.verified = await verify(m, id, target, changed || renew ? state.InvocationID : undefined)
     } else if (active) { ctl("stop", unit) }
     approvals[id] = target
     save(m, approvals)

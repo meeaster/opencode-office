@@ -292,3 +292,13 @@ This completes the index for the committed ref or restores captured files
 for the old ref. A foreign lock or conflicting edit needs manual reconciliation.
 Check the active generation against the recovered commit before clearing
 any updater transaction. Never discard an index lock blindly.
+
+An owner migration can run inside the same transaction using
+`withUpdateLock` and `switchReviewed` from `nix/helper/commands/update.ts`.
+Use the current manifest, a separate staging directory and an empty private
+recovery directory. Pass only explicitly approved active service IDs to
+restart. The helper admits and builds the immutable source, protects the old
+generation and approvals, activates, reconciles timers and services, and
+requires the supplied verification callback to succeed. A failure restores
+the previous profile and approvals. Keep external state changes and recovery
+under the same lock. This entry point does not discover new releases.

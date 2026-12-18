@@ -148,6 +148,25 @@ for gen in "$gen4" "$gen5" "$gen6" "$gen7" "$gen8"; do
   nix-store --query --roots "$gen" | grep -F "$state/"
 done
 pass "GC removes two obsolete generations and leaves five rooted"
+mkdir "$HOME/reviewed"
+export PREVIOUS_STAGE=$(jq -r '.[-2]' "$state/history.json")/source
+cat >"$HOME/review.ts" <<'TS'
+import { withUpdateLock, switchReviewed } from "/src/nix/helper/commands/update.ts"
+import { strict as assert } from "node:assert"
+const m = await Bun.file(process.env.MANIFEST!).json()
+const probe = () => Bun.spawnSync(["fixture"]).stdout.toString().trim()
+await withUpdateLock(m, async () => {
+  await assert.rejects(withUpdateLock(m,async () => {}), /already running/)
+  await assert.rejects(switchReviewed(m,process.env.PREVIOUS_STAGE!,process.env.HOME+"/reviewed",[],async () => {
+    assert.equal(probe(),"2.5.7")
+    throw Error("forced health refusal")
+  }), /forced health refusal/)
+  assert.equal(probe(),"2.5.8")
+})
+TS
+bun "$HOME/review.ts"
+test ! -e "$state/transaction.json"
+pass "reviewed switch holds transaction lock and restores the previous generation on health refusal"
 touch "$HOME/fail-all"
 if bun "$HOME/run.ts" 2.5.9; then fail rollback; fi
 office status | jq -e '.updates.last.status == "rollback failed" and .updates.recoveryRequired'
