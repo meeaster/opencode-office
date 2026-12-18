@@ -29,10 +29,15 @@ export class TooYoung extends Error {
   }
 }
 
-export function age(time: string, hours: number, now: number) {
+export function releaseTime(time: string) {
   const t = Date.parse(time)
   if (!Number.isFinite(t) || t <= 0 || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(time) ||
       new Date(t).toISOString().slice(0, 19) !== time.slice(0, 19)) { throw new Error("missing or invalid release time") }
+  return t
+}
+
+export function age(time: string, hours: number, now: number) {
+  const t = releaseTime(time)
   if (t > now) { throw new Error("future time") }
   const eligible = t + Math.max(72, hours) * 3_600_000
   if (!Number.isFinite(eligible) || !Number.isFinite(now)) { throw new Error("invalid release clock") }

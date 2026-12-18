@@ -14,6 +14,7 @@ import { assetEvidence } from "../admission-authority.ts"
 import { eligible, gitAge, observations, observeExact, ownerInput, Pending, source } from "../admission-git.ts"
 import type { GitPolicy, Lock } from "../admission-git.ts"
 import { observer } from "../admission-observer.ts"
+import { archiveAuthority, publicationAge, refreshPublication } from "../admission-publication.ts"
 import { inputTree, nixOptions, ownerTree } from "../admission-nix.ts"
 import { admitImage, observeImage } from "../admission-images.ts"
 import type { Images } from "../admission-images.ts"
@@ -172,6 +173,12 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
     evidence = observeExact(m.stateDir, key, p.url)
   }
   if (!evidence || evidence.metadata !== p.url) { throw new Error("declared-unverified: no verified publication or observation") }
+  const authority = archiveAuthority(p.url, hex, p.version)
+  if (authority) {
+    if (observe) { await refreshPublication(m.stateDir, key, authority) }
+    const published = publicationAge(m.stateDir, key, authority, hours, now)
+    if (published) { return { ...published, hash: hex } }
+  }
   return { ...eligible(evidence, hours, now), hash: hex }
 }
 
@@ -316,7 +323,7 @@ export default async function policy(m: Admission, args: Array<string>) {
       })
     }
     if (admit) {
-      const inspectImages = async (root: string, prefix: string) => {
+      const inspectImages = async (root: string, prefix: string, minimumReleaseAgeHours = hours) => {
         const folder = policyPath(root, "nix", "policy")
         const file = policyPath(folder, "ledger.json")
         const seal = policyPath(folder, "ledger.sha256")
@@ -333,7 +340,7 @@ export default async function policy(m: Admission, args: Array<string>) {
             if (!trusted || Object.keys(r).length !== 2 || trusted.metadata !== r.metadata || trusted.releaseDate !== r.releaseDate) {
               throw new Error("modified or untrusted image receipt")
             }
-            row(prefix + image, classes, await observeImage(m, image, verify))
+            row(prefix + image, classes, await observeImage({ ...m, policy: { ...m.policy, minimumReleaseAgeHours } }, image, verify))
           }, "declared-unverified")
         }
         if (!prefix && Object.keys(m.imageLedger ?? {}).some(image => !Object.hasOwn(records, image))) {
@@ -352,7 +359,7 @@ export default async function policy(m: Admission, args: Array<string>) {
         const system = string(selected.system)
         const policy = object(selected.policy)
         const minimum = Math.max(hours, floor(policy.minimumReleaseAgeHours))
-        if (selected.compose) { await inspectImages(root, "") }
+        if (selected.compose) { await inspectImages(root, "", minimum) }
         const declared = new Map<string, Request>()
         const upstream = new Map<string, { request: Request; hours: number }>()
         ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))

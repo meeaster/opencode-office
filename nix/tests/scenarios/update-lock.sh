@@ -70,13 +70,12 @@ function timed(...args) {
   return JSON.parse(child.stdout.toString())
 }
 const production = Bun.spawnSync(["bun","--no-install","--preload","/home/dev/clock.js","/src/nix/helper/main.ts","policy","admit",dir,"--json"])
-assert.equal(production.exitCode,1)
-const refused = JSON.parse(production.stdout.toString())
-assert.equal(refused.ok,false)
-assert.equal(refused.reasons.length,6)
-assert(refused.reasons.every(reason=>reason.startsWith("input office: ") && reason.includes("declared-unverified")))
-assert.equal(refused.paths.filter(p=>p.path.startsWith("input office: ") && p.classes.includes("screened")).length,99)
-console.log("PASS: fixture observations: production admission still refuses six unsupported collection pins")
+assert.equal(production.exitCode,0,production.stderr.toString())
+const confirmed = JSON.parse(production.stdout.toString())
+assert.equal(confirmed.ok,true)
+assert.equal(confirmed.paths.filter(p=>p.path.includes("repo.radeon.com/") && p.classes.includes("age")).length,6)
+assert.equal(confirmed.paths.filter(p=>p.path.startsWith("input office: ") && p.classes.includes("screened")).length,99)
+console.log("PASS: production verifier rechecked six AMD pins with fixture observations")
 const hash = lock.nodes.ticker.locked.narHash
 delete lock.nodes.ticker.locked.narHash
 await Bun.write(file, JSON.stringify(lock))
