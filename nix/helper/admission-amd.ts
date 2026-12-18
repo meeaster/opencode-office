@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { object, parse, string } from "./admission-json.ts"
 
 const root = "https://repo.radeon.com/rocm/apt/"
+const officialKeyUrl = "https://repo.radeon.com/rocm/rocm.gpg.key"
 const index = "main/binary-amd64/Packages"
 
 async function request(url: string, method: "HEAD" | "GET") {
@@ -33,7 +34,10 @@ function authenticate(key: Buffer, envelope: Buffer, fingerprint: string) {
     }
     writeFileSync(join(home, "key.asc"), key)
     writeFileSync(join(home, "InRelease"), envelope)
-    gpg("--import", "key.asc")
+    const imported = gpg("--import", "key.asc").filter(row => row[1] === "IMPORT_OK")
+    if (imported.length !== 1 || imported[0][3] !== fingerprint) {
+      throw new Error("AMD signing key mismatch")
+    }
     const status = gpg("--output", "Release", "--decrypt", "InRelease")
     const valid = status.filter(row => row[1] === "VALIDSIG")
     if (status.filter(row => row[1] === "NEWSIG").length !== 1 ||
@@ -67,7 +71,7 @@ function fields(paragraph: string) {
 
 async function snapshot(base: string, suite: string, origin: string, version: string, fingerprint: string) {
   const dist = `${base}dists/${suite}/`
-  const key = await bytes("https://repo.radeon.com/rocm/rocm.gpg.key")
+  const key = await bytes(officialKeyUrl)
   const release = fields(authenticate(key, await bytes(dist + "InRelease"), fingerprint).trimEnd())
   if (release.get("origin") !== origin || release.get("suite") !== suite || release.get("codename") !== suite ||
       release.get("version") !== version || release.get("architectures") !== "amd64" ||
@@ -90,7 +94,7 @@ export function amdObserver(url: string, hex: string) {
   const file = join(import.meta.dir, "../policy/amd.json")
   if (!existsSync(file)) { throw new Error("declared-unverified: AMD signing key policy unavailable") }
   const policy = parse(readFileSync(file, "utf8"))
-  if (policy.independentlyVerified !== true) { throw new Error("declared-unverified: AMD signing key needs independent validation") }
+  if (policy.officialKeyUrl !== officialKeyUrl) { throw new Error("declared-unverified: unapproved AMD key source") }
   const fingerprint = string(policy.fingerprint)
   const version = string(policy.version)
   const suite = string(policy.suite)

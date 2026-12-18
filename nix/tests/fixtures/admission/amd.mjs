@@ -26,7 +26,7 @@ if (scenario) {
     assert.equal(init.redirect, "error")
     calls.push([init.method, url])
     const file = {
-      "https://repo.radeon.com/rocm/rocm.gpg.key": "keys.asc",
+      "https://repo.radeon.com/rocm/rocm.gpg.key": scenario === "rotation" ? "wrong.asc" : scenario === "bundle" ? "bundle.asc" : "keys.asc",
       [dist + "InRelease"]: "InRelease",
       [dist + "main/binary-amd64/Packages"]: "Packages",
     }[url]
@@ -49,7 +49,7 @@ if (scenario) {
   }, ["admit", "candidate", "--json"])
   save("calls", calls)
 } else {
-  const fixture = { ...policy, independentlyVerified: true, fingerprint: read("fingerprint").trim() }
+  const fixture = { ...policy, fingerprint: read("fingerprint").trim() }
   const [first] = pins
   const index = pins.map(p => {
     const name = p.url.split("/").at(-2)
@@ -89,15 +89,19 @@ SHA256:
   }
   mkdirSync("candidate/nix/policy", { recursive: true })
   save("candidate/nix/policy/releases.json", Object.fromEntries(pins.map(p => [p.url, { ...p, metadata: "https://untrusted.invalid/key" }])))
-  save("policy/amd.json", policy)
+  assert.equal(policy.fingerprint, "CA8BB4727A47B4D09B4EE8969386B48A1A693C5C")
+  save("policy/amd.json", { ...policy, officialKeyUrl: "https://untrusted.invalid/key" })
   mkdirSync(join(stateDir, "admission"), { recursive: true })
   save(ledger, { [`${first.url}#sha256=${first.hash}`]: { kind: "first-seen", metadata: first.url, time: "2001-01-01T00:00:00Z" } })
-  assert.ok(run("untrusted").every(row => row.evidence.blocked.includes("independent validation")))
+  assert.ok(run("untrusted").every(row => row.evidence.blocked.includes("unapproved AMD key source")))
   assert.deepEqual(JSON.parse(read("calls")), [])
-  process.stdout.write("PASS: unvalidated production key refuses even a hand-written old record, without network\n")
+  process.stdout.write("PASS: unapproved key source refuses even a hand-written old record, without network\n")
   save("policy/amd.json", fixture)
+  sign()
+  reject("bundle", /signing key mismatch/)
   sign(index, undefined, "wrong")
-  reject("wrong key", /signing key/)
+  reject("rotation", /signing key mismatch/)
+  reject("wrong signer", /OpenPGP/)
   sign()
   writeFileSync("InRelease", read("InRelease").replace("noble", "bogus"))
   reject("tampered", /OpenPGP/)
@@ -110,7 +114,7 @@ SHA256:
   reject("hash", /index hash or size/)
   sign(index, text => text.replace(` ${index.length} `, " 1 "))
   reject("size", /index hash or size/)
-  process.stdout.write("PASS: wrong signer, tampering, release identity and index bytes refused\n")
+  process.stdout.write("PASS: additional key, rotated key with matching signature, wrong signer, tampering, release identity and index bytes refused\n")
   for (const field of ["Package", "Version", "Architecture", "Filename", "Size", "SHA256"]) {
     sign(index.replace(`${field}: `, `${field}: wrong`))
     reject(field, /stanza/)
@@ -133,5 +137,8 @@ SHA256:
       assert.equal(Object.keys(JSON.parse(read(ledger))).length, 6)
     }
   }
+  const rotated = run("rotation", boundary)
+  assert.ok(rotated.every(row => row.evidence.blocked?.includes("signing key mismatch")))
+  process.stdout.write("PASS: rotation refused even after all six fixture observations mature\n")
   process.stdout.write("PASS: fixture clock 72h−1ms/72h; one signed snapshot, six exact HEADs and clocks, candidate link ignored\n")
 }

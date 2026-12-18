@@ -1,6 +1,6 @@
 {
   "fingerprint": "CA8BB4727A47B4D09B4EE8969386B48A1A693C5C",
-  "independentlyVerified": false,
+  "officialKeyUrl": "https://repo.radeon.com/rocm/rocm.gpg.key",
   "origin": "repo.radeon.com",
   "suite": "noble",
   "version": "7.2.4",

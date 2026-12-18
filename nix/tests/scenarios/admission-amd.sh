@@ -29,6 +29,8 @@ export GNUPGHOME=$HOME/signing
 for id in signer wrong; do
   "$gpg/bin/gpg" --batch --pinentry-mode loopback --passphrase '' --quick-generate-key "$id <${id}@example.invalid>" ed25519 sign 0
 done
-"$gpg/bin/gpg" --export --armor >keys.asc
+"$gpg/bin/gpg" --export --armor signer >keys.asc
+"$gpg/bin/gpg" --export --armor wrong >wrong.asc
+"$gpg/bin/gpg" --export --armor >bundle.asc
 "$gpg/bin/gpg" --with-colons --list-keys signer | awk -F: '$1 == "fpr" {print $10}' >fingerprint
 bun --no-install "$TESTS/fixtures/admission/amd.mjs"

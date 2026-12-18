@@ -259,11 +259,11 @@ the ZIP already in the test store, verifies and runs the shared package.
 ### Other outstanding releases
 
 The [ROCm verifier](amd.md) covers comgr, hip-runtime-amd,
-hsa-rocr, rocm-core, rocminfo and rocprofiler-register, but refuses all six
-until the AMD signing key is independently validated. No ROCm clock starts
-while the key is untrusted. AWS CLI, Browse and the six Rust archives start pending.
-These six unsupported and eight pending pins block the **whole-collection audit** and affect profiles that select them. Only the
-eight pending pins can mature with the current trust policy. Unsupported URLs
+hsa-rocr, rocm-core, rocminfo and rocprofiler-register. Each starts pending
+after verification against AMD's signed APT index and needs at least 72 hours
+from its own observation. AWS CLI, Browse and the six Rust archives also start pending.
+Pending or unsupported pins block the **whole-collection audit** and affect
+profiles that select them. Unsupported URLs
 remain blocked even with an old first-seen record. `admission-cli` exports the
 real `policy-admit.json` refusal and checks that distinction. `integration-all`
 exports an applied `policy-check.txt`, not a passing admission. Functional
