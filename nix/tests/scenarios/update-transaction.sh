@@ -1,10 +1,23 @@
 owner
 jq '.tools.uv = .tools.opencode | .tools.uv.systems["x86_64-linux"].url = "https://github.com/astral-sh/uv/releases/download/2.5.1/uv-x86_64-unknown-linux-musl.tar.gz"' "$TESTS/fixtures/n3/new.json" >tools.lock.json
-sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./update.nix ];|' flake.nix
+sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./update.nix ]; extraSpecialArgs.fixtureVersion = null;|
+  /homeConfigurations =/i\      expected = import ./expected.nix { inherit office; profile = profiles.personal; };' flake.nix
+# Evaluate admission expectations together. Each updater build still evaluates
+# its own staged lock and must produce exactly the independently predicted path.
+cat >expected.nix <<'NIX'
+{ office, profile }:
+builtins.listToAttrs (map (version: {
+  name = version;
+  value = (office.lib.mkOffice (profile // {
+    extraSpecialArgs.fixtureVersion = version;
+  })).activationPackage.outPath;
+}) (builtins.genList (i: "2.5.${toString (i + 2)}") 8))
+NIX
 cat >update.nix <<'NIX'
-{ lib, pkgs, ... }:
+{ lib, pkgs, fixtureVersion, ... }:
 let
-  pin = (builtins.fromJSON (builtins.readFile ./tools.lock.json)).tools.opencode;
+  pin = if fixtureVersion == null then (builtins.fromJSON (builtins.readFile ./tools.lock.json)).tools.opencode
+    else { version = fixtureVersion; };
   tool = (pkgs.writeShellScriptBin "fixture" "echo ${pin.version}") // { inherit (pin) version; };
 in {
   office.tools.opencode = { package = tool; bins = [ "fixture" ]; floors.fixture = "2.5.0"; };
@@ -31,7 +44,7 @@ test "$1" != "$HOME/office-config"
 test -e "${1%#personal}/flake.lock"
 test ! -e "$HOME/block"
 if test -f "$HOME/fail-build"; then out=fixture; else
-  out=$(nix eval --offline --no-update-lock-file --raw "path:${1%#personal}#homeConfigurations.personal.activationPackage.outPath")
+  out=$(jq -er --slurpfile paths "$HOME/expected.json" '$paths[0][.tools.opencode.version]' "${1%#personal}/tools.lock.json")
 fi
 echo '{"ok":true,"tools":{"uv":{"status":"admitted"},"opencode":{"status":"admitted","reason":"fixture"}}}' | jq --arg out "$out" '.paths=[{path:"profile personal",evidence:{outPath:$out}}]'
 SH
@@ -63,6 +76,7 @@ await update(m, [], async url => url.includes("astral-sh/uv") ? github(server.ur
 TS
 touch unrelated staged
 commit fixture
+nix eval --offline --no-update-lock-file --json .#expected >"$HOME/expected.json"
 activate
 state=$HOME/.local/state/office/personal/updates
 test ! -e "$HOME/.config/systemd/user/office-personal-job-office-update.timer"

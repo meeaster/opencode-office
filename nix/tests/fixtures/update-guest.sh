@@ -94,8 +94,8 @@ refuse 'delivery failed' office update --timer
 rm refuse-notify
 test "$(pid)" = "$old"
 pass "persistent notify timer, sanitized delivery, concurrent manual refusal and delivery failure"
-# Miss a complete 15-second interval while the persistent timer is stopped.
-sleep 16
+# Miss a complete calendar interval while the persistent timer is stopped.
+sleep "$((notify_interval + 1))"
 systemctl --user start "$timer"
 for _ in {1..25}; do [[ $(wc -l <messages) == 2 ]] && break; sleep 1; done
 systemctl --user stop "$timer"

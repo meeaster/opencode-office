@@ -8,6 +8,8 @@ cp -r "$TESTS/fixtures/lifecycle-caller" .
 sed -i 's/"up", "--upgrade"/"update"/' lifecycle-caller/server.ts
 sed -i '/agent.skills/i\    agent.plugins."example.caller".opencode.source = ./lifecycle-caller;' office.nix
 sed -i '/jobs.sample = {/,$d' office.nix
+notify_interval=15
+if [[ -c /dev/kvm ]]; then notify_interval=5; fi
 cat >>office.nix <<'NIX'
     toolsLock = ./tools.lock.json;
     tools.opencode.source = "upstream";
@@ -24,6 +26,7 @@ cat >>office.nix <<'NIX'
 }
 NIX
 sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./lifecycle-vm.nix ];|' flake.nix
+sed -i "s|00/15|00/$notify_interval|" office.nix
 cp "$TESTS/fixtures/n3/old.json" tools.lock.json
 commit manager
 echo "phase: generation builds at ${SECONDS}s"
@@ -45,11 +48,12 @@ if [[ -c /dev/kvm ]]; then failure_timeout=15; fi
 sed -i 's|agent.skills.signal.source = ./skill|agent.skills.absent.source = ./lifecycle-caller|;s/readinessTimeout = 150/readinessTimeout = '"$failure_timeout"'/' office.nix
 broken=$(build)
 sed -i 's|agent.skills.absent.source = ./lifecycle-caller|agent.skills.signal.source = ./skill|;s/readinessTimeout = '"$failure_timeout"'/readinessTimeout = 150/;s/"notify"/"automatic"/' office.nix
-sed -i '/schedule =/c\      schedule = "*-*-* *:*:00/45";' office.nix
+sed -i '/schedule =/c\      schedule = "*-*-* *:*:00/10";' office.nix
 automatic=$(build)
 cp "$HOME/guest/old.json" tools.lock.json
 vm=$(realpath "$gen/home-path")
 printf 'gen=%s\nquiet=%s\n' "$gen" "$quiet" >"$HOME/guest/inputs"
+echo "notify_interval=$notify_interval" >>"$HOME/guest/inputs"
 for id in hold restart broken automatic; do
   path=${!id}
   drv=$(nix-store -qd "$path")
