@@ -64,6 +64,25 @@ activate() {
 }
 hm() { nix run --no-update-lock-file "$OFFICE#home-manager" -- "$@"; }
 if [[ $# != 1 ]]; then fail "expected one scenario"; fi
+if [[ -n $VM_POLICY ]]; then
+  # Probe as the guest launcher user. A mapped device can still reject KVM_CREATE_VM.
+  if [[ -z $TCG_REASON ]]; then
+    qemu=$(nix build --no-link --no-update-lock-file --print-out-paths --impure --expr \
+      '(builtins.getFlake "git+file:///src").inputs.nixpkgs.legacyPackages.x86_64-linux.qemu.out')
+    if ! timeout 10 "$qemu/bin/qemu-system-x86_64" -machine accel=kvm -cpu host \
+      -nodefaults -display none -S -monitor stdio <<<quit >/dev/null; then
+      [[ $VM_POLICY != kvm ]] || fail "KVM required but QEMU could not initialize it"
+      TCG_REASON="QEMU KVM probe failed"
+    fi
+  fi
+  if [[ -n $TCG_REASON ]]; then
+    export VM_ACCEL=tcg
+    echo "VM accel: tcg ($TCG_REASON)"
+  else
+    export VM_ACCEL=kvm
+    echo "VM accel: kvm"
+  fi
+fi
 if [[ $1 == eval ]]; then
   nix flake check --no-update-lock-file --no-build "$OFFICE"
 elif [[ $1 == extra:* ]]; then

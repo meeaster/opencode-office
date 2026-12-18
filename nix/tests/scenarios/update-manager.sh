@@ -9,7 +9,7 @@ sed -i 's/"up", "--upgrade"/"update"/' lifecycle-caller/server.ts
 sed -i '/agent.skills/i\    agent.plugins."example.caller".opencode.source = ./lifecycle-caller;' office.nix
 sed -i '/jobs.sample = {/,$d' office.nix
 notify_interval=15
-if [[ -c /dev/kvm ]]; then notify_interval=5; fi
+if [[ $VM_ACCEL == kvm ]]; then notify_interval=5; fi
 cat >>office.nix <<'NIX'
     toolsLock = ./tools.lock.json;
     tools.opencode.source = "upstream";
@@ -44,7 +44,7 @@ restart=$(build)
 # Only the deliberately impossible skill uses a short failure deadline.
 # Both guests must observe the missing skill, not merely a timeout.
 failure_timeout=45
-if [[ -c /dev/kvm ]]; then failure_timeout=15; fi
+if [[ $VM_ACCEL == kvm ]]; then failure_timeout=15; fi
 sed -i 's|agent.skills.signal.source = ./skill|agent.skills.absent.source = ./lifecycle-caller|;s/readinessTimeout = 150/readinessTimeout = '"$failure_timeout"'/' office.nix
 broken=$(build)
 sed -i 's|agent.skills.absent.source = ./lifecycle-caller|agent.skills.signal.source = ./skill|;s/readinessTimeout = '"$failure_timeout"'/readinessTimeout = 150/;s/"notify"/"automatic"/' office.nix

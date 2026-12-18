@@ -16,10 +16,10 @@ let
   };
 in {
   home.packages = [ pkgs.systemd pkgs.dbus (pkgs.writeShellScriptBin "guest" ''
-    accel=tcg cpu=max
-    if [[ -c /dev/kvm ]]; then accel=kvm cpu=host; fi
-    echo "guest acceleration: $accel"
-    exec ${pkgs.qemu}/bin/qemu-system-x86_64 -machine accel=$accel -cpu $cpu -m 3072 -smp 2 \
+    cpu=max
+    if [[ $VM_ACCEL == kvm ]]; then cpu=host; fi
+    echo "guest acceleration: $VM_ACCEL"
+    exec ${pkgs.qemu}/bin/qemu-system-x86_64 -machine accel="$VM_ACCEL" -cpu $cpu -m 3072 -smp 2 \
       -kernel ${kernel}/bzImage -initrd ${initrd}/initrd -append 'console=ttyS0 quiet panic=1' \
       -nographic -no-reboot -nic none -virtfs local,path=/nix,mount_tag=nix,security_model=none,readonly=on \
       -virtfs local,path="$HOME/guest",mount_tag=tests,security_model=none,readonly=on

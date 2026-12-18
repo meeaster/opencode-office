@@ -17,7 +17,7 @@ restart=$(build)
 # Only the deliberately impossible skill uses a short failure deadline.
 # Both guests must observe the missing skill, not merely a timeout.
 failure_timeout=45
-if [[ -c /dev/kvm ]]; then failure_timeout=15; fi
+if [[ $VM_ACCEL == kvm ]]; then failure_timeout=15; fi
 sed -i "s|agent.skills.signal.source = ./skill|agent.skills.absent.source = ./lifecycle-caller|;s/restart/hold/;s/readinessTimeout = 150/readinessTimeout = $failure_timeout/" office.nix
 sed -i "/jobs.sample = {/a\\      enable = false;" office.nix
 disabled=$(build)

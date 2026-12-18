@@ -6,11 +6,13 @@ die() { echo "$*" >&2; exit 2; }
 plan=false
 jobs=1
 cold=false
-kvm=false
+accel=auto
 while (($#)); do
   case $1 in
     --list|--plan) plan=true; shift ;;
-    --kvm) kvm=true; shift ;;
+    --kvm|--tcg)
+      [[ $accel == auto ]] || die "Choose only one of --kvm or --tcg"
+      accel=${1#--}; shift ;;
     --cold) cold=true; shift ;;
     --jobs) [[ ${2:-} =~ ^[12]$ ]] || die "Expected --jobs 1 or --jobs 2"; jobs=$2; shift 2 ;;
     *) break ;;
@@ -78,7 +80,7 @@ manager_pair() {
 steps=("${scenarios[@]}")
 if [[ ${steps[0]} != lock ]]; then steps=(prepare "${steps[@]}"); fi
 if $plan; then
-  if $kvm; then echo "manager guests: require /dev/kvm" >&2; fi
+  echo "VM acceleration policy: $accel" >&2
   if manager_pair; then
     echo "Managers serial unless a dedicated warm NIX_OFFICE_PEER_STORE and resource checks allow a second prepare and parallel guests" >&2
   fi
@@ -171,8 +173,19 @@ run() {
       if [[ $kind == warm ]] && docker run --rm --label office.run="$id" -v "$store:/nix:ro" "$image" test -f /nix/.office-dev-store; then
         set -- --user 1000:1000 -e HOME=/tmp -e USER=dev --tmpfs /src:uid=1000,gid=1000 "$@"
       fi ;;
-    lifecycle-manager|update-manager)
-      if $kvm; then set -- --device /dev/kvm:/dev/kvm:rw "$@"; fi ;;
+    lifecycle-manager|update-manager|lifecycle-reboot|services-engine-guest)
+      local device=/dev/kvm:/dev/kvm:rw reason=
+      if [[ $accel == tcg ]]; then
+        reason="forced by --tcg"
+      elif [[ $accel == auto ]]; then
+        if [[ $(docker context inspect --format '{{.Endpoints.docker.Host}}') != unix://* ]]; then
+          reason="non-local Docker endpoint"
+        elif ! docker run --rm --device "$device" "$image" test -c /dev/kvm 2>/dev/null; then
+          reason="Docker cannot map /dev/kvm"
+        fi
+      fi
+      if [[ -z $reason ]]; then set -- --device "$device" "$@"; fi
+      set -- -e "VM_POLICY=$accel" -e "TCG_REASON=$reason" "$@" ;;
   esac
   docker run --rm --label office.run="$id" --name "$id-${scenario/:/-}" \
     "$@" -e "BOOT=$boot" "${extra[@]}" -v "$store:/nix" -v "$stage/src.tar:/src.tar:ro" -v "$export_dir:/out" \

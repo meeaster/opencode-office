@@ -38,4 +38,4 @@ groups=(--clear-groups)
 if [[ -c /dev/kvm ]]; then groups=(--groups "$("$boot/bin/stat" -c %g /dev/kvm)"); fi
 exec "$boot/bin/setpriv" --reuid=1000 --regid=1000 "${groups[@]}" --reset-env \
   "$boot/bin/env" PATH="$boot/bin:/nix/var/nix/profiles/default/bin" HOME=/home/dev USER=dev NIX_CACHE_HOME="$NIX_CACHE_HOME" NIX_CONFIG="$NIX_CONFIG" \
-  "$boot/bin/bash" nix/tests/lib.sh "$@"
+  VM_POLICY="${VM_POLICY:-}" TCG_REASON="${TCG_REASON:-}" "$boot/bin/bash" nix/tests/lib.sh "$@"

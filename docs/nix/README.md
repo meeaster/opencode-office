@@ -232,7 +232,8 @@ nix/tests/run.sh --jobs 2 fast
 nix/tests/run.sh --plan affected            # working tree vs HEAD
 nix/tests/run.sh --plan affected HEAD~1     # include the last commit
 nix/tests/run.sh affected HEAD~1
-nix/tests/run.sh --plan --kvm lifecycle-manager update-manager
+nix/tests/run.sh --plan lifecycle-manager update-manager
+nix/tests/run.sh --plan --tcg update-manager  # force software emulation
 nix/tests/run.sh --plan slow               # inspect before scheduling nix/tests/run.sh slow
 NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh workspace-hooks workspace-seeds
 NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh --jobs 2 'workspace-*'
@@ -261,7 +262,7 @@ The runner builds the test tools once per invocation, then gives each scenario a
 
 `--jobs 1` is the default. `--jobs 2` runs adjacent independent scenarios in pairs, each capped at two CPUs and 4 GiB (at most 8 GiB for the pair on a 15 GiB machine). They share Nix builds but have private temporary roots, per-user profiles and automatic GC links. A failure stops new work after the current pair, lists remaining scenarios as `not run` and returns nonzero. Artifacts are beside that run’s logs (`$NIX_OFFICE_OUT` first, then its run ID subdirectory). For a batch of consumer scripts, each `extra:NAME` gets its own log and export subdirectory to avoid collisions.
 
-For the two manager guests, `--kvm` explicitly grants their containers read/write access to the Docker host’s KVM device; use only on a trusted disposable setup with working KVM. Otherwise omit it for software emulation. Both use fresh VMs, private writable overlays, loopback only, and the same admission and systemd checks. Logs separate setup, generation builds and guest milestones.
+On local Docker (Unix socket), the four QEMU scenarios below automatically request read/write access to the Docker host’s `/dev/kvm`. Use a trusted disposable setup or pass `--tcg` to keep the device out of the containers. The runner checks Docker device mapping and starts a paused QEMU probe as the test user. Logs report `VM accel: kvm` or `VM accel: tcg` with a reason. Non-local endpoints default to emulation. Pass `--kvm` to require KVM and fail if unavailable. Both manager guests use fresh VMs, private writable overlays, loopback only, and the same admission and systemd checks. Logs separate setup, generation builds and guest milestones.
 
 Only for an explicit pair on a local Docker host with spare capacity, use `NIX_OFFICE_PEER_STORE=nix-office-second nix/tests/run.sh --jobs 2 lifecycle-manager update-manager` after preflight. It requires a second idle, labelled, previously prepared store, reserved independently. Both stores are prepared serially; each VM sees only its own store, even during GC. Each container gets at most three CPUs and 6 GiB with no additional swap. The runner requires 14 GiB available RAM, 2 GiB free swap and Docker with at least 16 GiB and six CPUs; without headroom or a usable peer it runs serially. Keep other heavy workloads off this machine. Failed checks still fail the run.
 

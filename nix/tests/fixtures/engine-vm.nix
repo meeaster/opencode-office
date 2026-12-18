@@ -16,7 +16,11 @@ let
   };
 in {
   home.packages = [ pkgs.systemd pkgs.dbus pkgs.e2fsprogs (pkgs.writeShellScriptBin "guest" ''
-    exec ${pkgs.qemu}/bin/qemu-system-x86_64 -machine accel=tcg -cpu max -m 3072 -smp 2 \
+    cpu=max
+    # The guest must read the simulated RTC, not the host wall clock.
+    if [[ $VM_ACCEL == kvm ]]; then cpu=host,kvmclock=off; fi
+    echo "guest acceleration: $VM_ACCEL"
+    exec ${pkgs.qemu}/bin/qemu-system-x86_64 -machine accel="$VM_ACCEL" -cpu $cpu -m 3072 -smp 2 \
       -rtc base="$1" -drive file="$HOME/disk",format=raw,if=virtio \
       -kernel ${kernel}/bzImage -initrd ${initrd}/initrd -append 'console=ttyS0 quiet panic=1' \
       -nographic -no-reboot -nic none -virtfs local,path=/nix,mount_tag=nix,security_model=none,readonly=on \

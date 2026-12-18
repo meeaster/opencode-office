@@ -138,8 +138,9 @@ fails rather than running it.
 ## Verification
 
 Run `NIX_OFFICE_STORE=nix-office-test nix/tests/run.sh lifecycle-jobs lifecycle-manager`.
-The second scenario boots an offline Linux guest using QEMU software emulation
-inside the unprivileged harness. Guest root initializes its own cgroups and
+The second scenario boots an offline Linux guest using QEMU with
+[automatic KVM detection](README.md#integration-harness) or `--tcg` for software
+emulation. Guest root initializes its own cgroups and
 drops privileges. A real `systemd --user` runs as `dev`. The guest sees the
 fixture store read-only underneath a disposable memory overlay. No KVM,
 host manager, host cgroups or extra container capabilities are needed.
