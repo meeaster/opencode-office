@@ -119,7 +119,7 @@ and committer identity, and the workspace as working directory. For a mutable
 script use e.g. `command = "exec bash scripts/daily.sh";`. Return codes pass
 through on manual runs. Override defaults with `enable = false` or `schedule`
 (systemd `OnCalendar`, not a crontab expression). Remove overrides with the
-defining package. An old service referencing a withdrawn or changed program
+defining module. An old service referencing a withdrawn or changed program
 fails rather than running it.
 
 ## Verification

@@ -20,7 +20,7 @@ By default the CLI and server set `OPENCODE_CONFIG_DIR` to the generated directo
 
 ## Choose consumers
 
-Packages contribute a public directory containing `SKILL.md` via `office.agent.skills.<id>.source`, text via `office.agent.instructions.<key>` and argv via `office.agent.mcp.<id>.command`. Put public variables in `environment`, secret **names** in `secretEnv`. Each enabled consumer gets these independently. `office.agent.plugins."<full-id>".opencode.source` takes an already runnable plugin; its `options` are public. OpenCode plugin hooks, skills and tools run only there.
+Modules contribute a public directory containing `SKILL.md` via `office.agent.skills.<id>.source`, text via `office.agent.instructions.<key>` and argv via `office.agent.mcp.<id>.command`. Put public variables in `environment`, secret **names** in `secretEnv`. Each enabled consumer gets these independently. `office.agent.plugins."<full-id>".opencode.source` takes an already runnable plugin; its `options` are public. OpenCode plugin hooks, skills and tools run only there.
 
 | Enable | Use |
 |---|---|
@@ -96,7 +96,7 @@ For `office settings get` read the bundle entry in `<workspace>/.office/runtime/
 
 Run `office opencode-desktop sync-plugins` to retry from the current generation without installing the app. `office opencode-desktop` also syncs before checking the Windows installation. Office replaces or removes only folders marked `.office-owner` for this office. Move any conflicting manual copy aside first. Review capability requests in Rune after installation and updates. `office.warming.desktopPlugin` defaults to `office.warming.enable`; select it independently for a remote warming server.
 
-## Package switches
+## Module switches
 
 - `office.office.enable`: workspace prompt, Office skills, compact tool and `office-instructions [folder]` (formerly `office instructions`). Select shared tools separately. Tool upgrades are reviewed lock changes.
 - `office.workflows.enable`: live `workflows/<id>/skill/SKILL.md` and `workflows/_shared/<name>/SKILL.md`. Use `office-workflows-check` for layout and frontmatter warnings, `workflow_search` for metadata, `workflow_inspect` for permission-checked review and `skill` only for explicit runs. Loading asks by default. Workflow tool code is trusted and imported on discovery. Never expose the workflow directory as standalone skills.

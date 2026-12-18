@@ -57,7 +57,7 @@ from Office Desktop.
 
 The held `desktop` service runs the Bun API. For a foreground run use `office-desktop serve` instead. The service binds to IPv4 loopback and creates `${office.stateDir}/desktop/connection.json` (0600) after binding. Only its **path** appears in the manifest. `office-desktop check` compares the health response to the selected generation. The Windows installer copies the connection into the per-user installation. Rebuild after changing port or pages. GET `/health` is public; the other routes require the connection's bearer token. Do not print or put the connection in a flake.
 
-The bundled Packages page shows the serving generation's tool inventory. A module can add a native page crate and a read-only API independently, keyed by package ID (lowercase letters, digits and non-leading hyphens):
+The bundled Packages page shows the serving generation's tool inventory. A module can add a native page crate and a read-only API independently, keyed by contributor ID (lowercase letters, digits and non-leading hyphens):
 
 ```nix
 { config, lib, ... }: {

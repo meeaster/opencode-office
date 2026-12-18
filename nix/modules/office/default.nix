@@ -9,7 +9,7 @@ let
     ${builtins.readFile ../../../packages/office/session-scope.txt}
     Move with tools.opencode.session.move({ directory: "<absolute target path>" }), omitting sessionID. Wait until the next tool call for work there.
 
-    - Edit package sources and office.nix in the configuration flake, never generated files in the store. Review changes before Home Manager switch.
+    - Edit module sources and office.nix in the configuration flake, never generated files in the store. Review changes before Home Manager switch.
     - Only the owner may reveal or save credentials. Keep secrets, age identities and decrypted state outside Git and out of Nix.
     - Preview updates with office update --check; office update applies them. Inspect Compose services with office compose status.
     - Configure office.jobs and office.cron.git in Nix. Inspect systemd timers with systemctl --user list-timers. The owner manages GitHub login; never run gh auth login, logout or switch for them.
