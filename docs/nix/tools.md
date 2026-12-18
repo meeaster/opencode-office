@@ -137,8 +137,8 @@ them explicitly in services that do not load a login environment.
 
 ### Reproduce the comparison
 
-**35 machine tools are required; 34 are individually admissible today**
-with the reviewed evidence. Rust awaits its six first-seen clocks. AWS CLI
+**35 machine tools are required.** Rust can qualify through its six exact
+[distribution manifest entries](acquisition.md#what-the-clocks-prove). AWS CLI
 is a separate provider requirement, outside those 35, blocked pending the
 owner’s decision on its 2.40.4 floor. A functional pass for AWS CLI or ROCm
 is fixture evidence only. The harness labels the exact files it realizes

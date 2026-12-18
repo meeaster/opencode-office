@@ -141,10 +141,10 @@ admission state, store and daemon. A hash does not establish screening.
 | --- | --- | --- |
 | Flake inputs | `source-approved`, `locked` revision and narHash, `age` from a forge event or first observation, or `owner-reviewed` above | Git author/committer dates and `lastModified` never establish eligibility. Local Git must be explicitly approved; first observation checks for the exact commit without lazy fetching. |
 | Nix substitutes | `signed-cache` policy: only `https://cache.nixos.org/`, published cache key, `require-sigs=true`. Empty substituters stay empty. | Inspect ambient and explicit client settings; the system administrator must also enforce daemon policy. Content-addressed paths are exempt from Nix signatures. No per-source age or screening claim for nixpkgs and its own transitive sources. |
-| Direct releases | `source-approved` HTTPS directory, `locked` SHA-256, `age` from verified GitHub asset metadata or an eligible exact observation | See [release declarations](../../nix/policy/releases.json). GitHub release verification checks the release timestamp and asset URL, age and digest. Unknown or unsupported live authorities fail verification. Nix checks bytes when realizing the derivation. No Socket verdict. |
+| Direct releases | `source-approved` HTTPS directory, `locked` SHA-256, `age` from verified publication metadata or an eligible exact observation | See [release declarations](../../nix/policy/releases.json). GitHub release verification checks the release timestamp and asset URL, age and digest. Unknown or unsupported live authorities fail verification. Nix checks bytes when realizing the derivation. No Socket verdict. |
 | Git archives | Approved codeload path, content hash, independent evidence for full revisions | Commit dates in old pin descriptions aren't used. A missing observation blocks the path. |
 | Office npm and Cargo | `source-approved`, `locked`, `age` from registry publication, `screened` by Socket Firewall at admission for these bytes | [Receipts](../../nix/policy/ledger.json) include transitive lock entries. The Nix fetch of hash-identical bytes isn't a second screening. |
-| Compose `up` | Explicit registry, exact `@sha256:` image, sealed trusted ledger and aged registry observation | Checked on the selected definition including held groups and overrides before hooks or engine. Only [closed inline builds](services.md) with admitted bases are supported. Includes, extensions and unadmitted images are refused. `down` still works. |
+| Compose `up` | Explicit registry, exact `@sha256:` image, sealed trusted ledger, digest confirmation and publication or local age | Checked on the selected definition including held groups and overrides before hooks or engine. Only [closed inline builds](services.md) with admitted bases are supported. Includes, extensions and unadmitted images are refused. `down` still works. |
 | Executor | Setup and checking installed apps are separate from deployment | `apps deploy` refuses before the API, including catalog and server-side dependency installs. |
 | Office pre-commit | Only `local` or `meta`, language `system` or `unsupported` (implicit system for built-in meta hooks), no additional dependencies | The dispatcher validates and runs one snapshot. Remote hooks and installing languages are refused before pre-commit runs. Review local commands separately. |
 | Workspace | `usage = "workspace"` for editable content only; existing origin checks, no age requirement | For scripts, hooks, plugins, code built, sourced, placed on PATH or delivered to agents use `usage = "executable"` or `usage = "both"` when also reading as content. Require an approved HTTPS GitHub reference ending in `.git`, exact 40-hex `ref`, independent age and clean checkout. Mutable executable repos refused. Prefer an admitted flake input for delivery. |
@@ -189,6 +189,7 @@ requires a same-name locked flake input and requires ordinary Git age even when 
 | `registry-publish-time` | npm registry `time[version]` and matching `dist` URL/integrity, or crates.io sparse-index `pubtime` and checksum; captured during screening | No claim about the upstream source commit or future safety |
 | `github-release-api-time` | GitHub API published release time plus asset creation time, exact asset URL and SHA-256 digest; **both** times must clear the floor | Not a tag date, source archive time or an OCI upload time |
 | `forge-event` | GitHub Actions run creation in the approved repository at that head SHA, or GitHub PR merge time for that base repository and merge SHA; separately verified ancestry | The event establishes existence, not how long the commit was on that branch or whether it passed CI |
+| `upstream-publication` | Publisher metadata bound to the exact archive or registry digest | Does not confer source approval, screening or integrity |
 | `first-seen` | This installation observed the exact revision, URL + SHA-256 or registry digest at the approved source, then waited the whole interval | Not the original publish time; requires protected state and a trusted clock |
 | `first-seen-pending` | Observation exists but the interval has not elapsed. `eligibleFrom` is the earliest UTC retry time at this policy floor | No `age` class; admission fails until eligible |
 | `declared-unverified` | A declaration only, or required confirmation unavailable | No `age` class. Waiting on a declaration alone never helps |
@@ -206,22 +207,39 @@ sources, require exit zero and review its JSON before replacing the trusted file
 `--verify-metadata` queries the authorities again. Unknown GitHub assets need
 a live match; an unavailable verifier never promotes a declaration.
 
-Admission observes Rust's exact upstream `.sha256` sidecar or a successful HEAD
-on browse's hash-addressed URL. The latter proves the source advertised the
-hash in the path; Nix still verifies the bytes. For OCI it uses a registry
-manifest HEAD by digest and requires the matching `Docker-Content-Digest`
-(anonymous token requests for GHCR and Docker Hub). No layer download or
-signature claim. Observations live in `<stateDir>/admission/first-seen.json`.
-The command never pre-ages them. Losing state restarts the wait. Applied
-`check` only reports existing observations; it cannot start the clock.
+Admission confirms Rust's exact `.sha256` sidecar, Browse's hash-addressed
+URL (HEAD), or the registry's manifest HEAD by digest with a matching
+`Docker-Content-Digest` (anonymous tokens for GHCR and Docker Hub). Nix still
+checks archive bytes. No image layers, signature or screening claim.
+
+For these identities, admission also looks up publication metadata:
+
+- Rust: the versioned Rust distribution manifest must match the release day,
+  component, target, XZ URL and SHA-256. Require the storage version ID and
+  S3 Last-Modified on that same HTTPS response to corroborate the day.
+  Count from the following UTC midnight, never a build or signature date.
+- Browse: the stable CLI feed must name the locked version and match the
+  target URL and SHA-256 for its `published_at` to count. A newer channel
+  version says nothing about this pin.
+- Docker Hub: the tag is only a lookup key. Require the same tag name and
+  top-level digest in the registry's `tag_last_pushed` response. A child
+  platform digest, image creation time or tag alone cannot qualify.
+  GHCR uses local observation.
+
+`admit` refreshes publication metadata even for mature observations. A younger
+publication overrides an old clock. A mismatch or regressing timestamp blocks
+until reconfirmed. Protected `<stateDir>/admission/publications/` records keep
+these decisions across outages and offline Compose checks. Without publication
+evidence use the real confirmation in `first-seen.json` in that same admission
+directory. Never copy or pre-age either record. Applied `check` starts no clock.
 
 The 99 screened archive paths include the TWG Linux npm package. Its extracted
 binary must also match the publisher’s SHA-256. Baku’s `style-pack` uses the
 [exact revision](../../nix/modules/baku/style-pack.nix) with forge-event age
 evidence, not a mutable tag or a Socket verdict.
 
-**35 machine tools are required; 34 are individually admissible today**
-with the reviewed evidence. Rust awaits its six first-seen clocks. AWS CLI
+**35 machine tools are required.** Rust can qualify through its six exact
+[distribution manifest entries](acquisition.md#what-the-clocks-prove). AWS CLI
 is a separate provider requirement, outside those 35, blocked for lack of independent release evidence at its required 2.40.4 floor. A functional pass for AWS CLI or ROCm
 is fixture evidence only. The harness labels the exact files it realizes
 under simulated authority; no such pass admits the collection.
@@ -234,9 +252,9 @@ The ZIP’s Last-Modified date is not independent age evidence.
 verifier. The [ROCm verifier](amd.md) covers comgr, hip-runtime-amd,
 hsa-rocr, rocm-core, rocminfo and rocprofiler-register, but refuses all six
 until the AMD signing key is independently validated. No ROCm clock starts
-while the key is untrusted. Browse and the six Rust archives start pending.
-These seven unsupported and seven pending pins block the **whole-collection audit** and affect profiles that select them. Only the
-seven pending pins can mature with the current trust policy. Unsupported URLs
+while the key is untrusted. Browse 0.4.0 needs local observation once stable
+has moved on. These refusals block the **whole-collection audit** and affect
+profiles that select them. Unsupported URLs
 remain blocked even with an old first-seen record. `admission-cli` exports the
 real `policy-admit.json` refusal and checks that distinction. `integration-all`
 exports an applied `policy-check.txt`, not a passing admission. Functional
