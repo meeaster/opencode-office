@@ -71,6 +71,7 @@ test ! -f "$HOME/office/contract-error" || { cat "$HOME/office/contract-error"; 
 jq -e '.blocked == "denied" and .allowed and .effect == "ask" and .hidden and
   .search[0].id == "demo" and (.search[0] | has("content") | not) and
   (.entries.knowledge | contains("fixture.md")) and (.entries.office | contains("/home/dev/office")) and
+  (.entries["artifact-share"] | contains("share-artifact")) and
   .entries.scratch and .entries.worktrees' "$HOME/office/contracts.json"
 pass "delivered workflow permission, inspect and search contracts; prompt guidance and knowledge index"
 jq -e '.loaded | (.plugins | index("office.personal.probe")) and (.plugins | index("example.ticker")) and

@@ -4,6 +4,10 @@ An `office` package: the user asks an agent to share something, the agent puts i
 
 **The site may be public.** On a personal GitHub account a Pages site is public even when the repository is private; an organization can make its site private. You decide what is shared; `office` doesn't.
 
+With OpenCode enabled, the plugin adds the `artifact-share` instruction entry on the first prompt of each session, before any folder read. Keep working files in `scratch/`. Only put folders the user asks to publish in `artifacts/`.
+
+`artifacts/AGENTS.md` is optional. Existing copies remain office-owned. To add folder-specific rules, start from [the example](AGENTS.example.md).
+
 ## Install
 
 In `office.ts`, add `import { ArtifactShare } from "@office/core/artifact-share"` at module scope. Inside the generator after `Standard`, add or edit this call:
@@ -49,7 +53,7 @@ The Git commit pins the renderer and its dependencies alongside the content. CI 
 | `scripts/site.js` | The site's one script: the theme picker and light, dark or system switch on every page, saved in the browser and shared across the site, and the index's search, sort and copy link. Without JavaScript the site shows the default theme in the reader's system scheme and hides these controls |
 | `scripts/style.css` | The look of the index and of rendered Markdown pages: system fonts only, nothing loaded from other sites. An office's own `artifacts/style.css` replaces it |
 | `test/` | Tests of the theme mapping, the link filter and the code blocks, run by this repository's `pnpm test` |
-| `seed/` | The files `office.ts` declares as seeds with `seeds.add`, laid down once in the office: `artifacts/AGENTS.md` (what agents may put there), `artifacts/README.md` and `.github/workflows/publish-artifacts.yml`. The office owns these copies: `office sync` keeps edits and deletions, replaces a copy only while it is untouched and the package's seed changes, and leaves them when the package is removed |
+| `seed/` | The files `office.ts` declares as seeds with `seeds.add`, laid down once in the office: `artifacts/README.md` and `.github/workflows/publish-artifacts.yml`. The office owns these copies: `office sync` keeps edits and deletions, replaces a copy only while it is untouched and the package's seed changes, and leaves them when the package is removed |
 
 ## Markdown blocks
 
