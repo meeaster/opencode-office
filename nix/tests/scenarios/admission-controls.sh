@@ -5,7 +5,6 @@ mkdir "$HOME/fixtures"
   GIT_AUTHOR_DATE=2001-01-01T00:00:00Z GIT_COMMITTER_DATE=2001-01-01T00:00:00Z git -C fixture commit --allow-empty -qm backdated
   export BACKDATED=$(git -C fixture rev-parse HEAD)
   bun --no-install "$TESTS/fixtures/admission/controls.ts"
-  bun --no-install "$TESTS/fixtures/admission/publication.mjs"
 )
 owner
 sed -i '2i\  office.shell = { enable = true; firewallExecutable = "/home/dev/bin/claude"; plugins = []; theme = "disabled"; };' office.nix

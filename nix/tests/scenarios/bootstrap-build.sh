@@ -13,6 +13,7 @@ settings
 build
 outputs >"$state/installed"
 verify_generation
+"$state/helper/bin/gh" --version | grep "^gh version "
 jq -e '.name == "personal" and .machine.managing == false and .services == {} and .tools == {}' "$manifest"
 test ! -e "$owner/.local/share/office/current.json"
 pass "real seed builds with locked helper and Home Manager, without activation"

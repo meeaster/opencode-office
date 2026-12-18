@@ -1,5 +1,6 @@
 # Fast allowlist: evaluation, expected refusals and local logic only.
 admission-evaluation
+admission-publication
 # Local installer recorder and evaluation of the frozen seed; no installation.
 bootstrap-recorder
 bootstrap-seed

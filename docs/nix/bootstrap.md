@@ -111,6 +111,11 @@ In a subshell, inspect the inactive seed:
 )
 ```
 
+The seed includes GitHub CLI from locked nixpkgs alongside `office`. Before
+GHCR admission, use `~/.office-bootstrap/helper/bin/gh auth login` if needed
+and `~/.office-bootstrap/helper/bin/gh auth refresh -s read:packages` for
+[package publication metadata](acquisition.md#what-the-clocks-prove).
+
 For a consumer, use the trusted helper to run
 `office policy admit /absolute/path/to/config#personal --json` first. Stop on any
 error. Only reviewed sources, revisions and contents can be activated.

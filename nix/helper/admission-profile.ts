@@ -74,7 +74,7 @@ function stock(nixpkgs: string, system: string, hints: Array<string>, library: s
       "git" "chromium" "tree" "zsh" "zsh-autosuggestions" "zsh-fast-syntax-highlighting" "zsh-powerlevel10k" "oh-my-zsh"
       "clang" "lld" "llvm" "typescript" "esbuild"
       "systemd" "shared-mime-info" "jq" "sd-switch" "desktop-file-utils" "nixos-render-docs"
-      "util-linux" "bun" "ripgrep" "gnupg" "libxkbcommon" "numactl" "libxi" "vulkan-loader"
+      "util-linux" "bun" "ripgrep" "gnupg" "gh" "libxkbcommon" "numactl" "libxi" "vulkan-loader"
       "libxxf86vm" "dpkg" "autoPatchelfHook" "unzip" "nodejs_26" "python315" "gitMinimal"
       "alsa-lib" "procps" "bubblewrap" "socat" "libxcrypt-legacy" "kubernetes-helm" "fluxcd" "stdenvNoCC"
     ] ++ [ ${names} ]);

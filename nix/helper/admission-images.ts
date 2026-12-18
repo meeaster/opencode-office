@@ -1,7 +1,7 @@
 import { eligible, observations, observeExact } from "./admission-git.ts"
 import { parse, string } from "./admission-json.ts"
 import { metadata } from "./admission-packages.ts"
-import { hubAuthority, publicationAge, refreshPublication } from "./admission-publication.ts"
+import { imageAuthority, publicationAge, refreshPublication } from "./admission-publication.ts"
 
 export interface Images {
   stateDir: string
@@ -38,7 +38,7 @@ export async function observeImage(m: Images, image: string, verify: boolean) {
     }
     observeExact(m.stateDir, image, url)
   }
-  const authority = hubAuthority(image, name, digest)
+  const authority = imageAuthority(image, name, digest)
   if (authority) { await refreshPublication(m.stateDir, image, authority) }
   return admitImage(m, image)
 }
@@ -47,7 +47,7 @@ export function admitImage(m: Images, image: string, now = Date.now()) {
   const { url, name, digest } = identity(m, image)
   const evidence = observations(m.stateDir)[image]
   if (evidence?.metadata !== url) { throw new Error("declared-unverified: missing registry digest observation") }
-  const authority = hubAuthority(image, name, digest)
+  const authority = imageAuthority(image, name, digest)
   const published = authority && publicationAge(m.stateDir, image, authority, m.policy.minimumReleaseAgeHours, now)
   if (published) { return published }
   return eligible(evidence, m.policy.minimumReleaseAgeHours, now)

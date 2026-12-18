@@ -233,7 +233,12 @@ For these identities, admission also looks up publication metadata:
 - Docker Hub: the tag is only a lookup key. Require the same tag name and
   top-level digest in the registry's `tag_last_pushed` response. A child
   platform digest, image creation time or tag alone cannot qualify.
-  GHCR uses local observation.
+- GHCR: after registry confirmation, the helper uses `gh api` to page through
+  GitHub Packages container versions for organization or user owners. Only
+  `created_at` on a version whose `name` equals the entire pinned `sha256:…`
+  digest counts. Missing versions or unavailable API access leave the existing
+  publication or local observation clock in force. For access, use `gh auth login`
+  and `gh auth refresh -s read:packages`.
 
 `admit` refreshes publication metadata even for mature observations. A younger
 publication overrides an old clock. A mismatch or regressing timestamp blocks
@@ -370,5 +375,5 @@ export NIX_OFFICE_STORE=nix-office-admission
 export NIX_OFFICE_OUT="$(mktemp -d)"
 nix/tests/run.sh --plan admission-selected admission-stage
 nix/tests/run.sh --jobs 1 admission-selected admission-stage
-nix/tests/run.sh admission-boundaries admission-controls admission-evaluation admission-cli admission-screen
+nix/tests/run.sh admission-boundaries admission-controls admission-publication admission-evaluation admission-cli admission-screen
 ```

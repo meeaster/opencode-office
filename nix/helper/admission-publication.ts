@@ -1,18 +1,20 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { object, parse, string } from "./admission-json.ts"
+import { list, object, parse, string } from "./admission-json.ts"
 import { age, releaseTime } from "./admission-packages.ts"
 import type { Age } from "./admission-packages.ts"
 import { atomic } from "./commands/secrets.ts"
 
-type Authority = { metadata: string; published: (response: Response) => Promise<string | undefined> }
+type HttpAuthority = { metadata: string; published: (response: Response) => Promise<string | undefined> }
+
+type Authority = HttpAuthority | { endpoints: Array<string>; digest: string }
 
 function timestamp(value: unknown) {
   return value === undefined || value === null ? undefined : string(value)
 }
 
-export function archiveAuthority(url: string, hex: string, version: string): Authority | undefined {
+export function archiveAuthority(url: string, hex: string, version: string): HttpAuthority | undefined {
   const rust = /^https:\/\/static\.rust-lang\.org\/dist\/(\d{4}-\d\d-\d\d)\/(cargo|clippy|rust-std|rustc|rustfmt)-(\d+\.\d+\.\d+)-([\w-]+)\.tar\.xz$/.exec(url)
   if (rust) {
     const [, day, component, release, target] = rust
@@ -55,7 +57,42 @@ export function archiveAuthority(url: string, hex: string, version: string): Aut
   }
 }
 
-export function hubAuthority(image: string, name: string, digest: string): Authority | undefined {
+function githubPublication(endpoints: Array<string>, digest: string) {
+  const gh = Bun.which("gh")
+  if (!gh) { return }
+  for (const metadata of endpoints) {
+    for (let page = 1; ; page++) {
+      const endpoint = `${metadata}?per_page=100&page=${page}`
+      const result = Bun.spawnSync([gh, "api", "--hostname", "github.com", endpoint],
+        { timeout: 30_000, stderr: "pipe" })
+      if (!result.success) {
+        if (/HTTP (401|403)/.test(result.stderr.toString())) {
+          process.stderr.write("GHCR publication unavailable; check gh auth login and gh auth refresh -s read:packages\n")
+          return
+        }
+        if (page === 1 && /HTTP 404/.test(result.stderr.toString())) { break }
+        return
+      }
+      const versions = list(JSON.parse(result.stdout.toString()))
+      for (const value of versions) {
+        const version = object(value)
+        if (version.name === digest) { return { metadata, published: string(version.created_at) } }
+      }
+      if (versions.length < 100) { break }
+    }
+  }
+}
+
+export function imageAuthority(image: string, name: string, digest: string): Authority | undefined {
+  if (image.startsWith("ghcr.io/")) {
+    const [owner, ...parts] = name.split("/")
+    if (!parts.length) { return }
+    const path = `${owner}/packages/container/${encodeURIComponent(parts.join("/"))}/versions`
+    return {
+      endpoints: ["orgs", "users"].map(scope => `https://api.github.com/${scope}/${path}`),
+      digest,
+    }
+  }
   const tag = /^docker\.io\/[^/:]+\/[^/:]+:([\w.-]+)@/.exec(image)?.[1]
   if (!tag || tag === "." || tag === "..") { return }
   const [namespace, repo] = name.split("/")
@@ -77,22 +114,30 @@ function previous(state: string, key: string, authority: Authority) {
   const file = receipt(state, key)
   if (!existsSync(file)) { return }
   const record = parse(readFileSync(file, "utf8"))
-  if (record.key !== key || record.metadata !== authority.metadata) { throw new Error("publication identity mismatch") }
+  const endpoints = "endpoints" in authority ? authority.endpoints : [authority.metadata]
+  if (record.key !== key || !endpoints.includes(string(record.metadata))) { throw new Error("publication identity mismatch") }
   return record
+}
+
+async function httpPublication(authority: HttpAuthority) {
+  const response = await fetch(authority.metadata, { redirect: "manual", signal: AbortSignal.timeout(30_000) }).catch(() => undefined)
+  if (!response || response.status === 404 || response.status === 429 || response.status >= 500) { return }
+  if (response.status !== 200) { throw new Error(`publication HTTP ${response.status}`) }
+  return { metadata: authority.metadata, published: await authority.published(response) }
 }
 
 // Admission refreshes even when a first-seen clock has matured. Persist refusals
 // too: offline runtime checks must not silently fall back after a newer push.
 export async function refreshPublication(state: string, key: string, authority: Authority) {
-  const response = await fetch(authority.metadata, { redirect: "manual", signal: AbortSignal.timeout(30_000) }).catch(() => undefined)
-  if (!response || response.status === 404 || response.status === 429 || response.status >= 500) { return }
   const old = previous(state, key, authority)
+  let metadata = old?.metadata ?? ("endpoints" in authority ? authority.endpoints[0] : authority.metadata)
   const save = (time: unknown, blocked: boolean) => atomic(receipt(state, key),
-    JSON.stringify({ key, metadata: authority.metadata, time: time ?? null, blocked }))
+    JSON.stringify({ key, metadata, time: time ?? null, blocked }))
   try {
-    if (response.status !== 200) { throw new Error(`publication HTTP ${response.status}`) }
-    const published = await authority.published(response)
-    if (published === undefined) { return }
+    const result = "endpoints" in authority ? githubPublication(authority.endpoints, authority.digest) : await httpPublication(authority)
+    if (result?.published === undefined) { return }
+    metadata = result.metadata
+    const { published } = result
     // Hub reports sub-millisecond precision. Never round publication down.
     const extra = /\.\d{3}\d*[1-9]\d*Z$/.test(published) ? 1 : 0
     const time = new Date(releaseTime(published) + extra).toISOString()
@@ -110,5 +155,5 @@ export function publicationAge(state: string, key: string, authority: Authority,
   if (record.blocked !== false) { throw new Error("conflicting publication evidence") }
   const time = string(record.time)
   age(time, hours, now)
-  return { kind: "upstream-publication", metadata: authority.metadata, time, key }
+  return { kind: "upstream-publication", metadata: string(record.metadata), time, key }
 }
