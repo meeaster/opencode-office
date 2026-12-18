@@ -66,7 +66,7 @@ cat >"$HOME/attempt.ts" <<'TS'
 import { workspace } from "/src/nix/helper/update-workspace.ts"
 const config = { repository:process.cwd()+"/workspace", ref:"main", paths:["flake.nix","module.nix","flake.lock","tools.lock.json"] }
 const source = workspace(config, process.cwd()+"/candidate")
-process.env.TEST_WRITER = String(process.pid)
+await Bun.write("writer.pid", String(process.pid))
 await source.persist("snapshot",["tools.lock.json","flake.lock"],true)
 TS
 cat >workspace/.git/hooks/reference-transaction <<'HOOK'
@@ -76,7 +76,7 @@ case "$TEST_CASE:$1" in
   edit:prepared)
     if git add notes 2>/dev/null || git switch other 2>/dev/null; then exit 1; fi
     echo late >tools.lock.json ;;
-  interrupt:committed) kill -KILL "$TEST_WRITER" ;;
+  interrupt:committed) kill -KILL "$(cat "$HOME/writer.pid")" ;;
 esac
 HOOK
 git -C workspace branch other
