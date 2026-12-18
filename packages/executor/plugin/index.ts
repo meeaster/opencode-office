@@ -101,7 +101,7 @@ export default Plugin.define({
       if (now.state === "unread") {
         return;
       }
-      const text = now.state === "withdrawn" ? "" : yield* sessionText(office, now.settings.catalog_apps);
+      const text = now.state === "withdrawn" ? "" : yield* sessionText(office, now.settings.catalog_apps, now.settings.catalog_only_context);
       const wanted = text === "" ? undefined : text;
 
       if ((yield* storedEntry(sessionID)) !== wanted) {

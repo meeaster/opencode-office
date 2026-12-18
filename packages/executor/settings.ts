@@ -7,8 +7,9 @@ export const settingsSchema = Schema.Struct({
     const file = posix.normalize(path);
     return !posix.isAbsolute(file) && file !== "." && file !== ".." && !file.startsWith("../") && !file.endsWith("/") && !["secrets/provided", ".office", ".git"].some(dir => file === dir || file.startsWith(`${dir}/`));
   }, { message: "must be a file in the office outside secrets/provided/, .office/ and .git/" })).annotate({ description: "Office-relative SOPS file for the owner login" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed("secrets/executor-owner.enc.json"))),
+  catalog_only_context: Schema.optionalKey(Schema.Boolean),
   catalog_apps: Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/))).check(Schema.isUnique()).annotate({
-    description: "Official Executor catalog apps, by catalog ID, that office apps deploy and office up install when missing",
+    description: "Selected Executor catalog apps by catalog ID",
   }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 

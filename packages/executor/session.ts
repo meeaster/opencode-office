@@ -76,15 +76,17 @@ const readContributed = (officeDir: string) => Effect.map(readText(join(officeDi
 const line = (name: string, text: string | undefined) => (text === undefined ? `- ${name}` : `- ${name}: ${text}`);
 
 /** The session's section on Executor apps, or "" when the office has none. */
-export const sessionText = Effect.fn("executor.sessionText")(function* (officeDir: string, catalogApps: ReadonlyArray<string>) {
+export const sessionText = Effect.fn("executor.sessionText")(function* (officeDir: string, catalogApps: ReadonlyArray<string>, catalogOnly = false) {
   const lines = new Map(catalogApps.map(slug => [slug, `- \`${slug}\` (catalog)`]));
 
-  for (const slug of yield* rootApps(officeDir)) {
-    lines.set(slug, line(`\`${rootFolder}/${slug}/\``, yield* description(join(officeDir, rootFolder, slug))));
-  }
+  if (!catalogOnly) {
+    for (const slug of yield* rootApps(officeDir)) {
+      lines.set(slug, line(`\`${rootFolder}/${slug}/\``, yield* description(join(officeDir, rootFolder, slug))));
+    }
 
-  for (const app of yield* readContributed(officeDir)) {
-    lines.set(app.slug, line(`\`${app.slug}\` (package ${app.owner})`, app.description));
+    for (const app of yield* readContributed(officeDir)) {
+      lines.set(app.slug, line(`\`${app.slug}\` (package ${app.owner})`, app.description));
+    }
   }
 
   if (lines.size === 0) {
@@ -94,7 +96,7 @@ export const sessionText = Effect.fn("executor.sessionText")(function* (officeDi
   return [
     "# Executor apps",
     "",
-    "Use Executor apps through `office-executor` by name (the last folder of an `executor-apps/` path, or the name given). To change an office app, edit its source in `executor-apps/` and run `office apps deploy`; a package's app follows its package's settings.",
+    "Use `office-executor` by app name. Check availability with `office apps check`. Manage catalog selections in `office.executor.catalogApps` in the configuration flake.",
     "",
     ...lines.values(),
   ].join("\n");

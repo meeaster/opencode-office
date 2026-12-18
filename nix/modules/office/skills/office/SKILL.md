@@ -11,3 +11,9 @@ Find the configuration flake and confirm the selected Home Manager profile. The 
 2. Track new sources. Run `nix flake check --no-update-lock-file` and `nix build --no-update-lock-file .#homeConfigurations.<profile>.activationPackage`. Inspect the generation before switching.
 3. Apply with `home-manager switch --flake .#<profile> --no-update-lock-file`. Compare `office status` with the intended configuration. Held services can still be on their approved version. Upgrade from outside the target server only when requested. Run `office check` and exercise the changed runtime.
 4. To roll back, inspect `home-manager generations` and run the chosen generation's activate script. Recheck approved services separately. Mutable data, private overlays and remote systems need their own recovery.
+
+For routine updates, preview with `office update --check`. `office update` builds and switches eligible changes. Use `office compose status` and `office compose check` for containers; `office compose up --upgrade` applies pending upgrades after review.
+
+Declare repositories and references under `office.workspace`. After switching, run `office workspace sync` for clones and fetches, `office references update` for a reference refresh and `office workspace check` for diagnostics. Inspect seeded edits with `office seeds diff` before settling them.
+
+Define `office.jobs.<id>` with a systemd calendar `schedule` and `command`. Check `systemctl --user list-timers` and the user journal. For a new module follow `office-package-creator`; for catalog apps follow `executor`.

@@ -49,20 +49,21 @@ test("the preflight names everything the build lacks in one failure, and how to 
   yield* executables(folder, ["cargo", "llvm-ar"]);
   const failure = (yield* Effect.flip(toolchain(dir, folder)));
   expect(failure).toEqual(new PackageError({ message: "Office Desktop can't build on this machine: "
-    + "rustup not on PATH: add a rust = \"<version>\" line under [tools] in the office's machine.mise.toml (tested with 1.100.1) and run office up; "
-    + "clang, llvm-rc not on PATH or in /usr/lib/llvm-18/bin: set the desktop setting system_llvm to true and run office setup (Ubuntu 24.04 under WSL), or install LLVM 18 yourself; "
-    + "cargo-xwin isn't installed for this office yet: office up installs it, then builds Desktop" }));
+    + "rustup not on PATH: provide cargo and rustup in the Nix build environment or Home Manager profile and configure the Windows MSVC Rust target; "
+    + "clang, llvm-rc not on PATH or in /usr/lib/llvm-18/bin: use the LLVM and Clang tools supplied by office-desktop build; "
+    + "cargo-xwin isn't installed for this office yet: check the Nix profile with office.desktop.enable" }));
   yield* executables(folder, ["rustup", "clang"]);
   yield* fs.chmod(join(folder, "llvm-rc"), 0o755);
   yield* applyCargoXwin(dir, "0.24.1");
-  expect((yield* Effect.flip(toolchain(dir, folder))).message).toBe("Office Desktop can't build on this machine: cargo-xwin 0.24.1 is below the 0.24.2 Desktop needs: run office up --upgrade");
+  expect((yield* Effect.flip(toolchain(dir, folder))).message).toBe("Office Desktop can't build on this machine: cargo-xwin 0.24.1 is below the 0.24.2 Desktop needs: update the Nix Desktop toolchain");
 }))));
+
+const refuse = () => Effect.die("unexpected exclusion change");
 
 test("sync only writes the connection, and up builds, starting with the preflight", () => run(Effect.scoped(Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.makeTempDirectoryScoped();
   const machineData = join(dir, "data");
-  const refuse = () => Effect.die("unexpected exclusion change");
   const inputs = { office: { dir, name: "sample", launcher: "office" }, machineData, settings: { port: 4000, system_llvm: false }, entries: () => [], exclude: refuse, updateExcluded: refuse };
   // Any process, cargo included, dies the test: sync spawns none, and up stops at its preflight first.
   const fake = ChildProcessSpawner.make(command => Effect.die(`unexpected process: ${ChildProcess.isStandardCommand(command) ? command.command : "pipeline"}`));

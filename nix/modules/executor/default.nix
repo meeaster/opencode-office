@@ -3,12 +3,13 @@ let
   inherit (lib) mkOption types;
   o = config.office;
   cfg = o.executor;
-  settings = { inherit (cfg) port; catalog_apps = cfg.catalogApps; owner_store = cfg.ownerStore; };
+  settings = { inherit (cfg) port; catalog_apps = cfg.catalogApps; catalog_only_context = cfg.catalogOnlyContext; owner_store = cfg.ownerStore; };
 in {
   options.office.executor = {
     enable = lib.mkEnableOption "Executor";
     port = mkOption { type = types.port; default = 41440; };
     ownerStore = mkOption { type = types.strMatching "secrets/[a-zA-Z0-9_-]+[.]enc[.]json"; default = "secrets/executor-owner.enc.json"; };
+    catalogOnlyContext = lib.mkEnableOption "listing only catalog apps in session guidance, ignoring retained app folders and old contribution records";
     catalogApps = mkOption { type = types.listOf (types.strMatching "[a-z0-9][a-z0-9-]*"); default = []; };
     apps = mkOption {
       default = {};

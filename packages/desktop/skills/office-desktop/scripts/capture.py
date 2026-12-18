@@ -18,7 +18,7 @@ def wslpath(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("state", type=Path, help="office state directory in WSL")
+    parser.add_argument("state", type=Path, help="installed executable or legacy office state directory in WSL")
     parser.add_argument("output", type=Path, help="new private directory for view.png and view.json")
     parser.add_argument("--page", help="initial package ID (default: saved page)")
     parser.add_argument("--script", type=Path, help="Rune JSON events")
@@ -30,7 +30,7 @@ def main():
         parser.error("use WIDTHxHEIGHT and 0 < --at <= 600")
 
     receipt = args.state / "data/desktop/windows-exe.txt"
-    exe = wslpath(receipt.read_text())
+    exe = args.state if args.state.is_file() else wslpath(receipt.read_text())
     temp = wslpath(subprocess.check_output(POWERSHELL + [
         "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [IO.Path]::GetTempPath()"
     ], text=True))

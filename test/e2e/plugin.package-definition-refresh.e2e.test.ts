@@ -35,7 +35,7 @@ test("reference order, checkouts and session guidance follow successful syncs, n
   // Every folder of the office gets the same list, from the references package's plugin; the office package's guidance has none.
   for (const folder of [dir, nested]) {
     const text = await session(folder);
-    expect(text).toStartWith("# References (read-only checkouts declared at the last sync; `office sync` updates them, `office check` verifies origins)\n");
+    expect(text).toStartWith("# References (read-only checkouts; `office references update` refreshes them, `office workspace check` verifies origins)\n");
     expect(text).toContain("- `references/z-owner/`\n");
     expect(text).toContain("references/floci/`: ");
     expect(text).toContain("(package aws)");

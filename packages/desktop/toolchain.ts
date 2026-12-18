@@ -50,12 +50,12 @@ export const toolchain = Effect.fn("desktop.toolchain")(function* (officeDir: st
   const rust = yield* absent(searchPath, ["cargo", "rustup"]);
 
   if (rust.length) {
-    problems.push(`${rust.join(" and ")} not on PATH: add a rust = "<version>" line under [tools] in the office's machine.mise.toml (tested with 1.100.1) and run office up`);
+    problems.push(`${rust.join(" and ")} not on PATH: provide cargo and rustup in the Nix build environment or Home Manager profile and configure the Windows MSVC Rust target`);
   }
   const llvm = yield* absent(searchPath, ["clang", "llvm-ar", "llvm-rc"]);
 
   if (llvm.length) {
-    problems.push(`${llvm.join(", ")} not on PATH or in ${llvmBin}: set the desktop setting system_llvm to true and run office setup (Ubuntu 24.04 under WSL), or install LLVM 18 yourself`);
+    problems.push(`${llvm.join(", ")} not on PATH or in ${llvmBin}: use the LLVM and Clang tools supplied by office-desktop build`);
   }
   const tool = yield* resolveTool(officeDir, cargoXwin).pipe(Effect.catchTag("AppliedToolsError", error => Effect.sync(() => {
     problems.push(error.message);
@@ -64,9 +64,9 @@ export const toolchain = Effect.fn("desktop.toolchain")(function* (officeDir: st
   })));
 
   if (tool?.status === "missing") {
-    problems.push("cargo-xwin isn't installed for this office yet: office up installs it, then builds Desktop");
+    problems.push("cargo-xwin isn't installed for this office yet: check the Nix profile with office.desktop.enable");
   } else if (tool?.status === "upgrade-pending") {
-    problems.push(`cargo-xwin ${tool.version} is below the ${cargoXwin.minimum} Desktop needs: run office up --upgrade`);
+    problems.push(`cargo-xwin ${tool.version} is below the ${cargoXwin.minimum} Desktop needs: update the Nix Desktop toolchain`);
   } else if (tool?.status === "drifted") {
     problems.push(tool.message);
   }

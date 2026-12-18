@@ -1,16 +1,16 @@
 # Test Office Desktop on Windows from WSL
 
-**Testing an existing install?** Use the headless capture below. It runs a temporary copy of the installed Windows executable against that office's real WSL API. No sync, rebuild, Agent Desktop, foreground window or mouse control required. It tests the installed version, not unpublished source changes.
+**Testing an existing install?** Use the headless capture below. It runs a temporary copy of the installed Windows executable against that office's real WSL API. No activation, rebuild, Agent Desktop, foreground window or mouse control required. It tests the installed version, not unpublished source changes.
 
-**Testing changes?** [Build a scratch office](#scratch-install) first. A real `office up` or `office desktop build` can replace an installed executable and restart its window. Keep fixture edits, service restarts and uninstall checks in the scratch office.
+**Testing changes?** [Build a scratch office](#scratch-install) first. A real `office-desktop build` can replace an installed executable and restart its window. Keep fixture edits, service restarts and uninstall checks in the scratch office.
 
 ## Headless capture
 
-Use WSL2 with Windows interop, `wslpath`, Windows PowerShell and Python 3. Set `skill` to the directory containing this skill's `SKILL.md`, and `state` to the target office's resolved state directory in WSL. Check `$state/data/desktop/windows-exe.txt` exists and `office check` reports the target Desktop API ready.
+Use WSL2 with Windows interop, `wslpath`, Windows PowerShell and Python 3. Set `skill` to the directory containing this skill's `SKILL.md`, and `exe` to the WSL path of the target `office-desktop.exe` under `%LOCALAPPDATA%\\Programs\\Office Desktop - <name> - <id>`. Verify the installation matches the target office and `office-desktop check` passes.
 
 ```bash
 proof=$(mktemp -d)
-capture() { python3 "$skill/scripts/capture.py" "$state" "$@"; }
+capture() { python3 "$skill/scripts/capture.py" "$exe" "$@"; }
 capture "$proof/start" --size 1280x840
 jq -r '.elements[] | select(.focusable) | .key' "$proof/start/view.json"
 
@@ -31,8 +31,8 @@ Use a **new output directory per capture**. The helper copies the app, connectio
 
 ## Scratch install
 
-1. In the Office checkout verify `bin/scratch-office` supports typed projects; stop if it expects YAML. Run `bin/scratch-office up`. Source the printed `env.sh` before every Office command. Use `<scratch-dir>/state` for `state`. Provide Rust and LLVM as the Desktop README's Install section describes (`office up` installs cargo-xwin before it builds; `office check` names what is missing) and choose a free API port.
-2. Verify the contributor with Desktop absent. Then select Desktop and the contributor in the scratch `office.ts`; `Standard()` already supplies Systemd. Run `office sync`, `office up` (which builds and installs the app) and `office check`. Capture the target page and exercise a real interaction at compact and wide sizes.
-3. For API checks, read the executable path from the receipt with `wslpath -u` and parse `connection.json` beside it inside the test process. Send `Authorization: Bearer <token>` to `http://127.0.0.1:<port>/api/<package>/…`. Never print or pass the token on the command line. Verify the data, 401 without credentials and 405 for authenticated POST.
-4. For live pages change fixture data without pressing Refresh. Verify selection and scroll position, service reconnection, manual Refresh, empty and disconnected states. For lifecycle checks use `office desktop open` twice: the existing window should come forward. A changed build restarts an open window once with saved appearance; an unchanged build keeps the process.
-5. Remove only fixtures you created. Close the scratch window. For a fresh scratch install remove only preferences and themes you created; `office desktop uninstall` preserves them. Run uninstall while Desktop is selected. Check the scratch installation and shortcut are gone. From the checkout run `bin/scratch-office down <dir>` and require `left over: none` and an unchanged personal office. Report observations, fixture boundaries and any untested behavior.
+1. Use an isolated WSL user, scratch flake, workspace, state and free API port. Check the contributor with Desktop disabled, then enable `office.desktop.enable` and the contributor. Build the scratch Home Manager activation package and review it before switching only the disposable user.
+2. Run `office up && office-desktop check`. Follow `docs/nix/windows.md` for the offline Cargo lock, reviewed cache, MSVC Rust target and licensed `XWIN_MSVC_SYSROOT`. Run `office-desktop build && office-desktop open` explicitly. Capture and exercise the page at compact and wide sizes.
+3. For API checks, parse `connection.json` beside it inside the test process. Send `Authorization: Bearer <token>` to `http://127.0.0.1:<port>/api/<package>/…`. Never print or pass the token on the command line. Verify the data, 401 without credentials and 405 for authenticated POST.
+4. For live pages change fixture data without pressing Refresh. Verify selection and scroll position, service reconnection, manual Refresh, empty and disconnected states. For lifecycle checks use `office-desktop open` twice: the existing window should come forward. A changed build restarts an open window once with saved appearance; an unchanged build keeps the process.
+5. Remove only fixtures you created. Close the scratch window. For a fresh scratch install remove only preferences and themes you created; `office-desktop uninstall` preserves them. Run uninstall while Desktop is selected. Check the scratch installation and shortcut are gone. Stop scratch services with `office down`, restore the scratch generation and verify the personal office stayed unchanged. Report observations, fixture boundaries and any untested behavior.

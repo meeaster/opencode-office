@@ -59,7 +59,7 @@ const inventory = Effect.fn("repos.inventory")(function* (office: string, entrie
   return [
     "# Working repositories",
     "",
-    "Edit, commit and push in the checkouts below. Follow each checkout’s instructions. Full `office sync` clones missing repos with URLs and fetches without changing branches, index or files. The owner creates local-only repos.",
+    "Edit, commit and push in the checkouts below. Follow each checkout’s instructions. `office workspace sync` clones missing repos with URLs and fetches without changing branches, index or files. The owner creates local-only repos.",
     "",
     ...lines,
   ].join("\n");

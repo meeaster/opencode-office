@@ -11,7 +11,8 @@ let
 
     - Edit package sources and office.nix in the configuration flake, never generated files in the store. Review changes before Home Manager switch.
     - Only the owner may reveal or save credentials. Keep secrets, age identities and decrypted state outside Git and out of Nix.
-    - Configure jobs through office.jobs. The owner manages GitHub login; never run gh auth login, logout or switch for them.
+    - Preview updates with office update --check; office update applies them. Inspect Compose services with office compose status.
+    - Configure office.jobs and office.cron.git in Nix. Inspect systemd timers with systemctl --user list-timers. The owner manages GitHub login; never run gh auth login, logout or switch for them.
     - Respect package-manager screening and the ${toString o.policy.minimumReleaseAgeHours}h minimum release age. Report blocked downloads. Never bypass wrappers.
   '';
 in {

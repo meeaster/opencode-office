@@ -32,10 +32,10 @@ function listing(office: string, text: string | undefined): string {
   const rows = text === undefined ? Result.succeed([]) : parseResolved(text);
 
   return [
-    "# References (read-only checkouts declared at the last sync; `office sync` updates them, `office check` verifies origins)",
+    "# References (read-only checkouts; `office references update` refreshes them, `office workspace check` verifies origins)",
     "",
     ...Result.match(rows, {
-      onFailure: message => [`${message}; office sync writes it again`],
+      onFailure: message => [`${message}; check the reference inventory in the selected Home Manager generation`],
       onSuccess: list => (list.length === 0 ? ["None listed."] : list.map(row => existsSync(join(office, "references", row.name, ".git")) ? line(row) : `${line(row)} (not checked out here)`)),
     }),
   ].join("\n");

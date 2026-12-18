@@ -97,7 +97,7 @@ test("the plugin attaches the office's Executor apps as the executor entry, from
   expect(plugin.changes).toEqual([["executor", [
     "# Executor apps",
     "",
-    "Use Executor apps through `office-executor` by name (the last folder of an `executor-apps/` path, or the name given). To change an office app, edit its source in `executor-apps/` and run `office apps deploy`; a package's app follows its package's settings.",
+    "Use `office-executor` by app name. Check availability with `office apps check`. Manage catalog selections in `office.executor.catalogApps` in the configuration flake.",
     "",
     "- `github` (catalog)",
     "- `executor-apps/assistant/`: Briefs and reports.",
@@ -107,6 +107,10 @@ test("the plugin attaches the office's Executor apps as the executor entry, from
   await run(writeAppliedSnapshot(office, { executor: { catalog_apps: ["github", "linear"] } }));
   await plugin.prompt("ses_1");
   expect(plugin.changes[1]?.[1]).toContain("- `linear` (catalog)");
+
+  await run(writeAppliedSnapshot(office, { executor: { catalog_apps: ["whoop"], catalog_only_context: true } }));
+  await plugin.prompt("ses_catalog");
+  expect(plugin.changes.pop()?.[1]?.split("\n").filter(line => line.startsWith("- "))).toEqual(["- `whoop` (catalog)"]);
 
   // An office with no apps at all has nothing to say.
   rmSync(join(office, "executor-apps"), { recursive: true });
