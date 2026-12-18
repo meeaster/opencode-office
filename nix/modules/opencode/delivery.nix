@@ -40,20 +40,23 @@ let
   generation = builtins.unsafeDiscardStringContext (builtins.baseNameOf "${plan}");
   applied = "${o.stateDir}/applied/${generation}";
   run = "${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${./apply.mjs} ${plan}";
+  helper = pkgs.callPackage ../../pkgs/office.nix {};
   # Rune confines icon and module paths to each plugin's own directory.
-  gui = pkgs.runCommand "office-rune-plugins" {} (''
+  desktopPlugins = pkgs.runCommand "office-rune-plugins" {} (''
     mkdir -p "$out"
   '' + lib.concatStrings (lib.mapAttrsToList (name: dir: ''
     test -s ${dir}/plugin.toml
+    test -s ${dir}/init.js
     cp -R ${dir} "$out/office-${name}"
-  '') cfg.panels));
+  '') cfg.desktopPlugins));
 in {
   options.office.opencode = {
     serviceSettings = mkOption { type = types.attrsOf json.type; default = {}; internal = true; };
     corePatches = mkOption { type = types.attrsOf types.lines; default = {}; };
     bundles = mkOption { type = types.attrsOf bundle; default = {}; };
     overlayRevision = mkOption { type = types.ints.unsigned; default = 0; };
-    panels = mkOption { type = types.attrsOf types.path; default = {}; };
+    windowsAppData = mkOption { type = types.nullOr (types.strMatching "/.+"); default = null; };
+    desktopPlugins = mkOption { type = types.attrsOf types.path; default = {}; };
     integration = {
       enable = lib.mkEnableOption "OpenCode authoring skills and skill filters";
       ignore_claude_synced_skills = mkOption { type = types.bool; default = true; };
@@ -63,11 +66,11 @@ in {
   config = lib.mkMerge [
     {
       assertions = [
-        { assertion = cfg.enable || (cfg.bundles == {} && cfg.panels == {});
-          message = "OpenCode plugin and panel delivery requires office.opencode.enable"; }
+        { assertion = cfg.enable || (cfg.bundles == {} && cfg.desktopPlugins == {});
+          message = "OpenCode server and desktop plugin delivery requires office.opencode.enable"; }
         { assertion = lib.all (n: builtins.match "[a-zA-Z0-9][a-zA-Z0-9_-]*" n != null)
-            (lib.attrNames (cfg.bundles // cfg.panels));
-          message = "Use a package name, not a path, for bundles and panels"; }
+            (lib.attrNames (cfg.bundles // cfg.desktopPlugins));
+          message = "Use a package name, not a path, for bundles and desktop plugins"; }
         { assertion = lib.length (lib.unique (lib.mapAttrsToList (_: b: b.id) plugins)) == lib.length (lib.attrNames plugins);
           message = "OpenCode bundle IDs must be unique"; }
       ];
@@ -95,12 +98,15 @@ in {
         opencode.source = "${applied}/${name}";
       }) plugins;
     })
-    (lib.mkIf (cfg.panels != {}) {
-      office.manifest.panelConfig = "${gui}";
-      home.packages = [ (pkgs.writeShellScriptBin "office-panels" ''
-        set -eu
-        exec "$@" --plugin-dir ${gui}
-      '') ];
+    (lib.mkIf cfg.enable {
+      office.manifest.desktopPlugins = {
+        source = "${desktopPlugins}";
+        dataHome = config.xdg.dataHome;
+        inherit (cfg) windowsAppData;
+      };
+      home.activation.officeDesktopPlugins = lib.hm.dag.entryAfter [ "officeClaim" ] ''
+        run env OFFICE_MANIFEST=${o.manifestFile} ${helper}/bin/office opencode-desktop sync-plugins
+      '';
     })
   ];
 }

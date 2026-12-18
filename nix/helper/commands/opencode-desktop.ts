@@ -1,7 +1,11 @@
+import type { DesktopPlugins } from "../desktop-plugins.ts"
+import { syncPlugins } from "../desktop-plugins.ts"
 import { list, object, parse, string } from "../admission-json.ts"
 import { age, metadata } from "../admission-packages.ts"
 
 interface Office {
+  name: string
+  desktopPlugins?: DesktopPlugins
   windowsDesktop?: boolean
   tools: { opencode: { version: string } }
   policy: { minimumReleaseAgeHours: number; sources: { releases: Array<string> } }
@@ -29,7 +33,12 @@ function powershell(script: string) {
 }
 
 export default async function ensure(m: Office, args: Array<string>, ps = powershell, query = metadata) {
+  if (args.length === 1 && args[0] === "sync-plugins" && m.desktopPlugins) {
+    syncPlugins(m.name, m.desktopPlugins, ps)
+    return
+  }
   if (args.length || !m.windowsDesktop) { throw new Error("enable office.opencode.windowsDesktop and run office opencode-desktop") }
+  if (m.desktopPlugins) { syncPlugins(m.name, m.desktopPlugins, ps) }
   const arch = ps(probe)
   if (/^\d+\.\d+\.\d+/.test(arch)) { return }
   if (arch !== "x64" && arch !== "arm64") { throw new Error("cannot determine OpenCode Windows Desktop installation") }

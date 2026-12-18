@@ -69,8 +69,8 @@ Register the RPC with `ctx.rpc.register` in the server plugin. In the window get
 
 ### Delivery
 
-- **Native Office:** enable `office.opencode.enable`, set `office.opencode.panels.status = ./rune;` (ID `office-status`) and select the server bundle separately where it runs. `office-panels opencode-desktop` supplies the generation's `panelConfig` directory via `--plugin-dir`. This bypasses approval: include only reviewed code.
-- **Separate Windows stable desktop:** copy the individual directory as ordinary files to `%APPDATA%\rune-opencode.stable\plugins\office-status\` with `plugin.toml` directly inside. The launcher leaves Windows untouched. Have the owner review and approve the requested capabilities in Rune, then check Settings → Extensions → Plugins. Recheck approval after updates.
+- **Native Office:** enable `office.opencode.enable`, set `office.opencode.desktopPlugins.status = ./rune;` (ID `office-status`) and select the server bundle separately where it runs. Home Manager copies the generation's plugins into `$XDG_DATA_HOME/rune-opencode.stable/plugins/` and, under WSL, `%APPDATA%\rune-opencode.stable\plugins\`. Set `office.opencode.windowsAppData` to the mounted Roaming directory if interop is unavailable. Retry with `office opencode-desktop sync-plugins`.
+- **Approval:** Have the owner review and approve the requested capabilities in Rune, then check Settings → Extensions → Plugins. Recheck approval after updates.
 
 ## Server gotchas
 

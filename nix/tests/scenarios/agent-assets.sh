@@ -55,14 +55,11 @@ bun "$delivery/knowledge/package/skills/knowledge-base/scripts/kb.mjs" check "$r
 office-instructions "$root/repos/example" | grep 'Office root'
 test -z "$(office-instructions "$HOME")"
 pass "knowledge scanner models and provenance checker, guidance scope and fanout flags"
-office-panels bash -euc '
-  test "$1" = --plugin-dir
-  dir="$2/office-warming"
-  grep -Fx "id = \"office-warming\"" "$dir/plugin.toml"
-  test -s "$dir/init.js"
-  test -s "$dir/icons/flame.svg"
-' probe
-pass "Rune launcher supplies the warming plugin folder, entry and icon"
+dir="$HOME/.local/share/rune-opencode.stable/plugins/office-warming"
+grep -Fx 'id = "office-warming"' "$dir/plugin.toml"
+test -s "$dir/init.js"
+test -s "$dir/icons/flame.svg"
+pass "activation installs the warming desktop plugin, entry and icon"
 mkdir -p "$root/artifacts/report"
 printf '# Sample report\n\nBody.\n' >"$root/artifacts/report/index.md"
 office-artifacts --settings | jq -e '.theme == "paper"'

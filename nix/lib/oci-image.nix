@@ -28,7 +28,7 @@ assert require (lib.all (lib.hasPrefix "${s.stateDir}/") [ o.stateDir o.dir ]) "
 assert require (!o.secretStore.enable) "office.secretStore requires host identity and delivery; use mounted office.secrets paths";
 assert require (o.lifecycle == {} && lib.attrNames o.services == [ "opencode" ] && !(lib.any (j: j.enable) (lib.attrValues o.jobs)))
   "remove host lifecycle providers, additional services and timers";
-assert require (!o.shell.enable && !o.commit-hooks.enable && o.opencode.panels == {}) "remove host shell, commit hooks and GUI panels";
+assert require (!o.shell.enable && !o.commit-hooks.enable && o.opencode.desktopPlugins == {}) "remove host shell, commit hooks and desktop plugins";
 assert builtins.seq home.activationPackage true;
 (pkgs.dockerTools.streamLayeredImage {
   name = "office-${o.name}";
