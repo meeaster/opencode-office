@@ -164,8 +164,8 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
     if (observe && (verify || !receipt)) { atomic(file, JSON.stringify(evidence)) }
     return evidence
   }
-  const confirm = observer(p.url, hex)
-  const key = `${p.url}#sha256=${hex}`
+  const confirm = observer(p.url, hex, p.version)
+  const key = `${p.url}#sha256=${hex}` + (confirm.identity ? `&binding=${confirm.identity}` : "")
   let evidence = observations(m.stateDir)[key]
   if (observe && (!evidence || verify || confirm.reconfirm)) {
     await confirm()

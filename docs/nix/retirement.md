@@ -10,7 +10,7 @@
 - `lifecycle-reboot`: two kernel boots, persistent home, missed timer catch-up and retained approval with manually started user managers.
 - [Acquisition](acquisition.md): cold package-manager receipts and independent Git ages. [Tools](tools.md): 35 required from the historical 37; `terminal-control` and `openwiki` intentionally removed.
 
-Production admission still blocks the AWS CLI ZIP and six [ROCm pins](amd.md).
+Production admission requires the [AWS CLI observation interval](acquisition.md#aws-cli-zip) and still blocks six [ROCm pins](amd.md).
 The [bootstrap](bootstrap.md) recorder and seed evaluation do not establish
 a real installation, first activation or engine startup on the target host.
 

@@ -14,9 +14,14 @@ if (mode === "images") {
     observeExact(m.stateDir, image, `https://${host}/v2/${parts.join("/").split(":")[0]}/manifests/${digest}`, first)
   }
 } else {
-  for (const {url,hash} of Object.values(m.releases)) {
+  for (const {url,hash,version} of Object.values(m.releases)) {
     if (url.startsWith("https://github.com/") || /\/tar\.gz\/[0-9a-f]{40}$/.test(url)) { continue }
     const hex = hash.startsWith("sha256-") ? Buffer.from(hash.slice(7),"base64").toString("hex") : hash
-    observeExact(m.stateDir, `${url}#sha256=${hex}`, url, first)
+    let key = `${url}#sha256=${hex}`
+    if (url.startsWith("https://awscli.amazonaws.com/")) {
+      const { awsObserver } = await import("../../../helper/admission-aws.ts")
+      key += `&binding=${awsObserver(url, hex, version).identity}`
+    }
+    observeExact(m.stateDir, key, url, first)
   }
 }

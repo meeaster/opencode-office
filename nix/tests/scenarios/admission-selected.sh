@@ -50,10 +50,10 @@ done
 jq -e 'any(.reasons[]; contains("false stock claim"))' /out/falseStock.json
 jq -e 'any(.reasons[]; contains("unsupported fixed output"))' /out/recursive.json
 pass "false stock metadata and direct recursive stock source refused"
-jq -e '.tools.ripgrep.status=="stock" and .tools["aws-cli"].status=="refused" and any(.paths[]; .path=="profile aws" and (.evidence.leaves | length)==1) and any(.reasons[]; contains("awscli.amazonaws.com") and contains("no approved source checksum verifier"))' /out/aws.json
+jq -e '.tools.ripgrep.status=="stock" and .tools["aws-cli"].status=="pending" and any(.paths[]; .path=="profile aws" and (.evidence.leaves | length)==1) and any(.reasons[]; contains("awscli.amazonaws.com") and contains("younger than 72 hours"))' /out/aws.json
 jq -e '.tools.baku.status=="refused" and any(.paths[]; .path=="profile gpu" and (.evidence.leaves | length)==9) and ([.reasons[]|select(contains("AMD signing key needs independent validation"))]|length)==6' /out/gpu.json
 jq -e 'any(.reasons[]; contains("undeclared or changed fixed output"))' /out/hidden.json
-pass "same lock: AWS and WSL HIP lack authority; undeclared transitive home.packages fetch refused"
+pass "same lock: AWS pending, WSL HIP lacks authority; undeclared transitive home.packages fetch refused"
 admit bot || { jq .reasons /out/bot.json; fail "cloud bot admission"; }
 jq -e '.ok and .tools.opencode.status=="admitted" and any(.paths[]; .path=="profile bot" and (.evidence.leaves|length)==1)' /out/bot.json
 mv /out/bot.json /out/approved-bot.json

@@ -222,26 +222,53 @@ evidence, not a mutable tag or a Socket verdict.
 
 **35 machine tools are required; 34 are individually admissible today**
 with the reviewed evidence. Rust awaits its six first-seen clocks. AWS CLI
-is a separate provider requirement, outside those 35, blocked for lack of independent release evidence at its required 2.40.4 floor. A functional pass for AWS CLI or ROCm
-is fixture evidence only. The harness labels the exact files it realizes
-under simulated authority; no such pass admits the collection.
+is a separate provider requirement, outside those 35.
 
-AWS requires CLI 2.40.4 or newer. The locked `awscli2` is 2.36.31 and
-its Python `awscrt` is 0.36.2, below the 0.38.1 required to build 2.40.4.
-The ZIP’s Last-Modified date is not independent age evidence.
+### AWS CLI ZIP
 
-**Currently blocked:** the AWS CLI ZIP lacks an approved digest and age
-verifier. The [ROCm verifier](amd.md) covers comgr, hip-runtime-amd,
+Both the catalog and AWS provider use [one Linux x86-64 derivation](../../nix/modules/aws/cli.nix).
+The minimum is 2.40.4. Locked `awscli2` is 2.36.31 and its Python
+`awscrt` is 0.36.2, below the 0.38.1 required to build 2.40.4.
+
+The [AWS CLI installation guide](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
+publishes the Linux verification key and full primary fingerprint
+`FB5DB77FD5C118B80511ADA8A6310ACC4672475C`. The [reviewed binding](../../nix/helper/aws/binding.json)
+pairs the exact ZIP SHA-256 with the detached binary signature verified on
+those bytes, the signer, versioned official URL and S3 object identity.
+The adjacent public key is from that guide; the signature is from the ZIP
+URL plus `.sig`. For a replacement, check the guide and key fingerprint,
+and verify both digest and signature against independently available,
+permitted bytes before updating the binding and release declaration.
+No approved bytes to compare? Stop. Never prefetch a new ZIP to start its clock.
+
+On every `policy admit`, require redirect-free HEAD with that object version
+and length, and the exact previously verified signature from the official
+endpoint. Only then record first observation in controller state, keyed by
+URL, ZIP digest and the complete binding. A generic URL+hash observation
+does not count. Wait at least 72 hours (longer if configured) from that
+observation and reconfirm before acquisition. Neither signing time,
+Last-Modified nor a cache hit supplies age. `policy check` only reads state.
+
+Nix fixes the ZIP SHA-256. Before extraction a fresh isolated GnuPG home
+checks the pinned key, one good binary SHA-512 signature by that exact
+fingerprint, and the ZIP digest again. The build uses the pinned signature
+bytes, never a second network lookup. This proves authenticity and integrity,
+not malware screening. `admission-aws` exercises negative cases and, with
+the ZIP already in the test store, verifies and runs the shared package.
+
+### Other outstanding releases
+
+The [ROCm verifier](amd.md) covers comgr, hip-runtime-amd,
 hsa-rocr, rocm-core, rocminfo and rocprofiler-register, but refuses all six
 until the AMD signing key is independently validated. No ROCm clock starts
-while the key is untrusted. Browse and the six Rust archives start pending.
-These seven unsupported and seven pending pins block the **whole-collection audit** and affect profiles that select them. Only the
-seven pending pins can mature with the current trust policy. Unsupported URLs
+while the key is untrusted. AWS CLI, Browse and the six Rust archives start pending.
+These six unsupported and eight pending pins block the **whole-collection audit** and affect profiles that select them. Only the
+eight pending pins can mature with the current trust policy. Unsupported URLs
 remain blocked even with an old first-seen record. `admission-cli` exports the
 real `policy-admit.json` refusal and checks that distinction. `integration-all`
 exports an applied `policy-check.txt`, not a passing admission. Functional
 fixtures (`tools-compat-full`, `integration-all`, update rehearsals) model
-checksum authorities for seven exact pins and use isolated fixture observations;
+checksum authority for six exact ROCm pins and use isolated fixture observations;
 their passes are not real admission evidence. Also blocked:
 remote or installing pre-commit hooks, unreviewable Compose builds and
 unadmitted images, Executor catalog and deployment, Hex model installation,

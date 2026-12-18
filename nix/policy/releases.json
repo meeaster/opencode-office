@@ -13,7 +13,7 @@
     "releaseDate": "2026-11-16T20:09:44Z",
     "hash": "sha256-gfVzwqCs5wz7l6pNAUwXy9YFywTLrQmtvHqvnAl5ro4=",
     "url": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.40.4.zip",
-    "metadata": "https://api.github.com/repos/aws/aws-cli/tags"
+    "metadata": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.40.4.zip.sig"
   },
   "https://codeload.github.com/anomalyco/baku/tar.gz/6f66abc372071d192bc8875b97ec1c2caf73a1df": {
     "source": "upstream-release",

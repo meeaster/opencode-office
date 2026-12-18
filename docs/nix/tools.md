@@ -35,8 +35,7 @@ is opt-in. Use the following keys, dropping old `aqua:`, `github:`, `npm:`,
 | [npm lock files](../../nix/modules/tools/locked.nix) | opencode-drive |
 
 TWG uses the screened `@atlassian/twg-cli-linux-x64` npm archive and checks
-the extracted binary against the publisher’s SHA-256. The AWS CLI ZIP remains
-[blocked](acquisition.md); locked nixpkgs falls below the 2.40.4 minimum.
+the extracted binary against the publisher’s SHA-256. The AWS CLI ZIP requires [signature verification and an observation period](acquisition.md#aws-cli-zip); locked nixpkgs falls below the 2.40.4 minimum.
 
 `office.tools.<id>.package` selects a different derivation. A custom package
 without explicit provenance appears as `configured` in the manifest, admission
@@ -139,10 +138,10 @@ them explicitly in services that do not load a login environment.
 
 **35 machine tools are required; 34 are individually admissible today**
 with the reviewed evidence. Rust awaits its six first-seen clocks. AWS CLI
-is a separate provider requirement, outside those 35, blocked pending the
-owner’s decision on its 2.40.4 floor. A functional pass for AWS CLI or ROCm
+is a separate provider requirement, outside those 35, pending its own
+72-hour observation at the 2.40.4 floor. A functional pass for AWS CLI or ROCm
 is fixture evidence only. The harness labels the exact files it realizes
-under simulated authority; no such pass admits the collection.
+under simulated age or authority; no such pass admits the collection.
 
 The [baseline](../../nix/modules/tools/baselines.nix) is comparison metadata,
 never a hold, a minimum or an acquisition exception. It covers 35 required tools from a legacy baseline of 37.

@@ -113,7 +113,8 @@ pass "fixture observations: no installer child; installed Claude launch, Hex mod
   cd "$HOME/ticker"
   echo 'throw "must not evaluate"' >flake.nix
   mkdir -p nix/policy
-  jq 'with_entries(select(.key|test("awscli.amazonaws.com|anoma.ly/release/browse")))' /src/nix/policy/releases.json >nix/policy/releases.json
+  jq 'with_entries(select(.key|test("awscli.amazonaws.com|anoma.ly/release/browse"))) |
+    .unsupported = (first(.[] | select(.url|startswith("https://awscli."))) | .url |= sub("x86_64";"aarch64"))' /src/nix/policy/releases.json >nix/policy/releases.json
   commit pins
 )
 rev=$(git -C "$HOME/ticker" rev-parse HEAD)
@@ -125,12 +126,13 @@ jq '.stateDir="/home/dev/input-test"' "$MANIFEST" >input-manifest
 export OFFICE_MANIFEST="$PWD/input-manifest"
 if office policy admit candidate --json >report; then fail "admitted module pins"; fi
 jq -e 'any(.paths[]; .path=="input ticker" and .evidence.kind=="first-seen-pending") and
- any(.paths[]; (.path|startswith("input ticker: https://awscli")) and .evidence.kind=="declared-unverified") and
+ any(.paths[]; (.path|startswith("input ticker: https://awscli")) and .evidence.kind=="first-seen-pending") and
  any(.paths[]; (.path|startswith("input ticker: https://anoma.ly")) and .evidence.kind=="first-seen-pending" and .evidence.eligibleFrom)' report || { cat report; fail "missing module policy"; }
 first=$(jq -er '.paths[]|select(.path=="input ticker")|.evidence.time' report)
 if fixture_admit $((73*3600000)) >report; then fail "admitted unsupported module pin"; fi
-jq -e '(.reasons|length)==1 and (.reasons[0]|startswith("input ticker: https://awscli"))' report
-pass "fixture observations: consumer blocked by input archive even after pending pin matures"
+jq -e '(.reasons|length)==1 and (.reasons[0]|startswith("input ticker: unsupported") and contains("unreviewed AWS CLI distribution")) and
+ any(.paths[]; (.path|startswith("input ticker: https://awscli")) and .evidence.kind=="first-seen" and (.classes|index("age")))' report
+pass "fixture observations: reviewed archive matures; unreviewed AWS platform stays blocked"
 (
   cd "$HOME/ticker"
   mkdir -p nix/modules/tools

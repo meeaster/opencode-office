@@ -31,9 +31,7 @@ let
     '';
   };
 in {
-  aws = release "aws" "2.40.4" "2026-11-16T20:09:44Z"
-    "sha256-gfVzwqCs5wz7l6pNAUwXy9YFywTLrQmtvHqvnAl5ro4="
-    "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.40.4.zip" (aws "aws" "aws");
+  aws = import ./cli.nix { inherit pkgs; };
   sam = release "sam" "1.175.0" "2026-12-10T01:36:05Z"
     "395d589b626b7e499679bf7f388a25bf827478f8de4c476771eb4acaa013b819"
     "https://github.com/aws/aws-sam-cli/releases/download/v1.175.0/aws-sam-cli-linux-x86_64.zip" (aws "sam" ".");
