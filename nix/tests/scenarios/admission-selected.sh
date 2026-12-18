@@ -44,17 +44,19 @@ jq -e '.ok and .tools.bat.status=="stock" and .tools["agent-browser"].status=="a
   ([.paths[]|select(.classes==["signed-cache"] and (.path|endswith("(nixpkgs)")))|.path|split(" ")[0]]|sort)==["chromium","shell-font"] and
   any(.paths[]; .path=="profile stock" and any(.evidence.leaves[]; .drv|endswith("-zsh-bat.tar.gz.drv")))' /out/stock.json
 pass "stock Chromium and shell font, named zsh archive and real browser release admitted"
-for name in aws gpu hidden falseStock recursive; do
+admit aws
+admit gpu
+for name in hidden falseStock recursive; do
   if admit "$name"; then fail "admitted $name"; fi
   jq '.reasons' "/out/$name.json"
 done
 jq -e 'any(.reasons[]; contains("false stock claim"))' /out/falseStock.json
 jq -e 'any(.reasons[]; contains("unsupported fixed output"))' /out/recursive.json
 pass "false stock metadata and direct recursive stock source refused"
-jq -e '.tools.ripgrep.status=="stock" and .tools["aws-cli"].status=="pending" and any(.paths[]; .path=="profile aws" and (.evidence.leaves | length)==1) and any(.reasons[]; contains("awscli.amazonaws.com") and contains("younger than 72 hours"))' /out/aws.json
-jq -e '.tools.baku.status=="pending" and any(.paths[]; .path=="profile gpu" and (.evidence.leaves | length)==9) and ([.reasons[]|select(contains("https://repo.radeon.com/") and endswith("younger than 72 hours"))]|length)==6' /out/gpu.json
+jq -e '.tools.ripgrep.status=="stock" and .tools["aws-cli"].status=="admitted" and any(.paths[]; .path=="profile aws" and (.evidence.leaves | length)==1) and any(.paths[]; (.path|contains("awscli.amazonaws.com")) and .evidence.kind=="upstream-publication")' /out/aws.json
+jq -e '.tools.baku.status=="admitted" and any(.paths[]; .path=="profile gpu" and (.evidence.leaves | length)==9) and ([.paths[]|select((.path|contains("https://repo.radeon.com/")) and .evidence.kind=="upstream-publication")]|length)==6' /out/gpu.json
 jq -e 'any(.reasons[]; contains("undeclared or changed fixed output"))' /out/hidden.json
-pass "same lock: AWS pending, WSL HIP pending; undeclared transitive home.packages fetch refused"
+pass "same lock: AWS and WSL HIP admitted; undeclared transitive home.packages fetch refused"
 admit bot || { jq .reasons /out/bot.json; fail "cloud bot admission"; }
 jq -e '.ok and .tools.opencode.status=="admitted" and any(.paths[]; .path=="profile bot" and (.evidence.leaves|length)==1)' /out/bot.json
 mv /out/bot.json /out/approved-bot.json

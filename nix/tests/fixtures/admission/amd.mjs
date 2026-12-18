@@ -16,6 +16,7 @@ const pins = Object.values(load("releases")).filter(p => p.url.startsWith(base))
 assert.equal(pins.length, 6)
 const stateDir = join(home, "fixture-state")
 const ledger = join(stateDir, "admission/first-seen.json")
+const dated = text => "Date: Tue, 01 Jan 2030 00:00:00 UTC\n" + text
 const start = Date.parse("2030-01-01T00:00:00Z")
 const boundary = start + 72 * 3_600_000
 const scenario = process.argv[2]
@@ -97,6 +98,16 @@ SHA256:
   assert.deepEqual(JSON.parse(read("calls")), [])
   process.stdout.write("PASS: unapproved key source refuses even a hand-written old record, without network\n")
   save("policy/amd.json", fixture)
+  sign(index, dated)
+  assert.ok(run("young", boundary - 1).every(r => !r.classes.includes("age")))
+  rmSync(stateDir, { recursive: true, force: true })
+  assert.ok(run("published", boundary, true).every(r => r.evidence.kind === "upstream-publication" &&
+    r.evidence.metadata === dist + "InRelease" && r.evidence.time === new Date(start).toISOString()))
+  writeFileSync("InRelease", read("InRelease").replace("2030", "2029"))
+  assert.ok(run("changed date", boundary).every(r => r.evidence.blocked?.includes("OpenPGP")))
+  sign(index, text => dated(text).replace("01 Jan", "32 Jan"))
+  reject("invalid date", /invalid publication date/)
+  process.stdout.write("PASS: signed AMD date bound to six pins at 72h, young, altered and invalid dates refused\n")
   sign()
   reject("bundle", /signing key mismatch/)
   sign(index, undefined, "wrong")

@@ -3,10 +3,10 @@ import { amdObserver } from "./admission-amd.ts"
 import { metadata } from "./admission-packages.ts"
 
 // Resolve the verifier even for a cached observation.
-export function observer(url: string, hex: string, version: string): (() => Promise<void>) & { reconfirm?: boolean; identity?: string } {
+export function observer(url: string, hex: string, version: string): (() => Promise<void | string>) & { metadata?: string; identity?: string } {
   if (url.startsWith("https://awscli.amazonaws.com/")) { return awsObserver(url, hex, version) }
   if (url.startsWith("https://repo.radeon.com/rocm/apt/")) {
-    return Object.assign(amdObserver(url, hex), { reconfirm: true })
+    return amdObserver(url, hex)
   }
   if (url.startsWith("https://static.rust-lang.org/dist/")) {
     return async () => {

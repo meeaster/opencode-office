@@ -23,8 +23,8 @@ pass "every public npm and Cargo receipt maps back to a direct or transitive loc
 if office policy admit /src --json >/out/policy-admit.json; then fail "unverified publication admitted"; fi
 jq -e '(.ok|not) and any(.paths[]; .evidence.kind=="github-release-api-time" and (.classes|index("age"))) and
   any(.paths[]; .evidence.kind=="first-seen-pending" and .evidence.eligibleFrom and (.classes|index("age")|not)) and
-  any(.paths[]; .evidence.kind=="first-seen-pending" and .evidence.eligibleFrom and (.path|contains("awscli.amazonaws.com"))) and
-  ([.reasons[] | select(startswith("https://repo.radeon.com/") and endswith("younger than 72 hours"))] | length == 6) and
+  any(.paths[]; .evidence.kind=="upstream-publication" and (.path|contains("awscli.amazonaws.com"))) and
+  ([.paths[] | select((.path|startswith("https://repo.radeon.com/")) and .evidence.kind=="upstream-publication")] | length == 6) and
   any(.paths[]; .evidence.name=="@atlassian/twg-cli-linux-x64" and (.classes|index("screened"))) and
   any(.paths[]; (.path|contains("anomalyco/baku/tar.gz/")) and .evidence.kind=="forge-event" and (.classes|index("age"))) and
   all(.paths[]|select(.evidence.kind=="declared-unverified"); .classes==[])' /out/policy-admit.json
@@ -36,6 +36,6 @@ jq -e '.ok and (.reasons == []) and any(.paths[]; .path | contains("oven-sh/bun"
 pass "fixture observations: repository admission includes project release pins"
 # Unlike the functional fixture, the production verifier rechecks the AMD index.
 OFFICE_MANIFEST="$HOME/compat-manifest" office policy admit /src --json >rechecked
-jq -e '.ok and ([.paths[]|select((.path|contains("repo.radeon.com/")) and .evidence.kind=="first-seen" and (.classes|index("age")))]|length==6) and
-  any(.paths[]; (.path|contains("awscli.amazonaws.com")) and .evidence.kind=="first-seen" and (.classes|index("age")))' rechecked
+jq -e '.ok and ([.paths[]|select((.path|contains("repo.radeon.com/")) and .evidence.kind=="upstream-publication" and (.classes|index("age")))]|length==6) and
+  any(.paths[]; (.path|contains("awscli.amazonaws.com")) and .evidence.kind=="upstream-publication" and (.classes|index("age")))' rechecked
 pass "production verifier reconfirms AMD and AWS against simulated observation times"

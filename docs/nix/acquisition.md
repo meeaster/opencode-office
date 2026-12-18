@@ -275,11 +275,12 @@ No approved bytes to compare? Stop. Never prefetch a new ZIP to start its clock.
 
 On every `policy admit`, require redirect-free HEAD with that object version
 and length, and the exact previously verified signature from the official
-endpoint. Only then record first observation in controller state, keyed by
-URL, ZIP digest and the complete binding. A generic URL+hash observation
-does not count. Wait at least 72 hours (longer if configured) from that
-observation and reconfirm before acquisition. Neither signing time,
-Last-Modified nor a cache hit supplies age. `policy check` only reads state.
+endpoint. Use S3's Last-Modified on that same signature response for age,
+never the ZIP header or signing time. Require at least 72 hours (longer if
+configured). If absent from the start, use local first observation keyed by
+URL, ZIP digest and complete binding. A generic URL+hash record does not
+count. Reconfirm before acquisition; conflicting evidence blocks admission.
+`policy check` only reads state.
 
 Nix fixes the ZIP SHA-256. Before extraction a fresh isolated GnuPG home
 checks the pinned key, one good binary SHA-512 signature by that exact
@@ -291,9 +292,8 @@ the ZIP already in the test store, verifies and runs the shared package.
 ### Other outstanding releases
 
 The [ROCm verifier](amd.md) covers comgr, hip-runtime-amd,
-hsa-rocr, rocm-core, rocminfo and rocprofiler-register. Each starts pending
-after verification against AMD's signed APT index and needs at least 72 hours
-from its own observation. AWS CLI and Browse 0.4.0 also need local observation when publication evidence is unavailable.
+hsa-rocr, rocm-core, rocminfo and rocprofiler-register. Each requires at least 72 hours from
+the signed InRelease Date or, without it, local observation. AWS CLI and Browse 0.4.0 also need local observation when publication evidence is unavailable.
 Pending or unsupported pins block the **whole-collection audit** and affect
 profiles that select them. Unsupported URLs
 remain blocked even with an old first-seen record. `admission-cli` exports the

@@ -126,12 +126,12 @@ jq '.stateDir="/home/dev/input-test"' "$MANIFEST" >input-manifest
 export OFFICE_MANIFEST="$PWD/input-manifest"
 if office policy admit candidate --json >report; then fail "admitted module pins"; fi
 jq -e 'any(.paths[]; .path=="input ticker" and .evidence.kind=="first-seen-pending") and
- any(.paths[]; (.path|startswith("input ticker: https://awscli")) and .evidence.kind=="first-seen-pending") and
+ any(.paths[]; (.path|startswith("input ticker: https://awscli")) and .evidence.kind=="upstream-publication") and
  any(.paths[]; (.path|startswith("input ticker: https://anoma.ly")) and .evidence.kind=="first-seen-pending" and .evidence.eligibleFrom)' report || { cat report; fail "missing module policy"; }
 first=$(jq -er '.paths[]|select(.path=="input ticker")|.evidence.time' report)
 if fixture_admit $((73*3600000)) >report; then fail "admitted unsupported module pin"; fi
 jq -e '(.reasons|length)==1 and (.reasons[0]|startswith("input ticker: unsupported") and contains("unreviewed AWS CLI distribution")) and
- any(.paths[]; (.path|startswith("input ticker: https://awscli")) and .evidence.kind=="first-seen" and (.classes|index("age")))' report
+ any(.paths[]; (.path|startswith("input ticker: https://awscli")) and .evidence.kind=="upstream-publication" and (.classes|index("age")))' report
 pass "fixture observations: reviewed archive matures; unreviewed AWS platform stays blocked"
 (
   cd "$HOME/ticker"

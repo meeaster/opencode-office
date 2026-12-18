@@ -41,7 +41,10 @@ identity, then SHA-256 and byte length of `main/binary-amd64/Packages` before
 parsing. One snapshot serves the process. Each URL must match a unique
 package, version, architecture, filename, size and pin digest, plus an exact
 redirect-free HEAD with matching length. Nix still checks downloaded bytes.
-Neither signature nor HEAD is a malware scan or an independent publication time.
+Use the authenticated InRelease Date as publication evidence only after all
+these checks. A young date blocks even a mature observation. An invalid or
+changed signature blocks admission; a missing date without prior publication
+evidence leaves the local clock in force. Neither check is a malware scan.
 
 The owner trusts the account and all writers of
 `<stateDir>/admission/first-seen.json`. This private file is not tamper-evident:
@@ -59,10 +62,9 @@ trusted state's `admission/first-seen.json` via `observeExact`. Each key is
 `<exact URL>#sha256=<lowercase hex>` and the value is
 `{"kind":"first-seen","time":"<UTC observation time>","metadata":"<exact URL>"}`.
 Use the same protected state on subsequent admissions. Ordinary `policy admit`
-reconfirms the signed metadata even for an existing observation. `eligible` requires
+reconfirms the signed metadata even for an existing observation. Fallback requires
 at least 72 hours from the actual observation, or longer under stricter policy.
-`policy check` does not write observations. Publisher dates and research
-captures cannot start this clock.
+`policy check` does not write observations. Research captures cannot start this clock.
 
 Run `nix/tests/run.sh --plan admission-amd` then `nix/tests/run.sh admission-amd`
 for evaluation and a disposable signed repository with a fixture clock.

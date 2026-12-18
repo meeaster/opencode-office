@@ -8,7 +8,8 @@ import { atomic } from "./commands/secrets.ts"
 
 type HttpAuthority = { metadata: string; published: (response: Response) => Promise<string | undefined> }
 
-type Authority = HttpAuthority | { endpoints: Array<string>; digest: string }
+type VerifiedAuthority = { metadata: string; confirm: () => Promise<void | string> }
+type Authority = HttpAuthority | VerifiedAuthority | { endpoints: Array<string>; digest: string }
 
 function timestamp(value: unknown) {
   return value === undefined || value === null ? undefined : string(value)
@@ -126,6 +127,17 @@ async function httpPublication(authority: HttpAuthority) {
   return { metadata: authority.metadata, published: await authority.published(response) }
 }
 
+// Read the date from the same response whose bytes the observer authenticated.
+async function verifiedPublication(authority: VerifiedAuthority) {
+  const value = await authority.confirm()
+  if (value === undefined) { return }
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime()) || date.toUTCString() !== value) {
+    throw new Error("invalid publication date")
+  }
+  return { metadata: authority.metadata, published: date.toISOString() }
+}
+
 // Admission refreshes even when a first-seen clock has matured. Persist refusals
 // too: offline runtime checks must not silently fall back after a newer push.
 export async function refreshPublication(state: string, key: string, authority: Authority) {
@@ -134,8 +146,12 @@ export async function refreshPublication(state: string, key: string, authority: 
   const save = (time: unknown, blocked: boolean) => atomic(receipt(state, key),
     JSON.stringify({ key, metadata, time: time ?? null, blocked }))
   try {
-    const result = "endpoints" in authority ? githubPublication(authority.endpoints, authority.digest) : await httpPublication(authority)
-    if (result?.published === undefined) { return }
+    const result = "endpoints" in authority ? githubPublication(authority.endpoints, authority.digest) :
+      "confirm" in authority ? await verifiedPublication(authority) : await httpPublication(authority)
+    if (result?.published === undefined) {
+      if ("confirm" in authority && old) { throw new Error("missing publication date") }
+      return
+    }
     metadata = result.metadata
     const { published } = result
     // Hub reports sub-millisecond precision. Never round publication down.

@@ -167,16 +167,17 @@ async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: 
   }
   const confirm = observer(p.url, hex, p.version)
   const key = `${p.url}#sha256=${hex}` + (confirm.identity ? `&binding=${confirm.identity}` : "")
+  const authority = confirm.metadata ? { metadata: confirm.metadata, confirm } : archiveAuthority(p.url, hex, p.version)
   let evidence = observations(m.stateDir)[key]
-  if (observe && (!evidence || verify || confirm.reconfirm)) {
-    await confirm()
+  if (observe && (!evidence || verify || confirm.metadata)) {
+    if (authority && "confirm" in authority) { await refreshPublication(m.stateDir, key, authority) }
+    else { await confirm() }
     evidence = observeExact(m.stateDir, key, p.url)
     now = Date.now()
   }
   if (!evidence || evidence.metadata !== p.url) { throw new Error("declared-unverified: no verified publication or observation") }
-  const authority = archiveAuthority(p.url, hex, p.version)
   if (authority) {
-    if (observe) { await refreshPublication(m.stateDir, key, authority) }
+    if (observe && !("confirm" in authority)) { await refreshPublication(m.stateDir, key, authority) }
     const published = publicationAge(m.stateDir, key, authority, hours, now)
     if (published) { return { ...published, hash: hex } }
   }

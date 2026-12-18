@@ -84,7 +84,8 @@ async function snapshot(base: string, suite: string, origin: string, version: st
   if (entries[0][1] !== String(data.length) || entries[0][0] !== createHash("sha256").update(data).digest("hex")) {
     throw new Error("AMD index hash or size mismatch")
   }
-  return new TextDecoder("utf-8", { fatal: true }).decode(data).trimEnd().split(/\n\n+/).map(fields)
+  const rows = new TextDecoder("utf-8", { fatal: true }).decode(data).trimEnd().split(/\n\n+/).map(fields)
+  return { rows, date: release.get("date") }
 }
 
 // One policy command per helper process. Cache even failure, never an age.
@@ -108,8 +109,8 @@ export function amdObserver(url: string, hex: string) {
   const size = string(pin.size)
   if (url !== base + `pool/main/${name[0]}/${name}/${name}_${string(pin.version)}_amd64.deb` ||
       !/^[1-9]\d*$/.test(size) || !/^[a-f0-9]{64}$/.test(hex)) { throw new Error("invalid AMD pin") }
-  return async () => {
-    const rows = await (packages ??= snapshot(base, suite, origin, version, fingerprint))
+  return Object.assign(async () => {
+    const { rows, date } = await (packages ??= snapshot(base, suite, origin, version, fingerprint))
     const matches = rows.filter(r => r.get("filename") === filename || r.get("package") === name)
     const row = matches[0]
     if (matches.length !== 1 || row.get("package") !== name || row.get("version") !== pin.version ||
@@ -119,5 +120,6 @@ export function amdObserver(url: string, hex: string) {
     }
     const response = await request(url, "HEAD")
     if (response.headers.get("content-length") !== size) { throw new Error("AMD artifact size mismatch") }
-  }
+    return date?.replace(/ UTC$/, " GMT")
+  }, { metadata: base + "dists/" + suite + "/InRelease" })
 }

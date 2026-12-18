@@ -52,7 +52,7 @@ url=$(jq -er .url "$pin")
 state=$(jq -er .stateDir "$MANIFEST")/admission
 mkdir -p "$state"
 jq -n --arg url "$url" --arg hash "$sha" '{($url+"#sha256="+$hash): {kind:"first-seen",time:"2001-01-01T00:00:00Z",metadata:$url}}' >"$state/first-seen.json"
-if office policy admit candidate --json >/out/aws-admit.json; then fail "accepted legacy observation"; fi
-jq -e --arg url "$url" '.reasons==[$url+": younger than 72 hours"] and any(.paths[]; .path==$url and .evidence.kind=="first-seen-pending" and .evidence.eligibleFrom)' /out/aws-admit.json
+office policy admit candidate --json >/out/aws-admit.json
+jq -e --arg url "$url" '.ok and any(.paths[]; .path==$url and .evidence.kind=="upstream-publication" and .evidence.metadata==($url+".sig") and (.classes|index("age")))' /out/aws-admit.json
 jq -e --arg url "$url" --arg hash "$sha" 'length==2 and any(keys[]; startswith($url+"#sha256="+$hash+"&binding="))' "$state/first-seen.json"
-pass "packaged helper starts a new signed-object observation despite old generic record"
+pass "packaged helper verifies AWS signature publication independently of old generic record"

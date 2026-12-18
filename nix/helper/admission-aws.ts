@@ -30,5 +30,6 @@ export function awsObserver(url: string, hex: string, version: string) {
     if (digest(new Uint8Array(await signature.arrayBuffer())) !== binding.signature) {
       throw new Error("AWS CLI signature mismatch")
     }
-  }, { reconfirm: true, identity: digest(JSON.stringify(binding)) })
+    return signature.headers.get("last-modified") ?? undefined
+  }, { metadata: url + ".sig", identity: digest(JSON.stringify(binding)) })
 }
