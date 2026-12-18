@@ -87,7 +87,8 @@ no native agent updater is called.
   template; npm uses registry metadata for the platform package. The helper
   checks stable versions, consumer floors and holds, publication time and
   (on GitHub) asset creation time against the strictest applicable age, at
-  least 72 hours. It skips too-young releases and tries older candidates.
+  least 72 hours by default. Discovery respects `office.tools.<name>.minAgeHours`
+  for that release. It skips too-young releases and tries older candidates.
   Missing digests or unexpected publisher URLs block discovery. No payload is
   fetched here. The sorted lock records versions, publisher times, URLs and
   SRI hashes, never private observations or screening receipts.

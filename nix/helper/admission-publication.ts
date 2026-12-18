@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { object, parse, string } from "./admission-json.ts"
 import { age, releaseTime } from "./admission-packages.ts"
+import type { Age } from "./admission-packages.ts"
 import { atomic } from "./commands/secrets.ts"
 
 type Authority = { metadata: string; published: (response: Response) => Promise<string | undefined> }
@@ -103,7 +104,7 @@ export async function refreshPublication(state: string, key: string, authority: 
   }
 }
 
-export function publicationAge(state: string, key: string, authority: Authority, hours: number, now: number) {
+export function publicationAge(state: string, key: string, authority: Authority, hours: Age, now: number) {
   const record = previous(state, key, authority)
   if (!record) { return }
   if (record.blocked !== false) { throw new Error("conflicting publication evidence") }

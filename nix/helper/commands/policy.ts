@@ -9,7 +9,7 @@ import { atomic } from "./secrets.ts"
 import { acquisitions } from "./compose.ts"
 import type { Project } from "./compose.ts"
 import { TooYoung, age, artifact, covered, inventory, parseLedger, policyPath, publication, screen } from "../admission-packages.ts"
-import type { Ledger } from "../admission-packages.ts"
+import type { Age, Ledger } from "../admission-packages.ts"
 import { assetEvidence } from "../admission-authority.ts"
 import { eligible, gitAge, observations, observeExact, ownerInput, Pending, source } from "../admission-git.ts"
 import type { GitPolicy, Lock } from "../admission-git.ts"
@@ -40,7 +40,7 @@ type Admission = GitPolicy & Images & {
   admissionBin?: string
   lockedInputs: Record<string, Lock>
   releases: Record<string, Pin>
-  tools: Record<string, { floors: Record<string, string>; provenance: Pin; version: string }>
+  tools: Record<string, { minAgeHours?: number | null; recipe?: string | null; floors: Record<string, string>; provenance: Pin; version: string }>
   acquisitions?: Record<string, Pin>
   workspace?: Record<"repos" | "references", Record<string, { usage: string; ref: string; url: string }>>
   compose?: Project
@@ -134,7 +134,7 @@ function recipeRelease(m: Admission, pin: Pin) {
 }
 
 // Only the reviewed manifest and fixed public API paths authorize metadata requests.
-async function release(m: Admission, p: Pin, hours: number, now: number, verify: boolean, observe: boolean) {
+async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: number, verify: boolean, observe: boolean) {
   releaseURL(m, p)
   const known = m.releases[p.url]
   if (known && (sri(hash(known) ?? "") !== sri(hash(p) ?? "") || known.version !== p.version || known.releaseDate !== p.releaseDate)) {
@@ -144,7 +144,7 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
   if (git) {
     const repo = `github:${git[1]}`
     const sources = m.policy.sources
-    const policy = { ...m.policy, minimumReleaseAgeHours: hours, sources: { ...sources, flakes: [...sources.flakes, repo] } }
+    const policy = { ...m.policy, minimumReleaseAgeHours: gitHours, sources: { ...sources, flakes: [...sources.flakes, repo] } }
     return gitAge({ ...m, policy }, repo, git[2], observe, verify, Date.now)
   }
   const gh = p.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\//)
@@ -171,6 +171,7 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
   if (observe && (!evidence || verify || confirm.reconfirm)) {
     await confirm()
     evidence = observeExact(m.stateDir, key, p.url)
+    now = Date.now()
   }
   if (!evidence || evidence.metadata !== p.url) { throw new Error("declared-unverified: no verified publication or observation") }
   const authority = archiveAuthority(p.url, hex, p.version)
@@ -227,7 +228,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   }
   let ledger: Ledger = {}
   const classes = ["source-approved", "locked", "age"]
-  async function pin(id: string, p: Pin, floor: number) {
+  async function pin(id: string, p: Pin, dependencies: number, floor: Age = dependencies) {
     const label = id === p.url ? id : `${id} ${p.version} (${p.source}) ${p.url ?? ""}`
     await check(p.source === "upstream-release" ? label : id, async () => {
       if (!admit && p.source === "configured") {
@@ -239,7 +240,7 @@ export default async function policy(m: Admission, args: Array<string>) {
         const lock = m.lockedInputs[id]
         if (!lock) { throw new Error("missing local tool input") }
         const repo = source(lock)
-        const policy = { ...m.policy, minimumReleaseAgeHours: floor }
+        const policy = { ...m.policy, minimumReleaseAgeHours: dependencies }
         const evidence = await gitAge({ ...m, policy }, repo, lock.rev, false, false, now)
         row(label, classes, { ...evidence, repo, rev: lock.rev })
         return
@@ -262,15 +263,15 @@ export default async function policy(m: Admission, args: Array<string>) {
         covered(a, ledger, floor, now)
         row(label, [...classes, "screened"], { kind: "registry-publish-time", ...receipt })
         for (const url of p.artifacts ?? []) {
-          const r = covered(ledger[url], ledger, floor, now)
+          const r = covered(ledger[url], ledger, dependencies, now)
           row(url, [...classes, "screened"], { kind: "registry-publish-time", ...r })
         }
       } else {
         if (p.source !== "upstream-release") { throw new Error("unapproved acquisition type") }
-        row(label, classes, await release(m, p, floor, now, verify, admit))
+        row(label, classes, await release(m, p, floor, dependencies, now, verify, admit))
       }
     }, p.source === "upstream-release" ? "declared-unverified" : "blocked")
-    for (const [i, child] of (p.dependencies ?? []).entries()) { await pin(`${id} dependency ${i + 1}`, child, floor) }
+    for (const [i, child] of (p.dependencies ?? []).entries()) { await pin(`${id} dependency ${i + 1}`, child, dependencies) }
   }
 
   await check("policy", async () => {
@@ -361,7 +362,7 @@ export default async function policy(m: Admission, args: Array<string>) {
         const minimum = Math.max(hours, floor(policy.minimumReleaseAgeHours))
         if (selected.compose) { await inspectImages(root, "", minimum) }
         const declared = new Map<string, Request>()
-        const upstream = new Map<string, { request: Request; hours: number }>()
+        const upstream = new Map<string, { request: Request; hours: Age }>()
         ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
         function declare(p: Pin) {
           if (p.source === "upstream-release" || p.source === "npm" || p.source === "cargo") {
@@ -393,13 +394,20 @@ export default async function policy(m: Admission, args: Array<string>) {
           await check(id, async () => {
             const consumers = Object.keys(object(t.floors))
             const ages = object(policy.ages)
-            const required = Math.max(minimum, ...consumers.flatMap(key => [floor(m.policy.ages[key] ?? 0), floor(ages[key] ?? 0)]))
+            const consumer = Math.max(0, ...consumers.flatMap(key => [floor(m.policy.ages[key] ?? 0), floor(ages[key] ?? 0)]))
+            const required = Math.max(minimum, consumer)
+            // A candidate cannot grant itself an exception or relabel a different release.
+            const trusted = m.tools?.[id]
+            const sameTool = t.source === "upstream" ? trusted?.recipe === t.recipe :
+              !trusted?.recipe && trusted?.provenance?.url === provenance.url
+            const applied = sameTool ? trusted?.minAgeHours : null
+            const primary = { toolHours: Math.max(consumer, floor(applied ?? hours), floor(t.minAgeHours ?? policy.minimumReleaseAgeHours)) }
             if (string(t.version) !== provenance.version || (t.hold !== undefined && t.hold !== null && t.hold !== t.version)) { throw new Error("version or hold mismatch") }
             if (t.source === "upstream") {
               lock ??= selectedLock(root, selected.toolsLock)
               const request = lockedRequest(lock, string(t.recipe), m.admissionRecipes, system, provenance)
               declared.set(request.url, request)
-              upstream.set(id, { request, hours: required })
+              upstream.set(id, { request, hours: primary })
               if (provenance.source === "npm") { return }
             }
             if (provenance.source === "nixpkgs" || provenance.source === "configured") {
@@ -412,7 +420,7 @@ export default async function policy(m: Admission, args: Array<string>) {
             }
             const p = parsePin(provenance)
             if (t.source !== "upstream") { declare(p) }
-            await pin(id, p, required)
+            await pin(id, p, required, primary)
           })
           tools[id] = reasons.length > start ? refusal(start) :
             { status: t.hold ? "held" : provenance.source === "nixpkgs" ? "stock" : "admitted", reason: "selected evidence verified" }
@@ -503,7 +511,8 @@ export default async function policy(m: Admission, args: Array<string>) {
     ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
     for (const [id, t] of Object.entries(m.tools)) {
       if (t.provenance.version !== t.version) { reasons.push(`${id}: mismatched version`) }
-      await pin(id, t.provenance, Math.max(hours, ...Object.keys(t.floors).map(k => m.policy.ages[k] ?? hours)))
+      const consumer = Math.max(0, ...Object.keys(t.floors).map(k => floor(m.policy.ages[k] ?? 0)))
+      await pin(id, t.provenance, Math.max(hours, consumer), { toolHours: Math.max(consumer, floor(t.minAgeHours ?? hours)) })
     }
     for (const [id, p] of Object.entries(m.acquisitions ?? {})) { await pin(id, p, hours) }
     for (const group of ["repos", "references"] as const) {

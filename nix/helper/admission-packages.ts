@@ -36,10 +36,20 @@ export function releaseTime(time: string) {
   return t
 }
 
-export function age(time: string, hours: number, now: number) {
+// Plain policy values always retain the third-party floor.
+export type Age = number | { toolHours: number }
+
+export function minimumHours(rule: Age) {
+  const hours = typeof rule === "number" ? Math.max(72, rule) : rule.toolHours
+  if (!Number.isSafeInteger(hours) || hours < 0) { throw new Error("invalid age floor") }
+  return hours
+}
+
+export function age(time: string, rule: Age, now: number) {
+  const hours = minimumHours(rule)
   const t = releaseTime(time)
   if (t > now) { throw new Error("future time") }
-  const eligible = t + Math.max(72, hours) * 3_600_000
+  const eligible = t + hours * 3_600_000
   if (!Number.isFinite(eligible) || !Number.isFinite(now)) { throw new Error("invalid release clock") }
   if (eligible > now) { throw new TooYoung(new Date(eligible).toISOString(), hours) }
 }
@@ -134,7 +144,7 @@ export function inventory(root: string) {
   return [...set.values()].sort((a, b) => a.url.localeCompare(b.url))
 }
 
-export function covered(pin: Artifact, ledger: Ledger, hours: number, now: number) {
+export function covered(pin: Artifact, ledger: Ledger, hours: Age, now: number) {
   const r = ledger[pin.url]
   if (!r || r.source !== pin.source || r.version !== pin.version || r.name !== pin.name ||
     r.integrity !== pin.integrity || r.url !== pin.url || r.sfw !== "1.16.0" || r.verdict !== "allowed") {
@@ -142,7 +152,8 @@ export function covered(pin: Artifact, ledger: Ledger, hours: number, now: numbe
   }
   const time = Date.parse(r.admitted)
   if (!Number.isFinite(time) || time > now) { throw new Error("invalid admission timestamp") }
-  age(r.releaseDate, 72, time)
+  // Stricter consumer waits apply at use; the receipt must still have been eligible when screened.
+  age(r.releaseDate, { toolHours: Math.min(72, minimumHours(hours)) }, time)
   age(r.releaseDate, hours, now)
   return r
 }
@@ -183,7 +194,7 @@ async function parallel<T>(items: Array<T>, fn: (item: T) => Promise<void>) {
   }))
 }
 
-export async function screen(pins: Array<Artifact>, bin: string, hours: number, query = metadata, policyDir?: string,
+export async function screen(pins: Array<Artifact>, bin: string, hours: Age, query = metadata, policyDir?: string,
   standalone?: { file: string; published: string }) {
   const dates = new Map<string, string>()
   await parallel(pins, async pin => {

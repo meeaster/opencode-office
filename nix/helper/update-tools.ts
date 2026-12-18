@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { list, object, parse, string } from "./admission-json.ts"
+import { minimumHours } from "./admission-packages.ts"
 import type { Office } from "./update-discovery.ts"
 
 interface Artifact { url: string; hash: string }
@@ -78,7 +79,8 @@ export async function select(m: Office, tool: Office["tools"][string], previous:
   now: number, get: Metadata, deferred: Array<string>) {
   const id = string(tool.recipe)
   const { feed, assets, kind, url } = recipe(m, id, previous)
-  const minimum = Math.max(72, m.policy.minimumReleaseAgeHours, ...Object.keys(tool.floors).map(key => m.policy.ages[key] ?? 0))
+  const base = typeof tool.minAgeHours === "number" ? { toolHours: tool.minAgeHours } : m.policy.minimumReleaseAgeHours
+  const minimum = Math.max(minimumHours(base), ...Object.keys(tool.floors).map(key => m.policy.ages[key] ?? 0))
   const cutoff = now - minimum * 3_600_000
   if (!Number.isFinite(cutoff)) { throw new Error("invalid release age") }
   if (previous && previous.version !== tool.version) { throw new Error("applied version differs from tools.lock.json") }

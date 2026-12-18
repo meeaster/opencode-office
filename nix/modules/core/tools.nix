@@ -32,6 +32,11 @@ let
         exposed = mkOption { type = types.package; default = config.package; internal = true; };
         floors = mkOption { type = types.attrsOf types.str; default = {}; };
         bins = mkOption { type = types.listOf (types.strMatching "[a-zA-Z0-9_+.-]+"); default = []; };
+        minAgeHours = mkOption {
+          type = types.nullOr types.ints.unsigned;
+          default = null;
+          description = "Minimum hours for this tool's primary release only; null inherits the office policy.";
+        };
         hold = mkOption { type = types.nullOr types.str; default = null; };
         provenance = mkOption {
           type = (pkgs.formats.json {}).type;
@@ -84,7 +89,7 @@ in {
       }) t.floors) tools);
     home.packages = lib.mapAttrsToList verified tools;
     office.manifest.tools = lib.mapAttrs (_: t: {
-      inherit (t) floors hold provenance recipe;
+      inherit (t) floors hold minAgeHours provenance recipe;
       source = if t.recipe == null then t.provenance.source else t.source;
       version = lib.getVersion t.package;
       bins = lib.genAttrs t.bins (bin: "${lib.getBin t.exposed}/bin/${bin}");

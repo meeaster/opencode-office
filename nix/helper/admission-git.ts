@@ -5,7 +5,8 @@ import { atomic } from "./commands/secrets.ts"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { age, metadata } from "./admission-packages.ts"
+import { age, metadata, minimumHours } from "./admission-packages.ts"
+import type { Age } from "./admission-packages.ts"
 
 export interface GitRecord {
   reachable?: string
@@ -66,14 +67,15 @@ export class Pending extends Error {
   }
 }
 
-export function eligible(evidence: GitRecord, hours: number, now: number) {
+export function eligible(evidence: GitRecord, rule: Age, now: number) {
+  const hours = minimumHours(rule)
   if (!Number.isFinite(now)) { throw new Error("invalid admission clock") }
-  const start = Date.parse(evidence.time) + Math.max(hours, 72) * 3_600_000
+  const start = Date.parse(evidence.time) + hours * 3_600_000
   if (evidence.kind === "first-seen" && Number.isFinite(start) && start > now) {
-    age(evidence.time, hours, start)
+    age(evidence.time, rule, start)
     throw new Pending(evidence, new Date(start).toISOString(), hours)
   }
-  age(evidence.time, hours, now)
+  age(evidence.time, rule, now)
   return evidence
 }
 

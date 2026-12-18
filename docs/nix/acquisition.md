@@ -152,6 +152,15 @@ admission state, store and daemon. A hash does not establish screening.
 | Python / user package managers | No Office-owned pip lock. Office's interactive firewall wrappers refuse pip, pip3, uv and uvx except for `--version`. | Arbitrary user processes outside the wrappers are outside this boundary. Interactive wrappers aren't Nix build protection. |
 
 `office.policy.minimumReleaseAgeHours` defaults to 72 and cannot be lowered.
+For an owner-designated tool, set `office.tools.opencode.minAgeHours = 0;`
+(or another nonnegative whole number of hours) in both the trusted controller
+and the selected profile. Each side defaults to its global minimum; the longer
+wait wins. The tool name and recipe must match, or for a fixed release like
+`browse`, the name and reviewed URL must match. Zero still requires independent
+time evidence, approved sources, exact hashes and all applicable signature and
+Socket Firewall checks. Only the primary release gets the override. Dependencies,
+companion archives, Git inputs, images and directory-wide audits keep their floors.
+
 `office.policy.ages` raises the floor for named tool consumers. Profile admission takes the maximum of the trusted and candidate floors for the selected consumers. The directory audit applies the strictest configured consumer age to all package and direct-release pins. Extend the
 built-in source lists in the **trusted** profile, for example:
 

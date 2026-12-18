@@ -22,5 +22,7 @@ in {
     recipes = "${../modules/tools/recipes}";
     inherit (pkgs.stdenv.hostPlatform) system;
   };
-  tools = lib.mapAttrs (_: t: { inherit (t) source recipe hold floors; }) o.tools;
+  tools = lib.mapAttrs (_: t:
+    { inherit (t) source recipe hold floors; }
+    // lib.optionalAttrs (t.minAgeHours != null) { inherit (t) minAgeHours; }) o.tools;
 }

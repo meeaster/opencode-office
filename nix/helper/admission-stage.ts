@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { object, parse, string } from "./admission-json.ts"
 import { artifact, covered, parseLedger, policyPath, publication, screen } from "./admission-packages.ts"
+import type { Age } from "./admission-packages.ts"
 import type { Request } from "./admission-profile.ts"
 import { atomic } from "./commands/secrets.ts"
 
@@ -76,7 +77,7 @@ export function npmReceipt(state: string, url: string, hash: string) {
 }
 
 export async function stage(m: { stateDir: string; admissionBin?: string }, request: Request,
-  hours: number, path: string, options: Array<string>, refresh: boolean) {
+  hours: Age, path: string, options: Array<string>, refresh: boolean) {
   const { hash, url } = request
   const recipe = object(request.recipe)
   const pin = object(request.pin)

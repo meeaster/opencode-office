@@ -25,7 +25,7 @@ export interface Office extends Manifest {
     preflightCommand: Array<string>
   }
   policy: { minimumReleaseAgeHours: number; ages: Record<string, number>; sources?: { flakes: Array<string> } }
-  tools: Record<string, Manifest["tools"][string] & { source: string; recipe: string | null; hold: string | null; floors: Record<string, string> }>
+  tools: Record<string, Manifest["tools"][string] & { minAgeHours?: number | null; source: string; recipe: string | null; hold: string | null; floors: Record<string, string> }>
   claude?: { provision: boolean }
 }
 
