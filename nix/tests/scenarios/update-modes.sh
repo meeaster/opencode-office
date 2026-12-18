@@ -64,7 +64,7 @@ await update(m, args, async url => {
     }}]))
     return {name,versions,time:{"1.0.0":old,"1.1.0":old}}
   }
-  assert.equal(url, "https://api.github.com/repos/anomalyco/opencode/releases?per_page=100")
+  assert.equal(url, "https://api.github.com/repos/anomalyco/opencode/releases?per_page=10")
   const versions = mode==="seed" ? ["2.5.1"] : ["2.5.1","2.5.3","2.5.2"]
   return versions.map(version=>{
     const name = "opencode-linux-x64.tar.gz"

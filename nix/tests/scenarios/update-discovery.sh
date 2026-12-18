@@ -47,8 +47,35 @@ assert.equal(eligible.changes.length,2)
 assert.equal(eligible.candidates.opencode.version,"2.5.2")
 assert.equal(requests.length,7)
 console.log("PASS: fixture observations: backdated commit and release deferred at 71h59m, eligible at 72h from first sight/publication; metadata only")
+const listing = "https://api.github.com/repos/anomalyco/opencode/releases?per_page=10"
+async function scan(target, fault) {
+  const calls = []
+  const result = await discover({...m,update:{...m.update,inputs:{}}},lock,pins.tools,{},()=>now+72*3600000,async url => {
+    const page = Number(new URL(url).searchParams.get("page") ?? "1")
+    calls.push(page)
+    assert.equal(url,listing+(page===1?"":"&page="+page))
+    if (page===2 && fault && calls.length===2) {
+      if (fault==="timeout") throw new DOMException("deadline","TimeoutError")
+      return get(url)
+    }
+    const rows = Array.from({length:10},(_,i)=>({...release,tag_name:`v3.${page}.${i}`,prerelease:true}))
+    if (page===target) rows[9]=release
+    return rows
+  })
+  if (target<=20) assert.equal(result.candidates.opencode?.version,"2.5.2")
+  else assert.match(result.outcomes["pin opencode"],/^blocked: no eligible opencode release found within 20 pages/)
+  return calls
+}
+assert.deepEqual(await scan(1),[1])
+assert.deepEqual(await scan(3),[1,2,3])
+assert.deepEqual(await scan(21),Array.from({length:20},(_,i)=>i+1))
+failure=504
+for (const fault of ["server","timeout"]) assert.deepEqual(await scan(3,fault),[1,2,2,3])
+console.log("PASS: lazy GitHub pages, release cap and one retry of the failed page")
 for (failure of [429, 500, 504, 403, 404]) {
+  requests.length = 0
   const result = await check(now)
+  assert.equal(requests.filter(path => path.endsWith('/releases')).length,failure>=500?2:1)
   const status = failure === 429 || failure >= 500 ? "retry" : "blocked"
   assert.equal(result.outcomes["pin opencode"], status+": publisher metadata: HTTP "+failure)
   assert.deepEqual(result.candidates,{})

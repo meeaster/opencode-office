@@ -15,6 +15,29 @@ const sri = /^(sha256-[A-Za-z0-9+/]{43}=|sha512-[A-Za-z0-9+/]{86}==)$/
 const npm = /^(?:@[\w-]+\/)?[\w-][\w.-]*$/
 const github = /^[\w-]+\/[\w-][\w.-]*$/
 
+const pageSize = 10
+const pageLimit = 20
+
+export function networkCode(error: unknown) {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error
+  if (cause instanceof Error) {
+    return "code" in cause && typeof cause.code === "string" ? cause.code : cause.name
+  }
+}
+
+async function releasePage(get: Metadata, feed: string, page: number) {
+  const suffix = page === 1 ? "" : `&page=${page}`
+  const url = `https://api.github.com/repos/${feed}/releases?per_page=${pageSize}${suffix}`
+  try {
+    return await get(url)
+  } catch (error) {
+    const code = networkCode(error)
+    const serverError = error instanceof Error && "status" in error && typeof error.status === "number" && error.status >= 500
+    if (!serverError && code !== "TimeoutError" && code !== "ETIMEDOUT") { throw error }
+    return get(url)
+  }
+}
+
 export function date(value: unknown) {
   if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value) ||
       !Number.isFinite(Date.parse(value))) { throw new Error("invalid metadata date") }
@@ -122,8 +145,7 @@ export async function select(m: Office, tool: Office["tools"][string], previous:
     const template = Object.values(assets)[0].split("/")[0]
     const first = new Set<string>()
     for (let page = 1; ; page++) {
-      const suffix = page === 1 ? "" : `&page=${page}`
-      const releases = list(await get(`https://api.github.com/repos/${feed}/releases?per_page=100${suffix}`)).map(object)
+      const releases = list(await releasePage(get, feed, page)).map(object)
       const rows = releases.flatMap(release => {
         const tag = string(release.tag_name)
         const version = tag.match(/\d+\.\d+\.\d+/)?.[0]
@@ -146,7 +168,8 @@ export async function select(m: Office, tool: Office["tools"][string], previous:
         }))
         if (!young(version, latest)) { return { version, published, systems } }
       }
-      if (releases.length < 100 || (!tool.hold && previous && releases.some(r => r.tag_name === template.replace("{version}", previous.version)))) { break }
+      if (releases.length < pageSize || (!tool.hold && previous && releases.some(r => r.tag_name === template.replace("{version}", previous.version)))) { break }
+      if (page === pageLimit) { throw new Error(`no eligible ${id} release found within ${pageLimit} pages (${pageLimit * pageSize} releases)`) }
       const tag = string(releases[0].tag_name)
       if (first.has(tag)) { throw new Error("non-advancing releases") }
       first.add(tag)

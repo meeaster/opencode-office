@@ -96,6 +96,10 @@ no native agent updater is called.
   (on GitHub) asset creation time against the strictest applicable age, at
   least 72 hours by default. Discovery respects `office.tools.<name>.minAgeHours`
   for that release. It skips too-young releases and tries older candidates.
+  GitHub discovery reads ten releases at a time, newest pages first. It stops
+  at an eligible release, the current pin (unless targeting a hold), or the
+  end of the feed. An unresolved search after 20 full pages blocks that tool.
+  Each page gets one immediate retry on HTTP 5xx or timeout.
   Missing digests or unexpected publisher URLs block discovery. No payload is
   fetched here. The sorted lock records versions, publisher times, URLs and
   SRI hashes, never private observations or screening receipts.
