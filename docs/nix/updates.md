@@ -1,6 +1,6 @@
 # Verified updates
 
-Keep the configuration in its own Git repository. Commit `flake.lock`.
+Keep the configuration in Git. Commit `flake.lock`.
 Locked nixpkgs packages advance with their input. Upstream selections share
 one generated `tools.lock.json` beside `flake.nix`; set
 `office.toolsLock = ./tools.lock.json;` and pass `inherit inputs;` to `mkOffice`.
@@ -258,3 +258,23 @@ diagnostics go to a timestamped private file in `~/.local/state/office/logs/`
 (`logs/` inside a custom `stateDir`). A failed Nix command prints its log path
 and last 20 lines. Use `office --verbose update` or `OFFICE_VERBOSE=1` to see
 diagnostics as they arrive.
+
+### Shared workspace
+
+Set `office.update.workspace = { repository = "/home/dev/work"; ref = "main";
+paths = [ "flake.nix" "flake.lock" "tools.lock.json" "modules" ]; };`
+and set `office.update.directory` to an initially absent candidate under an
+existing private directory. Keep `commit = true`. The updater exports committed
+blobs and executable bits from the local branch, checks literal Nix paths and
+records the revision, paths and NAR hash in the update result. Include all local
+assets; computed paths still need profile evaluation. The sibling `.nar` file
+guards the disposable candidate. Move a previous checkout aside before adoption.
+The timer still compares the export against the reviewed generation.
+
+After readiness the helper commits only admitted lock changes with a temporary
+index and a conditional branch update. Concurrent branch movement blocks the
+transaction. A checked-out branch advances without updating its index or files:
+review the resulting reverse lock diff before committing other work. Reconcile
+those paths from HEAD only after preserving local edits. Set `workspace.push` to
+a remote name to push normally after local success. On push failure the applied
+generation and local commit remain; reconcile the remote before retrying.

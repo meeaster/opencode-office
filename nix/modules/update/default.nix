@@ -10,6 +10,17 @@ in {
     mode = mkOption { type = types.enum [ "manual" "notify" "automatic" ]; default = "manual"; };
     schedule = mkOption { type = types.nonEmptyStr; default = "daily"; };
     directory = mkOption { type = types.nullOr (types.strMatching "/.+"); default = null; };
+    workspace = mkOption {
+      default = null;
+      type = types.nullOr (types.submodule {
+        options = {
+          repository = mkOption { type = types.strMatching "/.+"; };
+          ref = mkOption { type = types.nonEmptyStr; default = "main"; };
+          paths = mkOption { type = types.listOf types.nonEmptyStr; };
+          push = mkOption { type = types.nullOr (types.strMatching "[a-zA-Z0-9_.-]+"); default = null; };
+        };
+      });
+    };
     profile = mkOption { type = types.strMatching "[A-Za-z0-9_-]+"; default = o.name; };
     keepGenerations = mkOption { type = types.ints.positive; default = 5; };
     commit = mkOption { type = types.bool; default = true; };
@@ -30,6 +41,7 @@ in {
   config = lib.mkMerge [
     {
       assertions = [
+        { assertion = u.workspace == null || (u.directory != null && u.commit); message = "office.update.workspace requires directory and commit"; }
         { assertion = !scheduled || u.directory != null; message = "office.update.directory is required for scheduled updates"; }
         { assertion = u.mode != "notify" || u.notifyCommand != []; message = "office.update.notifyCommand is required in notify mode"; }
         { assertion = u.admitCommand != []; message = "office.update.admitCommand cannot be empty"; }

@@ -1,3 +1,4 @@
+import type { Workspace } from "./update-workspace.ts"
 import { fetchMetadata } from "./admission-packages.ts"
 import { object } from "./admission-json.ts"
 import type { Metadata, Pins } from "./update-tools.ts"
@@ -10,6 +11,7 @@ export interface Office extends Manifest {
   update: {
     mode: "automatic" | "manual" | "notify"
     directory: string | null
+    workspace?: Workspace | null
     profile: string
     recipes: string
     system: string

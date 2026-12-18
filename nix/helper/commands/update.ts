@@ -1,3 +1,4 @@
+import { workspace } from "../update-workspace.ts"
 import { createHash } from "node:crypto"
 import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
@@ -126,7 +127,9 @@ async function transaction(m: Office, state: string, action: string, get: typeof
   let retain = false
   let restore: (() => Promise<void>) | undefined
   try {
-    const owner = checkout(u.directory ?? process.cwd(), state)
+    const source = u.workspace && u.directory ? workspace(u.workspace, u.directory) : undefined
+    if (source) { Object.assign(result, { workspace: source.report }) }
+    const owner = source ?? checkout(u.directory ?? process.cwd(), state)
     const lock: Lock = json(join(owner.dir, "flake.lock"), sourceLock)
     const file = join(owner.dir, "tools.lock.json")
     const pins: Pins = existsSync(file) ? readPins(file) : {}
@@ -314,11 +317,15 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       }
     }
     rmSync(journal)
+    if (source) {
+      result.phase = "publish"
+      source.publish(commit)
+    }
     report("updated")
   } catch (error) {
     const reason = error instanceof Error ? error.message : "unknown failure"
     result.reason = reason
-    let status = result.phase === "retention" ? "updated, retention failed" : reason.startsWith("conflict:") ? "conflict" : result.phase === "admission" || reason.startsWith("blocked:")
+    let status = result.phase === "publish" ? "updated, refresh or push failed" : result.phase === "retention" ? "updated, retention failed" : reason.startsWith("conflict:") ? "conflict" : result.phase === "admission" || reason.startsWith("blocked:")
       ? "blocked" : result.phase === "notification" ? "delivery failed" : "failed"
     if (restore) {
       try {
