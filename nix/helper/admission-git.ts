@@ -32,6 +32,7 @@ export function observations(stateDir: string) {
 }
 
 export interface Lock {
+  ref?: string
   type: string
   owner?: string
   repo?: string

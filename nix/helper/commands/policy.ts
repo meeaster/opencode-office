@@ -88,6 +88,7 @@ function readInputs(path: string, prefetch?: string) {
     Object.defineProperty(inputs, id, { enumerable: true, value: {
       type: string(p.type), rev: string(p.rev), narHash: id === prefetch && p.narHash === undefined ? "" : string(p.narHash),
       host: p.host === undefined ? undefined : string(p.host),
+      ref: p.ref === undefined ? undefined : string(p.ref),
       owner: p.owner === undefined ? undefined : string(p.owner),
       repo: p.repo === undefined ? undefined : string(p.repo),
       url: p.url === undefined ? undefined : string(p.url),

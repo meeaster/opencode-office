@@ -17,7 +17,11 @@ export function evaluate(root: string, profile: string, inputs: Record<string, L
   const uris = Object.values(inputs).map(lock => {
     const repo = source(lock)
     const hash = encodeURIComponent(lock.narHash).replaceAll("%2F", "/")
-    return lock.type === "github" ? `${repo}/${lock.rev}?narHash=${hash}` : `git+${repo}?narHash=${hash}&rev=${lock.rev}`
+    if (lock.type === "github") { return `${repo}/${lock.rev}?narHash=${hash}` }
+    // Nix 2.36 checks the shallow Git fetch URI, not the lock serialization.
+    if (lock.ref && !/^[\w./-]+$/.test(lock.ref)) { throw new Error("unsupported Git ref") }
+    const ref = lock.ref ? `ref=${lock.ref}&` : ""
+    return `git+${repo}?${ref}rev=${lock.rev}&shallow=1`
   })
   if (!/^[\w./-]+$/.test(root) || uris.some(uri => /\s/.test(uri))) { throw new Error("unsupported flake path") }
   const scheme = existsSync(root + "/.git") ? "git+file://" : "path:"
