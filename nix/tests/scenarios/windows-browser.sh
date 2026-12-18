@@ -57,6 +57,10 @@ if hex --version 2>err; then fail "unexpected Hex"; fi
 grep 'Windows interop' err
 if office-deadbolt check 2>err; then fail "unexpected Deadbolt"; fi
 grep 'WSL interop' err
+bridge=$(readlink -f "$(command -v office-deadbolt)")
+registration=$(nix-store -q --references "${bridge%/bin/*}" | grep -- '-office-deadbolt-registration$')
+test -s "$registration/deadbolt.py"
+test -s "$registration/DeadboltWsl.cs"
 ! command -v agent-desktop || fail "Agent Desktop still on PATH"
 pass "absent Hex and Deadbolt reported; Agent Desktop withdrawn"
 cat >"$HOME/hex-fixture" <<'SCRIPT'

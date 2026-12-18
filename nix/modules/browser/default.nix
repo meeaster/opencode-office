@@ -53,7 +53,7 @@ let
   # Registration may compile the bridge locally but must never call the vendor installer.
   registration = pkgs.runCommand "office-deadbolt-registration" {} ''
     mkdir "$out"
-    cp ${../../../packages/browser/scripts/DeadboltWsl.cs} "$out/"
+    cp ${../../../packages/browser/scripts/DeadboltWsl.cs} "$out/DeadboltWsl.cs"
     substitute ${../../../packages/browser/scripts/deadbolt.py} "$out/deadbolt.py" \
       --replace-fail 'host = native_extension(cli, extension, install)' 'host = native_extension(cli, extension, False)'
   '';
