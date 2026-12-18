@@ -36,6 +36,7 @@ import update from "/src/nix/helper/commands/update.ts"
 import { strict as assert } from "node:assert"
 const home = process.env.HOME
 const [mode, action] = process.argv.slice(2)
+import { start, finish } from "/src/nix/helper/ui.ts"
 const m = {
   name:"personal",stateDir:home+"/state",services:{},lifecycle:{},
   update:{ mode, directory:home+"/config",system:"x86_64-linux",profile:"personal",
@@ -51,7 +52,9 @@ const m = {
 await Bun.write(home+"/manifest",JSON.stringify(m))
 const old = "2020-01-01T00:00:00Z"
 const fresh = new Date().toISOString()
-await update(m, action ? [action] : [], async url => {
+const args = process.argv.slice(3)
+start("update", args, m)
+await update(m, args, async url => {
   if (url === "https://registry.npmjs.org/@fixture%2fmock-linux") {
     assert.equal(action,"--lock")
     const name = "@fixture/mock-linux"
@@ -70,6 +73,7 @@ await update(m, action ? [action] : [], async url => {
         created_at:version==="2.5.3"?fresh:old,digest:"sha256:"+"a".repeat(64)}]}
   })
 })
+finish()
 TS
 run() { bun --no-install "$HOME/run.ts" "$@"; }
 run seed --lock >"$HOME/baseline"
@@ -85,7 +89,12 @@ jq -e '.tools | keys==["mock","opencode"] and .mock.version=="1.0.0" and .openco
 pass "fixture npm hold, latest eligible GitHub fallback, deterministic sorted lock replay"
 status() { OFFICE_MANIFEST="$HOME/manifest" bun --no-install /src/nix/helper/main.ts status --json; }
 if run manual --timer; then fail "manual timer ran"; fi
-run manual --check
+run manual --check | jq -e '.status=="available"'
+export SHELL="$(command -v bash)"
+TERM=xterm script -qec "bun --no-install $HOME/run.ts manual --check" /dev/null </dev/null >"$HOME/tty"
+grep -F "◆  available · 1 change" "$HOME/tty"
+if grep -q latestEligible "$HOME/tty"; then fail "JSON leaked to TTY"; fi
+TERM=xterm script -qec "bun --no-install $HOME/run.ts manual --json --check" /dev/null </dev/null | jq -e '.status=="available"'
 status | jq -e '.tools.stock.source=="nixpkgs" and .tools.mock.held=="1.0.0" and
   (.tools.opencode | .selected=="2.5.1" and .latestEligible=="2.5.2" and (.reason|contains("younger than 72h")))'
 run notify --timer

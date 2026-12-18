@@ -100,7 +100,7 @@ function preflight(m: Office, next: Office, gen: string, pins: Pins) {
 
 function activate(gen: string) {
   const result = Bun.spawnSync([join(gen, "activate")], {
-    env: { ...process.env, OFFICE_UPDATE_TRANSACTION: "1" }, stdout: "inherit", stderr: "inherit",
+    env: { ...process.env, OFFICE_UPDATE_TRANSACTION: "1" }, stdout: 2, stderr: "inherit",
   })
   if (!result.success || realpathSync(active) !== realpathSync(join(gen, "home-files", manifest))) {
     throw new Error("activation failed")
@@ -118,9 +118,9 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     outside: m.claude && !m.claude.provision ? ["owner-installed Claude"] : [] }
   function report(status: string) {
     const record = { ...result, status, at: new Date().toISOString() }
-    summary(`${status} · ${result.changes.length} changes · ${result.deferred.length} deferred`)
     write(join(state, "last.json"), record)
-    process.stdout.write(JSON.stringify(record) + "\n")
+    const count = result.changes.length
+    summary(`${status} · ${count} change${count === 1 ? "" : "s"} · ${result.deferred.length} deferred · ${result.pending.length} pending`, record)
   }
   let dir: string | undefined
   let retain = false
@@ -339,6 +339,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
 }
 
 export default async function update(m: Office, args: Array<string>, get = github) {
+  args = args.filter(arg => arg !== "--json")
   // Bootstrap from a reviewed, lazily projected profile before any upstream package exists.
   if (args.length === 1 && args[0] === "--lock") {
     const pins: Pins = {}
@@ -353,7 +354,7 @@ export default async function update(m: Office, args: Array<string>, get = githu
   }
   const [action = "apply"] = args
   if (args.length > 1 || (args.length && !["--timer", "--check"].includes(action))) {
-    throw new Error("usage: office update [--check | --lock]")
+    throw new Error("usage: office update [--check | --lock] [--json]")
   }
   if (action === "--timer" && m.update.mode === "manual") { throw new Error("manual updates only") }
   if (process.env.OFFICE_MANIFEST) { throw new Error("update requires the activated profile") }

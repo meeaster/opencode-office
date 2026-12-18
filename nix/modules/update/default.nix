@@ -48,11 +48,7 @@ in {
         inherit (u) schedule;
         command = ''
           export PATH="${lib.makeBinPath [ pkgs.util-linux pkgs.systemd ]}:$PATH:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin:/usr/bin"
-          # sd-switch can stop the changed cron oneshot during activation.
-          # Run the switch in its own transient unit outside that cgroup.
-          exec ${pkgs.systemd}/bin/systemd-run --user --collect --no-block \
-            --setenv=PATH ${lib.optionalString (o.cron.git != null) "--setenv=GIT_AUTHOR_NAME --setenv=GIT_AUTHOR_EMAIL --setenv=GIT_COMMITTER_NAME --setenv=GIT_COMMITTER_EMAIL"} \
-            "$OFFICE_CRON_COMMAND" update --timer
+          exec "$OFFICE_CRON_COMMAND" update --timer
         '';
       };
     })

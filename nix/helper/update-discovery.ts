@@ -1,3 +1,4 @@
+import { fetchMetadata } from "./admission-packages.ts"
 import { object } from "./admission-json.ts"
 import type { Metadata, Pins } from "./update-tools.ts"
 import { date, select } from "./update-tools.ts"
@@ -56,7 +57,7 @@ function commit(value: unknown): value is Commit {
 }
 
 export const github: Metadata = async url => {
-  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) })
+  const response = await fetchMetadata(url)
   if (!response.ok) { throw new Error(`publisher metadata: HTTP ${response.status}`) }
   const value: unknown = await response.json()
   return Array.isArray(value) ? value.map(object) : object(value)

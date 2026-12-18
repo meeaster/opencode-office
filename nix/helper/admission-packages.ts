@@ -158,8 +158,29 @@ export function covered(pin: Artifact, ledger: Ledger, hours: Age, now: number) 
   return r
 }
 
+let token: string | undefined
+
+function githubToken() {
+  try {
+    const gh = Bun.spawnSync(["gh", "auth", "token", "--hostname", "github.com"], {
+      stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5000,
+    })
+    return gh.success ? gh.stdout.toString().trim() : ""
+  } catch {
+    return ""
+  }
+}
+
+export function fetchMetadata(url: string) {
+  const auth = new URL(url).origin === "https://api.github.com" && (token ??= githubToken())
+  return fetch(url, {
+    headers: auth ? { Authorization: `Bearer ${auth}` } : undefined,
+    redirect: "error", signal: AbortSignal.timeout(30_000),
+  })
+}
+
 export async function metadata(url: string) {
-  const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) })
+  const res = await fetchMetadata(url)
   if (!res.ok) { throw new Error(`metadata HTTP ${res.status}: ${url}`) }
   return res.text()
 }

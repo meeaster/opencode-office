@@ -39,6 +39,26 @@ in {
     }
     (lib.mkIf cfg.enable {
       office.machine.manage = true;
+      systemd.user.services."office-${o.name}-compose" = {
+        Unit = {
+          Description = "Resume Office Compose after Docker is ready";
+          ConditionPathExists = "${o.stateDir}/compose/enabled";
+          X-RestartIfChanged = false;
+        };
+        Install.WantedBy = [ "default.target" ];
+        Service = {
+          Type = "exec";
+          UMask = "0077";
+          ExecStart = "${pkgs.writeShellScript "office-compose-boot" ''
+            export PATH=${lib.escapeShellArg cfg.dockerDirectory}:${lib.makeBinPath [ config.home.path pkgs.coreutils pkgs.bash ]}:$PATH
+            while ! timeout 10 docker info >/dev/null 2>&1; do
+              test -f ${lib.escapeShellArg "${o.stateDir}/compose/enabled"} || exit 0
+              sleep 5
+            done
+            exec ${o.lifecycle.compose} boot
+          ''}";
+        };
+      };
       office.manifest.compose = {
         services = lib.mapAttrs (_: s: s // {
           source = "${s.source}";

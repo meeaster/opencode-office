@@ -206,6 +206,9 @@ function checkTimers(m: Manifest) {
       const lines = readFileSync(state.FragmentPath, "utf8").split("\n")
       const current = unit === timer
         ? lines.includes("Persistent=true") && lines.includes(`OnCalendar=${m.jobs[id].schedule}`)
+        : id === "office-update"
+        ? lines.includes("ExecStart=%h/.local/share/office/update-job") &&
+          realpathSync(join(homedir(), ".local/share/office/update-job")) === m.updateLauncher
         : lines.some(line => line.startsWith("ExecStart=") && line.endsWith(` run-job ${id} --timer ${program}`))
       if (!current) { throw new Error(`${unit}: schedule or launch command differs from the activated job`) }
     }

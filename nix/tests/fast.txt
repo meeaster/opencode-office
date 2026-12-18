@@ -5,6 +5,7 @@ admission-publication
 bootstrap-recorder
 bootstrap-seed
 helper-ui
+native-startup
 tools-compat-map
 tools-compat-refusal
 tools-selection

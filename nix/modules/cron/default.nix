@@ -18,6 +18,12 @@ let
     cd ${lib.escapeShellArg o.dir}
     ${if job.command == null then "" else job.command}
   '';
+  launch = id: "${helper}/bin/office run-job ${id} --timer ${program id jobs.${id}}";
+  # Keep the updater unit byte-identical across switches: sd-switch can stop
+  # a changed oneshot while it is still activating its own replacement.
+  updateLauncher = pkgs.writeShellScript "office-update-job" ''
+    exec ${launch "office-update"}
+  '';
 in {
   options.office.cron.git = lib.mkOption {
     type = lib.types.nullOr (lib.types.submodule {
@@ -45,6 +51,10 @@ in {
       };
     });
     office.manifest.jobPrograms = lib.mapAttrs (id: job: "${program id job}") jobs;
+    home.file.".local/share/office/update-job" = lib.mkIf (jobs ? office-update) {
+      source = updateLauncher;
+    };
+    office.manifest.updateLauncher = lib.mkIf (jobs ? office-update) "${updateLauncher}";
     systemd.user.services = units (id: _: {
       Unit = {
         Description = "Office job ${id}";
@@ -55,7 +65,7 @@ in {
       Service = {
         Type = "oneshot";
         UMask = "0077";
-        ExecStart = "${helper}/bin/office run-job ${id} --timer ${program id jobs.${id}}";
+        ExecStart = if id == "office-update" then "%h/.local/share/office/update-job" else launch id;
       };
     });
     systemd.user.timers = units (id: job: {

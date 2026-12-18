@@ -21,6 +21,7 @@ export interface Manifest {
   secrets: Record<string, string>
   checks: Record<string, string>
   jobs: Record<string, { schedule: string }>
+  updateLauncher?: string
   jobPrograms: Record<string, string>
   lifecycle: Record<string, string>
   services: Record<string, { unit: string; afterUpgrade: "hold" | "restart" }>

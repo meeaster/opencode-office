@@ -1,3 +1,4 @@
+import { claim } from "../lifecycle.ts"
 import { admitImage } from "../admission-images.ts"
 import type { Images } from "../admission-images.ts"
 import { createHmac, randomBytes } from "node:crypto"
@@ -357,11 +358,16 @@ function backup(project: string, dir: string, groups: Array<Group>) {
 }
 
 export default async function (m: Office, args: Array<string>) {
-  if (!["up", "up --upgrade", "down", "withdraw", "check", "status"].includes(args.join(" "))) {
+  if (!["boot", "up", "up --upgrade", "down", "withdraw", "check", "status"].includes(args.join(" "))) {
     throw new Error("usage: office compose up [--upgrade]|down|check|status")
   }
   const [op, upgrade] = args
   const root = join(m.stateDir, "compose")
+  const enabled = join(root, "enabled")
+  if (op === "boot") {
+    if (!existsSync(enabled)) { return }
+    await claim(m)
+  }
   const receipt = join(root, "applied.json")
   const old: unknown = existsSync(receipt) ? await Bun.file(receipt).json() : { services: {}, override: null }
   if (!project(old)) {
@@ -369,6 +375,7 @@ export default async function (m: Office, args: Array<string>) {
   }
   const previous = projectFiles(m, old, join(root, "previous"))
   if (op === "down" || op === "withdraw") {
+    rmSync(enabled, { force: true })
     if (previous.services.size) {
       previous.run(["down", "--remove-orphans"])
     }
@@ -437,4 +444,5 @@ export default async function (m: Office, args: Array<string>) {
     if (!next.services[id]?.hook) { await hook(m, group, "removed") }
   }
   for (const group of Object.values(next.services)) { await hook(m, group, "after") }
+  if (op === "up") { atomic(enabled, "") }
 }

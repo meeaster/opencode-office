@@ -67,6 +67,12 @@ Every group supplies one immutable YAML source; `environment` is a public string
 
 The only supported `build` is a YAML mapping with just `dockerfile_inline`: one literal `FROM registry/path@sha256:…` followed by optional single `LABEL key=value` lines. Require `pull_policy: build`, no service `image`, no override, and an admitted base. No remote contexts, shell commands, dynamic inputs or external stages. Use only trusted bases without build triggers. Other services require an admitted literal image. The engine runs with `--no-build` unless an admitted inline build is selected.
 
+After a successful `office compose up` (also run by `office up`), the
+`office-<name>-compose.service` user unit resumes Compose at the next user
+manager start. It waits for `docker info`, checks the machine claim and runs
+the ordinary held startup with secret delivery and hooks. `office compose down`,
+`office down` and withdrawal disable resume until the next successful `up`.
+
 Ordinary `up` adds new groups, holds existing changed definitions and removes dropped groups. `--upgrade` stops changed services and inspects and archives **old** named volumes under `compose/backups/<id>/` before publishing `compose/applied.json` and running `up -d … --remove-orphans`. Backups need the applied image locally. A failure can leave stopped services; fix the cause and reconcile again. A receipt records selected bytes, not proof that a container started. `down` needs just the activated manifest, state and Docker, not the source tree. Volumes are retained. After Executor health succeeds the helper records `data/executor/highest-version`; it refuses to start an older version, including after a generation rollback.
 
 ## Apps and integrations

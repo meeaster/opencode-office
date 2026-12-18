@@ -22,8 +22,9 @@ export function finish() {
   if (interactive) { print(process.exitCode ? "└  Failed" : "└  Done") }
 }
 
-export function summary(text: string) {
+export function summary(text: string, record?: unknown) {
   if (interactive) { print(`◆  ${text}`) }
+  else if (record !== undefined) { process.stdout.write(JSON.stringify(record) + "\n") }
 }
 
 export async function step<T>(label: string, work: () => Promise<T>) {

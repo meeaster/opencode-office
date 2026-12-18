@@ -57,10 +57,12 @@ Switch the reviewed configuration and run `office up` from outside managed
 services. Scheduled modes use the [normal Office job](lifecycle.md#jobs)
 `office-update`, including the persistent Home Manager user timer, machine
 claim, workspace, optional `office.cron.git` identity and `office down`.
-The job starts a transient user service with `systemd-run --collect`.
-Otherwise Home Manager may terminate the updater when replacing its own
-oneshot. The job's exit reports dispatch; use `office status` for the update
-result. Another firing while a switch owns the lock is refused.
+The oneshot waits for the updater and reports its exit status. Home Manager
+switches the `~/.local/share/office/update-job` launcher rather than replacing
+the running service definition during activation. Inspect
+`systemctl --user status office-<name>-job-office-update.service` or
+`journalctl --user -u office-<name>-job-office-update.service` for failures.
+Another firing while a switch owns the lock is refused.
 Have Git identity, Nix with flakes, `nix-store` and user systemd available in
 the timer environment. `manual` (default) contributes no timer. `notify` needs
 `office.update.notifyCommand`, for example `[ "/home/dev/bin/notify" ]`.
@@ -73,6 +75,11 @@ office update --check     # metadata and eligibility only
 office update             # explicit apply, including in notify mode
 office status | jq '.updates, .approved, .running'
 ```
+
+Interactive updates print a short summary. Use `office update --check --json`
+or redirect stdout for the full result. `--lock` always prints the lock file.
+GitHub API metadata requests use `gh auth token --hostname github.com`
+once per helper process when available, otherwise anonymous limits apply.
 
 With no configured directory, run manual commands from the configuration
 root. Applying updates requires the actual active Home Manager profile, not

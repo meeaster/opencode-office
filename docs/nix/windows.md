@@ -39,11 +39,19 @@ The MCP commands and skills go through `office.agent`. For `office ready`, also 
 
 ## OpenCode Windows client
 
-The official [2.5.1 release](https://github.com/anomalyco/opencode/releases/tag/v2.5.1)
-lists `opencode-desktop-win-x64.exe` with asset timestamp and SHA-256.
-The legacy launcher uses `/S /currentuser` and checks Authenticode. A Nix
-installer still needs version-bound admission, signer, existing-install and
-rollback checks on Windows. This client is separate from Office Desktop.
+Set `office.opencode.enable = true;` and `office.opencode.windowsDesktop = true;`,
+switch, then run `office opencode-desktop` in WSL with Windows interop and
+`/mnt/c` available. The helper checks the current user's uninstall entry
+before doing any network work. Existing installations update themselves.
+
+For a first install it selects the x64 or ARM64 Windows asset from the
+[official release](https://github.com/anomalyco/opencode/releases) matching
+the activated CLI version. Both release and asset must meet the policy age
+(at least 72 hours). Windows verifies the GitHub SHA-256 and Anomaly Innovations
+Authenticode signature before running `/S /currentuser`. The helper removes
+the temporary download and checks the registered version. Manage removal in
+Windows; a generation rollback does not uninstall the app. This is separate
+from Office Desktop.
 
 ## Office Desktop
 
