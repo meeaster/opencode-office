@@ -273,8 +273,9 @@ The timer still compares the export against the reviewed generation.
 
 After readiness the helper commits only admitted lock changes with a temporary
 index and a conditional branch update. Concurrent branch movement blocks the
-transaction. A checked-out branch advances without updating its index or files:
-review the resulting reverse lock diff before committing other work. Reconcile
-those paths from HEAD only after preserving local edits. Set `workspace.push` to
+transaction. When the configured checkout is on that branch, only changed
+lock paths advance in its index and working tree. Staged or unstaged edits to
+these paths block publication with `blocked: lock files locally modified`.
+Other paths and checkouts stay untouched. Set `workspace.push` to
 a remote name to push normally after local success. On push failure the applied
 generation and local commit remain; reconcile the remote before retrying.

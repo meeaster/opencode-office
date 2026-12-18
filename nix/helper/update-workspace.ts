@@ -97,10 +97,30 @@ export function workspace(config: Workspace, dir: string) {
         index("update-index", "--add", "--cacheinfo", "100644," + oid + "," + file)
       }
       const next = index("commit-tree", index("write-tree"), "-p", head, "-m", "Update verified Office locks: " + files.join(", "))
+      const checkedOut = () => git("branch", "--show-current") === ref
+      const changed = index("diff", "--name-only", head, next, "--", ...files).split("\n").filter(Boolean)
+      function requireCleanLocks() {
+        if (git("diff", "--cached", "--name-only", head, "--", ...changed) ||
+            git("diff", "--name-only", "--", ...changed) ||
+            git("ls-files", "--others", "--", ...changed)) {
+          throw new Error("blocked: lock files locally modified")
+        }
+      }
+      const advance = changed.length > 0 && checkedOut()
+      if (advance) { requireCleanLocks() }
       try { index("update-ref", "--no-deref", branch, next, head) }
       catch (error) {
         if (current() !== head) { throw new Error("blocked: workspace diverged", { cause: error }) }
         throw error
+      }
+      if (advance && checkedOut()) {
+        try {
+          requireCleanLocks()
+          git("restore", "--source=" + next, "--staged", "--worktree", "--", ...changed)
+        } catch (error) {
+          index("update-ref", "--no-deref", branch, head, next)
+          throw error
+        }
       }
       return next
     } finally { rmSync(scratch, { recursive: true, force: true }) }
