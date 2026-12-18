@@ -111,11 +111,11 @@ pass "single catch-up after missed calendar event"
 office update
 test "$(pid)" = "$old"
 office status | jq -e '.running.version == "2.5.0" and .desired.version == "2.5.1" and .updates.pending == ["opencode"]'
-touch office/attempt
+touch "$HOME"/attempt
 kill -9 "$old"
 OFFICE_MANIFEST=$v1 office ready --timeout 150 | jq -e '.version == "2.5.0" and .problems == []'
-grep 'refusing to restart the calling service' office/attempt-result
-rm office/attempt
+grep 'refusing to restart the calling service' "$HOME"/attempt-result
+rm "$HOME"/attempt
 pass "2.5.0 held through crash with 2.5.1 desired and in-unit update refused"
 "$quiet/activate"
 git -C config revert --no-edit HEAD

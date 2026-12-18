@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises"
+import { readlink, stat } from "node:fs/promises"
 import { listener } from "./listener.ts"
 
 type Contributions = { skills: Array<string>; plugins: Array<string>; mcp: Array<string> }
@@ -6,6 +6,8 @@ export interface Server {
   url: string
   version: string
   configDir: string
+  directory?: string
+  configSource?: string
   executable?: string
   passwordFile: string
   readinessTimeout?: number
@@ -80,7 +82,8 @@ export async function observe(server: Server) {
   const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
   async function api<T>(route: string, parse: (value: unknown) => T): Promise<T> {
     const response = await fetch(`${server.url}/api/${route}`, {
-      headers: { authorization },
+      // Service mode changes cwd to home. Probe the workspace, including its project plugins.
+      headers: server.directory ? { authorization, "x-opencode-directory": encodeURIComponent(server.directory) } : { authorization },
       redirect: "error",
       signal: AbortSignal.timeout(Math.max(3000, (server.readinessTimeout ?? 30) * 100)),
     })
@@ -110,6 +113,9 @@ export async function observe(server: Server) {
   const problems: Array<string> = []
   if (version !== server.version) { problems.push(`expected ${server.version}, running ${version}`) }
   if (!directories.includes(server.configDir)) { problems.push(`configuration ${server.configDir} not loaded`) }
+  if (server.configSource && await readlink(`${server.configDir}/opencode.json`) !== server.configSource) {
+    problems.push(`configuration ${server.configSource} not loaded`)
+  }
   for (const kind of ["skills", "plugins", "mcp"] as const) {
     const missing = server.expect[kind].filter((key) => !loaded[kind].includes(key))
     if (missing.length) { problems.push(`missing ${kind}: ${missing.join(", ")}`) }

@@ -30,9 +30,11 @@ let
   }) agent.skills);
   environment = attrs: lib.concatStrings (lib.mapAttrsToList (key: value:
     "export ${key}=${lib.escapeShellArg value}\n") attrs);
+  runtimeConfig = "${o.stateDir}/opencode-config";
+  activeConfig = if server.enable then runtimeConfig else toString configDir;
   launcher = (pkgs.writeShellScriptBin "opencode" ''
     ${environment cfg.environment}
-    ${if cfg.projectConfig then "unset OPENCODE_CONFIG_DIR" else "export OPENCODE_CONFIG_DIR=${configDir}"}
+    ${if cfg.projectConfig then "unset OPENCODE_CONFIG_DIR" else "export OPENCODE_CONFIG_DIR=${lib.escapeShellArg activeConfig}"}
     export OPENCODE_DISABLE_AUTOUPDATE=1
     exec ${lib.getExe package} "$@"
   '') // { version = lib.getVersion package; };
@@ -43,10 +45,11 @@ let
     export PATH=${lib.makeBinPath [ launcher pkgs.coreutils pkgs.bash pkgs.gitMinimal ]}:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}:/usr/bin:/bin
     ${lib.optionalString (server.stateDir != null) ''
       state=${lib.escapeShellArg server.stateDir}
-      export HOME="$state/home" XDG_DATA_HOME="$state/data" XDG_STATE_HOME="$state/state" XDG_CACHE_HOME="$state/cache"
+      export XDG_CONFIG_HOME="$state/config" HOME="$state/home" XDG_DATA_HOME="$state/data" XDG_STATE_HOME="$state/state" XDG_CACHE_HOME="$state/cache"
       mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
     ''}
     ${environment server.environment}
+    ${lib.optionalString (cfg.environment ? XDG_CONFIG_HOME) (environment { inherit (cfg.environment) XDG_CONFIG_HOME; })}
     mkdir -p ${lib.escapeShellArg o.dir}
     cd ${lib.escapeShellArg o.dir}
     ${lib.concatStrings (lib.mapAttrsToList (key: script: ''
@@ -73,7 +76,31 @@ let
     OPENCODE_SERVER_PASSWORD="$(< "$password")"
     test -n "$OPENCODE_SERVER_PASSWORD"
     export OPENCODE_SERVER_PASSWORD
-    exec ${launcher}/bin/opencode serve --hostname ${server.hostname} --port ${toString server.port}
+    # Service mode reads its credential from XDG config, ignoring the environment.
+    config=${if cfg.projectConfig then ''"''${XDG_CONFIG_HOME:-$HOME/.config}/opencode"'' else lib.escapeShellArg runtimeConfig}
+    mkdir -p "$config"
+    ${lib.optionalString (!cfg.projectConfig) ''
+      ln -sfnT ${configDir}/opencode.json "$config/opencode.json"
+      ln -sfnT ${configDir}/skills "$config/skills"
+    ''}
+    service="$config/service.json"
+    source=/dev/null
+    if [[ -e $service || -L $service ]]; then
+      [[ -f $service && ! -L $service && -O $service && -s $service ]] || exit 1
+      source=$service
+    fi
+    temp=$(mktemp "$config/.service.XXXXXXXX")
+    trap 'rm -f "$temp"' EXIT
+    ${lib.getExe pkgs.jq} -es --arg host ${server.hostname} --argjson port ${toString server.port} '
+      (if length == 0 then {} elif length == 1 then .[0] else error("multiple documents") end)
+      | select(type == "object" and (.remote | not))
+      | .password = env.OPENCODE_SERVER_PASSWORD | .hostname = $host | .port = $port | .disabled = false
+    ' "$source" >"$temp" 2>/dev/null || {
+      echo "OpenCode needs valid local service configuration with remote access off" >&2; exit 1
+    }
+    mv -fT "$temp" "$service"
+    trap - EXIT
+    exec ${launcher}/bin/opencode serve --service --hostname ${server.hostname} --port ${toString server.port}
   '';
 in {
   imports = [ ./delivery.nix ];
@@ -165,7 +192,9 @@ in {
       office.manifest.opencode = {
         url = "http://127.0.0.1:${toString server.port}";
         version = launcher.version;
-        configDir = if cfg.projectConfig then "${o.dir}/.opencode" else "${configDir}";
+        configDir = if cfg.projectConfig then "${o.dir}/.opencode" else runtimeConfig;
+        configSource = lib.mkIf (!cfg.projectConfig) "${configDir}/opencode.json";
+        directory = o.dir;
         inherit passwordFile expect;
         inherit (server) readinessTimeout;
         executable = lib.getExe package;

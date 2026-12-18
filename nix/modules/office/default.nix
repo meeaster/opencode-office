@@ -9,6 +9,7 @@ let
     ${builtins.readFile ../../../packages/office/session-scope.txt}
     Move with tools.opencode.session.move({ directory: "<absolute target path>" }), omitting sessionID. Wait until the next tool call for work there.
 
+    ${lib.optionalString o.opencode.server.enable "- The OpenCode server runs in service mode: after a restart, interrupted turns and subagents resume automatically. Interrupted tool calls are cancelled, not replayed — check side effects before retrying, and check a subagent's status before re-prompting it."}
     - Edit module sources and office.nix in the configuration flake, never generated files in the store. Review changes before Home Manager switch.
     - Only the owner may reveal or save credentials. Keep secrets, age identities and decrypted state outside Git and out of Nix.
     - Preview updates with office update --check; office update applies them. Inspect Compose services with office compose status.

@@ -61,15 +61,27 @@ PATH=$HOME/bin:$PATH office-claude
 pass "Claude launcher supplies scoped skills, instructions and MCP to a contract fixture"
 
 start=$(sed -n 's/^ExecStart=//p' "$unit")
+grep -Fq 'serve --service --hostname 127.0.0.1 --port 4096' "$start"
+config="$HOME/.local/state/office/personal/opencode-config/service.json"
+mkdir -p "$(dirname "$config")"
+echo '{"password":"stale","cors":["https://example.invalid"]}' >"$config"
 setsid "$start" >"$HOME/server.log" 2>&1 </dev/null &
 pid=$!
 trap 'kill -- -"$pid" 2>/dev/null || :' EXIT
-office ready >"$HOME/ready.log"
+office ready >"$HOME/ready.log" || { grep -vFf "$HOME/password" "$HOME/server.log" | tail -20; fail startup; }
 cat "$HOME/ready.log"
+registration="$HOME/.local/state/opencode/service.json"
+for file in "$config" "$registration"; do
+  test "$(stat -c %a "$file")" = 600
+  jq -e --rawfile key "$HOME/password" '.password == ($key | rtrimstr("\n"))' "$file" >/dev/null
+done
+jq -e '.cors == ["https://example.invalid"]' "$config"
+jq -e --argjson pid "$pid" '.pid == $pid' "$registration"
+pass "foreground service registers the runtime credential and preserves local settings"
 jq -e --argjson pid "$pid" '.pid == $pid and .version == "2.5.1" and
   (.loaded.skills | index("ticker")) != null and (.loaded.mcp | index("ticker")) != null and
   (.loaded.plugins | index("example.ticker")) != null' "$HOME/ready.log"
-jq -e --argjson pid "$pid" '.version == "1.0" and .pid == $pid' "$HOME/office/ticker-loaded.json"
+jq -e --argjson pid "$pid" '.version == "1.0" and .pid == $pid' "$HOME/ticker-loaded.json"
 test ! -e ticker-loaded.json
 test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/api/info)" = 401
 pass "authenticated real server reports active plugin, connected MCP and loaded skill"

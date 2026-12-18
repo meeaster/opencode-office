@@ -54,6 +54,7 @@ if [[ ! -e "$root/knowledge/origins.md" ]]; then cp -r "$(jq -r .seeds.knowledge
 bun "$delivery/knowledge/package/skills/knowledge-base/scripts/kb.mjs" check "$root/knowledge"
 office-instructions "$root/repos/example" | grep 'Office root'
 test -z "$(office-instructions "$HOME")"
+if office-instructions | grep -F 'server runs in service mode'; then fail "serverless restart advice"; fi
 pass "knowledge scanner models and provenance checker, guidance scope and fanout flags"
 dir="$HOME/.local/share/rune-opencode.stable/plugins/office-warming"
 grep -Fx 'id = "office-warming"' "$dir/plugin.toml"

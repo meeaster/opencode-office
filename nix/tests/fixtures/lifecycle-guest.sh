@@ -106,12 +106,12 @@ test "$(pid)" = "$first"
 cmp "$v1unit" "$path"
 office status | jq -e '.approved.opencode.unit != .desired.units.opencode.unit'
 refuse "pending upgrade" office check
-touch office/attempt
+touch "$HOME"/attempt
 kill -9 "$first"
 OFFICE_MANIFEST=$v1manifest office ready --timeout 150 | jq -e --argjson old "$first" '
   .pid != $old and (.loaded.skills | index("ticker")) != null'
-grep 'refusing to restart the calling service' office/attempt-result
-rm office/attempt
+grep 'refusing to restart the calling service' "$HOME"/attempt-result
+rm "$HOME"/attempt
 crashed=$(invocation)
 test "$initial" != "$crashed"
 cmp "$v1unit" "$path"

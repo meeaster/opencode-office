@@ -49,7 +49,8 @@ commit plugins
 umask 077
 cat /proc/sys/kernel/random/uuid >"$HOME/password"
 activate
-pass "offline plugin build and activation"
+office-instructions | grep -F "The OpenCode server runs in service mode: after a restart, interrupted turns and subagents resume automatically. Interrupted tool calls are cancelled, not replayed — check side effects before retrying, and check a subagent's status before re-prompting it."
+pass "offline plugin build, activation and restart guidance"
 office-workflows-check 2>"$HOME/workflow-warnings"
 grep -F 'demo/skill/SKILL.md: missing README.md' "$HOME/workflow-warnings"
 if grep -Fq 'Sample body' "$HOME/workflow-warnings"; then fail "workflow content in diagnostics"; fi

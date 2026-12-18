@@ -42,10 +42,23 @@ office run-job daily
 
 ## Service ownership
 
+Office runs `opencode serve --service` in the foreground on the configured host
+and port. At startup it atomically updates `service.json` (0600) with the runtime
+password, address and discovery enabled. Project discovery uses the XDG config
+directory (`~/.config/opencode` by default). Generated profiles use
+`opencode-config` under `office.stateDir` with links to settings and skills.
+Other settings survive; turn off remote access before starting. OpenCode
+registers the listener and credential under XDG state. Protect both directories.
+Use one server per XDG profile and manage it through Office and systemd. Avoid
+`opencode service start/restart` and launching the TUI during downtime: upstream
+clients can start a separate service. Plain `opencode run` discovers a running
+service in the same profile. After a restart, check interrupted tools for partial
+effects and check resumed subagents before sending more work.
+
 | Previous setting or command | Nix edition |
 | --- | --- |
 | `Systemd()`, package `userUnits.add` | Define `office.services.<id>.unit` as a string pointing to a complete store unit, e.g. `"${pkgs.writeText "demo.service" text}"`. Include `[Install]` with `WantedBy=default.target`, a long-running main PID and a store `ExecStart`. Reserve `job-*` for timers. |
-| `opencode.server.url`, `listen_host`, upgrade policy | `office.opencode.server.port`, `hostname` (default `127.0.0.1`), `afterUpgrade` (`hold` or `restart`). The probe always uses loopback. The server uses `serve` and the declared private password file, not upstream service registration. Use `environment` for public settings only. |
+| `opencode.server.url`, `listen_host`, upgrade policy | `office.opencode.server.port`, `hostname` (default `127.0.0.1`), `afterUpgrade` (`hold` or `restart`). The probe always uses loopback. The server registers with the declared private password. Use `environment` for public settings only. |
 | `sync`, `opencode upgrade` | Select reviewed package/lock changes and switch. `office status` compares activated **desired**, **approved**, manager invocation (`units`) and OpenCode's response (`running`). Source edits are not visible until activation. There is no native self-updater. |
 | `up`, `up --upgrade` | `office up` approves the first definition and starts approved services; `office up --upgrade` also adopts changed definitions. `afterUpgrade = "restart"` does this for an already-running changed service during activation. |
 | `check` | `office check` compares recorded units with systemd, checks timers and probes desired OpenCode. `office ready [--timeout SECONDS]` checks only the authenticated server, including loaded skills, plugins and MCP. |
