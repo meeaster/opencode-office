@@ -279,3 +279,16 @@ these paths block publication with `blocked: lock files locally modified`.
 Other paths and checkouts stay untouched. Set `workspace.push` to
 a remote name to push normally after local success. On push failure the applied
 generation and local commit remain; reconcile the remote before retrying.
+
+Publication requires the configured branch checked out in the configured
+repository. A prepared Git ref transaction and the worktree's index lock
+exclude checkout and staging while the helper exchanges only changed lock
+files. A late edit blocks publication. After an interruption, stop writers,
+confirm the updater and Git transaction have exited and inspect
+`$(git rev-parse --git-dir)/office-publication/receipt.json` alongside the
+updater transaction. Keep a backup. From the matching collection, use
+`bun --no-install -e 'import {recoverPublication} from "./nix/helper/update-publication.ts"; recoverPublication(process.argv[1])' /absolute/workspace`.
+This completes the index for the committed ref or restores captured files
+for the old ref. A foreign lock or conflicting edit needs manual reconciliation.
+Check the active generation against the recovered commit before clearing
+any updater transaction. Never discard an index lock blindly.

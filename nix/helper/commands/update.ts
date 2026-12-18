@@ -291,7 +291,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     result.phase = "persistence"
     mark()
     const profileLink = readlinkSync(profile)
-    const commit = owner.persist(admitted.snapshot, files, u.commit)
+    const commit = await owner.persist(admitted.snapshot, files, u.commit)
     restore = undefined
     retain = true
     for (const [id, status] of Object.entries(result.outcomes)) {

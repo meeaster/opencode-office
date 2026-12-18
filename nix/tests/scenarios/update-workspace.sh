@@ -33,18 +33,18 @@ assert.equal(await Bun.file(dir+"/notes").exists(),false)
 assert.equal(await Bun.file(dir+"/tools.lock.json").text(),"{}\n")
 first.unchanged("snapshot")
 await Bun.write("snapshot/tools.lock.json",'{"version":1}\n')
-const blocked = () => {
-  assert.throws(() => first.persist("snapshot",["tools.lock.json"],true),/blocked: lock files locally modified/)
+const blocked = async () => {
+  await assert.rejects(() => first.persist("snapshot",["tools.lock.json"],true),/blocked: lock files locally modified/)
   assert.equal(git("rev-parse","HEAD"),first.head)
 }
-blocked()
+await blocked()
 assert.equal(git("ls-files","-s"),before)
 assert.equal(await Bun.file(repo+"/tools.lock.json").text(),"dirty\n")
 git("add","tools.lock.json")
-blocked()
+await blocked()
 assert.equal(git("show",":tools.lock.json"),"dirty")
 git("restore","--source=HEAD","--staged","--worktree","--","tools.lock.json")
-const next = first.persist("snapshot",["tools.lock.json"],true)
+const next = await first.persist("snapshot",["tools.lock.json"],true)
 first.publish(next)
 assert.equal(await Bun.file(dir+"/tools.lock.json").text(),'{"version":1}\n')
 assert.equal(git("rev-parse","origin/main"),next)
@@ -56,8 +56,47 @@ assert.equal(git("diff","--cached","--name-only"),"notes")
 assert.equal(git("show",":notes"),"edited")
 assert.equal(git("diff","--name-only"),"flake.nix")
 assert.equal(await Bun.file(repo+"/flake.nix").text(),"dirty\n")
-assert.throws(() => first.persist("snapshot",["flake.lock"],true),/blocked: workspace diverged/)
+await assert.rejects(() => first.persist("snapshot",["flake.lock"],true),/blocked: workspace diverged/)
 assert.equal(git("rev-parse","main"),next)
 TS
 bun --no-install workspace.ts
 pass "committed workspace export, exclusions, lock publication and branch races"
+
+cat >"$HOME/attempt.ts" <<'TS'
+import { workspace } from "/src/nix/helper/update-workspace.ts"
+const config = { repository:process.cwd()+"/workspace", ref:"main", paths:["flake.nix","module.nix","flake.lock","tools.lock.json"] }
+const source = workspace(config, process.cwd()+"/candidate")
+process.env.TEST_WRITER = String(process.pid)
+await source.persist("snapshot",["tools.lock.json","flake.lock"],true)
+TS
+cat >workspace/.git/hooks/reference-transaction <<'HOOK'
+#!/bin/sh
+set -eu
+case "$TEST_CASE:$1" in
+  edit:prepared)
+    if git add notes 2>/dev/null || git switch other 2>/dev/null; then exit 1; fi
+    echo late >tools.lock.json ;;
+  interrupt:committed) kill -KILL "$TEST_WRITER" ;;
+esac
+HOOK
+git -C workspace branch other
+chmod +x workspace/.git/hooks/reference-transaction
+echo version2 >snapshot/tools.lock.json
+echo newflake >snapshot/flake.lock
+old=$(git -C workspace rev-parse HEAD)
+if TEST_CASE=edit bun --no-install attempt.ts >refusal 2>&1; then fail "lost edit"; fi
+grep -q "lock files locally modified" refusal
+grep -qx late workspace/tools.lock.json
+test "$(git -C workspace rev-parse HEAD)" = "$old"
+test "$(git -C workspace diff --cached --name-only)" = notes
+git -C workspace restore -- tools.lock.json
+if TEST_CASE=interrupt bun --no-install attempt.ts; then fail "not interrupted"; fi
+test -e workspace/.git/office-publication/receipt.json
+bun --no-install -e 'import {recoverPublication} from "/src/nix/helper/update-publication.ts"; recoverPublication(process.cwd()+"/workspace")'
+test "$(git -C workspace rev-parse HEAD^)" = "$old"
+test "$(git -C workspace diff --cached --name-only)" = notes
+test "$(git -C workspace diff --name-only)" = flake.nix
+cmp workspace/tools.lock.json snapshot/tools.lock.json
+cmp workspace/flake.lock snapshot/flake.lock
+test ! -e workspace/.git/index.lock
+pass "real Git checkout and staging excluded, racing edit preserved, committed interruption recovered"
