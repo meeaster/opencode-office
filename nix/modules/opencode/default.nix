@@ -32,14 +32,15 @@ let
     "export ${key}=${lib.escapeShellArg value}\n") attrs);
   launcher = (pkgs.writeShellScriptBin "opencode" ''
     ${environment cfg.environment}
-    export OPENCODE_CONFIG_DIR=${configDir} OPENCODE_DISABLE_AUTOUPDATE=1
+    ${if cfg.projectConfig then "unset OPENCODE_CONFIG_DIR" else "export OPENCODE_CONFIG_DIR=${configDir}"}
+    export OPENCODE_DISABLE_AUTOUPDATE=1
     exec ${lib.getExe package} "$@"
   '') // { version = lib.getVersion package; };
   passwordFile = o.secrets.${toString server.passwordSecret}.path or null;
   privateNames = lib.attrNames server.secretEnv ++ lib.attrNames server.envCommands;
   command = pkgs.writeShellScript "office-${o.name}-opencode" ''
     set -eu
-    export PATH=${lib.makeBinPath [ launcher pkgs.coreutils pkgs.bash pkgs.gitMinimal ]}:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}
+    export PATH=${lib.makeBinPath [ launcher pkgs.coreutils pkgs.bash pkgs.gitMinimal ]}:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}:/usr/bin:/bin
     ${lib.optionalString (server.stateDir != null) ''
       state=${lib.escapeShellArg server.stateDir}
       export HOME="$state/home" XDG_DATA_HOME="$state/data" XDG_STATE_HOME="$state/state" XDG_CACHE_HOME="$state/cache"
@@ -82,6 +83,7 @@ in {
     package = mkOption { type = types.package; default = pkgs.callPackage ../../pkgs/opencode.nix {}; };
     settings = mkOption { type = json.type; default = {}; };
     environment = mkOption { type = types.attrsOf types.str; default = {}; };
+    projectConfig = lib.mkEnableOption "workspace .opencode discovery instead of a global generation override";
     configDir = mkOption { type = types.package; readOnly = true; };
     server = {
       enable = lib.mkEnableOption "an authenticated OpenCode server";
@@ -163,7 +165,7 @@ in {
       office.manifest.opencode = {
         url = "http://127.0.0.1:${toString server.port}";
         version = launcher.version;
-        configDir = "${configDir}";
+        configDir = if cfg.projectConfig then "${o.dir}/.opencode" else "${configDir}";
         inherit passwordFile expect;
         inherit (server) readinessTimeout;
         executable = lib.getExe package;

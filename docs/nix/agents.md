@@ -16,6 +16,8 @@ office.worktrees.enable = true;
 
 Follow [the frozen build and switch instructions](README.md). Run `office check` and `office-skills list`. Start `opencode` in the workspace. For a managed server use `office status` and `office ready`. A switch alone need not change a running server. Upgrade from outside the target server.
 
+By default the CLI and server set `OPENCODE_CONFIG_DIR` to the generated directory. Set `office.opencode.projectConfig = true;` when the workspace supplies its own `.opencode` configuration. Both launchers then clear that override and readiness checks the workspace directory plus the selected skills, plugins and connected MCP servers. The server searches generation tools and the Home Manager profile before falling back to `/usr/bin:/bin` for host commands such as `systemctl` and WSL’s `wslpath`.
+
 ## Choose consumers
 
 Packages contribute a public directory containing `SKILL.md` via `office.agent.skills.<id>.source`, text via `office.agent.instructions.<key>` and argv via `office.agent.mcp.<id>.command`. Put public variables in `environment`, secret **names** in `secretEnv`. Each enabled consumer gets these independently. `office.agent.plugins."<full-id>".opencode.source` takes an already runnable plugin; its `options` are public. OpenCode plugin hooks, skills and tools run only there.
