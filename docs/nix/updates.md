@@ -4,6 +4,9 @@ Keep the configuration in its own Git repository. Commit `flake.lock`.
 Locked nixpkgs packages advance with their input. Upstream selections share
 one generated `tools.lock.json` beside `flake.nix`; set
 `office.toolsLock = ./tools.lock.json;` and pass `inherit inputs;` to `mkOffice`.
+Standalone profile admission also accepts a different regular file within
+the consumer flake. It rejects symlinks and compares its bytes with the
+evaluated `office.toolsLock`. The updater and status use the root location.
 Remove the old OpenCode `pins.json` when adopting this format.
 
 ### First lock or changed selection

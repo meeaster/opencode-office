@@ -5,6 +5,13 @@ cd candidate
 sed -i '/^      overlays.default/i\
       homeConfigurations = let mk = mod: self.lib.mkOffice { inputs = { inherit self; }; modules = [ ./nix/template/office.nix mod ]; }; in {\
         notes = mk ./nix/presets/notes.nix;\
+        wrapper = mk ({ pkgs, ... }: { office.catalog = [ "jq" ]; office.tools.jq.package = pkgs.callPackage ./nix/examples/personal/packages/jq.nix {}; });\
+        bot = self.lib.mkOffice { inputs = { inherit self; }; modules = [ self.homeModules.cloud-bot {\
+          home.stateVersion = "26.11";\
+          office = { name = "bot"; catalog = [ "node" "jq" ]; scratch.enable = true;\
+            toolsLock = ./nix/tests/fixtures/n3/new.json;\
+            opencode.server.passwordSecret = "server"; secrets.server.path = "/run/password"; };\
+        } ]; };\
         stock = mk { office.shell.enable = true; office.browser = { enable = true; browse = false; }; };\
         falseStock = mk ({ pkgs, ... }: { office.manifest.acquisitions.chromium = { source = "nixpkgs"; inherit (pkgs.chromium) version; dependencies = []; }; });\
         recursive = mk ({ pkgs, ... }: { home.file."hidden".source = pkgs.zsh-fast-syntax-highlighting.src; });\
@@ -22,6 +29,12 @@ admit() {
 admit notes || { cat /out/notes.json; fail "notes admission"; }
 jq -e '.ok and .tools.ripgrep.status=="stock" and ([.paths[] | select(.path|contains("https://"))] | length == 0)' /out/notes.json
 pass "actual admission: minimal notes passes with no catalog veto"
+admit wrapper || { jq .reasons /out/wrapper.json; fail "configured jq"; }
+jq -e '.ok and .tools.jq.status=="admitted" and .tools.jq.source=="configured"' /out/wrapper.json
+nix eval --offline --json .#homeConfigurations.wrapper.config.office.manifest >"$HOME/wrapper.json"
+OFFICE_MANIFEST="$HOME/wrapper.json" bun --no-install /src/nix/helper/main.ts status --json |
+  jq -e '.tools.jq | .source=="configured" and .reason=="managed by the configured package"'
+pass "configured jq admitted and reported without a stock claim"
 admit cpu || { cat /out/cpu.json; fail "CPU admission"; }
 jq -e '.ok and .tools.baku.status=="admitted" and any(.paths[]; .path=="profile cpu" and (.evidence.leaves | length)==2)' /out/cpu.json
 pass "CPU selects two approved releases and no HIP edges"
@@ -41,9 +54,25 @@ jq -e '.tools.ripgrep.status=="stock" and .tools["aws-cli"].status=="refused" an
 jq -e '.tools.baku.status=="refused" and any(.paths[]; .path=="profile gpu" and (.evidence.leaves | length)==9) and ([.reasons[]|select(contains("AMD signing key needs independent validation"))]|length)==6' /out/gpu.json
 jq -e 'any(.reasons[]; contains("undeclared or changed fixed output"))' /out/hidden.json
 pass "same lock: AWS and WSL HIP lack authority; undeclared transitive home.packages fetch refused"
+admit bot || { jq .reasons /out/bot.json; fail "cloud bot admission"; }
+jq -e '.ok and .tools.opencode.status=="admitted" and any(.paths[]; .path=="profile bot" and (.evidence.leaves|length)==1)' /out/bot.json
+mv /out/bot.json /out/approved-bot.json
 sed -i 's/"zsh-bat.tar.gz"/"other.tar.gz"/g' nix/modules/shell/default.nix nix/policy/releases.json
 commit renamed
 mv /out/stock.json /out/approved-stock.json
 if admit stock; then fail "candidate supplied fetch name"; fi
 jq -e 'any(.reasons[]; contains("undeclared or changed fixed output") and contains("other.tar.gz"))' /out/stock.json
 pass "candidate cannot change the controller's reviewed archive name"
+mv nix/lib/bot-locales.nix nix/lib/original.nix
+cat >nix/lib/bot-locales.nix <<'NIX'
+pkgs: pkgs.runCommand "glibc-locales" {
+  inherit (pkgs.glibcLocales) version;
+  locales = import ./original.nix pkgs;
+  src = pkgs.fetchurl { url = "https://example.invalid/bot"; hash = pkgs.lib.fakeHash; };
+} "ln -s $locales $out"
+NIX
+commit hidden
+if admit bot; then fail "candidate supplied locale recipe"; fi
+jq .reasons /out/bot.json
+jq -e 'any(.reasons[]; contains("undeclared or changed fixed output") and contains("https://example.invalid/bot"))' /out/bot.json
+pass "cloud bot admitted; hidden fetch in candidate locale recipe refused"

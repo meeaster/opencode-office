@@ -36,7 +36,7 @@ let
         provenance = mkOption {
           type = (pkgs.formats.json {}).type;
           default = config.package.provenance or {
-            source = "nixpkgs";
+            source = if custom then "configured" else "nixpkgs";
             version = lib.getVersion config.package;
           };
         };

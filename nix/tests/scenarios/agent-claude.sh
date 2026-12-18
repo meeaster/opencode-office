@@ -1,6 +1,6 @@
 owner
 (source "$TESTS/fixtures/n3/claude.sh" agents)
-sed -i '2i\  office.toolsLock = ./tools.lock.json;\n  office.tools.claude.source = "upstream";' office.nix
+sed -i '2i\  office.toolsLock = ./tools.lock.json;' office.nix
 sed -i '$i\  office.claude = { enable = true; provision = true; };\n  office.opencode.enable = true;' office.nix
 commit provision
 if nix eval --no-update-lock-file --raw .#homeConfigurations.personal.activationPackage.drvPath >log 2>&1; then fail "silent license acceptance"; fi

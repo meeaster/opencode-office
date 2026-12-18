@@ -36,6 +36,7 @@ build_tool() {
   nix build --offline --option substitute false --no-link --print-out-paths --no-update-lock-file \
     "path:$snapshot#homeConfigurations.$id.config.office.tools.$id.exposed"
 }
+successes=0
 for id in opencode codex claude uv pnpm ghui terragrunt; do
   echo "REAL: $id"
   rm -f tools.lock.json
@@ -69,4 +70,6 @@ for id in opencode codex claude uv pnpm ghui terragrunt; do
     *) OPENCODE_DISABLE_MODELS_FETCH=1 "$exe" --help >"$HOME/help"; test -s "$HOME/help" ;;
   esac
   pass "REAL: $id $version admitted, selected executable and offline replay $package"
+  ((++successes))
 done
+[[ $successes == 7 ]] || fail "only $successes of 7 real releases passed"

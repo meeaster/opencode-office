@@ -30,6 +30,7 @@ in {
       message = "office.claude.provision requires explicit office.claude.acceptLicense";
     }];
     office.tools.claude = lib.mkIf cfg.provision {
+      source = lib.mkDefault "upstream";
       stock = (import pkgs.path {
         inherit (pkgs.stdenv.hostPlatform) system;
         config.allowUnfreePredicate = p: lib.getName p == "claude-code";

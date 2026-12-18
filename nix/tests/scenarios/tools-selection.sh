@@ -17,17 +17,20 @@ cat >packages/uv.nix <<'NIX'
 NIX
 sed -i '2i\  office.tools.uv.package = import ./packages/uv.nix { inherit pkgs; };' office.nix
 commit custom
-manifest | jq -e '.uv | .version=="99.0.0" and .recipe==null'
+manifest | jq -e '.uv | .version=="99.0.0" and .recipe==null and .source=="configured"'
 pass "default follows the floor, explicit stock rejects drift and a custom package wins"
 
 sed -i '2,3d' office.nix
 sed -i '2i\  office.claude = { enable = true; provision = true; acceptLicense = true; }; office.codex.enable = true;' office.nix
-manifest | jq -e '[.claude,.codex] | all(.[]; .source == "nixpkgs" and .recipe == null)'
+nix eval --offline --no-update-lock-file --json .#officeSelections.personal.tools |
+  jq -e '.claude.source=="upstream" and .claude.recipe=="claude-code" and .codex.source=="nixpkgs" and .codex.recipe==null'
+sed -i '2i\  office.tools.claude.source = "nixpkgs";' office.nix
+manifest | jq -e '.claude.source=="nixpkgs"'
 sed -i '2i\  office.opencode.enable = true;' office.nix
 reject 'run office update'
 sed -i '2i\  office.tools.opencode.source = "nixpkgs";' office.nix
 reject 'opencode needs >= 2.5.0'
-pass "approved stock agent defaults; OpenCode in this locked input needs an upstream release"
+pass "provisioned Claude defaults upstream, Codex defaults stock and OpenCode needs an upstream release"
 
 sed -i '2d' office.nix
 sed -i '2i\  office.toolsLock = ./tools.lock.json; office.tools.opencode.hold = "2.5.1";' office.nix

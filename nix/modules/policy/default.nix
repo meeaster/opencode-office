@@ -53,8 +53,9 @@ in {
       message = "office.policy: unapproved or unlocked flake input ${id}";
     }) inputs ++ lib.mapAttrsToList (id: t: {
       assertion = t.provenance.version == lib.getVersion t.package &&
-        (if t.provenance.source or "" == "local" then
-          inputs ? ${id} && builtins.attrNames t.provenance == [ "source" "version" ]
+        (if builtins.elem (t.provenance.source or "") [ "local" "configured" ] then
+          (t.provenance.source == "configured" || inputs ? ${id}) &&
+          builtins.attrNames t.provenance == [ "source" "version" ]
          else approved id t.provenance);
       message = "office.policy: unapproved source, missing hash or incomplete provenance for ${id}";
     }) o.tools ++ lib.mapAttrsToList (id: pin: {

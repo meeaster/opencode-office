@@ -17,6 +17,7 @@ cat >>flake.nix <<'NIX'
     library = "${./lib}";
     inherit recipe;
     homeConfigurations.test = {
+      config.office.toolsLock = ./tools.lock.json;
       activationPackage = pkgs.runCommand "fixture" { src = tool.src; } "cp $src $out";
       config.office.manifest = {
         inherit policy;

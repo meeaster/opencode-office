@@ -12,7 +12,7 @@
   xdg.mime.enable = lib.mkDefault false;
   news.display = lib.mkDefault "silent";
   # Home Manager links every glibc locale (222 MB); a bot needs one.
-  i18n.glibcLocales = lib.mkDefault (pkgs.glibcLocales.override { allLocales = false; locales = [ "C.UTF-8/UTF-8" ]; });
+  i18n.glibcLocales = lib.mkDefault (import ../lib/bot-locales.nix pkgs);
   # Probe the authenticated /api/info endpoint from the container network; the bot itself needs no helper.
   office.helper.enable = lib.mkDefault false;
   office.opencode = {

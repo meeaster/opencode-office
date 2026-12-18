@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { object, parse, string } from "./admission-json.ts"
@@ -7,9 +7,26 @@ import { artifact, covered, parseLedger, policyPath, publication, screen } from 
 import type { Request } from "./admission-profile.ts"
 import { atomic } from "./commands/secrets.ts"
 
-export function lockedRequest(root: string, id: string, recipes: ReturnType<typeof object>, system: string,
+// Never open an absolute path supplied by a profile. Resolve within the
+// screened checkout and bind the bytes back to the restricted evaluation.
+export function selectedLock(root: string, value: unknown) {
+  const lock = object(value)
+  const relative = string(lock.path).match(/^\/nix\/store\/[a-z0-9]{32}-[^/]+\/(.+)$/)?.[1]
+  const parts = relative?.split("/")
+  if (!parts || parts.some(part => !part || part === "." || part === "..")) {
+    throw new Error("office.toolsLock must be a file within the consumer flake")
+  }
+  const file = policyPath(root, ...parts)
+  if (!lstatSync(file).isFile()) { throw new Error("office.toolsLock must be a regular file") }
+  const bytes = readFileSync(file)
+  if (createHash("sha256").update(bytes).digest("hex") !== lock.hash) {
+    throw new Error("office.toolsLock differs from evaluated file")
+  }
+  return parse(bytes.toString())
+}
+
+export function lockedRequest(lock: ReturnType<typeof object>, id: string, recipes: ReturnType<typeof object>, system: string,
   provenance: ReturnType<typeof object>): Request {
-  const lock = parse(readFileSync(policyPath(root, "tools.lock.json"), "utf8"))
   if (lock.version !== 1 || !Object.hasOwn(recipes, id)) { throw new Error(`unapproved recipe: ${id}`) }
   const recipe = object(recipes[id])
   const pin = object(object(lock.tools)[id])

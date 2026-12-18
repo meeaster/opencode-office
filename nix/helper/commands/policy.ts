@@ -1,6 +1,6 @@
 import { evaluate, frontier, matchLeaves, sri } from "../admission-profile.ts"
 import type { Request } from "../admission-profile.ts"
-import { lockedRequest, npmReceipt, stage } from "../admission-stage.ts"
+import { lockedRequest, npmReceipt, selectedLock, stage } from "../admission-stage.ts"
 import { list, object, parse, string } from "../admission-json.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -49,8 +49,10 @@ type Admission = GitPolicy & Images & {
   hex?: { executable: string; model?: string }
 }
 
-function stockVersion(p: ReturnType<typeof object>) {
-  if (Object.keys(p).sort().join(",") !== "source,version") { throw new Error("false stock claim") }
+function packageVersion(p: ReturnType<typeof object>) {
+  if (Object.keys(p).sort().join(",") !== "source,version") {
+    throw new Error(p.source === "configured" ? "invalid configured package" : "false stock claim")
+  }
   return string(p.version)
 }
 
@@ -118,6 +120,17 @@ function releaseURL(m: Admission, pin: Pin) {
   }
 }
 
+function recipeRelease(m: Admission, pin: Pin) {
+  return Object.values(m.admissionRecipes ?? {}).some(raw => {
+    const recipe = object(raw)
+    return recipe.kind === "github-release" && Object.values(object(recipe.systems)).some(system => {
+      const asset = string(object(system).asset)
+      return asset.split("/")[0].includes("{version}") &&
+        pin.url === `https://github.com/${string(recipe.feed)}/releases/download/${asset.replaceAll("{version}", pin.version)}`
+    })
+  })
+}
+
 // Only the reviewed manifest and fixed public API paths authorize metadata requests.
 async function release(m: Admission, p: Pin, hours: number, now: number, verify: boolean, observe: boolean) {
   releaseURL(m, p)
@@ -137,7 +150,7 @@ async function release(m: Admission, p: Pin, hours: number, now: number, verify:
   const hex = h.startsWith("sha256-") ? Buffer.from(h.slice(7), "base64").toString("hex") : h
   if (gh) {
     if (gh[2] !== `v${p.version}` && gh[2] !== p.version &&
-        !(gh[1] === "openai/codex" && gh[2] === `rust-v${p.version}`) &&
+        !recipeRelease(m, p) &&
         !(gh[1] === "oven-sh/bun" && gh[2] === `bun-v${p.version}`)) { throw new Error("release tag/version mismatch") }
     const authority = `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}`
     const file = join(m.stateDir, "admission", "assets", digest(JSON.stringify([p.url, hex])))
@@ -173,7 +186,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   const [directory, profile] = (dir ?? "").split("#")
   if (admit && dir.includes("#") && (!directory || !profile || !/^[A-Za-z0-9_-]+$/.test(profile) ||
       dir !== directory + "#" + profile || flags.includes("--screen"))) { throw new Error("expected FLAKE-DIR#PROFILE") }
-  const tools: Record<string, { status: string; reason: string; eligibleAt?: string }> = Object.fromEntries([])
+  const tools: Record<string, { status: string; reason: string; source?: string; eligibleAt?: string }> = Object.fromEntries([])
   const verifiedTools = new Set<string>()
   const verify = flags.includes("--verify-metadata")
   const now = Date.now()
@@ -209,6 +222,11 @@ export default async function policy(m: Admission, args: Array<string>) {
   async function pin(id: string, p: Pin, floor: number) {
     const label = id === p.url ? id : `${id} ${p.version} (${p.source}) ${p.url ?? ""}`
     await check(p.source === "upstream-release" ? label : id, async () => {
+      if (!admit && p.source === "configured") {
+        packageVersion(object(p))
+        row(label, [], "managed by the configured package")
+        return
+      }
       if (p.source === "local" && !admit && !p.url && !hash(p)) {
         const lock = m.lockedInputs[id]
         if (!lock) { throw new Error("missing local tool input") }
@@ -350,6 +368,7 @@ export default async function policy(m: Admission, args: Array<string>) {
           }
           for (const child of p.dependencies ?? []) { declare(child) }
         }
+        let lock: ReturnType<typeof object> | undefined
         for (const [id, raw] of Object.entries(object(selected.tools))) {
           const start = reasons.length
           const t = object(raw)
@@ -360,13 +379,14 @@ export default async function policy(m: Admission, args: Array<string>) {
             const required = Math.max(minimum, ...consumers.flatMap(key => [floor(m.policy.ages[key] ?? 0), floor(ages[key] ?? 0)]))
             if (string(t.version) !== provenance.version || (t.hold !== undefined && t.hold !== null && t.hold !== t.version)) { throw new Error("version or hold mismatch") }
             if (t.source === "upstream") {
-              const request = lockedRequest(root, string(t.recipe), m.admissionRecipes, system, provenance)
+              lock ??= selectedLock(root, selected.toolsLock)
+              const request = lockedRequest(lock, string(t.recipe), m.admissionRecipes, system, provenance)
               declared.set(request.url, request)
               upstream.set(id, { request, hours: required })
               if (provenance.source === "npm") { return }
             }
-            if (provenance.source === "nixpkgs") {
-              stockVersion(provenance)
+            if (provenance.source === "nixpkgs" || provenance.source === "configured") {
+              packageVersion(provenance)
               return
             }
             if (provenance.source === "local" && inputs[id]) {
@@ -379,11 +399,12 @@ export default async function policy(m: Admission, args: Array<string>) {
           })
           tools[id] = reasons.length > start ? refusal(start) :
             { status: t.hold ? "held" : provenance.source === "nixpkgs" ? "stock" : "admitted", reason: "selected evidence verified" }
+          if (provenance.source === "configured") { tools[id].source = "configured" }
         }
         for (const [id, raw] of Object.entries(object(selected.acquisitions))) {
           const acquisition = object(raw)
           if (acquisition.source === "nixpkgs") {
-            row(`${id} ${stockVersion(acquisition)} (nixpkgs)`, ["signed-cache"])
+            row(`${id} ${packageVersion(acquisition)} (nixpkgs)`, ["signed-cache"])
             continue
           }
           const p = parsePin(raw)

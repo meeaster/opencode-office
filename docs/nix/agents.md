@@ -45,9 +45,8 @@ outside that wrapper is outside Office. Authenticate separately.
 
 The locked nixpkgs `claude-code` 2.1.331 repackages a vendor binary without
 an available signed substitute or an Office age authority for its URL.
-Stock remains the default selection; evaluation alone does not authorize
-that vendor fetch. For the screened Linux npm archive, explicitly select
-`office.tools.claude.source = "upstream";` and `office.toolsLock = ./tools.lock.json;`.
+Admission rejects that vendor fetch. Provisioning defaults to the screened
+upstream Linux npm archive. Set `office.toolsLock = ./tools.lock.json;`.
 Use a trusted screening-enabled controller to [generate and admit](updates.md)
 the native archive without the JS installer. `agent-claude` checks version, consent and recorder
 arguments; `update-input` stages that package via an aged fixture input.

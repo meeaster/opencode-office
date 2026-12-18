@@ -32,7 +32,10 @@ office policy check
    and output path. Chromium and the shell font declare only stock source
    and version, checked against locked nixpkgs. The shell theme is extracted
    by an independently reconstructed recipe; directly exposing the plugin's
-   recursive source still fails. Explicit archive names come from controller
+   recursive source still fails. For cloud bots the controller reconstructs
+   the preset's single-locale glibc package from locked nixpkgs. Only that
+   exact derivation qualifies, not a direct fetch of the glibc archive.
+   Explicit archive names come from controller
    release records or screened crate identities, including the exact CDN
    download URL used by nixpkgs for Cargo dependencies. Unknown and unsupported edges fail closed, even if
    hidden in `home.packages` or already in the store. A native package
@@ -43,7 +46,8 @@ office policy check
    consumer image ledger as a group. The runtime checks still apply.
    Neither disabled HIP nor unused AWS catalog entries veto notes.
 5. For each selected upstream recipe, bind `tools.lock.json` to the trusted
-   publisher, system, evaluated version and fixed-output edge. GitHub
+   publisher, system, evaluated version and fixed-output edge. Release tags
+   such as Codex's `rust-v` come from the reviewed recipe's asset template. GitHub
    releases require exact asset evidence before download. Standalone npm
    recipes require `office.policy.screening = true` in the trusted profile
    for cold staging. Validate registry publication, identity and integrity

@@ -26,9 +26,12 @@ export function evaluate(root: string, profile: string, inputs: Record<string, L
     "eval", "--no-update-lock-file", "--json", target, "--apply", `c: let
       a = c.activationPackage;
       m = c.config.office.manifest;
+      lock = c.config.office.toolsLock or null;
     in {
       inherit (a) drvPath system; output = a.outPath;
       inherit (m) tools policy;
+      toolsLock = if lock == null || !(builtins.any (t: t.source == "upstream") (builtins.attrValues m.tools))
+        then null else { path = toString lock; hash = builtins.hashFile "sha256" lock; };
       acquisitions = m.acquisitions or {};
       compose = m ? compose;
     }`]))
@@ -60,6 +63,7 @@ function stock(nixpkgs: string, system: string, hints: Array<string>, library: s
     versions = { shell-font = p.nerd-fonts.jetbrains-mono.version; chromium = p.chromium.version; };
     roots = [
       p.nerd-fonts.jetbrains-mono.drvPath
+      (import ${library}/bot-locales.nix p).drvPath
       (import ${library}/zsh-theme.nix p).drvPath
       ((p.formats.toml {}).generate "reference.toml" {}).drvPath
     ] ++ map maybe ([

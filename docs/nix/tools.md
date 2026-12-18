@@ -38,7 +38,9 @@ TWG uses the screened `@atlassian/twg-cli-linux-x64` npm archive and checks
 the extracted binary against the publisher’s SHA-256. The AWS CLI ZIP remains
 [blocked](acquisition.md); locked nixpkgs falls below the 2.40.4 minimum.
 
-`office.tools.<id>.package` selects a different derivation. Specify
+`office.tools.<id>.package` selects a different derivation. A custom package
+without explicit provenance appears as `configured` in the manifest, admission
+and status. Its closure still undergoes the same acquisition checks. Specify
 `hold = "exact-version";` to reject any drift, including an input update.
 Setting a hold does not fetch that release. Nixpkgs versions may differ from
 former pins. A module needing just `jq` declares
@@ -95,7 +97,7 @@ catalog entry and its overrides to withdraw a tool no other module needs.
 | `ghui` | catalog | GitHub archive; select `gh` for GitHub access |
 | `terragrunt` | catalog | GitHub bare executable |
 | `codex` | `office.codex.enable` | GitHub standalone musl executable, not additional helpers |
-| `claude` | `office.claude.enable` and `provision` with explicit `acceptLicense` | native npm package, lock key `claude-code`, command `claude` |
+| `claude` | `office.claude.enable` and `provision` with explicit `acceptLicense` | defaults to screened upstream native npm package, lock key `claude-code`, command `claude` |
 | `opencode` | `office.opencode.enable` | GitHub Linux archive |
 
 The agent modules keep their own launch settings and service ownership.
