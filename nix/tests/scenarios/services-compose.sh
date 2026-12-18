@@ -41,6 +41,7 @@ cat >"$HOME/fake/docker" <<'EOF'
 set -euo pipefail
 echo "$*" >>"$HOME/docker.log"
 case "$1 $2" in
+  "image inspect") test ! -e "$HOME/missing-image" ;;
   "volume inspect") test ! -e "$HOME/fail" ;;
   "create --pull=never") echo temporary ;;
   "cp -a") tar -cf - --files-from /dev/null ;;
@@ -147,6 +148,21 @@ jq '.compose.services.other = (.compose.services.worker | .secretFiles = {} | .s
 if OFFICE_MANIFEST=$HOME/bad office compose up; then fail scope; fi
 test ! -e "$HOME/docker.log"
 pass "one service group cannot interpolate another group's private variable"
+local_image="worker@${worker##*@}"
+sed "s|$worker|$local_image|" worker.yaml >"$HOME/local.yaml"
+jq '.compose.services.worker.source = "/home/dev/local.yaml"' "$MANIFEST" >"$HOME/local"
+if OFFICE_MANIFEST=$HOME/local office compose up; then fail "pullable local image"; fi
+test ! -e "$HOME/docker.log"
+sed -i '/image:/a\    pull_policy: never' "$HOME/local.yaml"
+touch "$HOME/missing-image"
+if OFFICE_MANIFEST=$HOME/local office compose up; then fail "missing local image"; fi
+grep -F "image inspect --format {{.Id}} $local_image" "$HOME/docker.log"
+if grep -q '^compose ' "$HOME/docker.log"; then fail "started without local image"; fi
+rm "$HOME/missing-image"
+OFFICE_MANIFEST=$HOME/local office compose up
+grep -F ' up -d --no-build ' "$HOME/docker.log"
+OFFICE_MANIFEST=$HOME/local office compose withdraw
+pass "local digest needs never-pull and a successful inspection before startup"
 office up
 office compose check
 office status | jq -e '.providers.compose | contains("running: executor,worker")'

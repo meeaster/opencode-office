@@ -6,7 +6,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { createHash } from "node:crypto"
 import { atomic } from "./secrets.ts"
-import { acquisitions } from "./compose.ts"
+import { acquisitions, checkImage } from "./compose.ts"
 import type { Project } from "./compose.ts"
 import { TooYoung, age, artifact, covered, inventory, parseLedger, policyPath, publication, screen } from "../admission-packages.ts"
 import type { Age, Ledger } from "../admission-packages.ts"
@@ -16,7 +16,7 @@ import type { GitPolicy, Lock } from "../admission-git.ts"
 import { observer } from "../admission-observer.ts"
 import { archiveAuthority, publicationAge, refreshPublication } from "../admission-publication.ts"
 import { inputTree, nixOptions, ownerTree } from "../admission-nix.ts"
-import { admitImage, observeImage } from "../admission-images.ts"
+import { observeImage } from "../admission-images.ts"
 import type { Images } from "../admission-images.ts"
 
 interface Pin {
@@ -528,10 +528,9 @@ export default async function policy(m: Admission, args: Array<string>) {
       }
     }
     if (m.compose) {
-      for (const { path, image } of await acquisitions(m.compose)) {
-        await check(`Compose ${path}`, () => {
-          if (!image) { throw new Error("blocked Compose acquisition") }
-          row(`Compose ${path}`, classes, admitImage(m, image))
+      for (const entry of await acquisitions(m.compose)) {
+        await check(`Compose ${entry.path}`, () => {
+          row(`Compose ${entry.path}`, entry.local ? ["owner-installed"] : classes, checkImage(m, entry))
         })
       }
     }

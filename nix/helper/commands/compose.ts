@@ -162,7 +162,14 @@ async function definitions(project?: Project): Promise<Project> {
   return result
 }
 
-type Acquisition = { path: string; image?: string; build?: boolean }
+type Acquisition = { path: string; image?: string; build?: boolean; local?: boolean }
+
+export function checkImage(m: Images, { path, image, local }: Acquisition) {
+  if (!image) { throw new Error(`blocked: Compose ${path}`) }
+  if (!local) { return admitImage(m, image) }
+  docker(["image", "inspect", "--format", "{{.Id}}", image])
+  return { image }
+}
 
 // Only a closed inline recipe: no remote context, syntax frontend, arguments,
 // extra stages, RUN, COPY, ADD or implicit pulls of the generated service tag.
@@ -199,7 +206,11 @@ function acquisitionPaths(selected: Project) {
         result.push({ path: `external image source: ${name}` })
       }
       if (service.image || (!override && !("build" in service)) || "image" in service) {
-        result.push({ path: `image ${name}: ${service.image ?? "missing"}`, image: service.image })
+        // A local digest is not an acquisition. An override could change pull_policy.
+        const local = !selected.override && !("build" in service) &&
+          "pull_policy" in service && service.pull_policy === "never" &&
+          /^[a-z0-9][a-z0-9_-]*@sha256:[a-f0-9]{64}$/.test(service.image ?? "")
+        result.push({ path: `image ${name}: ${service.image ?? "missing"}`, image: service.image, local })
       }
     }
   }
@@ -415,10 +426,7 @@ export default async function (m: Office, args: Array<string>) {
     }
   }
   const pathsToAcquire = acquisitionPaths(next)
-  for (const { path, image } of pathsToAcquire) {
-    if (!image) { throw new Error(`blocked: Compose ${path}`) }
-    admitImage(m, image)
-  }
+  for (const entry of pathsToAcquire) { checkImage(m, entry) }
   for (const group of Object.values(next.services)) { await hook(m, group, "before") }
   const selected = projectFiles(m, next, join(root, "selected"))
   const { runtime, paths } = await delivery(m, next, root)
