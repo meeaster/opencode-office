@@ -149,7 +149,8 @@ for gen in "$gen4" "$gen5" "$gen6" "$gen7" "$gen8"; do
 done
 pass "GC removes two obsolete generations and leaves five rooted"
 mkdir "$HOME/reviewed"
-export PREVIOUS_STAGE=$(jq -r '.[-2]' "$state/history.json")/source
+export PREVIOUS_STAGE=$HOME/candidate
+cp -R "$(jq -r '.[-2]' "$state/history.json")/source" "$PREVIOUS_STAGE"
 cat >"$HOME/review.ts" <<'TS'
 import { withUpdateLock, switchReviewed } from "/src/nix/helper/commands/update.ts"
 import { strict as assert } from "node:assert"

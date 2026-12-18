@@ -1,6 +1,6 @@
 import { workspace } from "../update-workspace.ts"
 import { createHash } from "node:crypto"
-import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
+import { cpSync, readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { guardUpdate, reconcileServices, snapshotServices } from "../lifecycle.ts"
@@ -170,7 +170,9 @@ export async function switchReviewed(m: Office, stage: string, dir: string, rest
   const profile = profilePath(m)
   const old = realpathSync(profile)
   const options = nixOptions()
-  const admitted = await admitGeneration(m, stage, options)
+  const source = join(dir, "source")
+  cpSync(stage, source, { recursive: true, force: false, errorOnExist: true })
+  const admitted = await admitGeneration(m, source, options)
   const pins = readPins(join(admitted.snapshot, "tools.lock.json"))
   const { gen, next } = await buildGeneration(m, admitted, dir, options, pins, () => {})
   const snapshot = await protectGeneration(m, dir, old, options)
@@ -437,7 +439,6 @@ export async function withUpdateLock(m: Office, work: (state: string) => Promise
     if ((await lock.stdout.getReader().read()).done) {
       throw new Error(await lock.exited === 75 ? "update already running" : "cannot lock updates")
     }
-    if (existsSync(join(state, "transaction.json"))) { throw new Error("intervention required: interrupted update or failed rollback") }
     await work(state)
   } finally {
     await lock.stdin.end()

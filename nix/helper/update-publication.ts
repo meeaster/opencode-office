@@ -40,7 +40,9 @@ export function recoverPublication(repository: string) {
       const tip = git("rev-parse", branch)
       if (tip === next) {
         if (!same(index, join(dir, "prepared"))) {
-          linkSync(join(dir, "prepared"), join(dir, "install"))
+          if (!same(join(dir, "prepared"), join(dir, "install"))) {
+            linkSync(join(dir, "prepared"), join(dir, "install"))
+          }
           renameSync(join(dir, "install"), index)
         }
       } else if (tip === head) {
@@ -111,7 +113,8 @@ export async function publishLocks(repository: string, branch: string, head: str
       linkSync(join(dir, file + ".new"), path)
     }
     for (const file of files) {
-      if (!same(join(repository, file), join(dir, file + ".new")) ||
+      if (git("hash-object", "--no-filters", join(dir, file)) !== git("rev-parse", head + ":" + file) ||
+          !same(join(repository, file), join(dir, file + ".new")) ||
           git("hash-object", "--no-filters", file) !== git("rev-parse", next + ":" + file)) { conflict() }
     }
     await child.stdin.write("commit\n")
