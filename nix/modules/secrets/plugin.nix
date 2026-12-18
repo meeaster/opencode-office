@@ -2,6 +2,11 @@
 let
   sops = o.tools.sops.package or pkgs.sops;
 in ''
+  ${lib.optionalString (o.secretStore.directory == "secrets") ''
+    substituteInPlace packages/secrets/applied.ts \
+      --replace-fail 'secrets/provided' 'secrets' \
+      --replace-fail '["secrets", "provided"]' '["secrets"]'
+  ''}
   substituteInPlace packages/secrets/applied.ts \
     --replace-fail 'import { resolveTool } from "@office/core/tools/applied";' "" \
     --replace-fail 'import { floors } from "@office/core/office/floors";' "" \
