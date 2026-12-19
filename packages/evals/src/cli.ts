@@ -1,3 +1,10 @@
+import { questionDetails, questions } from "./adapters/questions.ts";
+import {
+  formatQuestions,
+  summary as questionSummary,
+  matches,
+  includesCase,
+} from "./core/questions.ts";
 import { providerLimits } from "./core/quota.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -20,7 +27,8 @@ function print(line: string) {
 }
 const limits = providerLimits();
 const help = `office-eval validate <suite> [--variants v1,v2] [--panel name]
-office-eval run <suite> --variants v1,v2 [--reps N] [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
+office-eval questions [id] [--format md|json]
+office-eval run <suite> [--question id] --variants v1,v2 [--reps N] [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval grade <run-id> --panel name [--process-ref path] [--seed N]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
@@ -157,6 +165,7 @@ async function main() {
       port: { type: "string" },
       "base-path": { type: "string" },
       "web-dir": { type: "string" },
+      question: { type: "string" },
       variants: { type: "string" },
       suite: { type: "string" },
       runs: { type: "string" },
@@ -179,11 +188,12 @@ async function main() {
     return;
   }
   const allowed = {
+    questions: "format",
     validate: "variants panel",
     run:
       o.resume !== undefined
         ? "resume case variant concurrency timeout dry-run"
-        : "variants reps case variant concurrency timeout dry-run",
+        : "question variants reps case variant concurrency timeout dry-run",
     grade: "panel process-ref seed",
     report: "panel format promote",
     audit: "suite runs format",
@@ -191,6 +201,7 @@ async function main() {
   };
   if (
     !(
+      command === "questions" ||
       command === "serve" ||
       command === "audit" ||
       command === "report" ||
@@ -199,9 +210,10 @@ async function main() {
       command === "run"
     ) ||
     rest.length ||
-    (command === "serve" || command === "audit" || o.resume !== undefined
-      ? target !== undefined
-      : !target)
+    (command !== "questions" &&
+      (command === "serve" || command === "audit" || o.resume !== undefined
+        ? target !== undefined
+        : !target))
   ) {
     throw Error(help);
   }
@@ -228,6 +240,18 @@ async function main() {
   const format = o.format ?? "md";
   if (format !== "md" && format !== "json") {
     throw Error("Expected md or json");
+  }
+  if (command === "questions") {
+    const details = questionDetails(root, target === undefined ? undefined : id(target));
+    if (target && !details.length) {
+      throw Error("Unknown question");
+    }
+    print(
+      format === "json"
+        ? JSON.stringify(target ? details[0] : details.map(questionSummary), null, 2)
+        : formatQuestions(details, !!target),
+    );
+    return;
   }
   if (command === "audit") {
     const filter = o.suite === undefined ? undefined : id(o.suite);
@@ -304,11 +328,23 @@ async function main() {
   if (!variants.length) {
     throw Error("Expected --variants");
   }
+  const question = o.question === undefined ? undefined : id(o.question);
+  if (question) {
+    const [q] = questions(root, question);
+    if (
+      !q ||
+      q.selector.suite !== suite ||
+      select(variants, o.variant).some((v) => !matches(q, v)) ||
+      select(cases, o.case).some((c) => !includesCase(q, c.id))
+    ) {
+      throw Error("Unknown question or selection outside question");
+    }
+  }
   const runId = id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
   await run(
     store(root, runId),
     runId,
-    { suite, cases, variants, reps: positive(Number(o.reps ?? 1), "reps"), timeout },
+    { question, suite, cases, variants, reps: positive(Number(o.reps ?? 1), "reps"), timeout },
     o,
   );
 }

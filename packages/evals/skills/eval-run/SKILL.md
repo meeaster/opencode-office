@@ -1,11 +1,14 @@
 ---
 name: eval-run
-description: Design a fair model, agent or environment comparison, run or resume an office-eval suite, grade blind outputs and interpret reports.
+description: Pre-register an evaluation question, design a fair model, agent or environment comparison, run or resume an office-eval suite, grade blind outputs and interpret reports.
 ---
 
 Read `evals/README.md` and `office-eval --help` for local formats and flags.
 
-1. State the decision, primary measure and budget. Hold prompts, pinned inputs,
+1. Before looking at results, pre-register the question, selectors, trusted
+   panel, settle criteria and budget in `evals/questions/<id>.md`. Check
+   `office-eval questions ID` for gaps. Keep the bar fixed; a revised decision
+   needs its own ID. Tag matching runs with `--question ID`. Hold prompts, pinned inputs,
    tool access, timeouts and effort constant except for the factor under study.
    Use multiple repetitions and independent cases. Prefer hidden checks for
    verifiable behavior. Review commands and packet provenance before execution.

@@ -1,3 +1,5 @@
+import type { QuestionDetail } from "./questions.ts";
+import { summary } from "./questions.ts";
 import { audit } from "./audit.ts";
 import type { RunSnapshot } from "./audit.ts";
 import { id, InputError, unique } from "./parse.ts";
@@ -5,6 +7,7 @@ import { aggregateRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
+  questions?: (target?: Id) => Array<QuestionDetail>;
   version?: () => string | undefined;
   events?: () => Response;
   listRuns(): ReadonlyArray<Id>;
@@ -34,7 +37,7 @@ function panels({ grades }: RunSnapshot) {
   return [...new Set(grades.map((g) => g.panel))].sort();
 }
 
-function summary(run: RunSnapshot) {
+function runSummary(run: RunSnapshot) {
   const { runId, spec, trials } = run;
   const timestamp = Number(runId.split("-")[0]);
   return {
@@ -58,6 +61,14 @@ function filter(params: URLSearchParams, key: string) {
 }
 
 function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
+  if (path === "/api/questions") {
+    return json((deps.questions?.() ?? []).map(summary));
+  }
+  if (path.startsWith("/api/questions/")) {
+    const key = id(decodeURIComponent(path.slice("/api/questions/".length)));
+    const detail = deps.questions?.(key)[0];
+    return detail ? json(detail) : error("Question not found", 404);
+  }
   if (path === "/api/version") {
     const buildId = deps.version?.();
     return buildId ? json({ buildId }) : error("Build unavailable", 404);
@@ -69,7 +80,7 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
     return json({ ok: true, runsCount: deps.listRuns().length });
   }
   if (path === "/api/runs") {
-    const runs = deps.listRuns().map((runId) => summary(deps.loadRun(runId)));
+    const runs = deps.listRuns().map((runId) => runSummary(deps.loadRun(runId)));
     return json(
       runs.sort(
         (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || b.runId.localeCompare(a.runId),

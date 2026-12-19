@@ -1,0 +1,416 @@
+import type { Json } from "../src/core/types.ts";
+import { test, expect } from "bun:test";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  chmodSync,
+  readdirSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startEvalServer } from "../src/adapters/server.ts";
+import { store } from "../src/adapters/store.ts";
+import { verdict } from "../src/adapters/judges.ts";
+import { buildBlindBundles } from "../src/core/blind.ts";
+import {
+  id,
+  parseCase,
+  parseVariant,
+  parseGrade,
+  parseSpec,
+  parseTrial,
+} from "../src/core/parse.ts";
+import { parseQuestion } from "../src/core/question-schema.ts";
+import { evaluateQuestion, summary } from "../src/core/questions.ts";
+import { trialKey } from "../src/core/matrix.ts";
+import { summarizeSessionTree } from "../src/core/metrics.ts";
+import type { RunSnapshot } from "../src/core/audit.ts";
+
+const retain = { kind: "retain", arm: "new", against: "none" };
+const compare = {
+  kind: "compare",
+  measure: "score",
+  op: "gt",
+  arm: "new",
+  against: "none",
+  scope: "any_model",
+};
+const threshold = {
+  kind: "threshold",
+  measure: "important_false_alarms",
+  op: "lte",
+  arm: "new",
+  value: 1,
+};
+const rank = { kind: "rank", tiePoints: 0.5 };
+function documentFor(rules: Array<Record<string, Json>>, extra: Record<string, Json> = {}) {
+  return (
+    "---\n" +
+    JSON.stringify({
+      id: "q",
+      title: "Which?",
+      purpose: "guard",
+      area: "review",
+      decision: "keep or revert",
+      selector: { suite: "demo", cases: "all", variants: ["a", "b"], panel: "p" },
+      compare: { by: "skill" },
+      measures: ["score"],
+      settle: {
+        minCases: 2,
+        minReps: 1,
+        criteria: rules.map((r, i) => ({ id: `c${i}`, text: `Rule ${i}`, ...r })),
+      },
+      ...extra,
+    }) +
+    "\n---\nBackground"
+  );
+}
+const raw = documentFor([retain, compare, threshold]);
+const variant = { model: "paid/model", environment: { kind: "personal" } };
+const spec = parseSpec({
+  suite: "demo",
+  reps: 1,
+  timeout: 10,
+  cases: [
+    {
+      id: "bug",
+      prompt: "review",
+      expect: {
+        kind: "defects",
+        defects: [
+          { id: "x", description: "Bug X" },
+          { id: "y", description: "Bug Y" },
+        ],
+      },
+    },
+    { id: "clean", prompt: "review", expect: { kind: "clean" } },
+  ],
+  variants: [
+    { ...variant, id: "a", axes: { skill: "new" } },
+    { ...variant, id: "b", axes: { skill: "none" } },
+  ],
+});
+const catalog = { cases: spec.cases, variants: spec.variants, panels: [] };
+function metrics(cost: number) {
+  return summarizeSessionTree(
+    [
+      {
+        model: "paid/model",
+        session: "s",
+        cost,
+        tokens: { input: 1, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+        toolCalls: 0,
+        errors: 0,
+      },
+    ],
+    {},
+  );
+}
+function run(runId = "r", swap = false, legacy = false): RunSnapshot {
+  const trials = spec.cases.flatMap((c) =>
+    spec.variants.map((v) =>
+      parseTrial({
+        caseId: c.id,
+        rep: 1,
+        variantId: v.id,
+        outcome: {
+          status: "completed",
+          outputPath: "out",
+          sessionId: "s",
+          wallMs: 1,
+          metrics: metrics(v.id === "a" ? 0.2 : 0.1),
+        },
+      }),
+    ),
+  );
+  const grades = spec.cases.map((task) =>
+    parseGrade({
+      panel: "p",
+      judge: { id: "j", model: "paid/judge" },
+      seed: 1,
+      processRef: "",
+      unblind: {},
+      metrics: metrics(0.04),
+      scores: trials.flatMap((t) => {
+        if (t.caseId !== task.id) {
+          return [];
+        }
+        const a = t.variantId === "a";
+        const base = { trialKey: trialKey(t), score: a ? 8 : 7.5, reason: "ok" };
+        if (legacy) {
+          return [base];
+        }
+        const found = swap && a ? "y" : "x";
+        return [
+          {
+            ...base,
+            defects:
+              task.expect?.kind === "defects"
+                ? task.expect.defects.map((d) => ({ id: d.id, found: d.id === found }))
+                : [],
+            falseAlarms:
+              task.id === "clean"
+                ? [
+                    { severity: "important", text: "one" },
+                    { severity: "nit", text: "two" },
+                  ]
+                : [],
+          },
+        ];
+      }),
+    }),
+  );
+  return { spec, trials, grades, checks: [], runId: id(runId) };
+}
+test("question front matter, axes, expectations and closed criterion schema reject ambiguous inputs", () => {
+  expect(parseQuestion(raw)).toMatchObject({ body: "Background", conclusion: null });
+  for (const input of [
+    raw.slice(4),
+    documentFor([]),
+    documentFor([{ kind: "expression" }]),
+    documentFor([{ ...compare, margin: -1 }]),
+    documentFor([{ ...threshold, op: "eval" }]),
+    documentFor([{ ...rank, tiePoints: "1" }]),
+    documentFor([retain], { measures: ["made_up"] }),
+    documentFor([retain], { purpose: "other" }),
+  ]) {
+    expect(() => parseQuestion(input)).toThrow();
+  }
+  expect(() => parseVariant({ ...variant, id: "x", axes: { skill: 2 } })).toThrow();
+  for (const bad of [
+    { kind: "clean", defects: [] },
+    { kind: "clean", provisional: "true" },
+    { kind: "defects", defects: [] },
+    { kind: "other" },
+  ]) {
+    expect(() => parseCase({ id: "x", prompt: "q", expect: bad })).toThrow();
+  }
+});
+test("blind candidate findings require exact defect IDs and classified alarms; legacy absence survives", () => {
+  const truth = spec.cases[0].expect;
+  const { bundle, unblind } = buildBlindBundles(
+    [{ trialKey: "hidden", output: "review" }],
+    undefined,
+    "",
+    1,
+    truth,
+  );
+  expect(bundle.expect).toEqual(truth);
+  expect(JSON.stringify(bundle)).not.toContain("hidden");
+  const score = { label: "Candidate A", reason: "ok", score: 6 };
+  const defects = [
+    { id: "x", found: true },
+    { id: "y", found: false },
+  ];
+  const parse = (data: { defects?: Json; falseAlarms?: Json }) =>
+    verdict(JSON.stringify([{ ...score, ...data }]), unblind, truth);
+  expect(parse({ defects, falseAlarms: [] })).toMatchObject([{ trialKey: "hidden", defects }]);
+  for (const invalid of [
+    {},
+    { defects },
+    { defects: [defects[0], defects[0]], falseAlarms: [] },
+    { defects: [defects[0], { id: "z", found: true }], falseAlarms: [] },
+    { defects: [defects[0], { id: "y", found: "false" }], falseAlarms: [] },
+    { defects, falseAlarms: [{ severity: "bad", text: "x" }] },
+  ]) {
+    expect(() => parse(invalid)).toThrow();
+  }
+  expect(run("old", false, true).grades[0].scores[0].defects).toBeUndefined();
+});
+test("arms combine matching runs without trial-key collisions, respect cases, axes and trusted panels", () => {
+  const a = run(),
+    b = run("second");
+  const extra = { ...a.grades[0], panel: id("untrusted") };
+  const q = parseQuestion(
+    documentFor([threshold], {
+      selector: {
+        suite: "demo",
+        variants: { axes: { skill: "new" } },
+        cases: ["clean", "bug"],
+        panel: ["p"],
+      },
+    }),
+  );
+  const d = evaluateQuestion(
+    q,
+    [{ ...a, grades: [...a.grades, extra] }, b, { ...a, spec: { ...spec, suite: id("other") } }],
+    catalog,
+  );
+  expect(d.runs).toEqual([id("r"), id("second")]);
+  expect(d.arms).toHaveLength(1);
+  expect(d.arms[0]).toMatchObject({
+    key: "new",
+    n: 4,
+    cases: 2,
+    reps: 2,
+    score: 8,
+    defectRecall: 0.5,
+    falseAlarmsPerClean: 2,
+    costPerTrial: 0.2,
+    judgeCostPerTrial: 0.02,
+  });
+  expect(d.status).toBe("met");
+  const one = parseQuestion(
+    documentFor([compare], {
+      selector: { ...q.selector, cases: ["bug"], variants: ["a", "b"] },
+      settle: { minCases: 1, minReps: 1, criteria: [{ ...compare, id: "c", text: "x" }] },
+    }),
+  );
+  expect(summary(evaluateQuestion(one, [a], catalog)).evidence.trials).toBe(2);
+});
+test("retain compares defect identities even at equal recall; mixed, not_met and owner conclusion", () => {
+  const q = parseQuestion(raw);
+  expect(evaluateQuestion(q, [run()], catalog).status).toBe("met");
+  const bad = run("r", true);
+  const d = evaluateQuestion(q, [bad], catalog);
+  expect(d.status).toBe("mixed");
+  expect(d.criteria.map((c) => c.result)).toEqual(["not_met", "met", "met"]);
+  expect(d.criteria[0].detail).toContain("bug/x");
+  const strict = parseQuestion(
+    documentFor([retain, { ...compare, margin: 0.5 }, { ...threshold, value: 0 }]),
+  );
+  expect(evaluateQuestion(strict, [bad], catalog).status).toBe("not_met");
+  expect(
+    evaluateQuestion({ ...strict, conclusion: "Owner decision" }, [bad], catalog),
+  ).toMatchObject({
+    status: "answered",
+    conclusion: "Owner decision",
+    criteria: [{ result: "not_met" }, { result: "not_met" }, { result: "not_met" }],
+  });
+});
+test("ranking breaks a half-point tie by combined cost and thresholds include judge vote shares", () => {
+  const q = parseQuestion(
+    documentFor([rank, { ...threshold, measure: "total_cost", value: 0.22 }]),
+  );
+  const d = evaluateQuestion(q, [run()], catalog);
+  expect(d.status).toBe("met");
+  expect(d.criteria[0].detail).toContain("Winner: none");
+  const narrow = parseQuestion(documentFor([{ ...rank, tiePoints: 0.49 }]));
+  expect(evaluateQuestion(narrow, [run()], catalog).criteria[0].detail).toContain("Winner: new");
+});
+test("missing cases, reps, arms and historical votes are priced separately; absent prices remain unknown", () => {
+  const q = parseQuestion(raw);
+  const partial = run("first", false, true);
+  const d = evaluateQuestion(
+    { ...q, settle: { ...q.settle, minCases: 3, minReps: 2 } },
+    [partial],
+    catalog,
+  );
+  expect(d.status).toBe("insufficient");
+  expect(d.arms[0].defectRecall).toBeNull();
+  expect(d.arms[1].falseAlarmsPerClean).toBeNull();
+  expect(summary(d).gaps.estUsd).toBeCloseTo(8 * 0.17 + 4 * 0.02);
+  const half = { ...partial, trials: partial.trials.filter((t) => t.variantId === "a") };
+  expect(
+    evaluateQuestion(q, [half], catalog).gaps.some((g) => g.text.includes("Missing arm: none")),
+  ).toBe(true);
+  expect(summary(evaluateQuestion(q, [], catalog)).gaps.estUsd).toBeNull();
+});
+
+test("CLI, prefixed API and SSE share questions; run tags and new blind grades round trip", async () => {
+  const officeDir = mkdtempSync(join(tmpdir(), "questions-")),
+    root = join(officeDir, "evals"),
+    webDir = join(root, "web");
+  const bin = join(officeDir, "fake");
+  for (const folder of ["web", "questions", "variants", "panels", "suites/demo/cases"]) {
+    mkdirSync(join(root, folder), { recursive: true });
+  }
+  const file = join(root, "questions/q.md");
+  writeFileSync(file, raw);
+  for (const task of spec.cases) {
+    writeFileSync(join(root, `suites/demo/cases/${task.id}.yaml`), JSON.stringify(task));
+  }
+  for (const v of spec.variants) {
+    writeFileSync(
+      join(root, `variants/${v.id}.yaml`),
+      JSON.stringify({
+        ...v,
+        environment: {
+          kind: "minimal",
+          projectConfig: "disable",
+          skills: [],
+          mcps: [],
+          instructions: [],
+        },
+      }),
+    );
+  }
+  writeFileSync(join(root, "panels/p.yaml"), "id: p\njudges: [{id: j, model: paid/judge}]");
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env bun
+const prompt=await Bun.stdin.text();
+let text="review";
+if(prompt.startsWith("Evaluate")){
+ const {expect,candidates}=JSON.parse(prompt.split("\\n")[1]);
+ if(!prompt.includes("falseAlarms")||candidates.some(c=>c.trialKey))process.exit(1);
+ text=JSON.stringify(candidates.map(({label})=>({label,score:7,reason:"ok",defects:(expect.defects??[]).map(({id})=>({id,found:true})),falseAlarms:[]})));
+}
+console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`,
+  );
+  chmodSync(bin, 0o700);
+  function cli(...args: Array<string>) {
+    return Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        "--config=/dev/null",
+        join(import.meta.dir, "../src/cli.ts"),
+        ...args,
+      ],
+      {
+        cwd: officeDir,
+        env: {
+          HOME: officeDir,
+          PATH: process.env.PATH,
+          OFFICE_DIR: officeDir,
+          OFFICE_EVALS_OPENCODE_BIN: bin,
+        },
+      },
+    );
+  }
+  const server = startEvalServer({ officeDir, webDir, basePath: "/e", port: 0 });
+  const get = (path: string) =>
+    fetch(new URL(`/e/api/${path}`, server.url), { signal: AbortSignal.timeout(2500) });
+  try {
+    expect(
+      cli("run", "demo", "--question", "missing", "--variants", "a", "--dry-run").exitCode,
+    ).toBe(1);
+    expect(cli("run", "demo", "--question", "q", "--variants", "a,b").exitCode).toBe(0);
+    const runId = id(readdirSync(join(root, "runs"))[0]);
+    const storage = store(root, runId);
+    expect(storage.spec().question).toBe(id("q"));
+    expect(cli("grade", runId, "--panel", "p").exitCode).toBe(0);
+    expect(storage.grades().flatMap((g) => g.scores)).toHaveLength(4);
+    const before = readFileSync(storage.path("run.json"), "utf8");
+    const list = await (await get("questions")).json();
+    expect(list).toMatchObject([{ id: "q", status: "mixed", evidence: { runs: 1, trials: 4 } }]);
+    expect(JSON.parse(cli("questions", "--format", "json").stdout.toString())).toEqual(list);
+    const detail = await (await get("questions/q")).json();
+    expect(detail).toMatchObject({
+      arms: [
+        { defectRecall: 1, falseAlarmsPerClean: 0 },
+        { defectRecall: 1, falseAlarmsPerClean: 0 },
+      ],
+    });
+    expect(JSON.parse(cli("questions", "q", "--format", "json").stdout.toString())).toEqual(detail);
+    expect(cli("questions", "q").stdout.toString()).toContain("Rule 0");
+    expect((await get("questions/unknown")).status).toBe(404);
+    const reader = (await get("events")).body!.getReader();
+    await reader.read();
+    writeFileSync(file, documentFor([retain], { conclusion: "Keep" }));
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: questions");
+    await reader.cancel();
+    expect(await (await get("questions/q")).json()).toMatchObject({
+      status: "answered",
+      conclusion: "Keep",
+    });
+    expect(readFileSync(storage.path("run.json"), "utf8")).toBe(before);
+  } finally {
+    await server.stop(true);
+    rmSync(officeDir, { recursive: true, force: true });
+  }
+});

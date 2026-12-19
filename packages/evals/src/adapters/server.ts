@@ -1,3 +1,4 @@
+import { questionDetails } from "./questions.ts";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
@@ -10,6 +11,7 @@ function dependencies(officeDir: string): EvalApiDeps {
   const root = join(officeDir, "evals");
   const profiles = join(root, "models");
   return {
+    questions: (target) => questionDetails(root, target),
     listRuns: () => listRuns(root),
     loadRun: (runId) => loadRuns(root, [runId])[0],
     loadAllRuns: (ids, suite) => loadRuns(root, ids, suite),

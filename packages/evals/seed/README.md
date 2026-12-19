@@ -158,3 +158,59 @@ Subscription usage is an API-equivalent estimate, never a bill. Defaults:
 Set `OFFICE_EVALS_SUBSCRIPTION_PROVIDERS` to comma-separated additional provider
 IDs for both CLI and server. Other providers show estimated API spend. Mixed
 totals include both; check the model breakdown before comparing spend.
+
+## Questions across runs
+
+Before collecting or inspecting results, write `questions/<id>.md` with YAML
+front matter and a Markdown background. Freeze the decision, trusted panels,
+coverage, criteria and budget. Use a new ID to change the bar. Only the owner
+fills in `conclusion`; it marks the question answered while preserving the
+computed checks and gaps.
+
+```yaml
+---
+id: better
+title: Does the alternative score higher?
+area: answers
+purpose: guard
+decision: Adopt the alternative only if both checks pass.
+selector: {suite: answers, cases: all, variants: [baseline, alternative], panel: pair}
+compare: {by: skill, baseline: baseline}
+measures: [score, total_cost]
+settle:
+  minCases: 2
+  minReps: 2
+  criteria:
+    - {id: gain, text: Raise mean score., kind: compare, arm: alternative, against: baseline, measure: score, op: gt}
+    - {id: cap, text: Stay within budget., kind: threshold, arm: alternative, measure: total_cost, op: lte, value: 0.25}
+budget: {maxUsd: 10}
+conclusion: null
+---
+```
+
+`office-eval questions [id] [--format json]` reads all matching completed
+trials, including untagged runs. `run SUITE --variants ... --question ID`
+validates and tags the requested matrix. Planning and spending remain manual.
+Use a case list or `all`, one panel ID or a list, and variant IDs or
+`variants: {axes: {skill: new}}`. A variant can declare `axes: {skill: new,
+model: small}`; grouping falls back to its ID. Each arm needs the requested
+reps per case across runs. Older snapshots can use current axes for the same
+variant ID and model and expectations for the same case ID and prompt.
+
+Use `expect: {kind: defects, defects: [{id: bug, description: Trigger and impact}]}`
+or `expect: {kind: clean}` on review cases. Set `provisional: true` inside
+a clean expectation until verified. Judges record a boolean per defect and
+classify unsupported findings as `important` or `nit`. Old votes retain
+their scores; missing findings stay unknown. A fresh authorized grade needs
+a distinct seed or panel. Never infer findings from score or prose.
+
+`threshold` tests `gte` or `lte`. `compare` also accepts `gt`, a nonnegative
+`margin` and `scope: any_model`. `retain` takes `arm` and `against` and
+checks each model/case/defect caught at least once by the baseline. `rank`
+orders by recall, then fewest false alarms, then score; among those tied on
+the first two measures within `tiePoints` of the highest score, lowest total
+cost wins. Recall averages recorded defect votes; `false_alarms` counts all
+severities per clean review vote, `important_false_alarms` counts only important
+ones. `cost_per_trial` covers subjects, `judge_cost_per_trial` covers judges
+and `total_cost` adds both. Gap estimates use observed rates; overlapping
+questions can share evidence. Missing evidence keeps the status insufficient.

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { existsSync, watch } from "node:fs";
 
 function subscribe(
@@ -65,6 +66,17 @@ export function eventChannel(
         },
       ),
     );
+    const questions = join(runs, "../questions");
+    if (existsSync(questions)) {
+      stop.push(
+        subscribe(
+          questions,
+          false,
+          (file) => file.endsWith(".md"),
+          () => send(frame("questions", {})),
+        ),
+      );
+    }
     if (existsSync(runs)) {
       stop.push(
         subscribe(

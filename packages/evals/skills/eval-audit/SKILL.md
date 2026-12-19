@@ -1,9 +1,13 @@
 ---
 name: eval-audit
-description: Audit historical office-eval runs for judge disagreement, weak cases, check gaps and reliability; prepare a Process Improvement Brief or update evidence-backed Model Profiles.
+description: Check pre-registered questions and audit historical office-eval runs for judge disagreement, weak cases, check gaps and reliability; prepare a Process Improvement Brief or update evidence-backed Model Profiles.
 ---
 
-1. Run `office-eval audit --format json` and `office-eval audit --format md` from
+1. Start with `office-eval questions` and inspect each relevant ID. Report gaps,
+   partial estimates and missing defect votes. Keep pre-registered thresholds
+   fixed and leave conclusions to the owner. Register follow-up questions before
+   examining new evidence.
+   Run `office-eval audit --format json` and `office-eval audit --format md` from
    the office root. Record the run IDs, coverage and missing evidence. Use
    `--suite NAME` or `--runs ID,ID` to isolate changes in tasks, panels or
    environments. Check failures, timeouts and partial costs before interpreting scores.

@@ -1,6 +1,9 @@
 import type {
   SessionTreeMetrics,
   ModelUsage,
+  Expectation,
+  Findings,
+  FalseAlarm,
   RunSpec,
   TrialOutcome,
   Trial,
@@ -78,7 +81,7 @@ export function object(x: unknown, keys?: string) {
   }
   return x;
 }
-function list<T>(x: unknown, parse: (x: unknown) => T): Array<T> {
+export function list<T>(x: unknown, parse: (x: unknown) => T): Array<T> {
   if (!Array.isArray(x)) {
     fail("Expected list");
   }
@@ -107,8 +110,63 @@ export function yaml<T>(raw: string, parse: (x: unknown) => T): T {
   }
   return parse(value);
 }
+export function parseAxes(x: unknown) {
+  const entries = Object.entries(object(x));
+  if (!entries.length) {
+    fail("Empty axes");
+  }
+  return Object.fromEntries(entries.map(([k, v]) => [id(k), id(v)]));
+}
+function expectation(x: unknown): Expectation {
+  const e = object(x);
+  if (e.kind === "clean") {
+    object(e, "kind provisional");
+    if (e.provisional !== undefined && typeof e.provisional !== "boolean") {
+      fail("Expected provisional boolean");
+    }
+    return { kind: e.kind, provisional: e.provisional };
+  }
+  object(e, "kind defects");
+  if (e.kind !== "defects") {
+    fail("Invalid expectation");
+  }
+  const defects = named(e.defects, (v) => {
+    const d = object(v, "id description");
+    return { id: id(d.id), description: text(d.description, "description") };
+  });
+  if (!defects.length) {
+    fail("Empty defects");
+  }
+  return { kind: e.kind, defects };
+}
+export function findings(s: Record<string, Json>, expect?: Expectation): Findings {
+  if (!expect && s.defects === undefined && s.falseAlarms === undefined) {
+    return {};
+  }
+  const defects = named(s.defects, (v) => {
+    const defect = object(v, "id found");
+    if (typeof defect.found !== "boolean") {
+      fail("Expected found boolean");
+    }
+    return { id: id(defect.id), found: defect.found };
+  });
+  if (expect) {
+    const known = expect.kind === "defects" ? expect.defects : [];
+    if (defects.length !== known.length || known.some((d) => !defects.some((v) => v.id === d.id))) {
+      fail("Expected one verdict per known defect");
+    }
+  }
+  const falseAlarms = list(s.falseAlarms, (v): FalseAlarm => {
+    const alarm = object(v, "severity text");
+    if (alarm.severity !== "important" && alarm.severity !== "nit") {
+      fail("Invalid false alarm severity");
+    }
+    return { severity: alarm.severity, text: text(alarm.text, "alarm") };
+  });
+  return { defects, falseAlarms };
+}
 export function parseCase(value: unknown): Case {
-  const c = object(value, "id prompt source workspace packets checks rubric");
+  const c = object(value, "id prompt source workspace packets checks rubric expect");
   const rubric = c.rubric === undefined ? undefined : object(c.rubric, "criteria notes");
   const criteria = rubric && list(rubric.criteria, (v) => text(v, "criterion"));
   if (criteria && !criteria.length) {
@@ -116,6 +174,7 @@ export function parseCase(value: unknown): Case {
   }
   return {
     id: id(c.id),
+    expect: c.expect === undefined ? undefined : expectation(c.expect),
     prompt: text(c.prompt, "prompt"),
     source:
       c.source === undefined
@@ -168,7 +227,7 @@ function environment(x: unknown): Environment {
   };
 }
 function judge(x: unknown, variant = false): Judge {
-  const j = object(x, variant ? "id model agent environment" : "id model agent");
+  const j = object(x, variant ? "id model agent environment axes" : "id model agent");
   const model = text(j.model, "model");
   if (!/^[\w.-]+\/[^\s#]+(#[^\s#]+)?$/.test(model)) {
     fail(`Expected provider/model: ${model}`);
@@ -176,7 +235,12 @@ function judge(x: unknown, variant = false): Judge {
   return { id: id(j.id), model, agent: j.agent === undefined ? undefined : text(j.agent, "agent") };
 }
 export function parseVariant(x: unknown): Variant {
-  return { ...judge(x, true), environment: environment(object(x).environment) };
+  const { axes } = object(x);
+  return {
+    ...judge(x, true),
+    axes: axes === undefined ? undefined : parseAxes(axes),
+    environment: environment(object(x).environment),
+  };
 }
 export function parsePanel(x: unknown): Panel {
   const p = object(x, "id judges processReference");
@@ -194,6 +258,7 @@ export function parsePanel(x: unknown): Panel {
 export function parseSpec(value: unknown): RunSpec {
   const s = object(value);
   return {
+    question: s.question === undefined ? undefined : id(s.question),
     suite: id(s.suite),
     cases: named(s.cases, parseCase),
     variants: named(s.variants, parseVariant),
@@ -363,7 +428,12 @@ export function parseGrade(value: unknown): GradeRecord {
     metrics: g.metrics === undefined ? undefined : parseMetrics(g.metrics),
     scores: list(g.scores, (v) => {
       const s = object(v);
-      return { trialKey: string(s.trialKey), score: number(s.score), reason: string(s.reason) };
+      return {
+        ...findings(s),
+        trialKey: string(s.trialKey),
+        score: number(s.score),
+        reason: string(s.reason),
+      };
     }),
   };
 }

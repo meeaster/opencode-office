@@ -2,7 +2,15 @@ export type Json = null | boolean | number | string | Array<Json> | { [key: stri
 export type Id = string & { readonly __id: unique symbol };
 export type Location = Id | `/${string}`;
 export type Rubric = { criteria: Array<string>; notes?: string };
+export type Expectation =
+  | { kind: "clean"; provisional?: boolean }
+  | { kind: "defects"; defects: Array<{ id: Id; description: string }> };
+export type FalseAlarm = { severity: "important" | "nit"; text: string };
+export type Findings =
+  | { defects?: never; falseAlarms?: never }
+  | { defects: Array<{ id: Id; found: boolean }>; falseAlarms: Array<FalseAlarm> };
 export type Case = {
+  expect?: Expectation;
   id: Id;
   prompt: string;
   source?: string | Record<string, Json>;
@@ -21,9 +29,10 @@ export type Environment =
       projectConfig: "inherit" | "disable";
     };
 export type Judge = { id: Id; model: string; agent?: string };
-export type Variant = Judge & { environment: Environment };
+export type Variant = Judge & { axes?: Record<string, Id>; environment: Environment };
 export type Panel = { id: Id; judges: Array<Judge>; processReference?: string };
 export type RunSpec = {
+  question?: Id;
   suite: Id;
   cases: Array<Case>;
   variants: Array<Variant>;
@@ -90,7 +99,7 @@ export type GradePlan = {
   processRef: string;
   unblind: Record<string, string>;
 };
-export type Score = { trialKey: string; score: number; reason: string };
+export type Score = Findings & { trialKey: string; score: number; reason: string };
 export type GradeRecord = GradePlan &
   (
     | {

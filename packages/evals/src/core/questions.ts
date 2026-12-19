@@ -1,0 +1,562 @@
+import { trialKey } from "./matrix.ts";
+import { subjectCosts, judgeCosts } from "./costs.ts";
+import type { RunSnapshot } from "./audit.ts";
+import type { Question } from "./question-schema.ts";
+import type { Case, Variant, Id, Panel, Score, Trial, GradeRecord } from "./types.ts";
+
+export type Catalog = { cases: Array<Case>; variants: Array<Variant>; panels: Array<Panel> };
+type Vote = { score: Score; grade: GradeRecord };
+type Row = { run: Id; trial: Trial; model: string; key: Id; task: Case; votes: Array<Vote> };
+type Criterion = Question["settle"]["criteria"][number];
+type Result = "met" | "not_met" | "insufficient";
+function mean(values: Array<number>) {
+  return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+}
+function axis(v: Variant, key: string) {
+  return v.axes && Object.hasOwn(v.axes, key) ? v.axes[key] : v.id;
+}
+export function matches(q: Question, v: Variant) {
+  const filter = q.selector.variants;
+  return Array.isArray(filter)
+    ? filter.includes(v.id)
+    : Object.entries(filter.axes).every(
+        ([k, value]) => v.axes && Object.hasOwn(v.axes, k) && v.axes[k] === value,
+      );
+}
+export function includesCase(q: Question, key: Id) {
+  return q.selector.cases === "all" || q.selector.cases.includes(key);
+}
+export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
+  if (task.expect) {
+    return task;
+  }
+  const match = cases.find((c) => c.id === task.id && c.prompt === task.prompt);
+  return match ? { ...task, expect: match.expect } : task;
+}
+function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
+  const rows: Array<Row> = [];
+  const panels = new Set([q.selector.panel].flat());
+  for (const run of runs) {
+    if (run.spec.suite !== q.selector.suite) {
+      continue;
+    }
+    const votes = new Map<string, Array<Vote>>();
+    for (const grade of run.grades) {
+      if (!panels.has(grade.panel) || grade.status === "quota_exhausted") {
+        continue;
+      }
+      for (const score of grade.scores) {
+        const group = votes.get(score.trialKey) ?? [];
+        group.push({ grade, score });
+        votes.set(score.trialKey, group);
+      }
+    }
+    for (const trial of run.trials) {
+      if (trial.outcome.status !== "completed" || !includesCase(q, trial.caseId)) {
+        continue;
+      }
+      const task = run.spec.cases.find((c) => c.id === trial.caseId);
+      const variant = run.spec.variants.find((v) => v.id === trial.variantId);
+      if (!task || !variant) {
+        continue;
+      }
+      const v = variant.axes
+        ? variant
+        : (catalog.variants.find((v) => v.id === variant.id && v.model === variant.model) ??
+          variant);
+      if (!matches(q, v)) {
+        continue;
+      }
+      rows.push({
+        run: run.runId,
+        trial,
+        task: historicalCase(task, catalog.cases),
+        model: v.model,
+        key: axis(v, q.compare.by),
+        votes: votes.get(trialKey(trial)) ?? [],
+      });
+    }
+  }
+  return rows;
+}
+function recorded({ task }: Row, score: Score) {
+  const e = task.expect;
+  if (!e || !score.defects) {
+    return false;
+  }
+  const defects = e.kind === "clean" ? [] : e.defects;
+  return (
+    score.defects.length === defects.length &&
+    defects.every((d) => score.defects?.some((t) => t.id === d.id))
+  );
+}
+function alarms(rows: Array<Row>, important = false) {
+  return mean(
+    rows.flatMap((r) =>
+      r.task.expect?.kind === "clean"
+        ? r.votes.flatMap(({ score }) =>
+            recorded(r, score) && score.falseAlarms
+              ? [score.falseAlarms.filter((a) => !important || a.severity === "important").length]
+              : [],
+          )
+        : [],
+    ),
+  );
+}
+function summarize(key: Id, rows: Array<Row>) {
+  const counts = [...Map.groupBy(rows, (r) => r.task.id).values()].map((items) => items.length);
+  const costs = subjectCosts(rows.map((r) => r.trial));
+  const judgeTotals = judgeCosts([...new Set(rows.flatMap((r) => r.votes.map((v) => v.grade)))]);
+  const judge = rows.map((r) => {
+    if (!r.votes.length) {
+      return null;
+    }
+    let sum = 0;
+    for (const { grade } of r.votes) {
+      const { costPerVote } = judgeCosts([grade]);
+      if (costPerVote === null) {
+        return null;
+      }
+      sum += costPerVote;
+    }
+    return sum;
+  });
+  return {
+    key,
+    n: rows.length,
+    cases: counts.length,
+    reps: counts.length ? Math.min(...counts) : 0,
+    score: mean(rows.flatMap((r) => r.votes.map((v) => v.score.score))),
+    defectRecall: mean(
+      rows.flatMap((r) =>
+        r.votes.flatMap(({ score }) =>
+          recorded(r, score) ? (score.defects?.map((d) => Number(d.found)) ?? []) : [],
+        ),
+      ),
+    ),
+    falseAlarmsPerClean: alarms(rows),
+    billing: costs.cost.billing,
+    judgeBilling: judgeTotals.cost.billing,
+    partial: costs.cost.partial,
+    judgePartial: judgeTotals.cost.partial || judge.includes(null),
+    costPerTrial: costs.costPerTrial,
+    judgeCostPerTrial: mean(judge.filter((v) => v !== null)),
+  };
+}
+function measure(rows: Array<Row>, name: Question["measures"][number]) {
+  if (!rows.length) {
+    return null;
+  }
+  const a = summarize(rows[0].key, rows);
+  switch (name) {
+    case "score":
+      return a.score;
+    case "defect_recall":
+      return a.defectRecall;
+    case "false_alarms":
+      return a.falseAlarmsPerClean;
+    case "important_false_alarms":
+      return alarms(rows, true);
+    case "cost_per_trial":
+      return a.costPerTrial;
+    case "judge_cost_per_trial":
+      return a.judgeCostPerTrial;
+    case "total_cost":
+      return a.costPerTrial === null || a.judgeCostPerTrial === null
+        ? null
+        : a.costPerTrial + a.judgeCostPerTrial;
+  }
+}
+function check(c: Criterion, groups: Map<Id, Array<Row>>) {
+  function result(pass: boolean | null, detail: string) {
+    const outcome: Result = pass === null ? "insufficient" : pass ? "met" : "not_met";
+    return { id: c.id, text: c.text, result: outcome, detail };
+  }
+  const missing = result(null, "Not recorded for all required arms.");
+  if (c.kind === "rank") {
+    const arms = [...groups].map(([k, rows]) => ({
+      ...summarize(k, rows),
+      cost: measure(rows, "total_cost"),
+    }));
+    if (
+      arms.length < 2 ||
+      arms.some((a) => [a.defectRecall, a.falseAlarmsPerClean, a.score, a.cost].includes(null))
+    ) {
+      return missing;
+    }
+    arms.sort(
+      (a, b) =>
+        Number(b.defectRecall) - Number(a.defectRecall) ||
+        Number(a.falseAlarmsPerClean) - Number(b.falseAlarmsPerClean) ||
+        Number(b.score) - Number(a.score),
+    );
+    const top = arms[0];
+    const tied = arms
+      .filter(
+        (a) =>
+          a.defectRecall === top.defectRecall &&
+          a.falseAlarmsPerClean === top.falseAlarmsPerClean &&
+          Number(top.score) - Number(a.score) <= c.tiePoints,
+      )
+      .sort((a, b) => Number(a.cost) - Number(b.cost));
+    if (tied.length > 1 && tied[0].cost === tied[1].cost) {
+      return result(false, "No unique winner.");
+    }
+    return result(
+      true,
+      `Winner: ${tied[0].key} (${tied.length > 1 ? "cost tie-break" : "quality"}).`,
+    );
+  }
+  const left = groups.get(c.arm) ?? [];
+  if (c.kind === "threshold") {
+    const value = measure(left, c.measure);
+    return value === null
+      ? missing
+      : result(
+          c.op === "gte" ? value >= c.value : value <= c.value,
+          `${c.arm}: ${value.toFixed(4)} ${c.op === "gte" ? "≥" : "≤"} ${c.value}`,
+        );
+  }
+  const right = groups.get(c.against) ?? [];
+  if (!left.length || !right.length) {
+    return missing;
+  }
+  if (c.kind === "retain") {
+    const catches = (rows: Array<Row>) =>
+      rows.flatMap((r) =>
+        r.votes.flatMap(({ score }) =>
+          recorded(r, score)
+            ? (score.defects?.map((d) => ({
+                key: `${r.model} ${r.task.id}/${d.id}`,
+                found: d.found,
+              })) ?? [])
+            : [],
+        ),
+      );
+    const base = catches(right),
+      candidate = catches(left);
+    if (!base.length || base.some((d) => !candidate.some((a) => a.key === d.key))) {
+      return missing;
+    }
+    const found = new Set(candidate.flatMap((d) => (d.found ? [d.key] : [])));
+    const lost = [...new Set(base.flatMap((d) => (d.found && !found.has(d.key) ? [d.key] : [])))];
+    return result(
+      !lost.length,
+      lost.length ? `Lost: ${lost.join(", ")}` : "All baseline detections retained.",
+    );
+  }
+  const models = c.scope === "any_model" ? [...new Set(left.map((r) => r.model))] : [undefined];
+  const pairs = models.flatMap((model) => {
+    const filter = (r: Row) => !model || r.model === model;
+    const a = measure(left.filter(filter), c.measure),
+      b = measure(right.filter(filter), c.measure);
+    if (a === null || b === null) {
+      return [];
+    }
+    return [
+      {
+        pass:
+          c.op === "lte" ? a <= b - c.margin : c.op === "gt" ? a > b + c.margin : a >= b + c.margin,
+        detail: `${model ?? c.arm}: ${a.toFixed(3)} vs ${b.toFixed(3)}`,
+      },
+    ];
+  });
+  return pairs.length
+    ? result(
+        pairs.some((p) => p.pass),
+        pairs.map((p) => p.detail).join("; "),
+      )
+    : missing;
+}
+
+export function evaluateQuestion(
+  question: Question,
+  snapshots: ReadonlyArray<RunSnapshot>,
+  catalog: Catalog,
+) {
+  const q = question,
+    rows = select(q, snapshots, catalog);
+  const runs = [...new Set(rows.map((r) => r.run))];
+  const groups = Map.groupBy(rows, (r) => r.key);
+  const arms = [...groups]
+    .map(([key, items]) => summarize(key, items))
+    .sort((a, b) => a.key.localeCompare(b.key));
+  const { criteria: rules, minCases, minReps } = q.settle;
+  const required = new Set(q.measures);
+  const keys = new Set(groups.keys());
+  if (Array.isArray(q.selector.variants)) {
+    for (const variant of q.selector.variants) {
+      if (
+        !catalog.variants.some((v) => v.id === variant) &&
+        !rows.some((r) => r.trial.variantId === variant)
+      ) {
+        keys.add(variant);
+      }
+    }
+  }
+  if (q.compare.baseline) {
+    keys.add(q.compare.baseline);
+  }
+  for (const v of catalog.variants) {
+    if (matches(q, v)) {
+      keys.add(axis(v, q.compare.by));
+    }
+  }
+  for (const rule of rules) {
+    if ("arm" in rule) {
+      keys.add(rule.arm);
+    }
+    if ("against" in rule) {
+      keys.add(rule.against);
+    }
+    if ("measure" in rule) {
+      required.add(rule.measure);
+    }
+    if (rule.kind === "retain") {
+      required.add("defect_recall");
+    }
+    if (rule.kind === "rank") {
+      required.add("score");
+      required.add("false_alarms");
+      required.add("defect_recall");
+      required.add("total_cost");
+    }
+  }
+  const needsBugs = required.has("defect_recall"),
+    needsClean = required.has("false_alarms") || required.has("important_false_alarms");
+  const needsVotes =
+    needsBugs ||
+    needsClean ||
+    required.has("score") ||
+    required.has("judge_cost_per_trial") ||
+    required.has("total_cost");
+  const cases = new Set(
+    q.selector.cases === "all"
+      ? [...catalog.cases.map((c) => c.id), ...rows.map((r) => r.task.id)]
+      : q.selector.cases,
+  );
+  const panelIds = [q.selector.panel].flat();
+  const slots = panelIds.flatMap<{ panel: Id; judge?: Id }>((panel) => {
+    const judges = catalog.panels.find((p) => p.id === panel)?.judges;
+    return judges?.map((j) => ({ panel, judge: j.id })) ?? [{ panel, judge: undefined }];
+  });
+  const observed = [...new Set(rows.flatMap((r) => r.votes.map((v) => v.grade)))].filter(
+    (g) => g.status !== "quota_exhausted" && g.metrics,
+  );
+  const { costPerVote: vote, cost: judgeCost } = judgeCosts(observed);
+  const { costPerTrial: subject, cost: subjectCost } = subjectCosts(rows.map((r) => r.trial));
+  const billing =
+    needsVotes && judgeCost.billing !== subjectCost.billing
+      ? judgeCost.billing === "unknown" || subjectCost.billing === "unknown"
+        ? "unknown"
+        : "mixed"
+      : subjectCost.billing;
+  const price =
+    subject === null || (needsVotes && vote === null)
+      ? null
+      : subject + (needsVotes ? (vote ?? 0) * slots.length : 0);
+  const gaps: Array<{ text: string; estUsd: number | null; billing: string }> = [];
+  function gap(text: string, count = 0, rate = price, mode = billing) {
+    gaps.push({
+      text,
+      billing: count ? mode : "unknown",
+      estUsd: !count ? 0 : rate === null ? null : count * rate,
+    });
+  }
+  const minArms = rules.some((r) => r.kind === "rank") ? 2 : 1;
+  const totalArms = Math.max(keys.size, minArms);
+  const missingCases = Math.max(0, minCases - cases.size);
+  if (missingCases) {
+    gap(`Add ${missingCases} cases to reach ${minCases}.`, missingCases * totalArms * minReps);
+  }
+  if (keys.size < minArms) {
+    gap(
+      `Add another ${q.compare.by} for comparison.`,
+      (minArms - keys.size) * cases.size * minReps,
+    );
+  }
+  for (const key of keys) {
+    const items = groups.get(key) ?? [];
+    const missing = [...cases].reduce(
+      (n, k) => n + Math.max(0, minReps - items.filter((r) => r.task.id === k).length),
+      0,
+    );
+    if (!items.length) {
+      gap(`Missing arm: ${key}.`, missing);
+    } else if (missing) {
+      gap(
+        `${key}: add ${missing} ${missing === 1 ? "trial" : "trials"} to reach ${minReps} per case.`,
+        missing,
+      );
+    }
+  }
+  if (needsBugs || needsClean) {
+    const tasks = [...cases].map(
+      (k) => rows.find((r) => r.task.id === k)?.task ?? catalog.cases.find((c) => c.id === k),
+    );
+    if (tasks.some((t) => !t?.expect) || rows.some((r) => !r.task.expect)) {
+      gap("Define missing case expectations.");
+    }
+    if (needsBugs && !tasks.some((t) => t?.expect?.kind === "defects")) {
+      gap("Include a known-defect case.");
+    }
+    if (needsClean && !tasks.some((t) => t?.expect?.kind === "clean")) {
+      gap("Include a clean case.");
+    }
+    for (const task of tasks) {
+      if (needsClean && task?.expect?.kind === "clean" && task.expect.provisional) {
+        gap(`Confirm provisional clean case: ${task.id}.`);
+      }
+    }
+  }
+  let missingVotes = 0;
+  if (needsVotes) {
+    for (const r of rows) {
+      const structured = r.task.expect?.kind === "clean" ? needsClean : needsBugs;
+      for (const slot of slots) {
+        if (
+          !r.votes.some(
+            (v) =>
+              v.grade.panel === slot.panel &&
+              (!slot.judge || slot.judge === v.grade.judge.id) &&
+              (!structured || recorded(r, v.score)),
+          )
+        ) {
+          missingVotes++;
+        }
+      }
+    }
+  }
+  if (missingVotes) {
+    gap(
+      `Missing ${missingVotes} trusted ${needsBugs || needsClean ? "defect/false-alarm " : ""}votes.`,
+      missingVotes,
+      vote,
+      judgeCost.billing,
+    );
+  }
+  const partialSubject = subjectCost.partial;
+  const partialJudge = arms.some((a) => a.judgePartial);
+  if ((required.has("cost_per_trial") || required.has("total_cost")) && partialSubject) {
+    gap("Subject pricing is partial.");
+  }
+  if (
+    (required.has("judge_cost_per_trial") || required.has("total_cost")) &&
+    partialJudge &&
+    rows.some((r) => r.votes.some((v) => judgeCosts([v.grade]).cost.partial))
+  ) {
+    gap("Judge pricing is partial.");
+  }
+  const criteria = rules.map((rule) => {
+    const item = check(rule, groups);
+    const costMeasure =
+      rule.kind === "rank" ? "total_cost" : "measure" in rule ? rule.measure : undefined;
+    if (
+      (partialSubject && (costMeasure === "total_cost" || costMeasure === "cost_per_trial")) ||
+      (partialJudge && (costMeasure === "total_cost" || costMeasure === "judge_cost_per_trial"))
+    ) {
+      return {
+        ...item,
+        result: "insufficient" as const,
+        detail: "Incomplete pricing. " + item.detail,
+      };
+    }
+    if (item.result === "insufficient" && !gaps.length) {
+      gap(`Missing matched evidence: ${rule.id}.`);
+    }
+    return item;
+  });
+  const status = q.conclusion
+    ? "answered"
+    : gaps.length
+      ? "insufficient"
+      : criteria.every((c) => c.result === "met")
+        ? "met"
+        : criteria.every((c) => c.result === "not_met")
+          ? "not_met"
+          : "mixed";
+  const headline = q.conclusion ?? gaps[0]?.text ?? criteria.map((c) => c.detail).join("; ");
+  return { question, headline, arms, criteria, status, gaps, runs, conclusion: q.conclusion };
+}
+export type QuestionDetail = ReturnType<typeof evaluateQuestion>;
+function gapBilling(gaps: QuestionDetail["gaps"]) {
+  const modes = new Set(gaps.flatMap((g) => (g.estUsd !== 0 ? [g.billing] : [])));
+  return modes.size > 1 ? "mixed" : (modes.values().next().value ?? "unknown");
+}
+export function summary(d: QuestionDetail) {
+  const { id, title, area, purpose } = d.question;
+  const evidence = { runs: d.runs.length, trials: d.arms.reduce((n, a) => n + a.n, 0) };
+  const estUsd = d.gaps.some((g) => g.estUsd === null)
+    ? null
+    : d.gaps.reduce((n, g) => n + (g.estUsd ?? 0), 0);
+  return {
+    id,
+    title,
+    area,
+    purpose,
+    status: d.status,
+    headline: d.headline,
+    gaps: { count: d.gaps.length, estUsd, billing: gapBilling(d.gaps) },
+    evidence,
+  };
+}
+function usd(n: number | null, mode: string, partial = false) {
+  if (n === null) {
+    return "not recorded";
+  }
+  const label =
+    mode === "subscription"
+      ? "API equiv."
+      : mode === "api"
+        ? "est. spend"
+        : mode === "mixed"
+          ? "mixed"
+          : "";
+  return [`$${n.toFixed(4)}`, label, partial ? "(partial)" : ""].filter(Boolean).join(" ");
+}
+export function formatQuestions(details: Array<QuestionDetail>, single: boolean) {
+  if (!single) {
+    return [
+      "Question | Status | Runs | Trials | Gaps | Est. USD",
+      "---|---|---:|---:|---:|---:",
+      ...details.map((d) => {
+        const s = summary(d);
+        return [
+          s.id,
+          s.status,
+          s.evidence.runs,
+          s.evidence.trials,
+          s.gaps.count,
+          usd(s.gaps.estUsd, s.gaps.billing),
+        ].join(" | ");
+      }),
+    ].join("\n");
+  }
+  const d = details[0];
+  return [
+    `# ${d.question.title} — ${d.status}`,
+    d.question.decision,
+    d.question.body,
+    "",
+    "Arm | Trials | Cases | Reps | Score | Recall | Alarms/clean | Subject USD | Judge USD",
+    "---|---|---|---|---|---|---|---|---",
+    ...d.arms.map((a) =>
+      [
+        a.key,
+        a.n,
+        a.cases,
+        a.reps,
+        ...[a.score, a.defectRecall, a.falseAlarmsPerClean].map((n) =>
+          n === null ? "not recorded" : n.toFixed(4),
+        ),
+        usd(a.costPerTrial, a.billing, a.partial),
+        usd(a.judgeCostPerTrial, a.judgeBilling, a.judgePartial),
+      ].join(" | "),
+    ),
+    "",
+    ...d.criteria.map((c) => `- ${c.result}: ${c.text} — ${c.detail}`),
+    ...d.gaps.map((g) => `- Gap: ${g.text} (${usd(g.estUsd, g.billing)})`),
+    `Runs: ${d.runs.join(", ")}`,
+    `Conclusion: ${d.conclusion ?? "pending"}`,
+  ].join("\n");
+}

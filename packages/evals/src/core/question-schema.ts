@@ -1,0 +1,142 @@
+import { InputError, id, object, text, list, unique, positive, parseAxes, yaml } from "./parse.ts";
+import type { Id } from "./types.ts";
+
+const measures = [
+  "score",
+  "defect_recall",
+  "false_alarms",
+  "important_false_alarms",
+  "cost_per_trial",
+  "judge_cost_per_trial",
+  "total_cost",
+] as const;
+type Measure = (typeof measures)[number];
+type Criterion = { id: Id; text: string } & (
+  | { kind: "threshold"; arm: Id; measure: Measure; op: "gte" | "lte"; value: number }
+  | {
+      kind: "compare";
+      arm: Id;
+      against: Id;
+      measure: Measure;
+      op: "gt" | "lte" | "gte";
+      margin: number;
+      scope: "overall" | "any_model";
+    }
+  | { kind: "retain"; arm: Id; against: Id }
+  | { kind: "rank"; tiePoints: number }
+);
+function choice<T extends string>(value: unknown, options: ReadonlyArray<T>): T {
+  const match = options.find((o) => o === value);
+  if (!match) {
+    throw new InputError(`Expected ${options.join(" | ")}`);
+  }
+  return match;
+}
+function amount(x: unknown) {
+  if (typeof x !== "number" || !Number.isFinite(x) || x < 0) {
+    throw new InputError("Expected nonnegative number");
+  }
+  return x;
+}
+function items<T>(x: unknown, parse: (v: unknown) => T, key: (v: T) => string) {
+  const values = unique(list(x, parse), key);
+  if (!values.length) {
+    throw new InputError("Empty selection");
+  }
+  return values;
+}
+function ids(x: unknown) {
+  return items(x, id, (v) => v);
+}
+function criterion(x: unknown): Criterion {
+  const c = object(x);
+  const base = { id: id(c.id), text: text(c.text, "criterion") };
+  switch (c.kind) {
+    case "rank":
+      object(c, "id text kind tiePoints");
+      return { ...base, kind: c.kind, tiePoints: amount(c.tiePoints) };
+    case "threshold":
+      object(c, "id text kind arm measure op value");
+      return {
+        ...base,
+        kind: c.kind,
+        arm: id(c.arm),
+        measure: choice(c.measure, measures),
+        op: choice(c.op, ["gte", "lte"]),
+        value: amount(c.value),
+      };
+    case "retain":
+    case "compare": {
+      const pair = { ...base, arm: id(c.arm), against: id(c.against) };
+      if (pair.arm === pair.against) {
+        throw new InputError("Expected distinct arms");
+      }
+      if (c.kind === "retain") {
+        object(c, "id text kind arm against");
+        return { ...pair, kind: c.kind };
+      }
+      object(c, "id text kind arm against measure op margin scope");
+      return {
+        ...pair,
+        kind: c.kind,
+        measure: choice(c.measure, measures),
+        op: choice(c.op, ["gt", "lte", "gte"]),
+        margin: amount(c.margin ?? 0),
+        scope: choice(c.scope ?? "overall", ["overall", "any_model"]),
+      };
+    }
+    default:
+      throw new InputError("Unknown criterion kind");
+  }
+}
+export function parseQuestion(raw: string) {
+  const parts = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(raw);
+  if (!parts) {
+    throw new InputError("Expected question front matter");
+  }
+  return yaml(parts[1], (value) => {
+    const q = object(
+      value,
+      "id title area purpose decision selector compare measures settle budget conclusion",
+    );
+    const s = object(q.selector, "suite cases variants panel");
+    const c = object(q.compare, "by baseline");
+    const settle = object(q.settle, "minCases minReps criteria");
+    const variants = Array.isArray(s.variants)
+      ? ids(s.variants)
+      : { axes: parseAxes(object(s.variants, "axes").axes) };
+    const cases = s.cases === "all" ? ("all" as const) : ids(s.cases);
+    const panel = typeof s.panel === "string" ? id(s.panel) : ids(s.panel);
+    const minCases = positive(settle.minCases, "minCases");
+    if (cases !== "all" && cases.length < minCases) {
+      throw new InputError("Too few selected cases for minCases");
+    }
+    return {
+      id: id(q.id),
+      title: text(q.title, "title"),
+      area: id(q.area),
+      purpose: choice(q.purpose, ["choose", "guard", "calibrate", "learn"]),
+      decision: text(q.decision, "decision"),
+      selector: { suite: id(s.suite), cases, variants, panel },
+      compare: { by: id(c.by), baseline: c.baseline === undefined ? undefined : id(c.baseline) },
+      measures: items(
+        q.measures,
+        (v) => choice(v, measures),
+        (v) => v,
+      ),
+      settle: {
+        minCases,
+        minReps: positive(settle.minReps, "minReps"),
+        criteria: items(settle.criteria, criterion, (v) => v.id),
+      },
+      budget:
+        q.budget === undefined ? undefined : { maxUsd: amount(object(q.budget, "maxUsd").maxUsd) },
+      conclusion:
+        q.conclusion === null || q.conclusion === undefined
+          ? null
+          : text(q.conclusion, "conclusion"),
+      body: parts[2].trim(),
+    };
+  });
+}
+export type Question = ReturnType<typeof parseQuestion>;

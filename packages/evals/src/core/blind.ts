@@ -1,9 +1,10 @@
-import type { Rubric, GradePlan, Panel } from "./types.ts";
+import type { Expectation, Rubric, GradePlan, Panel } from "./types.ts";
 export function buildBlindBundles(
   trials: ReadonlyArray<{ trialKey: string; output: string; diff?: string }>,
   rubric: Rubric | undefined,
   processRef: string,
   seed: number,
+  expect?: Expectation,
 ) {
   const order = [...trials].sort((a, b) => a.trialKey.localeCompare(b.trialKey));
   let state = seed;
@@ -24,7 +25,7 @@ export function buildBlindBundles(
     unblind[label] = trialKey;
     return { label, output, diff };
   });
-  return { bundle: { rubric, processRef, candidates }, unblind };
+  return { bundle: { expect, rubric, processRef, candidates }, unblind };
 }
 
 export function gradeKey({ panel, judge, seed, processRef, unblind }: GradePlan) {
@@ -38,9 +39,16 @@ export function* planGrades(
   processRef: string,
   seed: number,
   completed: ReadonlySet<string>,
+  expect?: Expectation,
 ) {
   for (const [index, judge] of panel.judges.entries()) {
-    const { bundle, unblind } = buildBlindBundles(candidates, rubric, processRef, seed + index);
+    const { bundle, unblind } = buildBlindBundles(
+      candidates,
+      rubric,
+      processRef,
+      seed + index,
+      expect,
+    );
     const plan = { panel: panel.id, judge, seed: seed + index, processRef, unblind };
     if (!completed.has(gradeKey(plan))) {
       yield { plan, bundle };
