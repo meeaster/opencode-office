@@ -36,6 +36,8 @@ let
     ${environment cfg.environment}
     ${if cfg.projectConfig then "unset OPENCODE_CONFIG_DIR" else "export OPENCODE_CONFIG_DIR=${lib.escapeShellArg activeConfig}"}
     export OPENCODE_DISABLE_AUTOUPDATE=1
+    # Bun extracts Parcel's native watcher at runtime, outside ELF fixup.
+    export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     exec ${lib.getExe package} "$@"
   '') // { version = lib.getVersion package; };
   passwordFile = o.secrets.${toString server.passwordSecret}.path or null;

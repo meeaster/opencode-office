@@ -55,7 +55,7 @@ const verify = Effect.fn("verify")(function* (root: string) {
       instructions: { entry: { put: ({ key, value }: { key: string; value: string }) => Effect.sync(() => { entries[key] = value }) } },
     },
   }
-  for (const name of ["workflows", "knowledge", "office", "worktrees", "scratch"])
+  for (const name of ["workflows", "knowledge", "office", "worktrees", "scratch", "artifact-share"])
     { yield* (yield* load(name)).effect(host) }
   for (const fn of handlers) { yield* fn({ sessionID: "ses_test", prompt: {} }) }
   const evaluation = { effect: "allow", action: "skill", resources: ["demo"] }

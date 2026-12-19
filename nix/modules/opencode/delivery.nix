@@ -74,7 +74,8 @@ in {
         { assertion = lib.length (lib.unique (lib.mapAttrsToList (_: b: b.id) plugins)) == lib.length (lib.attrNames plugins);
           message = "OpenCode bundle IDs must be unique"; }
       ];
-      home.activation.officePlugins = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      # A watched project config can start loading the new paths as soon as HM links it.
+      home.activation.officePlugins = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" "officeWithdraw" ] ''
         ${if cfg.bundles == {} && cfg.serviceSettings == {} then ''
           if [[ -f ${lib.escapeShellArg "${o.stateDir}/applied/current.json"} ]]; then run ${run}; fi
         '' else "run ${run}"}
@@ -92,8 +93,7 @@ in {
       office.checks.plugins = "${run} check";
     })
     (lib.mkIf (cfg.bundles != {}) {
-      # Root all plugin and asset inputs in the held unit's closure.
-      office.opencode.environment.OFFICE_PLUGIN_PLAN = "${plan}";
+      # Activation and checks root the plan in each Home Manager generation.
       office.agent.plugins = lib.mapAttrs' (name: b: lib.nameValuePair b.id {
         opencode.source = "${applied}/${name}";
       }) plugins;
