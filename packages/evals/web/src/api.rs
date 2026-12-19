@@ -123,7 +123,7 @@ pub struct Audit {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Calibration {
-    pub model: String,
+    pub display_name: String,
     pub mean_score: Option<f64>,
     pub leniency_delta: Option<f64>,
     pub mean_peer_mae: Option<f64>,
@@ -260,6 +260,9 @@ async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
 
 #[derive(Deserialize)]
 pub struct Summary {
+    pub confidence: Confidence,
+    #[serde(skip)]
+    pub detail: Option<Answer>,
     pub id: String,
     pub area: String,
     pub title: String,
@@ -308,7 +311,45 @@ pub struct Compare {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Confidence {
+    pub value: f64,
+    pub limited_by: Limit,
+    #[serde(default)]
+    pub history: Vec<Point>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limit {
+    pub criterion_id: String,
+    pub factor: String,
+}
+#[derive(Deserialize)]
+pub struct Point {
+    pub confidence: f64,
+}
+#[derive(Deserialize)]
+pub struct Rating {
+    pub value: f64,
+    pub reason: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Increment {
+    pub cells: usize,
+    pub est_usd: Option<f64>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Model {
+    pub model: String,
+    pub display_name: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Answer {
+    pub confidence: Confidence,
+    pub next_increment: Option<Increment>,
     pub question: Question,
     pub status: String,
     pub headline: String,
@@ -320,6 +361,9 @@ pub struct Answer {
 }
 #[derive(Deserialize)]
 pub struct Criterion {
+    pub id: String,
+    pub confidence: Option<Rating>,
+    pub leaning: Option<String>,
     pub text: String,
     pub result: String,
     pub detail: Option<String>,
@@ -328,6 +372,8 @@ pub struct Criterion {
 #[serde(rename_all = "camelCase")]
 pub struct Arm {
     pub key: String,
+    pub display_name: String,
+    pub models: Vec<Model>,
     pub n: usize,
     pub score: Option<f64>,
     pub defect_recall: Option<f64>,
@@ -355,14 +401,14 @@ pub enum Page {
     Judges(Audit),
 }
 
+async fn answer(id: &str) -> Result<Answer, String> {
+    let id_path = js_sys::encode_uri_component(id);
+    get(&format!("./api/questions/{id_path}")).await
+}
+
 pub async fn load(route: &str) -> Result<Page, String> {
     match route.split_once('/') {
-        Some(("question", id)) => {
-            let id_path = js_sys::encode_uri_component(id);
-            get(&format!("./api/questions/{id_path}"))
-                .await
-                .map(Page::Question)
-        }
+        Some(("question", id)) => answer(id).await.map(Page::Question),
         Some(("run", id)) => {
             let runs: Vec<Run> = get("./api/runs").await?;
             let run = runs
@@ -377,7 +423,16 @@ pub async fn load(route: &str) -> Result<Page, String> {
         _ => match route {
             "runs" => get("./api/runs").await.map(Page::Runs),
             "judges" => get("./api/audit").await.map(Page::Judges),
-            _ => get("./api/questions").await.map(Page::Home),
+            _ => {
+                let mut items: Vec<Summary> = get("./api/questions").await?;
+                // Summaries omit criterion directions and model display names.
+                for item in &mut items {
+                    if item.status == "insufficient" {
+                        item.detail = answer(&item.id).await.ok();
+                    }
+                }
+                Ok(Page::Home(items))
+            }
         },
     }
 }

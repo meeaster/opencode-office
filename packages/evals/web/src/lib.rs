@@ -171,23 +171,6 @@ fn panel_name(name: &str) -> String {
         _ => name.split(" + ").map(title).collect::<Vec<_>>().join(" + "),
     }
 }
-fn model_name(id: &str) -> String {
-    let model = id.rsplit('/').next().unwrap_or(id);
-    let (base, mode) = model.split_once('#').unwrap_or((model, ""));
-    let name = match base {
-        "gemini-helium" => "Helium",
-        "gemini-4-neon" => "Neon",
-        "gpt-6.3-astra" => "Astra",
-        "deepseek-v4.1-flash" => "DeepSeek",
-        _ => base,
-    };
-    if mode.is_empty() || mode == "medium" {
-        title(name)
-    } else {
-        format!("{} {mode}", title(name))
-    }
-}
-
 fn scores(mut page: El, run: &Run, results: &Results, selected: &str, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     let ink = c.text_strong;
@@ -407,7 +390,7 @@ fn judges(mut page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
     }
     for judge in &audit.judges {
         let mut r = row().w_full().py(7.).center_y().child(
-            label(model_name(&judge.model), 14., 450., c.text_strong)
+            label(&judge.display_name, 14., 450., c.text_strong)
                 .grow(1.)
                 .shrink()
                 .wrap(),
