@@ -26,6 +26,7 @@ export function summarizeSessionTree(
   rows: ReadonlyArray<UsageRow>,
   pricing: Pricing,
   extra?: BillingConfig,
+  baseOnly = false,
 ): SessionTreeMetrics {
   const tokens = emptyTokens();
   const usage = new Map<string, ModelUsage>();
@@ -57,7 +58,9 @@ export function summarizeSessionTree(
     }
     const base = pricing[priceKey(model)];
     const context = row.tokens.input + row.tokens.cacheRead + row.tokens.cacheWrite;
-    const rates = base?.tiers?.findLast((t) => context > t.above)?.rates ?? base;
+    const rates = baseOnly
+      ? base
+      : (base?.tiers?.findLast((t) => context > t.above)?.rates ?? base);
     for (const key of ["input", "output", "reasoning", "cacheRead", "cacheWrite"] as const) {
       const count = row.tokens[key];
       if (!Number.isFinite(count)) {

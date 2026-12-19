@@ -19,6 +19,7 @@ import type {
   Panel,
   Variant,
 } from "./types.ts";
+import { trialKey } from "./matrix.ts";
 export class InputError extends Error {}
 function fail(message: string): never {
   throw new InputError(message);
@@ -258,11 +259,30 @@ export function parsePanel(x: unknown): Panel {
 
 export function parseSpec(value: unknown): RunSpec {
   const s = object(value);
+  const cases = named(s.cases, parseCase),
+    variants = named(s.variants, parseVariant);
+  const cells =
+    s.cells === undefined
+      ? undefined
+      : unique(
+          list(s.cells, (v) => {
+            const cell = object(v, "caseId variantId rep");
+            const caseId = id(cell.caseId),
+              variantId = id(cell.variantId);
+            if (!cases.some((c) => c.id === caseId) || !variants.some((v) => v.id === variantId)) {
+              fail("Unknown planned case or variant");
+            }
+            return { caseId, variantId, rep: positive(cell.rep, "rep") };
+          }),
+          trialKey,
+        );
   return {
+    cells,
+    questions: s.questions === undefined ? undefined : unique(list(s.questions, id), (v) => v),
     question: s.question === undefined ? undefined : id(s.question),
     suite: id(s.suite),
-    cases: named(s.cases, parseCase),
-    variants: named(s.variants, parseVariant),
+    cases,
+    variants,
     reps: positive(s.reps, "reps"),
     timeout: positive(s.timeout, "timeout"),
   };

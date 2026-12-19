@@ -1,9 +1,12 @@
+import { planIncrement } from "../core/increment.ts";
+import { pricingContext } from "./pricing.ts";
+import type { Question } from "../core/question-schema.ts";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { InputError, parseCase, parseVariant, parsePanel, yaml, unique } from "../core/parse.ts";
 import type { Id } from "../core/types.ts";
 import { parseQuestion } from "../core/question-schema.ts";
-import { evaluateQuestion } from "../core/questions.ts";
+import { evaluateQuestion, matches } from "../core/questions.ts";
 import { listRuns, loadRuns } from "./store.ts";
 
 function files(folder: string, ext: string) {
@@ -35,15 +38,60 @@ export function questions(root: string, target?: Id) {
     return [q];
   });
 }
+function inputs(root: string, selected: Array<Question>) {
+  const variants = definitions(join(root, "variants"), parseVariant);
+  const panels = definitions(join(root, "panels"), parsePanel);
+  return [...Map.groupBy(selected, (q) => q.selector.suite)].map(([suite, group]) => ({
+    questions: group,
+    catalog: { variants, panels, cases: suiteCases(root, suite) },
+  }));
+}
+export function increment(root: string, ids: Array<Id>, budget: number) {
+  const selected = ids.map((key) => {
+    const [q] = questions(root, key);
+    if (!q) {
+      throw new InputError(`Unknown question: ${key}`);
+    }
+    return q;
+  });
+  const suites = inputs(root, selected);
+  for (const { catalog, questions: group } of suites) {
+    for (const q of group) {
+      const filter = q.selector.variants;
+      if (
+        Array.isArray(filter) &&
+        filter.some((key) => !catalog.variants.some((v) => v.id === key))
+      ) {
+        throw new InputError(`Missing variant for ${q.id}`);
+      }
+      if (!catalog.variants.some((v) => matches(q, v))) {
+        throw new InputError(`No variants for ${q.id}`);
+      }
+      if ([q.selector.panel].flat().some((key) => !catalog.panels.some((p) => p.id === key))) {
+        throw new InputError(`Unknown panel for ${q.id}`);
+      }
+    }
+  }
+  const plan = planIncrement(
+    suites,
+    loadRuns(root, listRuns(root)),
+    pricingContext().pricing,
+    budget,
+  );
+  return { plan, suites };
+}
 export function questionDetails(root: string, target?: Id) {
   const selected = questions(root, target);
   if (!selected.length) {
     return [];
   }
   const runs = loadRuns(root, listRuns(root));
-  const variants = definitions(join(root, "variants"), parseVariant);
-  const panels = definitions(join(root, "panels"), parsePanel);
-  return selected.map((q) =>
-    evaluateQuestion(q, runs, { variants, panels, cases: suiteCases(root, q.selector.suite) }),
+  const budget = Number(process.env.OFFICE_EVALS_INCREMENT_BUDGET ?? 2);
+  const { pricing } = pricingContext();
+  return inputs(root, selected).flatMap(({ questions: group, catalog }) =>
+    group.map((q) => {
+      const { cells, estUsd } = planIncrement([{ questions: [q], catalog }], runs, pricing, budget);
+      return { ...evaluateQuestion(q, runs, catalog), nextIncrement: { cells, estUsd } };
+    }),
   );
 }

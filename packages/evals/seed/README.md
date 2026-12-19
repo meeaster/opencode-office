@@ -218,3 +218,16 @@ and `total_cost` adds both. Gap estimates use observed rates; overlapping
 questions can share evidence. Missing evidence keeps the status insufficient.
 
 Before the minimum number of shared cases each has enough reps in every compared arm, the observed direction is only a leaning. The criterion remains `insufficient`.
+
+### Budgeted increments
+
+Use `office-eval run --question first,second --budget 2 --dry-run` to
+preview paired cases with their subject and panel estimates. Remove
+`--dry-run` to collect and grade each group in a separate run. Review
+estimates use observed costs and changed lines; a cold model uses comparable
+token counts at base rates. Unknown prices block a group. The CLI checks
+remaining funds before each request and stops on incomplete usage, overspend
+or quota. A single request can exceed its estimate. Resume and grade commands
+are separate operations outside this budget. New runs reserve rep numbers
+across the suite. Set `OFFICE_EVALS_INCREMENT_BUDGET` for the question
+detail preview (default 2 USD).

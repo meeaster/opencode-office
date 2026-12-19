@@ -1,0 +1,327 @@
+import { judgeCosts } from "./costs.ts";
+import type { Pricing } from "./metrics.ts";
+import { summarizeSessionTree } from "./metrics.ts";
+import { historicalCase, includesCase, matches, recorded, select } from "./questions.ts";
+import type { Catalog } from "./questions.ts";
+import type { RunSnapshot } from "./audit.ts";
+import type { Question } from "./question-schema.ts";
+import type { Case, Id, Panel, Variant, Cell, SessionTreeMetrics } from "./types.ts";
+import { nextReps } from "./matrix.ts";
+
+export type SuiteInput = { questions: Array<Question>; catalog: Catalog };
+type Estimate = { usd: number; source: "observed" | "repriced" };
+type PlannedCell = Cell & { model: string; questions: Array<Id>; subject: Estimate };
+type Bundle = {
+  suite: Id;
+  caseId: Id;
+  cells: Array<PlannedCell>;
+  judges: Array<{ panel: Id; judge: Id; variants: Array<Id>; usd: number }>;
+  estUsd: number;
+};
+const round = (value: number) => Math.round(value * 1e8) / 1e8;
+
+// Model fixed review overhead separately from the marginal cost of reading the diff.
+function predict(samples: Array<{ size?: number; usd: number }>, size?: number) {
+  const average = samples.reduce((sum, s) => sum + s.usd, 0) / samples.length;
+  if (!size) {
+    return average;
+  }
+  const sized = samples.flatMap((s) => (s.size ? [{ x: s.size, y: s.usd }] : []));
+  if (!sized.length) {
+    return average;
+  }
+  const x = sized.reduce((n, s) => n + s.x, 0) / sized.length;
+  const y = sized.reduce((n, s) => n + s.y, 0) / sized.length;
+  const variance = sized.reduce((n, s) => n + (s.x - x) ** 2, 0);
+  const covariance = sized.reduce((n, s) => n + (s.x - x) * (s.y - y), 0);
+  const slope = variance ? Math.max(0, Math.min(y / x, covariance / variance)) : y / (2 * x);
+  return y + slope * (size - x);
+}
+function estimates(runs: ReadonlyArray<RunSnapshot>, catalog: Catalog, pricing: Pricing) {
+  const history = runs.flatMap((run) =>
+    run.trials.flatMap((t) => {
+      const v = run.spec.variants.find((v) => v.id === t.variantId),
+        c = run.spec.cases.find((c) => c.id === t.caseId);
+      if (!v || !c || t.outcome.status !== "completed") {
+        return [];
+      }
+      const m = t.outcome.metrics;
+      const usd = m.reportedCost + m.estimatedCost;
+      if (!(usd > 0)) {
+        return [];
+      }
+      return [{ v, size: historicalCase(c, catalog.cases).size, usd, m }];
+    }),
+  );
+  const grades = runs
+    .flatMap((r) => r.grades)
+    .filter((g) => g.status !== "quota_exhausted" && g.metrics);
+  function subject(v: Variant, task: Case): Estimate | undefined {
+    const exact = history.filter((h) => h.v.id === v.id && h.v.model === v.model);
+    const known = exact.length ? exact : history.filter((h) => h.v.model === v.model);
+    if (known.length) {
+      return { usd: round(predict(known, task.size)), source: "observed" };
+    }
+    // With no subject samples for a model, price comparable single-session token
+    // counts at its base rates. Session totals cannot identify message tiers.
+    const peers = history.filter((h) => !h.m.subagents);
+    const same = peers.filter(
+      (h) =>
+        v.axes?.skill &&
+        catalog.variants.find((p) => p.id === h.v.id)?.axes?.skill === v.axes.skill,
+    );
+    const samples = (same.length ? same : peers).flatMap((h) => {
+      const usage = summarizeSessionTree(
+        [{ session: "sample", model: v.model, tokens: h.m.tokens, toolCalls: 0, errors: 0 }],
+        pricing,
+        undefined,
+        true,
+      );
+      return usage.partial || !usage.estimatedCost
+        ? []
+        : [{ size: h.size, usd: usage.estimatedCost }];
+    });
+    if (samples.length) {
+      return { usd: round(predict(samples, task.size)), source: "repriced" };
+    }
+    return undefined;
+  }
+  function vote(panel: Panel, model: string) {
+    const byModel = grades.filter((g) => g.judge.model === model);
+    const selected = byModel.filter((g) => g.panel === panel.id);
+    return judgeCosts(selected.length ? selected : byModel).costPerVote;
+  }
+  return { subject, vote };
+}
+
+function opportunities(
+  input: SuiteInput,
+  history: ReadonlyArray<RunSnapshot>,
+  pricing: Pricing,
+  budget: number,
+) {
+  const { questions, catalog } = input;
+  const suite = questions[0].selector.suite;
+  const runs = history.filter((r) => r.spec.suite === suite);
+  const costs = estimates(runs, catalog, pricing);
+  const next = nextReps(runs);
+  const active = questions.flatMap((q) => {
+    if (q.conclusion) {
+      return [];
+    }
+    const variants = catalog.variants.filter((v) => matches(q, v));
+    const panels = [q.selector.panel].flat();
+    const wantsFindings =
+      q.measures.some((m) => m.includes("alarm") || m === "defect_recall") ||
+      q.settle.criteria.some(
+        (c) =>
+          c.kind === "retain" ||
+          c.kind === "rank" ||
+          c.measure.includes("alarm") ||
+          c.measure === "defect_recall",
+      );
+    const usable = select(q, runs, catalog).filter((r) =>
+      panels.every((key) => {
+        const panel = catalog.panels.find((p) => p.id === key);
+        return panel?.judges.every((j) =>
+          r.votes.some(
+            (v) =>
+              v.grade.panel === key &&
+              v.grade.judge.model === j.model &&
+              v.grade.judge.id === j.id &&
+              (!wantsFindings || recorded(r, v.score)),
+          ),
+        );
+      }),
+    );
+    const counts = catalog.cases.flatMap((task) => {
+      if (!includesCase(q, task) || !variants.length) {
+        return [];
+      }
+      const count = Math.min(
+        ...variants.map(
+          (v) => usable.filter((r) => r.task.id === task.id && r.trial.variantId === v.id).length,
+        ),
+      );
+      return [{ task, count }];
+    });
+    const complete = counts.filter((c) => c.count >= q.settle.minReps).length;
+    if (complete >= q.settle.minCases) {
+      return [];
+    }
+    return [{ q, variants, panels, counts, remaining: q.settle.minCases - complete }];
+  });
+  const options: Array<{
+    bundle: Bundle;
+    shared: number;
+    closing: number;
+    provisional: boolean;
+    fresh: boolean;
+    depth: number;
+    targets: typeof active;
+  }> = [];
+  let unknown = false;
+  for (const task of catalog.cases) {
+    const involved = active.filter((a) => includesCase(a.q, task));
+    if (!involved.length) {
+      continue;
+    }
+    if (
+      involved.every(
+        (a) => (a.counts.find((c) => c.task === task)?.count ?? 0) >= a.q.settle.minReps,
+      )
+    ) {
+      continue;
+    }
+    const variants = catalog.variants.filter((v) => involved.some((a) => a.variants.includes(v)));
+    const cells: Array<PlannedCell> = [];
+    const judges: Bundle["judges"] = [];
+    let missing = false;
+    for (const variant of variants) {
+      const subject = costs.subject(variant, task);
+      if (!subject || subject.usd <= 0) {
+        missing = true;
+        break;
+      }
+      cells.push({
+        caseId: task.id,
+        variantId: variant.id,
+        model: variant.model,
+        rep: next(task.id, variant.id),
+        questions: involved.flatMap((a) => (a.variants.includes(variant) ? [a.q.id] : [])),
+        subject,
+      });
+    }
+    for (const key of new Set(involved.flatMap((a) => a.panels))) {
+      const panel = catalog.panels.find((p) => p.id === key);
+      if (!panel) {
+        missing = true;
+        break;
+      }
+      const ids = variants.flatMap((v) =>
+        involved.some((a) => a.panels.includes(key) && a.variants.includes(v)) ? [v.id] : [],
+      );
+      for (const judge of panel.judges) {
+        const vote = costs.vote(panel, judge.model);
+        if (vote === null || vote <= 0) {
+          missing = true;
+          break;
+        }
+        judges.push({ panel: key, judge: judge.id, variants: ids, usd: round(vote * ids.length) });
+      }
+    }
+    if (missing) {
+      unknown = true;
+      continue;
+    }
+    cells.sort((a, b) => a.subject.usd - b.subject.usd || a.variantId.localeCompare(b.variantId));
+    const estUsd = round(
+      cells.reduce((s, c) => s + c.subject.usd, 0) + judges.reduce((s, j) => s + j.usd, 0),
+    );
+    if (!estUsd) {
+      continue;
+    }
+    const remaining = (a: (typeof active)[number]) =>
+      a.q.settle.minReps - (a.counts.find((c) => c.task === task)?.count ?? 0);
+    const max = Math.max(...involved.map(remaining));
+    for (let depth = 0; depth < Math.min(max, Math.floor(budget / estUsd)); depth++) {
+      const targets = involved.filter((a) => remaining(a) > depth);
+      const shared = cells.filter(
+        (c) => targets.filter((a) => c.questions.includes(a.q.id)).length > 1,
+      ).length;
+      const closing = targets.filter((a) => remaining(a) === depth + 1).length;
+      const bundle = {
+        suite,
+        caseId: task.id,
+        cells: cells.map((c) => ({ ...c, rep: c.rep + depth })),
+        judges,
+        estUsd,
+      };
+      options.push({
+        bundle,
+        shared,
+        closing,
+        depth,
+        targets,
+        provisional: task.expect?.kind === "clean" && !!task.expect.provisional,
+        fresh: depth === 0 && cells.every((c) => c.rep === 1),
+      });
+    }
+  }
+  return { options, unknown };
+}
+
+export function planIncrement(
+  inputs: Array<SuiteInput>,
+  history: ReadonlyArray<RunSnapshot>,
+  pricing: Pricing,
+  budget: number,
+) {
+  if (!Number.isFinite(budget) || budget <= 0) {
+    throw Error("Expected a positive USD budget");
+  }
+  const choices = inputs.map((input) => opportunities(input, history, pricing, budget));
+  const options = choices.flatMap((c) => c.options);
+  const groups: Array<Bundle> = [];
+  let total = 0;
+  const used = new Map<Id, number>();
+  const progress = new Map<string, number>();
+  while (options.length) {
+    const eligible = options.filter(
+      ({ bundle: b, depth, targets }) =>
+        depth === (progress.get(`${b.suite}/${b.caseId}`) ?? 0) &&
+        round(total + b.estUsd) <= budget &&
+        targets.some((a) => a.remaining > 0) &&
+        targets.every(
+          (a) => round((used.get(a.q.id) ?? 0) + b.estUsd) <= (a.q.budget?.maxUsd ?? budget),
+        ),
+    );
+    eligible.sort(
+      (a, b) =>
+        Number(a.provisional) - Number(b.provisional) ||
+        b.closing - a.closing ||
+        b.shared - a.shared ||
+        Number(b.fresh) - Number(a.fresh) ||
+        a.bundle.estUsd - b.bundle.estUsd ||
+        a.bundle.caseId.localeCompare(b.bundle.caseId),
+    );
+    const best = eligible[0];
+    if (!best) {
+      break;
+    }
+    const { bundle, depth, targets } = best;
+    groups.push(bundle);
+    total = round(total + bundle.estUsd);
+    progress.set(`${bundle.suite}/${bundle.caseId}`, depth + 1);
+    for (const a of targets) {
+      used.set(a.q.id, round((used.get(a.q.id) ?? 0) + bundle.estUsd));
+      const before = a.counts.find((c) => c.task.id === bundle.caseId)?.count ?? 0;
+      if (before + depth + 1 === a.q.settle.minReps) {
+        a.remaining--;
+      }
+    }
+  }
+  const cells = groups.reduce((n, g) => n + g.cells.length, 0);
+  return { budget, cells, estUsd: !cells && choices.some((c) => c.unknown) ? null : total, groups };
+}
+export function spendingLimit(budget: number) {
+  let spent = 0;
+  return {
+    before(estimate: number) {
+      if (!Number.isFinite(estimate) || estimate <= 0 || round(spent + estimate) > budget) {
+        throw Error(
+          `Budget stop: $${spent.toFixed(4)} recorded; next request would exceed $${budget}.`,
+        );
+      }
+    },
+    record(metrics: SessionTreeMetrics) {
+      spent = round(spent + metrics.estimatedCost + metrics.reportedCost);
+      if (metrics.partial) {
+        throw Error("Budget stop: incomplete cost capture. Inspect the run before continuing.");
+      }
+      if (spent > budget) {
+        throw Error(`Budget stop: measured $${spent.toFixed(4)} exceeds $${budget}.`);
+      }
+    },
+  };
+}

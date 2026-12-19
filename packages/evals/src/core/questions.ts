@@ -40,7 +40,7 @@ export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
     ? { ...task, expect: task.expect ?? match.expect, size: task.size ?? match.size }
     : task;
 }
-function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
+export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
   const rows: Array<Row> = [];
   const panels = new Set([q.selector.panel].flat());
   for (const run of runs) {
@@ -87,7 +87,7 @@ function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog)
   }
   return rows;
 }
-function recorded({ task }: Row, score: Score) {
+export function recorded({ task }: Row, score: Score) {
   const e = task.expect;
   if (!e || !score.defects) {
     return false;

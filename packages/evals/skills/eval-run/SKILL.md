@@ -27,3 +27,6 @@ Read `evals/README.md` and `office-eval --help` for local formats and flags.
    wall time and reported versus estimated costs. Call out partial data,
    confounders and ties. Use JSON to inspect individual records. Promote a
    reviewed snapshot only when requested.
+For incremental evidence, preview `office-eval run --question ID[,ID] --budget USD --dry-run`.
+Review paired arms and repriced estimates before authorization. Execution
+already grades the new trials. The cap relies on estimates until each call returns.

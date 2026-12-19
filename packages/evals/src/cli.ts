@@ -1,4 +1,5 @@
-import { questionDetails, questions } from "./adapters/questions.ts";
+import { spendingLimit } from "./core/increment.ts";
+import { increment, questionDetails, questions } from "./adapters/questions.ts";
 import {
   formatQuestions,
   summary as questionSummary,
@@ -10,7 +11,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { id, parseCase, parsePanel, parseVariant, positive, unique, yaml } from "./core/parse.ts";
-import { planMatrix, trialKey } from "./core/matrix.ts";
+import { nextReps, pendingCells, planMatrix, trialKey } from "./core/matrix.ts";
 import type { RunSpec, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
 import { audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
@@ -27,6 +28,7 @@ function print(line: string) {
 }
 const limits = providerLimits();
 const help = `office-eval validate <suite> [--variants v1,v2] [--panel name]
+office-eval run --question id[,id...] --budget USD [--dry-run]
 office-eval questions [id] [--format md|json]
 office-eval run <suite> [--question id] --variants v1,v2 [--reps N] [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
@@ -84,18 +86,28 @@ async function run(
     timeout?: string;
     "dry-run"?: boolean;
   },
+  meter?: { limit: ReturnType<typeof spendingLimit>; prices: Map<Id, number> },
 ) {
   const concurrency = positive(Number(options.concurrency ?? 1), "concurrency");
   const timeout = positive(Number(options.timeout ?? spec.timeout), "timeout");
   const cases = select(spec.cases, options.case);
   const variants = select(spec.variants, options.variant);
-  const cells = planMatrix(cases, variants, spec.reps, options.resume ? storage.trials() : []);
+  let cells;
+  if (options.resume || spec.cells) {
+    cells = pendingCells(spec, options.resume ? storage.trials() : [], options);
+  } else {
+    const next = nextReps(loadRuns(root, listRuns(root), spec.suite));
+    cells = planMatrix(cases, variants, spec.reps, []).map((c) => ({
+      ...c,
+      rep: next(c.caseId, c.variantId) + c.rep - 1,
+    }));
+  }
   if (options["dry-run"]) {
     print(JSON.stringify(cells, null, 2));
     return;
   }
   if (!options.resume) {
-    storage.create({ ...spec, cases, variants });
+    storage.create({ ...spec, cases, variants, cells });
   }
   print(`Run ${runId}: ${cells.length} pending`);
   const suite = suiteDir(spec.suite);
@@ -111,6 +123,7 @@ async function run(
       if (limits.skip(variant.model)) {
         continue;
       }
+      meter?.limit.before(meter.prices.get(cell.variantId) ?? 0);
       const start = performance.now();
       let outcome: TrialOutcome;
       let checks: Array<Check> = [];
@@ -145,12 +158,88 @@ async function run(
       }
       storage.saveTrial({ ...cell, outcome }, checks);
       print(`${key}: ${outcome.status}`);
-      if (outcome.status !== "completed") {
+      if (outcome.status === "completed") {
+        meter?.limit.record(outcome.metrics);
+      } else {
         process.exitCode = 1;
+        if (meter) {
+          return;
+        }
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, cells.length) }, worker));
+}
+async function runIncrement(names: string, budget: number, dry: boolean) {
+  const ids = unique(names.split(",").map(id), (v) => v);
+  const { plan, suites } = increment(root, ids, budget);
+  print(JSON.stringify(plan, null, 2));
+  if (plan.estUsd === null) {
+    throw Error("Insufficient price history to budget a complete comparison.");
+  }
+  if (!plan.cells) {
+    return;
+  }
+  const timeout = positive(Number(process.env.OFFICE_EVALS_DEFAULT_TIMEOUT ?? 600), "timeout");
+  const batches = plan.groups.map((group) => {
+    const suite = suites.find((s) => s.questions[0].selector.suite === group.suite);
+    const c = suite?.catalog.cases.find((c) => c.id === group.caseId);
+    if (!suite || !c) {
+      throw Error("Unknown planned suite or case");
+    }
+    const variants = group.cells.map((cell) => {
+      const v = suite.catalog.variants.find((v) => v.id === cell.variantId);
+      if (!v) {
+        throw Error("Missing planned variant");
+      }
+      validateEnvironment(office, v.environment);
+      return v;
+    });
+    const panels = [...Map.groupBy(group.judges, (j) => j.panel)].map(([key, charges]) => ({
+      ...panel(key),
+      charges,
+    }));
+    const spec: RunSpec = {
+      suite: group.suite,
+      questions: [...new Set(group.cells.flatMap((c) => c.questions))],
+      cases: [pinCase(office, suiteDir(group.suite), c)],
+      variants,
+      cells: group.cells.map(({ caseId, variantId, rep }) => ({ caseId, variantId, rep })),
+      reps: 1,
+      timeout,
+    };
+    return { group, spec, panels };
+  });
+  if (dry) {
+    return;
+  }
+  const limit = spendingLimit(budget);
+  for (const { spec, group, panels } of batches) {
+    limit.before(group.estUsd);
+    const runId = id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
+    const storage = store(root, runId);
+    await run(
+      storage,
+      runId,
+      spec,
+      {},
+      { limit, prices: new Map(group.cells.map((c) => [c.variantId, c.subject.usd])) },
+    );
+    if (limits.stops.size || process.exitCode) {
+      return;
+    }
+    for (const { value, reference, charges } of panels) {
+      const count = await grade(office, storage, value, reference, 1, timeout, limits, {
+        limit,
+        prices: new Map(charges.map((j) => [j.judge, j.usd])),
+        variants: new Set(charges[0].variants),
+      });
+      print(`Recorded ${count} grades for ${value.id}`);
+      if (limits.stops.size) {
+        return;
+      }
+    }
+  }
 }
 async function main() {
   const {
@@ -165,6 +254,7 @@ async function main() {
       port: { type: "string" },
       "base-path": { type: "string" },
       "web-dir": { type: "string" },
+      budget: { type: "string" },
       question: { type: "string" },
       variants: { type: "string" },
       suite: { type: "string" },
@@ -191,9 +281,11 @@ async function main() {
     questions: "format",
     validate: "variants panel",
     run:
-      o.resume !== undefined
-        ? "resume case variant concurrency timeout dry-run"
-        : "question variants reps case variant concurrency timeout dry-run",
+      o.budget !== undefined
+        ? "question budget dry-run"
+        : o.resume !== undefined
+          ? "resume case variant concurrency timeout dry-run"
+          : "question variants reps case variant concurrency timeout dry-run",
     grade: "panel process-ref seed",
     report: "panel format promote",
     audit: "suite runs format",
@@ -211,7 +303,10 @@ async function main() {
     ) ||
     rest.length ||
     (command !== "questions" &&
-      (command === "serve" || command === "audit" || o.resume !== undefined
+      (command === "serve" ||
+      command === "audit" ||
+      o.resume !== undefined ||
+      o.budget !== undefined
         ? target !== undefined
         : !target))
   ) {
@@ -276,6 +371,12 @@ async function main() {
     }
     print(body);
     return;
+  }
+  if (o.budget !== undefined) {
+    if (!o.question || !/^\d+(?:\.\d+)?$/.test(o.budget)) {
+      throw Error("Expected --question and a positive decimal --budget");
+    }
+    return runIncrement(o.question, Number(o.budget), !!o["dry-run"]);
   }
   if (o.resume !== undefined) {
     const runId = id(o.resume);

@@ -34,6 +34,8 @@ export type Variant = Judge & { axes?: Record<string, Id>; environment: Environm
 export type Panel = { id: Id; judges: Array<Judge>; processReference?: string };
 export type RunSpec = {
   question?: Id;
+  questions?: Array<Id>;
+  cells?: Array<Cell>;
   suite: Id;
   cases: Array<Case>;
   variants: Array<Variant>;

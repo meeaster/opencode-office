@@ -48,7 +48,7 @@ function runSummary(run: RunSnapshot) {
     variants: spec.variants.map((v) => v.id),
     panels: panels(run),
     completedTrials: trials.filter((t) => t.outcome.status === "completed").length,
-    totalTrials: spec.cases.length * spec.variants.length * spec.reps,
+    totalTrials: spec.cells?.length ?? spec.cases.length * spec.variants.length * spec.reps,
   };
 }
 

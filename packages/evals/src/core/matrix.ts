@@ -1,3 +1,5 @@
+import type { RunSnapshot } from "./audit.ts";
+import type { RunSpec, Trial } from "./types.ts";
 import type { Cell, Id, TrialOutcome } from "./types.ts";
 export function trialKey(c: Cell) {
   return `${c.caseId}__${c.variantId}__rep-${c.rep}`;
@@ -30,4 +32,30 @@ export function planMatrix(
     }
   }
   return cells;
+}
+
+export function nextReps(runs: ReadonlyArray<RunSnapshot>) {
+  const max = new Map<string, number>();
+  for (const run of runs) {
+    for (const c of [...(run.spec.cells ?? []), ...run.trials]) {
+      const key = `${c.caseId}/${c.variantId}`;
+      max.set(key, Math.max(c.rep, max.get(key) ?? 0));
+    }
+  }
+  return (caseId: Id, variantId: Id) => (max.get(`${caseId}/${variantId}`) ?? 0) + 1;
+}
+export function pendingCells(
+  spec: RunSpec,
+  existing: ReadonlyArray<Trial>,
+  filter: { case?: string; variant?: string },
+) {
+  const done = new Set(
+    existing.flatMap((t) => (t.outcome.status === "quota_exhausted" ? [] : [trialKey(t)])),
+  );
+  return (spec.cells ?? planMatrix(spec.cases, spec.variants, spec.reps, [])).filter(
+    (c) =>
+      (!filter.case || c.caseId === filter.case) &&
+      (!filter.variant || c.variantId === filter.variant) &&
+      !done.has(trialKey(c)),
+  );
 }
