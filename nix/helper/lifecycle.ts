@@ -104,6 +104,14 @@ function inspect(m: Manifest, id: string, approved?: Approval) {
   return state
 }
 
+export function readinessServer(m: Manifest, id: string, approved: Approval) {
+  const server = approved.server
+  const next = m.opencode
+  // Project config is published on activation, even when the launch unit stays identical.
+  if (id !== "opencode" || !server || !next || server.configSource || next.configSource) { return server }
+  return { ...server, expect: next.expect, readinessTimeout: next.readinessTimeout }
+}
+
 async function verify(m: Manifest, id: string, approved: Approval, previous?: string) {
   const before = inspect(m, id, approved)
   const pid = Number(before.MainPID)
@@ -111,7 +119,8 @@ async function verify(m: Manifest, id: string, approved: Approval, previous?: st
   if (before.ActiveState !== "active" || !(pid > 1) || !invocation || invocation === previous) {
     throw new Error(`${id}: no new active invocation`)
   }
-  if (approved.server && (await ready(approved.server)).pid !== pid) {
+  const server = readinessServer(m, id, approved)
+  if (server && (await ready(server)).pid !== pid) {
     throw new Error(`${id}: answering PID differs from MainPID`)
   }
   const after = inspect(m, id, approved)
@@ -253,7 +262,15 @@ export async function check(m: Manifest) {
   checkTimers(m)
 }
 
-type Withdrawal = Pick<Manifest, "stateDir" | "name" | "services" | "lifecycle"> & { jobPrograms: Record<string, string> }
+type Withdrawal = Pick<Manifest, "stateDir" | "name" | "services" | "lifecycle" | "opencode"> & { jobPrograms: Record<string, string> }
+
+export function guardProjectConfig(m: Manifest, next: Withdrawal, approved = records(m).opencode) {
+  if (!approved?.server || !next.opencode || !!approved.server.configSource === !!next.opencode.configSource) { return }
+  const desired = next.services.opencode
+  if (desired?.afterUpgrade === "restart" && desired.unit !== approved.unit &&
+      inspect(m, "opencode", approved).ActiveState === "active") { return }
+  throw new Error("opencode: changing projectConfig requires a restart; run office down before switching, then office up")
+}
 
 export function withdrawal(input: unknown): input is Withdrawal {
   return object(input) && typeof input.stateDir === "string" && typeof input.name === "string" &&
@@ -266,6 +283,7 @@ export async function down(m: Manifest, next?: Withdrawal) {
   if (next && !existsSync(m.machine.claim)) { return }
   if (!Object.keys(approvals).length && !Object.keys(m.lifecycle).length && !existsSync(marker(m))) { return }
   await claim(m)
+  if (same && process.env.OFFICE_UPDATE_ROLLBACK !== "1") { guardProjectConfig(m, next, approvals.opencode) }
   const failures: Array<string> = []
   if (existsSync(marker(m))) {
     const previous: unknown = JSON.parse(readFileSync(marker(m), "utf8"))

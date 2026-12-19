@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { cpSync, readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { guardUpdate, reconcileServices, snapshotServices } from "../lifecycle.ts"
+import { guardProjectConfig, guardUpdate, reconcileServices, snapshotServices } from "../lifecycle.ts"
 import type { Lock, Office, Seen } from "../update-discovery.ts"
 import { discover, github } from "../update-discovery.ts"
 import { observationPath, observations } from "../admission-git.ts"
@@ -83,6 +83,7 @@ function preflight(m: Office, next: Office, gen: string, pins: Pins) {
       m.machine.managing !== next.machine.managing || keys(m.services) !== keys(next.services) ||
       keys(m.jobPrograms) !== keys(next.jobPrograms) || keys(m.lifecycle) !== keys(next.lifecycle) ||
       m.opencode?.url !== next.opencode?.url) { throw new Error("identity, listener or service topology changed; switch manually") }
+  guardProjectConfig(m, next)
   for (const [id, tool] of Object.entries(next.tools)) {
     if (tool.source === "upstream" && (!tool.recipe || pins[tool.recipe]?.version !== tool.version)) {
       throw new Error(`${id}: lock not selected by candidate`)
@@ -100,9 +101,9 @@ function preflight(m: Office, next: Office, gen: string, pins: Pins) {
   if (m.update.preflightCommand.length) { run([...m.update.preflightCommand, gen]) }
 }
 
-function activate(gen: string) {
+function activate(gen: string, rollback = false) {
   const result = Bun.spawnSync([join(gen, "activate")], {
-    env: { ...process.env, OFFICE_UPDATE_TRANSACTION: "1" }, stdout: 2, stderr: "inherit",
+    env: { ...process.env, OFFICE_UPDATE_TRANSACTION: "1", OFFICE_UPDATE_ROLLBACK: rollback ? "1" : "0" }, stdout: 2, stderr: "inherit",
   })
   if (!result.success || realpathSync(active) !== realpathSync(join(gen, "home-files", manifest))) {
     throw new Error("activation failed")
@@ -153,7 +154,7 @@ async function activateGeneration(next: Office, gen: string, snapshot: Snapshot,
 async function restoreGeneration(m: Office, next: Office, profile: string, gen: string, old: string,
   snapshot: Snapshot, options: Array<string>, restart: ReadonlyArray<string> = []) {
   guardUpdate(next)
-  activate(old)
+  activate(old, true)
   await reconcileServices(m, snapshot, true, options, restart)
   // A partial HM activation can advance the profile before updating its
   // current-home marker. Re-activating the old marker then skips the profile.

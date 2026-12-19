@@ -85,9 +85,15 @@ A generation carries the desired unit as data. Only the helper publishes the
 approved copy under `~/.config/systemd/user/`. It roots the store unit and
 transitive dependencies under `<stateDir>/approved/` and records them in
 `receipt.json`. Crashing or reloading the manager continues to use that copy.
-The server pins its configuration, executable and launch script. A hold does
-not freeze external credentials, workspace, mutable plugin data or profile
-tools. To rotate the password at an unchanged path, stop, rotate and start.
+The server pins its executable and launch script. By default, startup publishes
+the configuration and a held server keeps its approved readiness checks.
+With `projectConfig = true`, activation publishes the watched configuration.
+Readiness and status use the activated generation’s plugins, skills, MCP servers
+and timeout, including after rollback. The receipt keeps the launch settings.
+Changing modes requires a restart. For a held server, run `office down` before
+switching and `office up` afterwards. A hold leaves external credentials,
+workspace, mutable plugin data and profile tools live. To rotate the password
+at an unchanged path, stop, rotate and start.
 
 A verified receipt identifies a specific PID and invocation. A crash changes
 the invocation: run `office up` to verify again. OpenCode must report that PID,
