@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { homedir } from "node:os";
-import type { Environment, Variant, TrialOutcome } from "../core/types.ts";
+import type { Environment, Json, Variant, TrialOutcome } from "../core/types.ts";
 import { execute } from "./process.ts";
 import { metrics } from "./session-db.ts";
 
@@ -157,16 +157,141 @@ function seedClaudeModels(path: string) {
     source.close();
   }
 }
+function fields(value: Json | undefined): Record<string, Json> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function label(value: Json) {
+  return typeof value === "string" && /^[\w .:/()+-]+$/.test(value) ? value : undefined;
+}
+
+function packageName(value: Json) {
+  return typeof value === "string" && /^(@opencode\/ai\/providers\/|@ai-sdk\/)[\w-]+$/.test(value)
+    ? value
+    : undefined;
+}
+
+function endpoint(value: Json) {
+  if (value === undefined) {
+    return undefined;
+  }
+  // Never carry userinfo, signed queries, arbitrary path tokens or config substitutions.
+  if (typeof value !== "string" || !/^https?:\/\/[\w.-]+(:\d+)?(\/(api|v\d+))*\/?$/.test(value)) {
+    throw Error(
+      "Unsupported minimal provider endpoint; expected a credential-free HTTP(S) base URL",
+    );
+  }
+  return value;
+}
+
+function choices(value: Json, allowed: Array<string>) {
+  return Array.isArray(value) && value.every((v) => typeof v === "string" && allowed.includes(v))
+    ? value
+    : undefined;
+}
+
+// Model settings, headers and bodies can contain credentials even inside one model.
+function modelDefinition(model: Record<string, Json>) {
+  const limit = fields(model.limit);
+  const capabilities = fields(model.capabilities);
+  const reasoning = fields(capabilities.reasoning);
+  const modalities = ["text", "audio", "image", "video", "pdf"];
+  const summaries = fields(model.settings).thinkingSummaries;
+  return {
+    name: label(model.name),
+    family: label(model.family),
+    modelID: label(model.modelID),
+    id: label(model.id),
+    releaseDate: label(model.releaseDate),
+    release_date: label(model.release_date),
+    package: packageName(model.package),
+    reasoning: typeof model.reasoning === "boolean" ? model.reasoning : undefined,
+    tool_call: typeof model.tool_call === "boolean" ? model.tool_call : undefined,
+    limit: model.limit && {
+      context: typeof limit.context === "number" ? limit.context : undefined,
+      input: typeof limit.input === "number" ? limit.input : undefined,
+      output: typeof limit.output === "number" ? limit.output : undefined,
+    },
+    capabilities: model.capabilities && {
+      tools: typeof capabilities.tools === "boolean" ? capabilities.tools : undefined,
+      temperature:
+        typeof capabilities.temperature === "boolean" ? capabilities.temperature : undefined,
+      input: choices(capabilities.input, modalities),
+      output: choices(capabilities.output, modalities),
+      reasoning:
+        typeof reasoning.supported === "boolean"
+          ? {
+              supported: reasoning.supported,
+              effort: choices(reasoning.effort, [
+                "none",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+              ]),
+            }
+          : undefined,
+    },
+    settings: summaries === "auto" ? { thinkingSummaries: summaries } : undefined,
+  };
+}
+
+function customModel(provider: string, model: string) {
+  const dirs = [
+    process.env.OPENCODE_CONFIG_DIR,
+    process.env.OFFICE_STATE && join(process.env.OFFICE_STATE, "opencode-config"),
+    config,
+  ];
+  const paths = [
+    process.env.OPENCODE_CONFIG,
+    ...dirs.flatMap((dir) =>
+      dir ? [join(dir, "opencode.jsonc"), join(dir, "opencode.json")] : [],
+    ),
+  ];
+  for (const path of new Set(paths)) {
+    if (!path || !existsSync(path)) {
+      continue;
+    }
+    const host = object(Bun.JSONC.parse(readFileSync(path, "utf8")));
+    for (const key of ["providers", "provider"]) {
+      const entry = fields(fields(host[key])[provider]);
+      const models = fields(entry.models);
+      if (!Object.hasOwn(models, model)) {
+        continue;
+      }
+      const options = key === "providers" ? "settings" : "options";
+      const baseURL = endpoint(fields(entry[options]).baseURL);
+      return {
+        [key]: {
+          [provider]: {
+            name: label(entry.name),
+            package: packageName(entry.package),
+            npm: packageName(entry.npm),
+            api: endpoint(entry.api),
+            [options]: baseURL ? { baseURL } : undefined,
+            models: { [model]: modelDefinition(object(models[model])) },
+          },
+        },
+      };
+    }
+  }
+  return {};
+}
+
 async function isolated(
   home: string,
   office: string,
   e: Minimal,
-  provider: string,
+  modelRef: string,
   command: string,
   cwd: string,
   seconds: number,
 ): Promise<NodeJS.ProcessEnv> {
   const dir = join(home, "config/opencode");
+  const provider = modelRef.split("/")[0];
+  const model = modelRef.slice(provider.length + 1).split("#")[0];
   const { skills, instructions, servers } = resources(office, e);
   mkdirSync(dir, { recursive: true });
   for (const skill of skills) {
@@ -185,7 +310,7 @@ async function isolated(
   });
   writeFileSync(
     join(dir, "opencode.json"),
-    JSON.stringify({ instructions: files, mcp: { servers } }),
+    JSON.stringify({ instructions: files, mcp: { servers }, ...customModel(provider, model) }),
     { mode: 0o600 },
   );
   // OpenCode Go and Zen share the console integration and device login.
@@ -260,7 +385,7 @@ export async function invoke(
     const command = home ? process.env.OFFICE_EVALS_OPENCODE_BIN || "opencode" : "opencode";
     const env =
       home && e.kind === "minimal"
-        ? await isolated(home, office, e, v.model.split("/")[0], command, cwd, seconds)
+        ? await isolated(home, office, e, v.model, command, cwd, seconds)
         : process.env;
     const args = [
       "run",

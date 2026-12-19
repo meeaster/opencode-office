@@ -109,6 +109,14 @@ the running service. `minimal` starts a private server with a disposable home.
 Name installed skills, office-relative instruction files and configured MCP
 servers explicitly. Choose `projectConfig: inherit` to allow project settings.
 The runner temporarily provisions the selected provider's local credentials.
+For custom models it looks for the exact provider and model ID (without the
+effort suffix) in `OPENCODE_CONFIG`, then the configured, Office state and
+global OpenCode directories, taking the first match in JSONC or JSON. Both
+`providers` and legacy `provider` are supported. Only selected model metadata,
+capabilities, limits, built-in provider package names and simple HTTP(S)
+endpoints (root, `api` or version paths such as `/v1`) are eligible. Request
+headers, bodies, API keys, arbitrary settings and variant overrides stay out
+of the generated config.
 For Claude Agent, sign in with Claude Code and connect Claude Agent in OpenCode
 first. Minimal runs use the Claude login file from `CLAUDE_CONFIG_DIR` or
 `~/.claude` and OpenCode's cached Claude model list. Claude settings, hooks,

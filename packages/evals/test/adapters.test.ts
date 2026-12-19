@@ -17,7 +17,8 @@ import { store } from "../src/adapters/store.ts";
 import { pinCase, workspace } from "../src/adapters/workspace.ts";
 import { runChecks } from "../src/adapters/checks.ts";
 import { metrics } from "../src/adapters/session-db.ts";
-import { id, parseCase } from "../src/core/parse.ts";
+import { id, object, parseCase } from "../src/core/parse.ts";
+import type { Json } from "../src/core/types.ts";
 function git(cwd: string, ...args: Array<string>) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
 }
@@ -350,4 +351,149 @@ fi`,
   );
   expect(result).toContain("completed");
   expect(readFileSync(join(source, ".credentials.json"), "utf8")).toBe("fixture-login");
+});
+
+function minimalConfig(global: Json, overlay: Json = {}) {
+  const office = fixture(),
+    home = join(office, "home"),
+    bin = join(office, "opencode");
+  const config = join(office, "override.json");
+  write(config, JSON.stringify(overlay));
+  write(
+    join(home, ".config/opencode/opencode.jsonc"),
+    `// global definitions\n${JSON.stringify(global)}`,
+  );
+  write(
+    bin,
+    `#!/bin/sh
+set -eu
+cat >/dev/null
+test -z "\${OPENCODE_CONFIG:-}"
+cp "$OPENCODE_CONFIG_DIR/opencode.json" "$PWD/observed.json"
+echo '{"sessionID":"ses_example","type":"text","part":{"text":"ok"}}'
+`,
+  );
+  chmodSync(bin, 0o700);
+  const script = `import {invoke} from ${JSON.stringify(join(import.meta.dir, "../src/adapters/opencode.ts"))};
+    await invoke(process.cwd(),process.cwd(),{model:"example/org/model#high",
+      environment:{kind:"minimal",skills:[],instructions:[],mcps:[],projectConfig:"disable"}},"hello",10);`;
+  execFileSync(process.execPath, ["--no-env-file", "--config=/dev/null", "-e", script], {
+    cwd: office,
+    stdio: "pipe",
+    env: {
+      HOME: home,
+      PATH: process.env.PATH,
+      OPENCODE_CONFIG: config,
+      OFFICE_EVALS_OPENCODE_BIN: bin,
+    },
+  });
+  return object(JSON.parse(readFileSync(join(office, "observed.json"), "utf8")));
+}
+
+test("minimal forwards only the requested global model and safe metadata through an unrelated overlay", () => {
+  const model = {
+    name: "Example",
+    family: "demo",
+    releaseDate: "2026-01-01",
+    limit: { context: 1000, output: 100 },
+    capabilities: {
+      tools: true,
+      temperature: true,
+      input: ["text"],
+      output: ["text"],
+      reasoning: { supported: true, effort: ["low", "high"] },
+    },
+    settings: { thinkingSummaries: "auto" },
+  };
+  const provider = {
+    name: "Demo",
+    package: "@opencode/ai/providers/openai-compatible",
+    settings: { baseURL: "https://example.invalid/v1" },
+  };
+  const personal = {
+    instructions: ["private"],
+    mcp: { servers: { hidden: {} } },
+    agent: { private: {} },
+    skills: ["private"],
+    permission: {},
+    apiKey: "private",
+    headers: { Authorization: "private" },
+  };
+  const global = {
+    ...personal,
+    providers: {
+      other: { models: { "org/model": model } },
+      example: {
+        ...provider,
+        ...personal,
+        settings: { ...provider.settings, ...personal },
+        models: {
+          unrelated: {},
+          "org/model": {
+            ...model,
+            ...personal,
+            settings: { ...model.settings, ...personal },
+            limit: { ...model.limit, secret: "private" },
+            capabilities: { ...model.capabilities, secret: "private" },
+            variants: { high: { body: { secret: "private" } } },
+          },
+        },
+      },
+    },
+  };
+  expect(
+    minimalConfig(global, { ...personal, providers: { example: { models: { other: {} } } } }),
+  ).toEqual({
+    instructions: [],
+    mcp: { servers: {} },
+    providers: { example: { ...provider, models: { "org/model": model } } },
+  });
+});
+
+test("minimal honors an explicit legacy provider override and excludes its API key and substitutions", () => {
+  const provider = {
+    npm: "@ai-sdk/openai-compatible",
+    options: { baseURL: "https://example.invalid/api/v1" },
+  };
+  const overlay = {
+    provider: {
+      example: {
+        ...provider,
+        name: "{env:PRIVATE}",
+        options: { ...provider.options, apiKey: "private" },
+        models: {
+          "org/model": {
+            name: "Chosen",
+            options: { secret: "private" },
+            headers: { private: "private" },
+          },
+        },
+      },
+    },
+  };
+  expect(
+    minimalConfig(
+      { providers: { example: { models: { "org/model": { name: "Shadowed" } } } } },
+      overlay,
+    ),
+  ).toEqual({
+    instructions: [],
+    mcp: { servers: {} },
+    provider: { example: { ...provider, models: { "org/model": { name: "Chosen" } } } },
+  });
+});
+
+test("minimal skips unrelated providers and refuses credential-bearing endpoints before starting OpenCode", () => {
+  const providers = {
+    example: {
+      settings: { baseURL: "https://example.invalid/v1?token=private" },
+      models: { other: {} },
+    },
+  };
+  expect(minimalConfig({ providers })).toEqual({ instructions: [], mcp: { servers: {} } });
+  expect(() =>
+    minimalConfig({
+      providers: { example: { ...providers.example, models: { "org/model": {} } } },
+    }),
+  ).toThrow("Unsupported minimal provider endpoint");
 });
