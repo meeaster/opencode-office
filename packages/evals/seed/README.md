@@ -57,6 +57,27 @@ Reports show separate scores for each recorded panel. Use `--panel` to select
 one panel in Markdown or JSON. In JSON, `scoresByPanel` includes judge means;
 `score` is null unless exactly one panel is shown.
 
+## Historical audits
+
+`office-eval audit` reads recorded attempts across all runs without launching
+models or writing reports. Combine `--suite NAME` and `--runs ID,ID` to narrow
+the sample. Use `--format json` for per-suite evidence, role-specific confidence
+and run citations for [Model Profiles](models/README.md).
+
+Audits pool panels by exact model ID. Judge means and family gaps count votes;
+trial scores and peer comparisons average each judge's passes first. Leniency
+is the mean difference from other judges on shared trials. Drift is the mean
+score range on regraded trials. Family uses provider as a proxy, grouping
+Claude Agent with Anthropic. A same-minus-cross score gap needs three votes
+on each side and can reflect different task difficulty.
+
+Case flags use scored reps within each run. A range of at most 0.5 across two
+or more variant means suggests saturation; a spread of at least 2 within a
+variant suggests flakiness. Alignment compares trials with checks and scores:
+all checks passing below 6 suggests a missing check; any failure at 8 or above
+suggests a brittle check. Missing measures display as `—`. Partial cost includes
+attempts without completed usage records.
+
 ## Coding cases
 
 Optional fields for a case (replace the example repository and ref):

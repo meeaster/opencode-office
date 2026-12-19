@@ -1,4 +1,4 @@
-import { parseSpec, parseTrial, parseChecks, parseGrade } from "../core/parse.ts";
+import { id, parseSpec, parseTrial, parseChecks, parseGrade } from "../core/parse.ts";
 import {
   existsSync,
   mkdirSync,
@@ -21,9 +21,22 @@ function atomic(path: string, data: string) {
     rmSync(tmp, { force: true });
   }
 }
+function specPath(root: string, run: string) {
+  return join(root, "runs", run, "run.json");
+}
+export function listRuns(root: string): Array<Id> {
+  const dir = join(root, "runs");
+  if (!existsSync(dir)) {
+    return [];
+  }
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(specPath(root, entry.name)))
+    .map((entry) => id(entry.name))
+    .sort();
+}
 export function store(root: string, run: Id) {
   const dir = join(root, "runs", run);
-  const spec = join(dir, "run.json");
+  const spec = specPath(root, run);
   function save(path: string, data: unknown) {
     atomic(join(dir, path + ".json"), JSON.stringify(data, null, 2));
   }

@@ -6,6 +6,7 @@ activate
 root=$HOME/office/evals
 skills=$(jq -er .opencodeConfig "$MANIFEST")/skills
 if command -v office-eval; then fail "office-eval installed by default"; fi
+test ! -e "$skills/eval-audit"
 test ! -e "$skills/eval-mine"
 test ! -e "$skills/eval-run"
 test ! -e "$root"
@@ -14,11 +15,13 @@ pass "evals disabled by default"
 sed -i '2i\  office.evals.enable = true;' office.nix
 commit evals
 activate
-office-eval --help
+office-eval --help | grep -w audit
+office-eval audit --format json | jq -e '.runIds == [] and .models == []'
 skills=$(jq -er .opencodeConfig "$MANIFEST")/skills
+test -s "$skills/eval-audit/SKILL.md"
 test -s "$skills/eval-mine/SKILL.md"
 test -s "$skills/eval-run/SKILL.md"
-for file in .gitignore README.md process-references/default.md panels/default.yaml; do
+for file in .gitignore README.md models/README.md process-references/default.md panels/default.yaml; do
   test -f "$root/$file"
 done
 office check

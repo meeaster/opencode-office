@@ -25,6 +25,7 @@ in {
       message = "office.evals requires office.opencode.enable"; }];
     home.packages = [ cli ];
     office.agent.skills = {
+      eval-audit.source = ../../../packages/evals/skills/eval-audit;
       eval-mine.source = ../../../packages/evals/skills/eval-mine;
       eval-run.source = ../../../packages/evals/skills/eval-run;
     };

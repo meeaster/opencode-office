@@ -5,7 +5,8 @@ import { id, parseCase, parsePanel, parseVariant, positive, unique, yaml } from 
 import { planMatrix, trialKey } from "./core/matrix.ts";
 import type { RunSpec, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
-import { store } from "./adapters/store.ts";
+import { audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
+import { listRuns, store } from "./adapters/store.ts";
 import type { Store } from "./adapters/store.ts";
 import { pinCase, workspace } from "./adapters/workspace.ts";
 import { capture, invoke, validateEnvironment } from "./adapters/opencode.ts";
@@ -19,7 +20,8 @@ const help = `office-eval validate <suite> [--variants v1,v2] [--panel name]
 office-eval run <suite> --variants v1,v2 [--reps N] [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval grade <run-id> --panel name [--process-ref path] [--seed N]
-office-eval report <run-id> [--panel name] [--format md|json] [--promote]`;
+office-eval report <run-id> [--panel name] [--format md|json] [--promote]
+office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]`;
 const office = resolve(process.env.OFFICE_DIR || process.cwd());
 const root = join(office, "evals");
 const suiteDir = (suite: Id) => join(root, "suites", suite);
@@ -144,6 +146,8 @@ async function main() {
     options: {
       help: { type: "boolean", short: "h" },
       variants: { type: "string" },
+      suite: { type: "string" },
+      runs: { type: "string" },
       variant: { type: "string" },
       panel: { type: "string" },
       case: { type: "string" },
@@ -170,11 +174,18 @@ async function main() {
         : "variants reps case variant concurrency timeout dry-run",
     grade: "panel process-ref seed",
     report: "panel format promote",
+    audit: "suite runs format",
   };
   if (
-    !(command === "report" || command === "validate" || command === "grade" || command === "run") ||
+    !(
+      command === "audit" ||
+      command === "report" ||
+      command === "validate" ||
+      command === "grade" ||
+      command === "run"
+    ) ||
     rest.length ||
-    (o.resume !== undefined ? target !== undefined : !target)
+    (command === "audit" || o.resume !== undefined ? target !== undefined : !target)
   ) {
     throw Error(help);
   }
@@ -182,6 +193,35 @@ async function main() {
     if (!allowed[command].split(" ").includes(flag)) {
       throw Error(`Unexpected --${flag} for ${command}`);
     }
+  }
+  const format = o.format ?? "md";
+  if (format !== "md" && format !== "json") {
+    throw Error("Expected md or json");
+  }
+  if (command === "audit") {
+    const filter = o.suite === undefined ? undefined : id(o.suite);
+    const runs =
+      o.runs === undefined ? listRuns(root) : unique(o.runs.split(",").map(id), (v) => v);
+    const summary = audit(
+      runs.flatMap((runId) => {
+        const storage = store(root, runId);
+        const spec = storage.spec();
+        if (filter && spec.suite !== filter) {
+          return [];
+        }
+        return [
+          {
+            runId,
+            spec,
+            trials: storage.trials(),
+            checks: storage.checks(),
+            grades: storage.grades(),
+          },
+        ];
+      }),
+    );
+    print(format === "md" ? formatAuditMarkdown(summary) : formatAuditJson(summary));
+    return;
   }
   if (command === "report") {
     const storage = store(root, id(target));
@@ -192,10 +232,6 @@ async function main() {
       storage.grades(),
       o.panel === undefined ? undefined : id(o.panel),
     );
-    const format = o.format ?? "md";
-    if (format !== "md" && format !== "json") {
-      throw Error("Expected md or json");
-    }
     const body = format === "md" ? formatMarkdownReport(report) : formatJsonReport(report);
     if (o.promote) {
       storage.promote(format, body + "\n");

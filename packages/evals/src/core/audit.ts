@@ -1,0 +1,330 @@
+import { trialKey } from "./matrix.ts";
+import type { Check, GradeRecord, Id, RunSpec, Trial } from "./types.ts";
+
+export type RunSnapshot = {
+  readonly runId: Id;
+  readonly spec: RunSpec;
+  readonly trials: ReadonlyArray<Trial>;
+  readonly checks: ReadonlyArray<Check>;
+  readonly grades: ReadonlyArray<GradeRecord>;
+};
+
+function sum(values: Array<number>) {
+  return values.reduce((total, value) => total + value, 0);
+}
+
+function mean(values: Array<number>) {
+  return values.length ? sum(values) / values.length : null;
+}
+
+function passRate(checks: Array<Check>) {
+  return mean(checks.map((c) => Number(c.status === "passed")));
+}
+
+function confidence(n: number, runs: number) {
+  if (n < 5 || runs < 2) {
+    return "directional";
+  }
+  return n >= 15 && runs >= 3 ? "established" : "emerging";
+}
+
+// A provider is a proxy for family. Claude subscription and API share a family.
+function family(model: string) {
+  const [provider] = model.toLowerCase().split("/");
+  return provider === "claude-agent" ? "anthropic" : provider;
+}
+
+function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
+  const variants = new Map(spec.variants.map((v) => [v.id, v.model]));
+  const results = Map.groupBy(checks, (c) => c.trialKey);
+  const votes = Map.groupBy(
+    grades.flatMap((g) =>
+      g.scores.map((s) => ({
+        key: s.trialKey,
+        model: g.judge.model,
+        score: s.score,
+      })),
+    ),
+    (v) => v.key,
+  );
+  return trials.map((trial) => {
+    const key = trialKey(trial);
+    const model = variants.get(trial.variantId);
+    if (!model) {
+      throw Error(`Unknown variant for ${runId}/${key}`);
+    }
+    // Each judge model has equal weight on a trial, regardless of regrading.
+    const judges = [...Map.groupBy(votes.get(key) ?? [], (v) => v.model)].map(([judge, rows]) => {
+      const scores = rows.map((v) => v.score);
+      return { judge, scores, score: sum(scores) / scores.length };
+    });
+    return {
+      runId,
+      suite: spec.suite,
+      trial,
+      key,
+      model,
+      checks: results.get(key) ?? [],
+      judges,
+      score: mean(judges.map((j) => j.score)),
+    };
+  });
+}
+
+type Row = ReturnType<typeof cells>[number];
+
+function observations(rows: Array<Row>) {
+  return rows.flatMap((row) =>
+    row.judges.map((j) => {
+      const peers = row.judges.filter((p) => p.judge !== j.judge);
+      const peerMean = mean(peers.map((p) => p.score));
+      return {
+        ...j,
+        runId: row.runId,
+        same: family(row.model) === family(j.judge),
+        delta: peerMean === null ? null : j.score - peerMean,
+        peers: peers.map((p) => ({ model: p.judge, error: Math.abs(j.score - p.score) })),
+      };
+    }),
+  );
+}
+
+type Observation = ReturnType<typeof observations>[number];
+
+function bias(rows: Array<Observation>) {
+  const same = rows.filter((r) => r.same).flatMap((r) => r.scores);
+  const cross = rows.filter((r) => !r.same).flatMap((r) => r.scores);
+  const counts = { sameVotes: same.length, crossVotes: cross.length };
+  if (same.length < 3 || cross.length < 3) {
+    return { ...counts, status: "insufficient_data", delta: null };
+  }
+  return {
+    ...counts,
+    status: "measured",
+    delta: sum(same) / same.length - sum(cross) / cross.length,
+  };
+}
+
+function judgeStats(rows: Array<Observation>) {
+  const runIds = [...new Set(rows.map((r) => r.runId))].sort();
+  const scores = rows.flatMap((r) => r.scores);
+  const peers = [
+    ...Map.groupBy(
+      rows.flatMap((r) => r.peers),
+      (p) => p.model,
+    ),
+  ].map(([model, pairs]) => ({
+    model,
+    sharedCells: pairs.length,
+    mae: sum(pairs.map((p) => p.error)) / pairs.length,
+    withinOne: pairs.filter((p) => p.error <= 1).length / pairs.length,
+  }));
+  const repeated = rows.filter((r) => r.scores.length > 1);
+  const deltas = rows.flatMap((r) => (r.delta === null ? [] : [r.delta]));
+  return {
+    runs: runIds.length,
+    runIds,
+    votes: scores.length,
+    confidence: confidence(scores.length, runIds.length),
+    meanScore: mean(scores),
+    sharedCells: deltas.length,
+    leniencyDelta: mean(deltas),
+    meanPeerMae: mean(peers.map((p) => p.mae)),
+    repeatedCells: repeated.length,
+    selfConsistencyDrift: mean(repeated.map((r) => Math.max(...r.scores) - Math.min(...r.scores))),
+    familyBias: bias(rows),
+    peers,
+  };
+}
+
+function subjectStats(rows: Array<Row>) {
+  const runIds = [...new Set(rows.map((r) => r.runId))].sort();
+  const checks = rows.flatMap((r) => r.checks);
+  return {
+    runs: runIds.length,
+    runIds,
+    trials: rows.length,
+    confidence: confidence(rows.length, runIds.length),
+    checks: checks.length,
+    checkPassRate: passRate(checks),
+    meanJudgeScore: mean(rows.flatMap((r) => (r.score === null ? [] : [r.score]))),
+    meanWallMs: mean(rows.map((r) => r.trial.outcome.wallMs)),
+    totalTokens: sum(
+      rows.map(({ trial: { outcome } }) =>
+        outcome.status === "completed" ? sum(Object.values(outcome.metrics.tokens)) : 0,
+      ),
+    ),
+  };
+}
+
+function caseSignal(rows: Array<Row>) {
+  return [...Map.groupBy(rows, (r) => r.trial.caseId)].map(([caseId, group]) => {
+    const variants = [...Map.groupBy(group, (r) => r.trial.variantId)].map(([variantId, items]) => {
+      const scores = items.flatMap((r) => (r.score === null ? [] : [r.score]));
+      const repSpread = scores.length < 2 ? null : Math.max(...scores) - Math.min(...scores);
+      return { variantId, reps: scores.length, mean: mean(scores), repSpread };
+    });
+    const means = variants.flatMap((v) => (v.mean === null ? [] : [v.mean]));
+    const spreads = variants.flatMap((v) => (v.repSpread === null ? [] : [v.repSpread]));
+    const min = means.length ? Math.min(...means) : null;
+    const max = means.length ? Math.max(...means) : null;
+    const range = min === null || max === null ? null : max - min;
+    const maxRepSpread = spreads.length ? Math.max(...spreads) : null;
+    const flags = [];
+    if (means.length >= 2 && range !== null && range <= 0.5) {
+      flags.push("saturated");
+    }
+    if (maxRepSpread !== null && maxRepSpread >= 2) {
+      flags.push("flaky");
+    }
+    if (variants.some((v) => v.reps === 1)) {
+      flags.push("single_rep");
+    }
+    return {
+      runId: group[0].runId,
+      suite: group[0].suite,
+      caseId,
+      variants,
+      min,
+      max,
+      range,
+      maxRepSpread,
+      flags,
+    };
+  });
+}
+
+function alignment(rows: Array<Row>) {
+  return rows.flatMap(({ runId, suite, key, score, checks }) => {
+    const rate = passRate(checks);
+    if (rate === null || score === null) {
+      return [];
+    }
+    const flag =
+      rate === 1 && score < 6
+        ? "missing_check_candidate"
+        : rate < 1 && score >= 8
+          ? "brittle_check_candidate"
+          : null;
+    return [{ runId, suite, trialKey: key, checkPassRate: rate, meanJudgeScore: score, flag }];
+  });
+}
+
+function reliability(rows: Array<Row>) {
+  const outcomes = rows.map((r) => r.trial.outcome);
+  const times = outcomes.map((o) => o.wallMs).sort((a, b) => a - b);
+  const n = times.length;
+  const rate = (status: Trial["outcome"]["status"]) =>
+    mean(outcomes.map((o) => Number(o.status === status)));
+  return {
+    trials: n,
+    completionRate: rate("completed"),
+    timeoutRate: rate("timed_out"),
+    failureRate: rate("failed"),
+    partialCostRate: mean(
+      outcomes.map((o) => Number(o.status !== "completed" || o.metrics.partial)),
+    ),
+    p50WallMs: n ? (times[Math.floor((n - 1) / 2)] + times[Math.floor(n / 2)]) / 2 : null,
+    maxWallMs: times.at(-1) ?? null,
+  };
+}
+
+export function audit(runs: ReadonlyArray<RunSnapshot>) {
+  const batches = runs.map(cells);
+  const rows = batches.flat();
+  const subjects = Map.groupBy(rows, (r) => r.model);
+  const judges = [...Map.groupBy(observations(rows), (r) => r.judge)].map(([model, items]) => ({
+    model,
+    ...judgeStats(items),
+  }));
+  const models = [...new Set([...subjects.keys(), ...judges.map((j) => j.model)])]
+    .sort()
+    .map((model) => {
+      const trials = subjects.get(model);
+      const asSubject = trials
+        ? {
+            ...subjectStats(trials),
+            bySuite: [...Map.groupBy(trials, (r) => r.suite)].map(([suite, items]) => ({
+              suite,
+              ...subjectStats(items),
+            })),
+          }
+        : null;
+      const asJudge = judges.find((j) => j.model === model) ?? null;
+      return { model, asSubject, asJudge };
+    });
+  return {
+    runIds: runs.map((r) => r.runId),
+    judges,
+    cases: batches.flatMap(caseSignal),
+    checkAlignment: alignment(rows),
+    ops: reliability(rows),
+    models,
+  };
+}
+
+type Summary = ReturnType<typeof audit>;
+
+export function formatAuditJson(summary: Summary) {
+  return JSON.stringify(summary, null, 2);
+}
+
+const num = (n: number | null) => (n === null ? "—" : n.toFixed(2));
+const pct = (n: number | null) => (n === null ? "—" : `${Number((100 * n).toFixed(1))}%`);
+
+export function formatAuditMarkdown({
+  runIds,
+  judges,
+  cases,
+  checkAlignment,
+  ops,
+  models,
+}: Summary) {
+  const flags = checkAlignment.filter((c) => c.flag);
+  return [
+    "# Evaluation audit",
+    "",
+    `Runs: ${runIds.join(", ") || "none"}`,
+    `Trials: ${ops.trials} · completed ${pct(ops.completionRate)} · timeout ${pct(ops.timeoutRate)} · failed ${pct(ops.failureRate)} · partial cost ${pct(ops.partialCostRate)} · wall ms p50/max ${ops.p50WallMs ?? "—"}/${ops.maxWallMs ?? "—"}`,
+    "",
+    "## Judges",
+    "",
+    ...judges.map(
+      (j) =>
+        `- ${j.model}: ${j.votes} votes (${j.confidence}), mean ${num(j.meanScore)}, leniency Δ ${num(j.leniencyDelta)}, peer MAE ${num(j.meanPeerMae)}, repeat drift ${num(j.selfConsistencyDrift)} (n=${j.repeatedCells}), family Δ ${j.familyBias.delta === null ? j.familyBias.status : num(j.familyBias.delta)} (${j.familyBias.sameVotes}/${j.familyBias.crossVotes} same/cross)`,
+    ),
+    ...judges.flatMap((j) =>
+      j.peers
+        .filter((p) => j.model < p.model)
+        .map(
+          (p) =>
+            `- ${j.model} ↔ ${p.model}: MAE ${num(p.mae)}, within 1 ${pct(p.withinOne)} (n=${p.sharedCells})`,
+        ),
+    ),
+    "",
+    "## Cases",
+    "",
+    ...cases.map(
+      (c) =>
+        `- ${c.runId} ${c.suite}/${c.caseId}: ${num(c.min)}–${num(c.max)} (range ${num(c.range)}), rep spread ${num(c.maxRepSpread)}${c.flags.length ? ` · ${c.flags.join(", ")}` : ""}`,
+    ),
+    "",
+    "## Check alignment",
+    "",
+    `${flags.length} flagged / ${checkAlignment.length} comparable trials`,
+    ...flags.map(
+      (c) =>
+        `- ${c.runId} ${c.trialKey}: ${c.flag} (${pct(c.checkPassRate)} passed, score ${num(c.meanJudgeScore)})`,
+    ),
+    "",
+    "## Subjects",
+    "",
+    ...models.flatMap(({ model, asSubject: s }) =>
+      s
+        ? [
+            `- ${model}: ${s.trials} trials in ${s.runs} runs (${s.confidence}), checks ${pct(s.checkPassRate)}, score ${num(s.meanJudgeScore)}, ${num(s.meanWallMs)} ms mean, ${s.totalTokens} tokens`,
+          ]
+        : [],
+    ),
+  ].join("\n");
+}
