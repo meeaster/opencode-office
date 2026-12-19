@@ -261,6 +261,7 @@ async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
 #[derive(Deserialize)]
 pub struct Summary {
     pub confidence: Confidence,
+    pub leaning: Option<String>,
     #[serde(skip)]
     pub detail: Option<Answer>,
     pub id: String,
@@ -349,6 +350,7 @@ pub struct Model {
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
     pub confidence: Confidence,
+    pub leaning: Option<String>,
     pub next_increment: Option<Increment>,
     pub question: Question,
     pub status: String,
@@ -425,7 +427,7 @@ pub async fn load(route: &str) -> Result<Page, String> {
             "judges" => get("./api/audit").await.map(Page::Judges),
             _ => {
                 let mut items: Vec<Summary> = get("./api/questions").await?;
-                // Summaries omit criterion directions and model display names.
+                // Summary headlines can contain model keys without their display names.
                 for item in &mut items {
                     if item.status == "insufficient" {
                         item.detail = answer(&item.id).await.ok();

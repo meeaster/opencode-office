@@ -84,16 +84,13 @@ fn direction(value: Option<&str>) -> Option<&'static str> {
     }
 }
 
-fn confidence(answer: Option<&Answer>, score: f64) -> String {
-    let mut directions = answer
-        .into_iter()
-        .flat_map(|a| &a.criteria)
-        .filter_map(|c| direction(c.leaning.as_deref()));
-    let caption = match directions.next() {
-        Some(first) if directions.all(|d| d == first) => format!("Leaning {first}"),
-        Some(_) => "Mixed signals".into(),
-        None if score == 0. => "No data yet".into(),
-        None => "Confidence".into(),
+fn confidence(leaning: Option<&str>, score: f64) -> String {
+    let caption = match leaning {
+        Some("toward_met") => "Leaning yes",
+        Some("toward_not_met") => "Leaning no",
+        Some("mixed") => "Mixed signals",
+        _ if score == 0. => "No data yet",
+        _ => "Confidence",
     };
     format!("{caption} · {score:.0}/100")
 }
@@ -150,7 +147,7 @@ fn outlook(mut page: El, a: &Answer, dark: bool) -> El {
             .gap(8.)
             .child(
                 label(
-                    confidence(Some(a), a.confidence.value),
+                    confidence(a.leaning.as_deref(), a.confidence.value),
                     16.,
                     600.,
                     c.text_strong,
@@ -285,7 +282,7 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
                         )
                         .child(
                             label(
-                                confidence(q.detail.as_ref(), q.confidence.value),
+                                confidence(q.leaning.as_deref(), q.confidence.value),
                                 14.,
                                 600.,
                                 c.text_strong,

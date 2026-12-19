@@ -8,10 +8,9 @@ first selected panel and indicate when it is unavailable. **Runs** lists all
 runs, newest first. **Judges** shows calibration across runs.
 
 Confidence is the weakest criterion’s score out of 100. The bars show its
-history, oldest first. When the reported criterion leanings agree, the
-viewer shows their direction alongside the overall score. Conflicting
-leanings appear as “Mixed signals”. The home page fetches details for
-insufficient questions because the list omits leanings and model names.
+history, oldest first. Both screens show the question direction supplied
+by the API alongside the overall score. The home page fetches details for
+insufficient questions to resolve model names in headlines.
 **Next step** previews the estimated cost including grading and the number
 of reviews. It does not start a run.
 
