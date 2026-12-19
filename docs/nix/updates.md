@@ -271,7 +271,32 @@ assets; computed paths still need profile evaluation. The sibling `.nar` file
 guards the disposable candidate. Move a previous checkout aside before adoption.
 The timer still compares the export against the reviewed generation.
 
-After readiness the helper commits only admitted lock changes with a temporary
+### Apply local edits
+
+With the shared workspace configured in the active profile, commit your
+skills, plugins, modules or `office.nix` changes on the configured local branch.
+Include every file the flake needs in `paths`. Staged, unstaged and untracked
+changes under those paths block apply. Other work can stay dirty.
+
+```sh
+office apply --check         # export, admit, build and preflight without switching
+office apply                 # repeat the checks, then activate if needed
+office apply --check --json  # structured result on stdout
+```
+
+Both commands refresh the disposable export under the updater lock. They skip
+release discovery, lock changes, commits and pushes. The default admission
+command receives `--offline` and requires local inputs, evidence and selected
+tool payloads. A custom admission command must honor this flag. If anything
+is missing, review and admit the inputs separately before retrying.
+
+An identical generation reports `already current`. A switch uses the usual
+service policies, readiness checks and rollback. An unchanged running OpenCode
+unit stays up. Use `office status` to check for pending service changes.
+
+### Publish workspace updates
+
+After readiness `office update` commits only admitted lock changes with a temporary
 index and a conditional branch update. Concurrent branch movement blocks the
 transaction. When the configured checkout is on that branch, only changed
 lock paths advance in its index and working tree. Staged or unstaged edits to

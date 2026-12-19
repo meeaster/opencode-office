@@ -27,16 +27,24 @@ function checkPaths(root: string, files: Array<string>) {
   }
 }
 
-export function workspace(config: Workspace, dir: string) {
+export function workspace(config: Workspace, dir: string, requireClean = false) {
   const { repository, ref, paths, push } = config
   const branch = "refs/heads/" + ref
-  const git = (...args: Array<string>) => run(["git", "--no-replace-objects", "--no-optional-locks", ...args], repository)
+  const readGit = ["git", "--no-replace-objects", "--no-optional-locks"]
+  if (requireClean) { readGit.push("--no-lazy-fetch") }
+  const git = (...args: Array<string>) => run([...readGit, ...args], repository)
   git("check-ref-format", branch)
   if (dir !== resolve(dir) || realpathSync(dirname(dir)) !== dirname(dir) ||
       !paths.includes("flake.nix") || !paths.includes("flake.lock") ||
       paths.some(path => !/^[-+\w.]+(?:\/[-+\w.]+)*$/.test(path) || path.split("/").some(p => p === "." || p === ".."))) {
     throw new Error("invalid workspace export configuration")
   }
+  function clean() {
+    if (!requireClean) { return }
+    const dirty = git("status", "--porcelain", "--untracked-files=all", "--no-renames", "--", ...paths)
+    if (dirty) { throw new Error("conflict: commit workspace changes before applying:\n" + dirty) }
+  }
+  clean()
   const current = () => git("rev-parse", "--verify", branch + "^{commit}")
   const head = current()
   const temp = mkdtempSync(dir + ".export-")
@@ -53,7 +61,7 @@ export function workspace(config: Workspace, dir: string) {
       const [, mode, oid, file] = match
       const dest = join(temp, file)
       mkdirSync(dirname(dest), { recursive: true })
-      const blob = Bun.spawnSync(["git", "--no-replace-objects", "cat-file", "blob", oid], { cwd: repository })
+      const blob = Bun.spawnSync([...readGit, "cat-file", "blob", oid], { cwd: repository })
       if (!blob.success) { throw new Error("missing workspace blob") }
       writeFileSync(dest, blob.stdout, { flag: "wx", mode: mode === "100755" ? 0o755 : 0o644 })
       files.push(file)
@@ -76,6 +84,7 @@ export function workspace(config: Workspace, dir: string) {
   } finally { rmSync(temp, { recursive: true, force: true }) }
 
   function unchanged(stage?: string) {
+    clean()
     if (current() !== head) { throw new Error("blocked: workspace diverged") }
     if (nar(dir) !== digest) { throw new Error("conflict: workspace candidate changed") }
     if (stage) {

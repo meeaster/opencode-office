@@ -4,6 +4,11 @@ For x86-64 Linux (including WSL), with Git, Nix flakes and a Home Manager user p
 
 [Bootstrap a dedicated Linux or WSL account](bootstrap.md) if starting without Nix.
 
+Run `office --help` for everyday commands and owner tools, or `office --help --all`
+for subsystem commands. With a [shared workspace](updates.md#shared-workspace),
+commit local edits, preview with `office apply --check`, then run `office apply`
+to switch offline. Use `office update` to discover and advance eligible pins.
+
 ## Start with no agents
 
 First review the collection and its `flake.lock` as files. Even `nix eval` can run untrusted expressions and fetch inputs. Review new modules, build scripts, caches and signing keys before running Nix; never auto-accept a project's Nix settings. A lock verifies content, not publisher trust, release eligibility or Socket Firewall coverage. Use a trusted applied helper to [admit the candidate](acquisition.md) before building. The profile gate checks the locked inputs before evaluating the selection. Only reviewed declarations are covered. Nix uses approved sources, independently aged revisions, verified hashes and trusted caches. Office-owned package-manager archives require cold Socket Firewall admission, including transitive packages. The helper cannot bootstrap its own trust: provision a reviewed helper and settings separately.

@@ -31,8 +31,9 @@ function linkedGeneration(value: unknown): value is { gen: string; profileLink: 
     "profileLink" in value && typeof value.profileLink === "string"
 }
 
-function admit(m: Office, stage: string, beforePrefetch?: string) {
+function admit(m: Office, stage: string, beforePrefetch?: string, offline = false) {
   const args = beforePrefetch ? [`--before-prefetch=${beforePrefetch}`] : []
+  if (offline) { args.push("--offline") }
   const source = `${stage}#${m.update.profile}`
   const child = Bun.spawnSync([...m.update.admitCommand, source, "--json", ...args], { stderr: "inherit" })
   const verdict = parse(child.stdout.toString() || "{}")
@@ -111,10 +112,10 @@ function activate(gen: string) {
 type Snapshot = Awaited<ReturnType<typeof snapshotServices>>
 type Admitted = { snapshot: string; output: string }
 
-async function admitGeneration(m: Office, stage: string, options: Array<string>) {
+async function admitGeneration(m: Office, stage: string, options: Array<string>, offline = false) {
   const snapshot = await runNix("Stage source", ["nix-store", ...options, "--add", stage])
   if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(snapshot)) { throw new Error("invalid staged source") }
-  const output = string(admit(m, snapshot))
+  const output = string(admit(m, snapshot, undefined, offline))
   return { snapshot, output }
 }
 
@@ -192,7 +193,8 @@ export async function switchReviewed(m: Office, stage: string, dir: string, rest
   rmSync(journal)
 }
 
-async function transaction(m: Office, state: string, action: string, get: typeof github) {
+export async function transaction(m: Office, state: string, action: string, get = github) {
+  const local = action === "local" || action === "preview"
   const u = m.update
   const journal = join(state, "transaction.json")
   if (existsSync(journal)) { throw new Error("intervention required: interrupted update or failed rollback") }
@@ -211,15 +213,18 @@ async function transaction(m: Office, state: string, action: string, get: typeof
   let retain = false
   let restore: (() => Promise<void>) | undefined
   try {
-    const source = u.workspace && u.directory ? workspace(u.workspace, u.directory) : undefined
+    if (local && (!u.workspace || !u.directory)) { throw new Error("office apply requires office.update.workspace and office.update.directory") }
+    const source = u.workspace && u.directory ? workspace(u.workspace, u.directory, local) : undefined
     if (source) { Object.assign(result, { workspace: source.report }) }
     const owner = source ?? checkout(u.directory ?? process.cwd(), state)
     const lock: Lock = json(join(owner.dir, "flake.lock"), sourceLock)
     const file = join(owner.dir, "tools.lock.json")
     const pins: Pins = existsSync(file) ? readPins(file) : {}
     result.phase = "discovery"
-    const plan = await step("Check releases", () => discover(m, lock, pins, seen, Date.now, get))
-    if (plan.inputs.length || Object.keys(m.update.inputs).length) {
+    const plan: Awaited<ReturnType<typeof discover>> = local
+      ? { inputs: [], changes: [], deferred: [], candidates: {}, latestEligible: {}, outcomes: {} }
+      : await step("Check releases", () => discover(m, lock, pins, seen, Date.now, get))
+    if (!local && (plan.inputs.length || Object.keys(m.update.inputs).length)) {
       mkdirSync(join(m.stateDir, "admission"), { recursive: true, mode: 0o700 })
       // Don't drop observations a policy check wrote during network requests.
       const latest = observations(m.stateDir)
@@ -230,7 +235,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     result.changes = plan.changes
     result.deferred = plan.deferred
     if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: discovery refused") }
-    if (!plan.changes.length) {
+    if (!local && !plan.changes.length) {
       return report(plan.deferred.length ? "deferred" : "current")
     }
     if (action === "--check") { return report("available") }
@@ -251,12 +256,13 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     const pinPath = join(stage, "tools.lock.json")
     // Keep admission, build and persistence on one immutable snapshot even
     // when a later input fails and its staging edits have to be discarded.
-    let admitted: { snapshot: string; output: string } | undefined
+    let admitted: Admitted | undefined
     async function approve() {
-      admitted = await admitGeneration(m, stage, options)
+      admitted = await admitGeneration(m, stage, options, local)
     }
     const files: Array<string> = []
     const accepted: Array<string> = []
+    if (local) { await approve() }
     const reject = (label: string, error: unknown) => {
       const message = error instanceof Error ? error.message : "admission failed"
       if (message.startsWith("deferred:")) {
@@ -316,7 +322,7 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     }
     result.changes = accepted
     if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: policy admission refused") }
-    if (!accepted.length) {
+    if (!local && !accepted.length) {
       return report("deferred")
     }
     if (!admitted) { throw new Error("missing admitted snapshot") }
@@ -325,6 +331,11 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     owner.unchanged()
     const profile = profilePath(m)
     const old = realpathSync(profile)
+    if (local) {
+      if (gen === old) { return report("already current") }
+      accepted.push(gen)
+      if (action === "preview") { return report("available") }
+    }
     async function expire(saved: { profileLink: string; gen: string }) {
       const number = /^home-manager-([0-9]+)-link$/.exec(saved.profileLink)?.[1]
       const link = `${profile}-${number}-link`
@@ -351,7 +362,8 @@ async function transaction(m: Office, state: string, action: string, get: typeof
     result.phase = "persistence"
     mark()
     const profileLink = readlinkSync(profile)
-    const commit = await owner.persist(admitted.snapshot, files, u.commit)
+    if (local) { owner.unchanged() }
+    const commit = local ? owner.head : await owner.persist(admitted.snapshot, files, u.commit)
     restore = undefined
     retain = true
     for (const [id, status] of Object.entries(result.outcomes)) {
@@ -377,11 +389,11 @@ async function transaction(m: Office, state: string, action: string, get: typeof
       }
     }
     rmSync(journal)
-    if (source) {
+    if (source && !local) {
       result.phase = "publish"
       source.publish(commit)
     }
-    report("updated")
+    report(local ? "applied" : "updated")
   } catch (error) {
     const reason = error instanceof Error ? error.message : "unknown failure"
     result.reason = reason
