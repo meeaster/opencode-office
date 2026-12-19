@@ -1,3 +1,5 @@
+import { pricingContext } from "./pricing.ts";
+import { priceLegacyTrial } from "../core/metrics.ts";
 import { gradeKey } from "../core/blind.ts";
 import { id, parseSpec, parseTrial, parseChecks, parseGrade } from "../core/parse.ts";
 import {
@@ -84,6 +86,7 @@ export function store(root: string, run: Id) {
 export type Store = ReturnType<typeof store>;
 
 export function loadRuns(root: string, runIds: ReadonlyArray<Id>, suite?: Id) {
+  let context: ReturnType<typeof pricingContext> | undefined;
   return runIds.flatMap((runId) => {
     const storage = store(root, runId);
     const spec = storage.spec();
@@ -94,7 +97,17 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, suite?: Id) {
       {
         runId,
         spec,
-        trials: storage.trials(),
+        trials: storage.trials().map((t) => {
+          if (t.outcome.status !== "completed" || t.outcome.metrics.byModel) {
+            return t;
+          }
+          const model = spec.variants.find((v) => v.id === t.variantId)?.model;
+          if (!model) {
+            return t;
+          }
+          context ??= pricingContext();
+          return priceLegacyTrial(t, model, context.pricing, context.subscriptions);
+        }),
         checks: storage.checks(),
         grades: storage.grades(),
       },

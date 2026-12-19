@@ -1,3 +1,4 @@
+import { runCosts, costTable } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
 import type { Trial, Check, GradeRecord, Id } from "./types.ts";
@@ -46,6 +47,7 @@ export function aggregateRun(
     });
     return {
       variant,
+      costs: runCosts(rows, selected),
       attempts: rows.length,
       completed: metrics.length,
       failed: rows.filter((t) => t.outcome.status === "failed").length,
@@ -75,7 +77,20 @@ export function aggregateRun(
       partial: metrics.some((m) => m.partial) || metrics.length !== rows.length,
     };
   });
-  return { variants, trials, checks, grades: selected, panels, ...quotaCounts(trials, selected) };
+  const cases = [...Map.groupBy(trials, (t) => t.caseId)].map(([caseId, items]) => ({
+    caseId,
+    costs: runCosts(items, selected),
+  }));
+  return {
+    costs: runCosts(trials, selected),
+    cases,
+    variants,
+    trials,
+    checks,
+    grades: selected,
+    panels,
+    ...quotaCounts(trials, selected),
+  };
 }
 type Report = ReturnType<typeof aggregateRun>;
 export function formatJsonReport(r: Report) {
@@ -104,8 +119,8 @@ export function formatMarkdownReport(r: Report) {
     "",
     "## Trials",
     "",
-    "Variant | Completed / attempts | Failed | Timeout | Quota exhausted | Mean ms | Checks passed | Reported USD | Estimated USD | Partial",
-    "---|---|---|---|---|---|---|---|---|---",
+    "Variant | Completed / attempts | Failed | Timeout | Quota exhausted | Mean ms | Checks passed",
+    "---|---|---|---|---|---|---",
     ...r.variants.map((v) =>
       [
         v.variant,
@@ -115,9 +130,6 @@ export function formatMarkdownReport(r: Report) {
         v.quotaExhausted,
         v.wallMs?.mean.toFixed(0),
         `${v.passed}/${v.checks}`,
-        v.reportedCost.toFixed(4),
-        v.estimatedCost.toFixed(4),
-        v.partial ? "yes" : "no",
       ].join(" | "),
     ),
     "",
@@ -125,6 +137,12 @@ export function formatMarkdownReport(r: Report) {
     "---|---|---|---|---",
     ...r.variants.map((v) => [v.variant, v.tokens, v.toolCalls, v.subagents, v.errors].join(" | ")),
     "",
-    "Wall time includes all attempts. Costs cover completed trials only.",
+    "Wall time includes all attempts. Judge requests are split evenly across their votes.",
+    "",
+    ...costTable([
+      { name: "Run", costs: r.costs },
+      ...r.variants.map((v) => ({ name: v.variant, costs: v.costs })),
+      ...r.cases.map((c) => ({ name: `Case: ${c.caseId}`, costs: c.costs })),
+    ]),
   ].join("\n");
 }

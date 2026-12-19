@@ -14,11 +14,12 @@ import { basename, dirname, join } from "node:path";
 import { homedir } from "node:os";
 import type { Environment, Json, Variant, TrialOutcome } from "../core/types.ts";
 import { execute } from "./process.ts";
+import { hostDb, claudeModelsKey } from "./pricing.ts";
 import { metrics } from "./session-db.ts";
 
 const data = join(process.env.XDG_DATA_HOME || join(homedir(), ".local/share"), "opencode");
 const config = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode");
-const hostDb = process.env.OPENCODE_DB || join(data, "opencode.db");
+
 type Minimal = Extract<Environment, { kind: "minimal" }>;
 
 function resources(office: string, e: Minimal) {
@@ -126,12 +127,7 @@ function seedClaudeModels(path: string) {
   if (!existsSync(hostDb)) {
     return;
   }
-  const key =
-    "plugin:" +
-    Array.from("opencode.provider.claude-agent", (c) =>
-      c.charCodeAt(0).toString(16).padStart(4, "0"),
-    ).join("") +
-    ":models";
+  const key = claudeModelsKey;
   const source = new Database(hostDb, { readonly: true });
   try {
     if (!source.query("SELECT 1 FROM sqlite_master WHERE name='kv'").get()) {

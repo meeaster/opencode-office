@@ -38,7 +38,16 @@ export type Tokens = {
   cacheRead: number;
   cacheWrite: number;
 };
+export type ModelUsage = {
+  model: string;
+  billing: "subscription" | "api" | "unknown";
+  tokens: Tokens;
+  reportedCost: number;
+  estimatedCost: number;
+};
 export type SessionTreeMetrics = {
+  byModel?: Array<ModelUsage>;
+  partialReasons?: Array<string>;
   tokens: Tokens;
   reportedCost: number;
   estimatedCost: number;
@@ -83,4 +92,13 @@ export type GradePlan = {
 };
 export type Score = { trialKey: string; score: number; reason: string };
 export type GradeRecord = GradePlan &
-  ({ status?: "completed"; scores: Array<Score> } | (QuotaExhausted & { scores: readonly [] }));
+  (
+    | {
+        status?: "completed";
+        scores: Array<Score>;
+        sessionId?: string;
+        wallMs?: number;
+        metrics?: SessionTreeMetrics;
+      }
+    | (QuotaExhausted & { scores: readonly [] })
+  );

@@ -191,6 +191,52 @@ fn scores(mut page: El, run: &Run, results: &Results, selected: &str, w: f32, da
             );
         }
         page = page.child(cards);
+        let mode = if columns.iter().all(|v| v.billing() == "subscription") {
+            "USD · Subscription API equivalent"
+        } else if columns.iter().all(|v| v.billing() == "api") {
+            "USD · Estimated API spend"
+        } else {
+            "USD · API equivalent + estimated spend"
+        };
+        page = page.child(label(mode, 13., 550., ink));
+        let prices: Vec<_> = columns.iter().map(|v| v.prices(panel)).collect();
+        let cw = ((w - 68.) / columns.len() as f32).floor();
+        let mut names = row().w_full().child(el().w(68.));
+        for v in columns {
+            names = names.child(
+                label(&v.name, 12., 550., c.text_base)
+                    .w(cw)
+                    .align(rune::Align::Center)
+                    .wrap(),
+            );
+        }
+        page = page.child(names);
+        for (idx, name) in ["Subject", "Judges", "Total"].iter().enumerate() {
+            let weight = if idx == 2 { 600. } else { 450. };
+            let mut line = row()
+                .w_full()
+                .center_y()
+                .py(2.)
+                .child(label(*name, 13., weight, ink).w(68.));
+            for values in &prices {
+                line = line.child(
+                    label(&values[idx], if cw < 80. { 11. } else { 13. }, weight, ink)
+                        .w(cw)
+                        .align(rune::Align::Center)
+                        .wrap(),
+                );
+            }
+            page = page.child(line);
+        }
+        page = page.child(
+            label(
+                "— Not recorded    * Partial estimate",
+                12.,
+                450.,
+                c.text_base,
+            )
+            .pb(8.),
+        );
         let Some(panel) = panel else { continue };
         let cell = (w * 0.56 / columns.len() as f32).floor();
         let mut header = row()

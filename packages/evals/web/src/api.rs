@@ -30,6 +30,65 @@ struct Variant {
     passed: usize,
     wall_ms: Option<Stats>,
     scores_by_panel: Vec<PanelScore>,
+    costs: Option<Costs>,
+}
+
+#[derive(Deserialize)]
+struct Cost {
+    usd: Option<f64>,
+    billing: String,
+    partial: bool,
+}
+
+impl Cost {
+    fn display(&self) -> String {
+        let Some(usd) = self.usd else {
+            return "—".into();
+        };
+        let suffix = if self.partial { "*" } else { "" };
+        let amount = if usd > 0. && usd < 0.005 {
+            "<$0.01".into()
+        } else {
+            format!("${usd:.2}")
+        };
+        format!("{amount}{suffix}")
+    }
+}
+
+#[derive(Deserialize)]
+struct PanelCost {
+    panel: String,
+    judge: Cost,
+    total: Cost,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Costs {
+    subject: Cost,
+    judge: Cost,
+    total: Cost,
+    by_panel: Vec<PanelCost>,
+}
+
+impl Column {
+    pub fn prices(&self, panel: Option<&Panel>) -> [String; 3] {
+        let Some(costs) = &self.costs else {
+            return std::array::from_fn(|_| "—".into());
+        };
+        let selected = panel.and_then(|p| costs.by_panel.iter().find(|c| c.panel == p.id));
+        [
+            costs.subject.display(),
+            selected.map_or(&costs.judge, |s| &s.judge).display(),
+            selected.map_or(&costs.total, |s| &s.total).display(),
+        ]
+    }
+
+    pub fn billing(&self) -> &str {
+        self.costs
+            .as_ref()
+            .map_or("unknown", |c| c.total.billing.as_str())
+    }
 }
 #[derive(Deserialize)]
 struct Stats {
@@ -74,6 +133,7 @@ pub struct Column {
     pub name: String,
     pub checks: String,
     pub time: String,
+    costs: Option<Costs>,
 }
 pub struct Panel {
     pub id: String,
@@ -99,11 +159,12 @@ impl Report {
             .iter()
             .map(|id| self.variants.iter().find(|v| &v.variant == id))
             .collect();
-        let columns = run
+        let mut columns: Vec<_> = run
             .variants
             .iter()
             .zip(&variants)
             .map(|(id, v)| Column {
+                costs: None,
                 name: short(&run.suite, id).to_string(),
                 checks: v.filter(|v| v.checks > 0).map_or_else(
                     || "No checks".into(),
@@ -168,6 +229,11 @@ impl Report {
                 means,
                 cells,
             });
+        }
+        for v in self.variants {
+            if let Some(i) = run.variants.iter().position(|id| id == &v.variant) {
+                columns[i].costs = v.costs;
+            }
         }
         Results { columns, panels }
     }

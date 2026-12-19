@@ -113,7 +113,13 @@ export async function grade(
           throw Error(`Judge ${judge.id}: ${result.status} ${detail}`);
         }
         const scores = verdict(result.output, unblind);
-        store.saveGrade({ ...plan, scores });
+        store.saveGrade({
+          ...plan,
+          scores,
+          sessionId: result.sessionId,
+          wallMs: result.wallMs,
+          metrics: result.metrics,
+        });
         count++;
       } finally {
         rmSync(cwd, { recursive: true, force: true });

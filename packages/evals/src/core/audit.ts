@@ -1,3 +1,4 @@
+import { judgeCosts, subjectCosts, money } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
 import type { Check, GradeRecord, Id, RunSpec, Trial } from "./types.ts";
@@ -149,6 +150,7 @@ function subjectStats(rows: Array<Row>) {
   return {
     runs: runIds.length,
     runIds,
+    ...subjectCosts(rows.map((r) => r.trial)),
     trials: rows.length,
     confidence: confidence(rows.length, runIds.length),
     checks: checks.length,
@@ -239,9 +241,14 @@ export function audit(runs: ReadonlyArray<RunSnapshot>) {
   const batches = runs.map(cells);
   const rows = batches.flat();
   const subjects = Map.groupBy(rows, (r) => r.model);
+  const grades = Map.groupBy(
+    runs.flatMap((r) => r.grades),
+    (g) => g.judge.model,
+  );
   const judges = [...Map.groupBy(observations(rows), (r) => r.judge)].map(([model, items]) => ({
     model,
     ...judgeStats(items),
+    ...judgeCosts(grades.get(model) ?? []),
   }));
   const models = [...new Set([...subjects.keys(), ...judges.map((j) => j.model)])]
     .sort()
@@ -305,7 +312,7 @@ export function formatAuditMarkdown({
     "",
     ...judges.map(
       (j) =>
-        `- ${j.model}: ${j.votes} votes (${j.confidence}), mean ${num(j.meanScore)}, leniency Δ ${num(j.leniencyDelta)}, peer MAE ${num(j.meanPeerMae)}, repeat drift ${num(j.selfConsistencyDrift)} (n=${j.repeatedCells}), family Δ ${j.familyBias.delta === null ? j.familyBias.status : num(j.familyBias.delta)} (${j.familyBias.sameVotes}/${j.familyBias.crossVotes} same/cross)`,
+        `- ${j.model}: ${j.votes} votes (${j.confidence}), ${money(j.cost, j.costPerVote)} per vote, mean ${num(j.meanScore)}, leniency Δ ${num(j.leniencyDelta)}, peer MAE ${num(j.meanPeerMae)}, repeat drift ${num(j.selfConsistencyDrift)} (n=${j.repeatedCells}), family Δ ${j.familyBias.delta === null ? j.familyBias.status : num(j.familyBias.delta)} (${j.familyBias.sameVotes}/${j.familyBias.crossVotes} same/cross)`,
     ),
     ...judges.flatMap((j) =>
       j.peers
@@ -336,7 +343,7 @@ export function formatAuditMarkdown({
     ...models.flatMap(({ model, asSubject: s }) =>
       s
         ? [
-            `- ${model}: ${s.trials} trials in ${s.runs} runs (${s.confidence}), checks ${pct(s.checkPassRate)}, score ${num(s.meanJudgeScore)}, ${num(s.meanWallMs)} ms mean, ${s.totalTokens} tokens`,
+            `- ${model}: ${s.trials} trials in ${s.runs} runs (${s.confidence}), checks ${pct(s.checkPassRate)}, score ${num(s.meanJudgeScore)}, ${num(s.meanWallMs)} ms mean, ${s.totalTokens} tokens, ${money(s.cost, s.costPerTrial)} per trial`,
           ]
         : [],
     ),

@@ -1,4 +1,6 @@
 import type {
+  SessionTreeMetrics,
+  ModelUsage,
   RunSpec,
   TrialOutcome,
   Trial,
@@ -229,6 +231,52 @@ function quota(o: Record<string, Json>): QuotaExhausted {
     message: text(o.message, "quota message"),
   };
 }
+function parseTokens(value: unknown) {
+  const t = object(value);
+  return {
+    input: number(t.input),
+    output: number(t.output),
+    reasoning: number(t.reasoning),
+    cacheRead: number(t.cacheRead),
+    cacheWrite: number(t.cacheWrite),
+  };
+}
+function parseMetrics(value: unknown): SessionTreeMetrics {
+  const m = object(value);
+  if (typeof m.partial !== "boolean") {
+    fail("Expected metrics.partial");
+  }
+  return {
+    tokens: parseTokens(m.tokens),
+    reportedCost: number(m.reportedCost),
+    estimatedCost: number(m.estimatedCost),
+    errors: number(m.errors),
+    toolCalls: number(m.toolCalls),
+    subagents: number(m.subagents),
+    partial: m.partial,
+    partialReasons: m.partialReasons === undefined ? undefined : list(m.partialReasons, string),
+    byModel:
+      m.byModel === undefined
+        ? undefined
+        : list(m.byModel, (v): ModelUsage => {
+            const item = object(v);
+            if (
+              item.billing !== "api" &&
+              item.billing !== "subscription" &&
+              item.billing !== "unknown"
+            ) {
+              fail("Invalid billing mode");
+            }
+            return {
+              model: text(item.model, "model"),
+              billing: item.billing,
+              tokens: parseTokens(item.tokens),
+              reportedCost: number(item.reportedCost),
+              estimatedCost: number(item.estimatedCost),
+            };
+          }),
+  };
+}
 function outcome(value: unknown): TrialOutcome {
   const o = object(value);
   const wallMs = number(o.wallMs);
@@ -251,32 +299,13 @@ function outcome(value: unknown): TrialOutcome {
         stderrTail: string(o.stderrTail),
       };
     case "completed": {
-      const m = object(o.metrics);
-      const t = object(m.tokens);
-      if (typeof m.partial !== "boolean") {
-        fail("Expected metrics.partial");
-      }
       return {
         status: o.status,
         wallMs,
         sessionId: text(o.sessionId, "sessionId"),
         outputPath: path(o.outputPath),
         diffPath: o.diffPath === undefined ? undefined : path(o.diffPath),
-        metrics: {
-          tokens: {
-            input: number(t.input),
-            output: number(t.output),
-            reasoning: number(t.reasoning),
-            cacheRead: number(t.cacheRead),
-            cacheWrite: number(t.cacheWrite),
-          },
-          reportedCost: number(m.reportedCost),
-          estimatedCost: number(m.estimatedCost),
-          errors: number(m.errors),
-          toolCalls: number(m.toolCalls),
-          subagents: number(m.subagents),
-          partial: m.partial,
-        },
+        metrics: parseMetrics(o.metrics),
       };
     }
     default:
@@ -329,6 +358,9 @@ export function parseGrade(value: unknown): GradeRecord {
   }
   return {
     ...plan,
+    sessionId: g.sessionId === undefined ? undefined : text(g.sessionId, "sessionId"),
+    wallMs: g.wallMs === undefined ? undefined : number(g.wallMs),
+    metrics: g.metrics === undefined ? undefined : parseMetrics(g.metrics),
     scores: list(g.scores, (v) => {
       const s = object(v);
       return { trialKey: string(s.trialKey), score: number(s.score), reason: string(s.reason) };

@@ -1,0 +1,179 @@
+import type { GradeRecord, ModelUsage, SessionTreeMetrics, Trial } from "./types.ts";
+import { trialKey } from "./matrix.ts";
+
+type Share = { metrics?: SessionTreeMetrics; fraction: number };
+type ModelCost = { model: string; billing: ModelUsage["billing"]; usd: number | null };
+
+function rollup(shares: ReadonlyArray<Share>) {
+  const models = new Map<string, ModelCost>();
+  const reasons = new Set<string>();
+  let usd: number | null = null;
+  const modes = new Set<ModelUsage["billing"]>();
+  for (const { metrics, fraction } of shares) {
+    if (!metrics) {
+      reasons.add("Usage not recorded");
+      continue;
+    }
+    if (metrics.partial) {
+      for (const reason of metrics.partialReasons?.length
+        ? metrics.partialReasons
+        : ["Incomplete usage"]) {
+        reasons.add(reason);
+      }
+    }
+    const amount = (metrics.reportedCost + metrics.estimatedCost) * fraction;
+    if (amount || !metrics.partial) {
+      usd = (usd ?? 0) + amount;
+    }
+    for (const item of metrics.byModel ?? []) {
+      modes.add(item.billing);
+      const key = `${item.billing}:${item.model}`;
+      const value: ModelCost = models.get(key) ?? {
+        model: item.model,
+        billing: item.billing,
+        usd: null,
+      };
+      const part = (item.reportedCost + item.estimatedCost) * fraction;
+      if (part || !metrics.partial) {
+        value.usd = (value.usd ?? 0) + part;
+      }
+      models.set(key, value);
+    }
+  }
+  const billing = modes.size > 1 ? "mixed" : (modes.values().next().value ?? "unknown");
+  return {
+    usd,
+    billing,
+    partial: reasons.size > 0,
+    reasons: [...reasons],
+    byModel: [...models.values()],
+  };
+}
+type Cost = ReturnType<typeof rollup>;
+
+function average(cost: Cost, n: number) {
+  return cost.usd === null || !n ? null : cost.usd / n;
+}
+function workflows(trials: ReadonlyArray<Trial>): Array<Share> {
+  return trials.map(({ outcome }) => ({
+    fraction: 1,
+    metrics: outcome.status === "completed" ? outcome.metrics : undefined,
+  }));
+}
+export function subjectCosts(trials: ReadonlyArray<Trial>) {
+  const cost = rollup(workflows(trials));
+  return { cost, costPerTrial: average(cost, trials.length) };
+}
+
+export function judgeCosts(grades: ReadonlyArray<GradeRecord>) {
+  const cost = rollup(
+    grades.flatMap((g) =>
+      g.status === "quota_exhausted" ? [] : [{ metrics: g.metrics, fraction: 1 }],
+    ),
+  );
+  return {
+    cost,
+    costPerVote: average(
+      cost,
+      grades.reduce((n, g) => n + g.scores.length, 0),
+    ),
+  };
+}
+
+// A blind request scores the whole case at once. Divide its measured cost
+// evenly across its votes so different slices of a report add up exactly once.
+export function runCosts(trials: ReadonlyArray<Trial>, grades: ReadonlyArray<GradeRecord>) {
+  const keys = new Set(trials.map(trialKey));
+  const subjectShares = workflows(trials);
+  const subject = rollup(subjectShares);
+  const panels = Map.groupBy(grades, (g) => g.panel);
+  const all: Array<Share> = [];
+  function combined(shares: Array<Share>) {
+    const judge = rollup(shares);
+    const total = rollup([...subjectShares, ...shares]);
+    return { judge, total, costPerTrial: average(total, trials.length) };
+  }
+  const byPanel = [...panels]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([panel, records]) => {
+      const shares = records.flatMap((g) => {
+        if (g.status === "quota_exhausted") {
+          return [];
+        }
+        const votes = g.scores.filter((s) => keys.has(s.trialKey)).length;
+        return votes ? [{ metrics: g.metrics, fraction: votes / g.scores.length }] : [];
+      });
+      all.push(...shares);
+      return { panel, ...combined(shares) };
+    });
+  return { subject, ...combined(all), byPanel };
+}
+
+function label(mode: string) {
+  switch (mode) {
+    case "subscription":
+      return "API equiv.";
+    case "api":
+      return "est. spend";
+    case "mixed":
+      return "mixed";
+    default:
+      return "unattributed";
+  }
+}
+export function money(cost: Cost, usd = cost.usd) {
+  if (usd === null) {
+    return cost.reasons.some((r) => r.startsWith("Missing ") || r.startsWith("Incomplete"))
+      ? "unpriced"
+      : "not recorded";
+  }
+  return `$${usd.toFixed(4)} ${label(cost.billing)}${cost.partial ? "*" : ""}`;
+}
+
+type RunCosts = ReturnType<typeof runCosts>;
+export function costTable(groups: Array<{ name: string; costs: RunCosts }>) {
+  const reasons = new Set(groups.flatMap((g) => g.costs.total.reasons));
+  return [
+    "## Costs (USD)",
+    "",
+    "API equiv. = subscription usage at API rates. Est. spend = paid API estimate. Mixed totals combine both. * Partial; only known amounts are included.",
+    "",
+    "Group | Subject | Judges | Total | Per trial",
+    "---|---|---|---|---",
+    ...groups.map(({ name, costs: c }) =>
+      [name, money(c.subject), money(c.judge), money(c.total), money(c.total, c.costPerTrial)].join(
+        " | ",
+      ),
+    ),
+    "",
+    ...[...reasons].map((reason) => `- ${reason}`),
+    "",
+    "Group | Panel | Judge cost | Total with subject | Per trial",
+    "---|---|---|---|---",
+    ...groups.flatMap(({ name, costs }) =>
+      costs.byPanel.map((p) =>
+        [name, p.panel, money(p.judge), money(p.total), money(p.total, p.costPerTrial)].join(" | "),
+      ),
+    ),
+    "",
+    "Group | Role | Model | Cost",
+    "---|---|---|---",
+    ...groups.flatMap(({ name, costs }) => {
+      const rows = (role: string, cost: Cost) =>
+        cost.byModel.map((m) =>
+          [
+            name,
+            role,
+            m.model,
+            m.usd === null
+              ? "unpriced"
+              : `$${m.usd.toFixed(4)} ${label(m.billing)}${cost.partial ? "*" : ""}`,
+          ].join(" | "),
+        );
+      return [
+        ...rows("Subject", costs.subject),
+        ...costs.byPanel.flatMap((p) => rows(p.panel, p.judge)),
+      ];
+    }),
+  ];
+}

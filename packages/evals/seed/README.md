@@ -135,8 +135,26 @@ an abrupt stop, check for surviving processes and private temporary homes under
 
 Judges receive task, rubric, process reference and anonymized completed outputs
 and diffs. Text can reveal identity. Inspect individual votes, repetition spread,
-missing trials and failed checks before drawing conclusions. Estimated USD uses
-cached base rates per million tokens; pricing tiers and subscription charges
-can differ. Missing history or rates make totals partial. Grading costs are
-excluded. `runs/` is ignored; `--promote` writes a snapshot to `reports/`.
+missing trials and failed checks before drawing conclusions. `runs/` is ignored; `--promote` writes a snapshot to `reports/`.
 Review before sharing, especially JSON containing check logs and diagnostics.
+
+## Costs
+
+Each completed trial and judge request records wall time and usage for the
+lead and all descendant sessions, broken down by model. A judge request can
+score multiple candidates. Reports divide its cost equally among those votes.
+Per-trial totals include all selected panels; each panel subtotal includes the
+subject once. Audit averages divide known costs by all attempts or votes.
+
+Positive OpenCode message costs take precedence. For missing or zero costs,
+Office uses OpenCode's local models.dev catalog (refresh with `opencode models
+--refresh`), including context tiers, cache reads/writes and reasoning at the
+output rate. Missing rates or history make totals partial. Older single-session
+totals without message boundaries use base rates only. Missing judge metrics
+show as “not recorded”. Reading historical runs does not rewrite records.
+
+Subscription usage is an API-equivalent estimate, never a bill. Defaults:
+`claude-agent`, `google-ai-plan`, `opencode-go`, and OpenAI with active OAuth.
+Set `OFFICE_EVALS_SUBSCRIPTION_PROVIDERS` to comma-separated additional provider
+IDs for both CLI and server. Other providers show estimated API spend. Mixed
+totals include both; check the model breakdown before comparing spend.

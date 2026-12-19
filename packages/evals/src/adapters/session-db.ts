@@ -1,8 +1,6 @@
 import { object } from "../core/parse.ts";
 import { Database } from "bun:sqlite";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { pricingContext } from "./pricing.ts";
 import { summarizeSessionTree } from "../core/metrics.ts";
 import type { Pricing, UsageRow } from "../core/metrics.ts";
 const sql = `WITH RECURSIVE tree(id) AS (
@@ -16,31 +14,10 @@ SELECT t.id session,m.data,
 function numeric(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
-function rates(): Pricing {
-  const file = join(
-    process.env.XDG_CACHE_HOME || join(homedir(), ".cache"),
-    "opencode/models.json",
-  );
-  const prices: Pricing = {};
-  try {
-    const models = object(JSON.parse(readFileSync(file, "utf8")));
-    for (const [provider, info] of Object.entries(models)) {
-      for (const [name, model] of Object.entries(object(object(info).models ?? {}))) {
-        const cost = object(object(model).cost ?? {});
-        prices[`${provider}/${name}`] = {
-          input: numeric(cost.input),
-          output: numeric(cost.output),
-          cacheRead: numeric(cost.cache_read),
-          cacheWrite: numeric(cost.cache_write),
-        };
-      }
-    }
-  } catch {
-    /* Unpriced usage is marked partial. */
-  }
-  return prices;
-}
-export function metrics(path: string, session: string, pricing: Pricing = rates()) {
+export function metrics(path: string, session: string, rates?: Pricing) {
+  const { pricing, subscriptions } = rates
+    ? { pricing: rates, subscriptions: new Set<string>() }
+    : pricingContext();
   const rows: Array<UsageRow> = [];
   try {
     const db = new Database(path, { readonly: true });
@@ -59,7 +36,10 @@ export function metrics(path: string, session: string, pricing: Pricing = rates(
           session: r.session,
           toolCalls: r.toolCalls,
           errors: r.errors + Number(Boolean(m.error)),
-          model: `${model.providerID}/${model.id}`,
+          model:
+            typeof model.providerID === "string" && typeof model.id === "string"
+              ? `${model.providerID}/${model.id}${typeof model.variant === "string" ? "#" + model.variant : ""}`
+              : undefined,
           cost: numeric(m.cost),
           tokens: {
             input: numeric(t.input) ?? Number.NaN,
@@ -76,5 +56,5 @@ export function metrics(path: string, session: string, pricing: Pricing = rates(
   } catch {
     return summarizeSessionTree([], pricing);
   }
-  return summarizeSessionTree(rows, pricing);
+  return summarizeSessionTree(rows, pricing, subscriptions);
 }

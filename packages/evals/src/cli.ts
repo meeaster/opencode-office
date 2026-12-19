@@ -239,11 +239,11 @@ async function main() {
   }
   if (command === "report") {
     const storage = store(root, id(target));
-    storage.spec();
+    const [snapshot] = loadRuns(root, [id(target)]);
     const report = aggregateRun(
-      storage.trials(),
-      storage.checks(),
-      storage.grades(),
+      snapshot.trials,
+      snapshot.checks,
+      snapshot.grades,
       o.panel === undefined ? undefined : id(o.panel),
     );
     const body = format === "md" ? formatMarkdownReport(report) : formatJsonReport(report);
