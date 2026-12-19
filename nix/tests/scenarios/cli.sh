@@ -28,7 +28,7 @@ for verb in apply update up down status check policy release; do
   grep -F "Usage: office $verb" usage
   test ! -s err
 done
-for verb in ready workspace run-job seeds; do
+for verb in ready workspace run-job seeds opencode-desktop; do
   if office "$verb" --help >out 2>err; then fail "unexpected command: $verb"; fi
 done
 pass "core help succeeds and only enabled modules appear"
@@ -56,6 +56,7 @@ cat >office.nix <<'NIX'
     executor.enable = true;
     workspace.repos.demo.description = "Local checkout";
     workspace.references.demo.url = "/home/dev/source.git";
+    windows.enable = true;
     opencode = { enable = true; windowsDesktop = true; };
   };
 }
@@ -65,7 +66,7 @@ cp "$TESTS/fixtures/n3/new.json" tools.lock.json
 git add tools.lock.json
 sed -i '2i\  office.toolsLock = ./tools.lock.json;' office.nix
 nix eval --offline --no-update-lock-file --json .#homeConfigurations.personal.config.office.manifest.cli.commands >commands
-jq -e 'keys == ["apps","compose","opencode-desktop","references","repos","secrets"]' commands
+jq -e 'keys == ["apps","compose","references","repos","secrets"]' commands
 jq --slurpfile commands commands '.cli.commands = $commands[0]' "$MANIFEST" >typical.json
 OFFICE_MANIFEST="$PWD/typical.json" office --help
 pass "enabled built-in modules contribute their own commands"

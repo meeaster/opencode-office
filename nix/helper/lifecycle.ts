@@ -1,3 +1,4 @@
+import { parse } from "./admission-json.ts"
 import { runNix } from "./ui.ts"
 import { nixOptions } from "./admission-nix.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
@@ -123,7 +124,7 @@ async function verify(m: Manifest, id: string, approved: Approval, previous?: st
 // Provider programs receive the same recorded OFFICE_MANIFEST as the caller.
 // Status must stay a single JSON document even when a provider is unavailable.
 export function providers(m: Manifest, action: "up" | "down" | "status" | "check" | "withdraw", mode?: string, keep?: Manifest["lifecycle"]) {
-  const results: Record<string, string | { unavailable: string }> = {}
+  const results: Record<string, string | ReturnType<typeof parse>> = {}
   for (const [id, program] of Object.entries(m.lifecycle)) {
     if (keep && Object.hasOwn(keep, id)) { continue }
     const args = mode === "--upgrade" ? [action, mode] : [action]
@@ -133,7 +134,15 @@ export function providers(m: Manifest, action: "up" | "down" | "status" | "check
     if (!result.success) {
       if (action !== "status") { throw new Error(`${id}: ${action} failed`) }
       results[id] = { unavailable: `${id} status failed` }
-    } else if (action === "status") { results[id] = result.stdout?.toString().trim() ?? "" }
+    } else if (action === "status") {
+      const text = result.stdout?.toString().trim() ?? ""
+      results[id] = text
+      if (text.startsWith("{")) {
+        try {
+          results[id] = parse(text)
+        } catch { /* Plain text providers may also start with a brace. */ }
+      }
+    }
   }
   return results
 }

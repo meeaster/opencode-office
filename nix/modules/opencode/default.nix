@@ -121,7 +121,7 @@ in {
   imports = [ ./delivery.nix ];
   options.office.opencode = {
     enable = lib.mkEnableOption "Office OpenCode";
-    windowsDesktop = lib.mkEnableOption "first-time Windows Desktop installation from WSL";
+    windowsDesktop = lib.mkEnableOption "Windows Desktop management from WSL";
     package = mkOption { type = types.package; default = pkgs.callPackage ../../pkgs/opencode.nix {}; };
     settings = mkOption { type = json.type; default = {}; };
     environment = mkOption { type = types.attrsOf types.str; default = {}; };
@@ -160,7 +160,7 @@ in {
         { assertion = !server.enable || !(lib.any (key: lib.elem key [ "OPENCODE_SERVER_PASSWORD" "OPENCODE_SERVER_USERNAME" "OPENCODE_CONFIG_DIR" "OPENCODE_CONFIG" "OPENCODE_DISABLE_AUTOUPDATE" "HOME" "PATH" ]) (lib.attrNames (cfg.environment // server.environment)));
           message = "office.opencode: reserved server environment variable"; }
         { assertion = server.port > 0; message = "office.opencode.server.port must be positive"; }
-        { assertion = !cfg.windowsDesktop || cfg.enable; message = "office.opencode.windowsDesktop requires office.opencode.enable"; }
+        { assertion = !cfg.windowsDesktop || (cfg.enable && o.windows.enable); message = "office.opencode.windowsDesktop requires office.opencode.enable and office.windows.enable"; }
         { assertion = !server.enable || cfg.enable; message = "office.opencode.server requires office.opencode.enable"; }
         { assertion = !server.enable || passwordFile != null; message = "set office.opencode.server.passwordSecret to a declared office.secrets name"; }
       ];
@@ -185,7 +185,6 @@ in {
         bins = [ "opencode" ];
         floors.opencode = "2.5.0";
       };
-      office.manifest.windowsDesktop = lib.mkIf cfg.windowsDesktop true;
       office.manifest.opencodeConfig = "${configDir}";
       office.manifest.agent = expect;
     })

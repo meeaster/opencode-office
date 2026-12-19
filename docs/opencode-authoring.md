@@ -28,7 +28,7 @@ private overlays and asset retention.
 
 Set `office.opencode.desktopPlugins.notes` to a directory with `plugin.toml`
 (ID `office-notes`), `init.js` and optional `icons/`. Check delivery after
-activation with `office opencode-desktop sync-plugins`. Review permissions in
+activation with `office status` under `providers.windows` for WSL. Review permissions in
 Rune and exercise the plugin against the intended server. Check held server
 state with `office status` and `office check --wait` before diagnosing a stale plugin.
 

@@ -12,7 +12,7 @@
 
 - Read [nix/AGENTS.md](nix/AGENTS.md) for module, acquisition, service and test rules. Work in `nix/modules/`, `nix/pkgs/` and `nix/helper/`. Home Manager owns generations and timers. The helper manages approved service definitions, readiness and holds. Keep the OpenCode server optional; running sessions may span a switch.
 - For initial installation follow [bootstrap](docs/nix/bootstrap.md). Review trust roots before evaluation. For acquisition and `office update`, enforce [admission](docs/nix/acquisition.md) before building and preserve owner edits and rollback roots. Never substitute a hash for screening or age evidence.
-- Use `nix/helper/ui.ts` for Clack-style progress on stderr. Keep JSON stdout clean and noninteractive paths usable by timers. For Windows OpenCode installation and Rune delivery see `office opencode-desktop` and `sync-plugins` in [agent delivery](docs/nix/agents.md).
+- Use `nix/helper/ui.ts` for Clack-style progress on stderr. Keep JSON stdout clean and noninteractive paths usable by timers. For Windows OpenCode installation and Rune delivery see [Windows profile delivery](docs/nix/windows.md#windows-profile-delivery).
 - For native tests use only the [isolated harness](docs/nix/README.md#integration-harness). Plan selectors first; give each worker a dedicated store and output directory. Inspect a built generation before any authorized switch. Keep adoption in a consumer separate and commit it only on request.
 - Check the [retirement ledger](docs/nix/retirement.md) before removing legacy assets. Some plugin sources, settings readers, skills and build inputs still ship. Edit their sources, never generated deliveries.
 

@@ -24,9 +24,8 @@ office status --json
    its launcher and configuration until an approved upgrade from a separate
    terminal.
 4. **Desktop.** Rune plugins have a separate installation. From WSL,
-   `office opencode-desktop` manages the Windows client when
-   `office.opencode.windowsDesktop` is enabled. `office opencode-desktop sync-plugins`
-   replays selected plugin delivery. Check the connected server in Rune.
+   `office up --upgrade` manages the Windows client with `office.windows.enable`
+   and `office.opencode.windowsDesktop`. Activation syncs selected plugins. Check the connected server in Rune.
 
 See [agent delivery](nix/agents.md) and [plugin authoring](opencode-authoring.md).
 These checks cover Office-managed sources; OpenCode also applies its own

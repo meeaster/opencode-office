@@ -11,7 +11,7 @@ let
     export PATH="${gh}/bin:$PATH"
     exec ${bun}/bin/bun --no-install --no-env-file --config=/dev/null ${runtime}/helper/${entry} "$@"
   '';
-  commands = [ "run-job" "seeds" "repos" "references" "apps" "compose" "secrets" "opencode-desktop" ];
+  commands = [ "run-job" "seeds" "repos" "references" "apps" "compose" "secrets" "windows" ];
 in
 runCommand "office" {} ''
   mkdir -p "$out/bin" "$out/libexec"
