@@ -16,9 +16,15 @@ office.worktrees.enable = true;
 
 Follow [the frozen build and switch instructions](README.md). Run `office check` and `office-skills list`. Start `opencode` in the workspace. For a managed server use `office status` and `office ready`. A switch alone need not change a running server. Upgrade from outside the target server.
 
-By default the CLI and server set `OPENCODE_CONFIG_DIR` to the generated directory. Set `office.opencode.projectConfig = true;` when the workspace supplies its own `.opencode` configuration. Both launchers then clear that override and readiness checks the workspace directory plus the selected skills, plugins and connected MCP servers. The server searches generation tools and the Home Manager profile before falling back to `/usr/bin:/bin` for host commands such as `systemctl` and WSL’s `wslpath`.
+By default the CLI and server use `OPENCODE_CONFIG_DIR` and the approved server unit pins its generated configuration. Set `office.opencode.projectConfig = true;` for three layers, in increasing priority:
 
-With `projectConfig`, changing only a plugin bundle keeps the same service unit. Publish the new `.opencode/opencode.json` symlink after the plugin files are ready. OpenCode watches the directory and loads the new plugin paths in place. The default global server configuration stays pinned to the approved unit. The Linux launcher prepends the Nix GCC runtime directory to `LD_LIBRARY_PATH` so Bun's extracted watcher can load its C++ libraries. Child processes inherit this search path.
+1. OpenCode reads the normal global directory (`~/.config/opencode` by default). For a managed server, [prepare its private service configuration](lifecycle.md#service-ownership).
+2. Both launchers set `OPENCODE_CONFIG` to `${office.stateDir}/opencode-config/opencode.json`. Home Manager atomically replaces this link after materializing plugins. The generation roots the JSON and its skill directory. Changes to plugins, MCP servers and instructions leave the unit unchanged. OpenCode watches the containing directory and reloads in place.
+3. The owner can track `.opencode/opencode.jsonc` in Git. Project settings override matching model, provider and agent fields. Plugins accumulate and distinct `mcp.servers` coexist. Readiness checks the workspace `.opencode` directory and expected contributions.
+
+When adopting this mode, remove consumer `home.file` declarations for `.opencode/opencode.json` and `.opencode/skills` and any MCP wrapping filter. Use `office.opencode.settings.mcp.servers` for additional servers. OpenCode reads portable skills from the generated `skills` array. The optional standalone `.agents/skills` links are independent.
+
+The server searches generation tools and the Home Manager profile before falling back to `/usr/bin:/bin` for host commands such as `systemctl` and WSL’s `wslpath`. The Linux launcher prepends the Nix GCC runtime directory to `LD_LIBRARY_PATH` so Bun's extracted watcher can load its C++ libraries. Child processes inherit this search path.
 
 ## Choose consumers
 

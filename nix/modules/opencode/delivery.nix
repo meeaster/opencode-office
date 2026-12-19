@@ -74,7 +74,7 @@ in {
         { assertion = lib.length (lib.unique (lib.mapAttrsToList (_: b: b.id) plugins)) == lib.length (lib.attrNames plugins);
           message = "OpenCode bundle IDs must be unique"; }
       ];
-      # A watched project config can start loading the new paths as soon as HM links it.
+      # Materialize plugins before activation publishes any watched configuration.
       home.activation.officePlugins = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" "officeWithdraw" ] ''
         ${if cfg.bundles == {} && cfg.serviceSettings == {} then ''
           if [[ -f ${lib.escapeShellArg "${o.stateDir}/applied/current.json"} ]]; then run ${run}; fi

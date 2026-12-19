@@ -15,6 +15,8 @@ office.workspace = {
 office.seeds."notes/README.md".source = ./welcome.md;
 ```
 
+Agents see the declared origin beside each checkout, or `(local only)` for a repository without a URL. They are instructed to check the requested revision locally before reading source on GitHub.
+
 Add `welcome.md` to the flake and Git, then build and activate. Review `office references list`, run `office workspace sync`, then `office workspace check`. No repository is copied into a derivation. Names, URLs, refs, descriptions and claimant names **are public** in the generation. Use SSH aliases or Git credential helpers for authentication; never embed credentials. Keep credentials and private endpoints out of the flake entirely. For a Git workspace, ignore `/repos/`, `/references/` and `/worktrees/` in its own `.gitignore`. Keep `.office/seeds/` tracked.
 
 ## Commands and ownership

@@ -11,6 +11,6 @@ in {
     };
     office.agent.instructions.references = lib.concatStringsSep "\n" (
       [ "# Read-only references (office references update)" ] ++
-      lib.mapAttrsToList (name: r: "- `references/${name}/`: ${r.description}") references);
+      lib.mapAttrsToList (name: r: "- `references/${name}/`: ${r.description} (${r.url})") references);
   };
 }

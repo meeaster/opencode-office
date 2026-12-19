@@ -26,10 +26,13 @@ in {
     checkWorktrees = lib.mkEnableOption "leftover worktree checks even without a repository inventory";
   };
   config = lib.mkMerge [
+    (lib.mkIf (repos != {} || references != {}) {
+      office.agent.instructions.checkouts = "For repository source and files, prefer the listed local checkout when it contains the requested revision. Check the branch or commit first when version matters; use GitHub for issues, PRs, releases, current upstream state, or a revision not available locally.";
+    })
     (lib.mkIf (repos != {}) {
       office.agent.instructions.repos = lib.concatStringsSep "\n" (
         [ "# Working repositories (office workspace sync clones or fetches; follow checkout instructions)" ] ++
-        lib.mapAttrsToList (name: r: "- `repos/${name}/`: ${r.description}${lib.optionalString (r.url == null) " (local only)"}") repos);
+        lib.mapAttrsToList (name: r: "- `repos/${name}/`: ${r.description} (${if r.url == null then "local only" else r.url})") repos);
     })
     (lib.mkIf active {
       assertions = checkEntries "repos" "[A-Za-z0-9][A-Za-z0-9._-]*" repos ++

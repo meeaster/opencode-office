@@ -43,12 +43,19 @@ office run-job daily
 ## Service ownership
 
 Office runs `opencode serve --service` in the foreground on the configured host
-and port. At startup it atomically updates `service.json` (0600) with the runtime
-password, address and discovery enabled. Project discovery uses the XDG config
-directory (`~/.config/opencode` by default). Generated profiles use
-`opencode-config` under `office.stateDir` with links to settings and skills.
-Other settings survive; turn off remote access before starting. OpenCode
-registers the listener and credential under XDG state. Protect both directories.
+and port. By default it atomically updates `service.json` (0600) under
+`${office.stateDir}/opencode-config` with the runtime password, address and
+discovery enabled. Other settings survive; turn off remote access before starting.
+
+With `office.opencode.projectConfig = true`, the launcher leaves the global
+`~/.config/opencode/service.json` (under XDG config) untouched. Before startup,
+provide a regular file owned by the server user with mode 0400 or 0600, remote
+access off, discovery enabled and the same password as `server.passwordSecret`.
+Keep both credentials in sync when rotating them. The launcher refuses to start
+if the global file is missing or the credential differs.
+
+OpenCode registers the listener and credential under XDG state. Protect both
+directories.
 Use one server per XDG profile and manage it through Office and systemd. Avoid
 `opencode service start/restart` and launching the TUI during downtime: upstream
 clients can start a separate service. Plain `opencode run` discovers a running

@@ -5,7 +5,9 @@ description: Work with GitHub through GitHub's own MCP tools - repositories, cod
 
 # GitHub
 
-This office connects sessions to GitHub's own remote MCP server. "This office's GitHub" below says which ways it connects, if any. The `gh` CLI, when the machine has it, acts with the user's own login and broad scopes; prefer these tools.
+This office connects sessions to GitHub's own remote MCP server. "This office's GitHub" below says which ways it connects, if any. The `gh` CLI, when the machine has it, acts with the user's own login and broad scopes.
+
+Prefer MCP over `gh` for GitHub operations. For ordinary source reads, use a local checkout that contains the requested revision.
 
 ## With the token
 

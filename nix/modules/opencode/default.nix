@@ -14,7 +14,7 @@ let
     plugins = lib.attrNames plugins;
   };
   settings = lib.recursiveUpdate {
-    mcp = lib.mapAttrs (_: m: {
+    mcp.servers = lib.mapAttrs (_: m: {
       type = "local"; command = m.launch;
     } // lib.optionalAttrs (m.environment != {}) { inherit (m) environment; }) agent.mcp;
     plugins = lib.mapAttrsToList (_: p: {
@@ -22,19 +22,25 @@ let
       inherit (p.opencode) options;
     }) plugins;
     instructions = lib.optional (agent.instructionsFile != null) "${agent.instructionsFile}";
-  } cfg.settings;
-  configDir = pkgs.linkFarm "office-${o.name}-opencode" ([
+  } cfg.settings // lib.optionalAttrs (cfg.projectConfig && agent.skills != {}) {
+    skills = [ "${skillDir}" ] ++ (cfg.settings.skills or []);
+  };
+  skillDir = pkgs.linkFarm "office-${o.name}-skills"
+    (lib.mapAttrsToList (id: skill: { name = id; path = skill.source; }) agent.skills);
+  configDir = pkgs.linkFarm "office-${o.name}-opencode" [
     { name = "opencode.json"; path = json.generate "opencode.json" settings; }
-  ] ++ lib.mapAttrsToList (id: skill: {
-    name = "skills/${id}"; path = skill.source;
-  }) agent.skills);
+    { name = "skills"; path = skillDir; }
+  ];
   environment = attrs: lib.concatStrings (lib.mapAttrsToList (key: value:
     "export ${key}=${lib.escapeShellArg value}\n") attrs);
   runtimeConfig = "${o.stateDir}/opencode-config";
   activeConfig = if server.enable then runtimeConfig else toString configDir;
   launcher = (pkgs.writeShellScriptBin "opencode" ''
     ${environment cfg.environment}
-    ${if cfg.projectConfig then "unset OPENCODE_CONFIG_DIR" else "export OPENCODE_CONFIG_DIR=${lib.escapeShellArg activeConfig}"}
+    ${if cfg.projectConfig then ''
+      unset OPENCODE_CONFIG_DIR
+      export OPENCODE_CONFIG=${lib.escapeShellArg "${runtimeConfig}/opencode.json"}
+    '' else "export OPENCODE_CONFIG_DIR=${lib.escapeShellArg activeConfig}"}
     export OPENCODE_DISABLE_AUTOUPDATE=1
     # Bun extracts Parcel's native watcher at runtime, outside ELF fixup.
     export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -80,28 +86,35 @@ let
     export OPENCODE_SERVER_PASSWORD
     # Service mode reads its credential from XDG config, ignoring the environment.
     config=${if cfg.projectConfig then ''"''${XDG_CONFIG_HOME:-$HOME/.config}/opencode"'' else lib.escapeShellArg runtimeConfig}
-    mkdir -p "$config"
-    ${lib.optionalString (!cfg.projectConfig) ''
+    service="$config/service.json"
+    ${if cfg.projectConfig then ''
+      [[ -f $service && ! -L $service && -O $service && $(stat -c %a "$service") =~ ^[46]00$ ]] &&
+        ${lib.getExe pkgs.jq} -es 'length == 1 and (.[0] |
+          (.remote | not) and (.disabled | not) and .password == env.OPENCODE_SERVER_PASSWORD
+        )' "$service" >/dev/null 2>&1 || {
+          echo "OpenCode needs an owner-only local service.json with the configured password" >&2; exit 1
+        }
+    '' else ''
+      mkdir -p "$config"
       ln -sfnT ${configDir}/opencode.json "$config/opencode.json"
       ln -sfnT ${configDir}/skills "$config/skills"
+      source=/dev/null
+      if [[ -e $service || -L $service ]]; then
+        [[ -f $service && ! -L $service && -O $service && -s $service ]] || exit 1
+        source=$service
+      fi
+      temp=$(mktemp "$config/.service.XXXXXXXX")
+      trap 'rm -f "$temp"' EXIT
+      ${lib.getExe pkgs.jq} -es --arg host ${server.hostname} --argjson port ${toString server.port} '
+        (if length == 0 then {} elif length == 1 then .[0] else error("multiple documents") end)
+        | select(type == "object" and (.remote | not))
+        | .password = env.OPENCODE_SERVER_PASSWORD | .hostname = $host | .port = $port | .disabled = false
+      ' "$source" >"$temp" 2>/dev/null || {
+        echo "OpenCode needs valid local service configuration with remote access off" >&2; exit 1
+      }
+      mv -fT "$temp" "$service"
+      trap - EXIT
     ''}
-    service="$config/service.json"
-    source=/dev/null
-    if [[ -e $service || -L $service ]]; then
-      [[ -f $service && ! -L $service && -O $service && -s $service ]] || exit 1
-      source=$service
-    fi
-    temp=$(mktemp "$config/.service.XXXXXXXX")
-    trap 'rm -f "$temp"' EXIT
-    ${lib.getExe pkgs.jq} -es --arg host ${server.hostname} --argjson port ${toString server.port} '
-      (if length == 0 then {} elif length == 1 then .[0] else error("multiple documents") end)
-      | select(type == "object" and (.remote | not))
-      | .password = env.OPENCODE_SERVER_PASSWORD | .hostname = $host | .port = $port | .disabled = false
-    ' "$source" >"$temp" 2>/dev/null || {
-      echo "OpenCode needs valid local service configuration with remote access off" >&2; exit 1
-    }
-    mv -fT "$temp" "$service"
-    trap - EXIT
     exec ${launcher}/bin/opencode serve --service --hostname ${server.hostname} --port ${toString server.port}
   '';
 in {
@@ -144,7 +157,7 @@ in {
               && !(lib.elem key ([ "PATH" "HOME" "SHELL" "ENV" "BASH_ENV" "ZDOTDIR" "IFS" "TMPDIR" "value" "file" "password" ]
                 ++ lib.attrNames (cfg.environment // server.environment)))) privateNames);
           message = "office.opencode.server: use declared secrets and distinct, non-reserved secretEnv and envCommands keys"; }
-        { assertion = !server.enable || !(lib.any (key: lib.elem key [ "OPENCODE_SERVER_PASSWORD" "OPENCODE_SERVER_USERNAME" "OPENCODE_CONFIG_DIR" "OPENCODE_DISABLE_AUTOUPDATE" "HOME" "PATH" ]) (lib.attrNames (cfg.environment // server.environment)));
+        { assertion = !server.enable || !(lib.any (key: lib.elem key [ "OPENCODE_SERVER_PASSWORD" "OPENCODE_SERVER_USERNAME" "OPENCODE_CONFIG_DIR" "OPENCODE_CONFIG" "OPENCODE_DISABLE_AUTOUPDATE" "HOME" "PATH" ]) (lib.attrNames (cfg.environment // server.environment)));
           message = "office.opencode: reserved server environment variable"; }
         { assertion = server.port > 0; message = "office.opencode.server.port must be positive"; }
         { assertion = !cfg.windowsDesktop || cfg.enable; message = "office.opencode.windowsDesktop requires office.opencode.enable"; }
@@ -161,6 +174,11 @@ in {
         systemd = o.desktop.systemd;
       });
       office.opencode.configDir = configDir;
+      home.activation.officeOpenCodeConfig = lib.mkIf cfg.projectConfig
+        (lib.hm.dag.entryBetween [ "linkGeneration" ] [ "officePlugins" ] ''
+          run mkdir -p ${lib.escapeShellArg runtimeConfig}
+          run ln -sfnT ${configDir}/opencode.json ${lib.escapeShellArg "${runtimeConfig}/opencode.json"}
+        '');
       office.tools.opencode = {
         stock = cfg.package;
         exposed = launcher;
