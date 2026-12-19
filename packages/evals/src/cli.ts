@@ -19,7 +19,7 @@ const help = `office-eval validate <suite> [--variants v1,v2] [--panel name]
 office-eval run <suite> --variants v1,v2 [--reps N] [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval grade <run-id> --panel name [--process-ref path] [--seed N]
-office-eval report <run-id> [--format md|json] [--promote]`;
+office-eval report <run-id> [--panel name] [--format md|json] [--promote]`;
 const office = resolve(process.env.OFFICE_DIR || process.cwd());
 const root = join(office, "evals");
 const suiteDir = (suite: Id) => join(root, "suites", suite);
@@ -169,7 +169,7 @@ async function main() {
         ? "resume case variant concurrency timeout dry-run"
         : "variants reps case variant concurrency timeout dry-run",
     grade: "panel process-ref seed",
-    report: "format promote",
+    report: "panel format promote",
   };
   if (
     !(command === "report" || command === "validate" || command === "grade" || command === "run") ||
@@ -186,7 +186,12 @@ async function main() {
   if (command === "report") {
     const storage = store(root, id(target));
     storage.spec();
-    const report = aggregateRun(storage.trials(), storage.checks(), storage.grades());
+    const report = aggregateRun(
+      storage.trials(),
+      storage.checks(),
+      storage.grades(),
+      o.panel === undefined ? undefined : id(o.panel),
+    );
     const format = o.format ?? "md";
     if (format !== "md" && format !== "json") {
       throw Error("Expected md or json");

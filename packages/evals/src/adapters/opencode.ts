@@ -86,6 +86,9 @@ function providerAuth(provider: string) {
           .get(provider);
         if (row) {
           const v = object(JSON.parse(row.value));
+          if (v.type === "external") {
+            return v;
+          }
           const metadata = object(v.metadata ?? {});
           if (v.type === "key") {
             return { type: "api", key: v.key, metadata: v.metadata };
@@ -110,11 +113,59 @@ function providerAuth(provider: string) {
   for (const dir of [data, config]) {
     const file = join(dir, "auth.json");
     if (existsSync(file)) {
-      return object(JSON.parse(readFileSync(file, "utf8")))[provider];
+      const entry = object(JSON.parse(readFileSync(file, "utf8")))[provider];
+      if (entry) {
+        return object(entry);
+      }
     }
   }
 }
-function isolated(home: string, office: string, e: Minimal, provider: string): NodeJS.ProcessEnv {
+// In 2.6 standalone runs resolve the model before Claude's asynchronous catalog probe finishes.
+function seedClaudeModels(path: string) {
+  if (!existsSync(hostDb)) {
+    return;
+  }
+  const key =
+    "plugin:" +
+    Array.from("opencode.provider.claude-agent", (c) =>
+      c.charCodeAt(0).toString(16).padStart(4, "0"),
+    ).join("") +
+    ":models";
+  const source = new Database(hostDb, { readonly: true });
+  try {
+    if (!source.query("SELECT 1 FROM sqlite_master WHERE name='kv'").get()) {
+      return;
+    }
+    const row = source
+      .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key=?")
+      .get(key);
+    if (!row) {
+      return;
+    }
+    const local = new Database(path, { create: false });
+    try {
+      local.run("INSERT OR IGNORE INTO kv (key,value,time_created,time_updated) VALUES (?,?,?,?)", [
+        key,
+        row.value,
+        Date.now(),
+        Date.now(),
+      ]);
+    } finally {
+      local.close();
+    }
+  } finally {
+    source.close();
+  }
+}
+async function isolated(
+  home: string,
+  office: string,
+  e: Minimal,
+  provider: string,
+  command: string,
+  cwd: string,
+  seconds: number,
+): Promise<NodeJS.ProcessEnv> {
   const dir = join(home, "config/opencode");
   const { skills, instructions, servers } = resources(office, e);
   mkdirSync(dir, { recursive: true });
@@ -145,12 +196,6 @@ function isolated(home: string, office: string, e: Minimal, provider: string): N
   } catch {
     throw Error(`Could not provision credentials for ${provider}`);
   }
-  if (auth) {
-    mkdirSync(join(home, "data/opencode"), { recursive: true });
-    writeFileSync(join(home, "data/opencode/auth.json"), JSON.stringify({ [integration]: auth }), {
-      mode: 0o600,
-    });
-  }
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
@@ -167,6 +212,39 @@ function isolated(home: string, office: string, e: Minimal, provider: string): N
   if (e.projectConfig === "disable") {
     env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
   }
+  if (integration === "claude-agent" && auth?.type !== "external") {
+    throw Error("Connect Claude Agent using the Claude subscription login first");
+  }
+  if (auth?.type === "external") {
+    if (integration !== "claude-agent" || auth.methodID !== "claude-login") {
+      throw Error(`Unsupported external login for ${provider}`);
+    }
+    const source = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+    const target = join(home, ".claude");
+    mkdirSync(target, { mode: 0o700 });
+    writeFileSync(
+      join(target, ".credentials.json"),
+      readFileSync(join(source, ".credentials.json")),
+      { mode: 0o600, flag: "wx" },
+    );
+    // OpenCode 2.6 skips external methods in its legacy auth.json import.
+    const login = await execute(
+      command,
+      ["auth", "login", integration, "--method", "claude-login", "--standalone"],
+      cwd,
+      env,
+      Math.min(seconds, 60),
+    );
+    if (login.exitCode !== 0 || login.timedOut) {
+      throw Error("Claude subscription login failed in the isolated home");
+    }
+    seedClaudeModels(join(home, "opencode.db"));
+  } else if (auth) {
+    mkdirSync(join(home, "data/opencode"), { recursive: true });
+    writeFileSync(join(home, "data/opencode/auth.json"), JSON.stringify({ [integration]: auth }), {
+      mode: 0o600,
+    });
+  }
   return env;
 }
 export async function invoke(
@@ -179,9 +257,11 @@ export async function invoke(
   const e = v.environment;
   const home = e.kind === "minimal" ? mkdtempSync("/tmp/opencode/eval-home-") : undefined;
   try {
-    const env =
-      home && e.kind === "minimal" ? isolated(home, office, e, v.model.split("/")[0]) : process.env;
     const command = home ? process.env.OFFICE_EVALS_OPENCODE_BIN || "opencode" : "opencode";
+    const env =
+      home && e.kind === "minimal"
+        ? await isolated(home, office, e, v.model.split("/")[0], command, cwd, seconds)
+        : process.env;
     const args = [
       "run",
       "--format",

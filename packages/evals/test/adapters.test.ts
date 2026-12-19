@@ -232,6 +232,8 @@ fi
   expect(cli("grade", run, "--panel", "jury")).toContain("0 grades");
   const report = JSON.parse(cli("report", run, "--format", "json"));
   expect(report.variants[0]).toMatchObject({ passed: 1, score: { mean: 8 } });
+  expect(cli("report", run, "--panel", "jury")).toContain("## Panel: jury");
+  expect(() => cli("report", run, "--panel", "missing")).toThrow("No grades");
   expect(cli("report", run, "--promote")).toBe(
     readFileSync(join(root, "reports", run + ".md"), "utf8"),
   );
@@ -278,4 +280,74 @@ fi`,
   }
   expect(readFileSync(s.path(slow.outcome.partialOutputPath), "utf8")).toBe("partial");
   expect(cli("run", "--resume", run).stdout.toString()).toContain("0 pending");
+});
+
+test("external Claude login uses only subscription credentials and the model catalog", () => {
+  const office = fixture(),
+    home = join(office, "home"),
+    root = join(office, "evals");
+  const source = join(office, "custom-claude"),
+    bin = join(office, "opencode"),
+    dbPath = join(office, "host.db");
+  write(join(source, ".credentials.json"), "fixture-login");
+  for (const file of ["CLAUDE.md", "settings.json", "hooks/secret", "skills/example/SKILL.md"]) {
+    write(join(source, file), "private");
+  }
+  write(join(home, ".claude.json"), "private");
+  const db = new Database(dbPath, { create: true });
+  db.run("CREATE TABLE credential(integration_id,active,time_created,value)");
+  db.run(
+    `INSERT INTO credential VALUES ('claude-agent',1,1,'{"type":"external","methodID":"claude-login"}')`,
+  );
+  db.run("CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT)");
+  const key =
+    "plugin:" +
+    Buffer.from("opencode.provider.claude-agent", "utf16le").swap16().toString("hex") +
+    ":models";
+  db.run("INSERT INTO kv VALUES (?, 'fixture-models'),('unrelated','private')", [key]);
+  db.close();
+  write(join(root, "suites/demo/cases/one.yaml"), "id: one\nprompt: hello");
+  write(
+    join(root, "variants/claude.yaml"),
+    "id: claude\nmodel: claude-agent/opus#medium\nenvironment: {kind: minimal, skills: [], instructions: [], mcps: [], projectConfig: disable}",
+  );
+  write(
+    bin,
+    `#!/bin/sh
+set -eu
+test -z "\${ANTHROPIC_API_KEY:-}"
+test -z "\${CLAUDE_CONFIG_DIR:-}"
+test ! -e "$HOME/.claude.json"
+test ! -e "$XDG_DATA_HOME/opencode/auth.json"
+test "$(ls -A "$HOME/.claude")" = .credentials.json
+test "$(stat -c %a "$HOME/.claude/.credentials.json")" = 600
+grep -qx fixture-login "$HOME/.claude/.credentials.json"
+if [ "$1" = auth ]; then
+ test "$*" = 'auth login claude-agent --method claude-login --standalone'
+ bun -e 'import {Database} from "bun:sqlite";new Database(process.env.OPENCODE_DB,{create:true}).run("CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT,time_created,time_updated)")'
+else
+ cat >/dev/null
+ bun -e 'import {Database} from "bun:sqlite";const rows=new Database(process.env.OPENCODE_DB,{readonly:true}).query("SELECT value FROM kv").all();if(rows.length!==1||rows[0].value!=="fixture-models")process.exit(1)'
+ echo '{"sessionID":"ses_claude","type":"text","part":{"text":"ok"}}'
+fi`,
+  );
+  chmodSync(bin, 0o700);
+  const result = execFileSync(
+    process.execPath,
+    [join(import.meta.dir, "../src/cli.ts"), "run", "demo", "--variants", "claude"],
+    {
+      cwd: office,
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        HOME: home,
+        OPENCODE_DB: dbPath,
+        CLAUDE_CONFIG_DIR: source,
+        ANTHROPIC_API_KEY: "must-not-pass",
+        OFFICE_EVALS_OPENCODE_BIN: bin,
+      },
+    },
+  );
+  expect(result).toContain("completed");
+  expect(readFileSync(join(source, ".credentials.json"), "utf8")).toBe("fixture-login");
 });

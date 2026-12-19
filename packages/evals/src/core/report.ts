@@ -1,5 +1,6 @@
 import { trialKey } from "./matrix.ts";
-import type { Trial, Check, GradeRecord } from "./types.ts";
+import type { Trial, Check, GradeRecord, Id } from "./types.ts";
+
 function stats(values: Array<number>) {
   if (!values.length) {
     return null;
@@ -7,11 +8,18 @@ function stats(values: Array<number>) {
   const mean = values.reduce((a, b) => a + b, 0) / values.length;
   return { n: values.length, mean, min: Math.min(...values), max: Math.max(...values) };
 }
+
 export function aggregateRun(
   trials: Array<Trial>,
   checks: Array<Check>,
   grades: Array<GradeRecord>,
+  panel?: Id,
 ) {
+  const selected = panel === undefined ? grades : grades.filter((g) => g.panel === panel);
+  if (panel !== undefined && !selected.length) {
+    throw Error(`No grades for panel ${panel}`);
+  }
+  const panels = [...new Set(selected.map((g) => g.panel))].sort();
   const variants = [...new Set(trials.map((t) => t.variantId))].sort().map((variant) => {
     const rows = trials.filter((t) => t.variantId === variant);
     const keys = new Set(rows.map(trialKey));
@@ -19,9 +27,20 @@ export function aggregateRun(
     const metrics = rows.flatMap((t) =>
       t.outcome.status === "completed" ? [t.outcome.metrics] : [],
     );
-    const scores = grades.flatMap((g) =>
-      g.scores.filter((s) => keys.has(s.trialKey)).map((s) => s.score),
-    );
+    const scoresByPanel = panels.map((id) => {
+      const votes = selected
+        .filter((g) => g.panel === id)
+        .flatMap((g) =>
+          g.scores
+            .filter((s) => keys.has(s.trialKey))
+            .map((s) => ({ judge: g.judge.id, score: s.score })),
+        );
+      const judges = [...new Set(votes.map((v) => v.judge))].sort().map((judge) => ({
+        judge,
+        score: stats(votes.filter((v) => v.judge === judge).map((v) => v.score)),
+      }));
+      return { panel: id, score: stats(votes.map((v) => v.score)), judges };
+    });
     return {
       variant,
       attempts: rows.length,
@@ -31,7 +50,9 @@ export function aggregateRun(
       wallMs: stats(rows.map((t) => t.outcome.wallMs)),
       checks: results.length,
       passed: results.filter((c) => c.status === "passed").length,
-      score: stats(scores),
+      // Preserve the single-panel JSON field without manufacturing a cross-panel mean.
+      score: scoresByPanel.length === 1 ? scoresByPanel[0].score : null,
+      scoresByPanel,
       toolCalls: metrics.reduce((total, m) => total + m.toolCalls, 0),
       subagents: metrics.reduce((total, m) => total + m.subagents, 0),
       errors: metrics.reduce((total, m) => total + m.errors, 0),
@@ -50,7 +71,7 @@ export function aggregateRun(
       partial: metrics.some((m) => m.partial) || metrics.length !== rows.length,
     };
   });
-  return { variants, trials, checks, grades };
+  return { variants, trials, checks, grades: selected, panels };
 }
 type Report = ReturnType<typeof aggregateRun>;
 export function formatJsonReport(r: Report) {
@@ -60,8 +81,25 @@ export function formatMarkdownReport(r: Report) {
   return [
     "# Evaluation",
     "",
-    "Variant | Completed / attempts | Failed | Timeout | Mean ms | Checks passed | Score mean (range; n) | Reported USD | Estimated USD | Partial",
-    "---|---|---|---|---|---|---|---|---|---",
+    ...r.panels.flatMap((panel, i) => [
+      `## Panel: ${panel}`,
+      "",
+      "Variant | Score mean (range; n) | Judge means",
+      "---|---|---",
+      ...r.variants.map((v) => {
+        const { score, judges } = v.scoresByPanel[i];
+        return [
+          v.variant,
+          score ? `${score.mean.toFixed(2)} (${score.min}–${score.max}; ${score.n})` : "—",
+          judges.map((j) => `${j.judge}: ${j.score?.mean.toFixed(2)}`).join(", ") || "—",
+        ].join(" | ");
+      }),
+      "",
+    ]),
+    "## Trials",
+    "",
+    "Variant | Completed / attempts | Failed | Timeout | Mean ms | Checks passed | Reported USD | Estimated USD | Partial",
+    "---|---|---|---|---|---|---|---|---",
     ...r.variants.map((v) =>
       [
         v.variant,
@@ -70,7 +108,6 @@ export function formatMarkdownReport(r: Report) {
         v.timedOut,
         v.wallMs?.mean.toFixed(0),
         `${v.passed}/${v.checks}`,
-        v.score ? `${v.score.mean.toFixed(2)} (${v.score.min}–${v.score.max}; ${v.score.n})` : "—",
         v.reportedCost.toFixed(4),
         v.estimatedCost.toFixed(4),
         v.partial ? "yes" : "no",
@@ -81,6 +118,6 @@ export function formatMarkdownReport(r: Report) {
     "---|---|---|---|---",
     ...r.variants.map((v) => [v.variant, v.tokens, v.toolCalls, v.subagents, v.errors].join(" | ")),
     "",
-    "Wall time includes all attempts. Costs cover completed trials only. Scores pool all recorded judge votes.",
+    "Wall time includes all attempts. Costs cover completed trials only.",
   ].join("\n");
 }

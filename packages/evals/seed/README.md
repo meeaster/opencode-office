@@ -42,6 +42,7 @@ office-eval run answers --variants baseline,alternative --reps 3 --concurrency 1
 office-eval run --resume RUN_ID
 office-eval grade RUN_ID --panel default --seed 42
 office-eval report RUN_ID
+office-eval report RUN_ID --panel default
 office-eval report RUN_ID --format md --promote
 ```
 
@@ -51,6 +52,10 @@ run after changing inputs. Case and variant definitions and resolved commits
 are saved; keep packet files, checks, instructions and skills unchanged between
 attempts. Retrying the same panel skips completed votes. Use a new seed for another round. The process reference is relative to `evals/`;
 `--process-ref` overrides it with a path relative to the current directory.
+
+Reports show separate scores for each recorded panel. Use `--panel` to select
+one panel in Markdown or JSON. In JSON, `scoresByPanel` includes judge means;
+`score` is null unless exactly one panel is shown.
 
 ## Coding cases
 
@@ -83,6 +88,10 @@ the running service. `minimal` starts a private server with a disposable home.
 Name installed skills, office-relative instruction files and configured MCP
 servers explicitly. Choose `projectConfig: inherit` to allow project settings.
 The runner temporarily provisions the selected provider's local credentials.
+For Claude Agent, sign in with Claude Code and connect Claude Agent in OpenCode
+first. Minimal runs use the Claude login file from `CLAUDE_CONFIG_DIR` or
+`~/.claude` and OpenCode's cached Claude model list. Claude settings, hooks,
+personal instructions and skills stay outside the disposable home.
 Custom provider plugins, environment secrets and OAuth refreshes may need
 separate handling. Use only trusted tasks and machines: these are configuration
 boundaries, and agents still have host filesystem and network access. After

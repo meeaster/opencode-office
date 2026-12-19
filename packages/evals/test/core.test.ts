@@ -104,3 +104,41 @@ test("report distinguishes timeouts and failures and includes counts and varianc
   expect(JSON.parse(formatJsonReport(report))).toEqual(report);
   expect(formatMarkdownReport(report)).toContain("plain | 0/2");
 });
+
+test("panel filtering separates votes and leaves the trial denominator unchanged", () => {
+  const [cell] = planMatrix([task], [variant], 1, []);
+  const trials = [
+    {
+      ...cell,
+      outcome: {
+        status: "completed" as const,
+        sessionId: "test",
+        outputPath: "out",
+        metrics: summarizeSessionTree([], {}),
+        wallMs: 1,
+      },
+    },
+  ];
+  const vote = (panel: string, judge: string, score: number) => ({
+    panel: id(panel),
+    judge: { id: id(judge), model: "test/model" },
+    seed: 1,
+    processRef: "",
+    unblind: { "Candidate A": trialKey(cell) },
+    scores: [{ trialKey: trialKey(cell), score, reason: "evidence" }],
+  });
+  const grades = [vote("first", "j", 10), vote("second", "j", 2), vote("second", "k", 4)];
+  const report = aggregateRun(trials, [], grades);
+  expect(report.variants[0].score).toBeNull();
+  expect(report.variants[0].scoresByPanel.map((p) => p.score?.mean)).toEqual([10, 3]);
+  expect(formatMarkdownReport(report)).toContain("## Panel: first");
+  expect(formatMarkdownReport(report)).toContain("## Panel: second");
+  const filtered = aggregateRun(trials, [], grades, id("second"));
+  expect(filtered.variants[0]).toMatchObject({ attempts: 1, score: { mean: 3, n: 2 } });
+  expect(formatMarkdownReport(filtered)).toContain("j: 2.00, k: 4.00");
+  expect(JSON.parse(formatJsonReport(filtered))).toMatchObject({
+    panels: ["second"],
+    grades: grades.slice(1),
+  });
+  expect(() => aggregateRun(trials, [], grades, id("missing"))).toThrow("No grades");
+});
