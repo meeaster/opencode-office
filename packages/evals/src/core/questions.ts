@@ -542,8 +542,12 @@ export function evaluateQuestion(
         : criteria.every((c) => c.result === "not_met")
           ? "not_met"
           : "mixed";
+  const directions = new Set(criteria.flatMap((c) => ("leaning" in c ? [c.leaning] : [])));
+  const leaning =
+    directions.size > 1 ? ("mixed" as const) : (directions.values().next().value ?? null);
   const headline = q.conclusion ?? gaps[0]?.text ?? criteria.map((c) => c.detail).join("; ");
   return {
+    leaning,
     confidence: overall,
     question,
     headline,
@@ -572,6 +576,7 @@ export function summary(d: QuestionDetail) {
     area,
     purpose,
     confidence: { value: d.confidence.value, limitedBy: d.confidence.limitedBy },
+    leaning: d.leaning,
     status: d.status,
     headline: d.headline,
     gaps: { count: d.gaps.length, estUsd, billing: gapBilling(d.gaps) },

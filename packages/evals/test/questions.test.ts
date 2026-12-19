@@ -576,3 +576,20 @@ test("answer key amendments keep provenance outside the blind prompt and preserv
     }),
   ).toThrow();
 });
+
+test("summary and detail agree on unanimous, mixed, absent and negative question direction", () => {
+  const q = parseQuestion(raw);
+  const early = { ...q, settle: { ...q.settle, minReps: 2 } };
+  for (const [runs, expected] of [
+    [[], null],
+    [[run()], "toward_met"],
+    [[run("second", true)], "mixed"],
+  ] as const) {
+    const d = evaluateQuestion(early, runs, catalog);
+    expect(d.leaning).toBe(expected);
+    expect(summary(d).leaning).toBe(expected);
+  }
+  const negative = { ...early, settle: { ...early.settle, criteria: [q.settle.criteria[0]] } };
+  expect(evaluateQuestion(negative, [run("second", true)], catalog).leaning).toBe("toward_not_met");
+  expect(evaluateQuestion(q, [run()], catalog).leaning).toBeNull();
+});

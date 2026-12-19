@@ -247,3 +247,7 @@ When correcting a known defect list, record the fix in the defect's
 `evidence`, the last run under the prior key in `addedAfter`, and the
 `reason`. Judges see the defect ID and description only. Runs keep their
 saved expectations and grades.
+
+Question summaries and details expose a single `leaning` from the directions
+criteria report. Agreement gives `toward_met` or `toward_not_met`, disagreement
+gives `mixed`, and no directions gives `null`.
