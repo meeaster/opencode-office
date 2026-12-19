@@ -1,0 +1,76 @@
+export type Json = null | boolean | number | string | Array<Json> | { [key: string]: Json };
+export type Id = string & { readonly __id: unique symbol };
+export type Location = Id | `/${string}`;
+export type Rubric = { criteria: Array<string>; notes?: string };
+export type Case = {
+  id: Id;
+  prompt: string;
+  source?: string | Record<string, Json>;
+  workspace: Array<{ repo: Location; ref: string }>;
+  packets: Array<{ from: string; to: string }>;
+  checks: Array<{ id: Id; command: string; timeoutSeconds?: number }>;
+  rubric?: Rubric;
+};
+export type Environment =
+  | { kind: "personal" }
+  | {
+      kind: "minimal";
+      skills: Array<Location>;
+      instructions: Array<string>;
+      mcps: Array<Id>;
+      projectConfig: "inherit" | "disable";
+    };
+export type Judge = { id: Id; model: string; agent?: string };
+export type Variant = Judge & { environment: Environment };
+export type Panel = { id: Id; judges: Array<Judge>; processReference?: string };
+export type RunSpec = {
+  suite: Id;
+  cases: Array<Case>;
+  variants: Array<Variant>;
+  reps: number;
+  timeout: number;
+};
+export type Cell = { caseId: Id; variantId: Id; rep: number };
+export type Tokens = {
+  input: number;
+  output: number;
+  reasoning: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
+export type SessionTreeMetrics = {
+  tokens: Tokens;
+  reportedCost: number;
+  estimatedCost: number;
+  toolCalls: number;
+  subagents: number;
+  errors: number;
+  partial: boolean;
+};
+export type TrialOutcome =
+  | {
+      status: "completed";
+      sessionId: string;
+      wallMs: number;
+      outputPath: string;
+      diffPath?: string;
+      metrics: SessionTreeMetrics;
+    }
+  | { status: "timed_out"; sessionId?: string; wallMs: number; partialOutputPath?: string }
+  | { status: "failed"; wallMs: number; exitCode: number | null; stderrTail: string };
+export type Trial = Cell & { outcome: TrialOutcome };
+export type Check = {
+  trialKey: string;
+  id: Id;
+  status: "passed" | "failed" | "timed_out";
+  wallMs: number;
+  output: string;
+};
+export type GradeRecord = {
+  panel: Id;
+  judge: Judge;
+  seed: number;
+  processRef: string;
+  unblind: Record<string, string>;
+  scores: Array<{ trialKey: string; score: number; reason: string }>;
+};

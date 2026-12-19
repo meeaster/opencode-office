@@ -1,0 +1,304 @@
+import type {
+  RunSpec,
+  TrialOutcome,
+  Trial,
+  GradeRecord,
+  Check,
+  Case,
+  Environment,
+  Id,
+  Json,
+  Location,
+  Judge,
+  Panel,
+  Variant,
+} from "./types.ts";
+export class InputError extends Error {}
+function fail(message: string): never {
+  throw new InputError(message);
+}
+export function text(x: unknown, name: string) {
+  if (typeof x !== "string" || !x.trim() || x.includes("\0")) {
+    fail(`Expected nonempty ${name}`);
+  }
+  return x;
+}
+function isId(s: string): s is Id {
+  return /^[a-zA-Z0-9][\w.-]*$/.test(s) && !s.includes("__") && !s.endsWith("_");
+}
+export function id(x: unknown): Id {
+  const s = text(x, "id");
+  if (!isId(s)) {
+    fail(`Invalid id: ${s}`);
+  }
+  return s;
+}
+export function positive(x: unknown, name: string) {
+  if (typeof x !== "number" || !Number.isSafeInteger(x) || x < 1 || x > 2_147_483) {
+    fail(`Expected positive integer for ${name}`);
+  }
+  return x;
+}
+function path(x: unknown) {
+  const s = text(x, "relative path");
+  if (s.split("/").some((p) => !p || [".", "..", ".git"].includes(p))) {
+    fail(`Unsafe path: ${s}`);
+  }
+  return s;
+}
+function location(x: unknown): Location {
+  if (typeof x === "string" && x.startsWith("/")) {
+    return `/${path(x.slice(1))}`;
+  }
+  return id(x);
+}
+function skill(x: unknown): Location {
+  const value = location(x);
+  if (value.startsWith("/") && !value.endsWith("/SKILL.md")) {
+    fail("Expected absolute path to SKILL.md");
+  }
+  return value;
+}
+function mapping(x: unknown): x is Record<string, Json> {
+  return x !== null && typeof x === "object" && !Array.isArray(x);
+}
+export function object(x: unknown, keys?: string) {
+  if (!mapping(x)) {
+    fail("Expected mapping");
+  }
+  if (keys) {
+    for (const k of Object.keys(x)) {
+      if (!keys.split(" ").includes(k)) {
+        fail(`Unexpected field: ${k}`);
+      }
+    }
+  }
+  return x;
+}
+function list<T>(x: unknown, parse: (x: unknown) => T): Array<T> {
+  if (!Array.isArray(x)) {
+    fail("Expected list");
+  }
+  return x.map(parse);
+}
+export function unique<T>(items: Array<T>, key: (v: T) => string) {
+  const seen = new Set<string>();
+  for (const item of items) {
+    const k = key(item);
+    if (seen.has(k)) {
+      fail(`Duplicate: ${k}`);
+    }
+    seen.add(k);
+  }
+  return items;
+}
+function named<T extends { id: Id }>(x: unknown, parse: (x: unknown) => T) {
+  return unique(list(x, parse), (v) => v.id);
+}
+export function yaml<T>(raw: string, parse: (x: unknown) => T): T {
+  let value: unknown;
+  try {
+    value = Bun.YAML.parse(raw);
+  } catch {
+    fail("Invalid YAML or JSON");
+  }
+  return parse(value);
+}
+export function parseCase(value: unknown): Case {
+  const c = object(value, "id prompt source workspace packets checks rubric");
+  const rubric = c.rubric === undefined ? undefined : object(c.rubric, "criteria notes");
+  const criteria = rubric && list(rubric.criteria, (v) => text(v, "criterion"));
+  if (criteria && !criteria.length) {
+    fail("Empty criteria");
+  }
+  return {
+    id: id(c.id),
+    prompt: text(c.prompt, "prompt"),
+    source:
+      c.source === undefined
+        ? undefined
+        : typeof c.source === "string"
+          ? text(c.source, "source")
+          : object(c.source),
+    workspace: unique(
+      list(c.workspace === undefined ? [] : c.workspace, (v) => {
+        const w = object(v, "repo ref");
+        return { repo: location(w.repo), ref: text(w.ref, "ref") };
+      }),
+      (w) => w.repo.slice(w.repo.lastIndexOf("/") + 1),
+    ),
+    packets: list(c.packets === undefined ? [] : c.packets, (v) => {
+      const p = object(v, "from to");
+      return { from: path(p.from), to: path(p.to) };
+    }),
+    checks: named(c.checks === undefined ? [] : c.checks, (v) => {
+      const h = object(v, "id command timeoutSeconds");
+      return {
+        id: id(h.id),
+        command: text(h.command, "command"),
+        timeoutSeconds:
+          h.timeoutSeconds === undefined ? undefined : positive(h.timeoutSeconds, "timeoutSeconds"),
+      };
+    }),
+    rubric:
+      rubric && criteria
+        ? { criteria, notes: rubric.notes === undefined ? undefined : text(rubric.notes, "notes") }
+        : undefined,
+  };
+}
+function environment(x: unknown): Environment {
+  const e = object(x);
+  if (e.kind === "personal") {
+    object(e, "kind");
+    return { kind: e.kind };
+  }
+  object(e, "kind skills instructions mcps projectConfig");
+  if (e.kind !== "minimal" || (e.projectConfig !== "inherit" && e.projectConfig !== "disable")) {
+    fail("Invalid environment kind or projectConfig");
+  }
+  return {
+    kind: e.kind,
+    projectConfig: e.projectConfig,
+    skills: list(e.skills, skill),
+    mcps: list(e.mcps, id),
+    instructions: list(e.instructions, path),
+  };
+}
+function judge(x: unknown, variant = false): Judge {
+  const j = object(x, variant ? "id model agent environment" : "id model agent");
+  const model = text(j.model, "model");
+  if (!/^[\w.-]+\/[^\s#]+(#[^\s#]+)?$/.test(model)) {
+    fail(`Expected provider/model: ${model}`);
+  }
+  return { id: id(j.id), model, agent: j.agent === undefined ? undefined : text(j.agent, "agent") };
+}
+export function parseVariant(x: unknown): Variant {
+  return { ...judge(x, true), environment: environment(object(x).environment) };
+}
+export function parsePanel(x: unknown): Panel {
+  const p = object(x, "id judges processReference");
+  const judges = named(p.judges, (v) => judge(v));
+  if (!judges.length) {
+    fail("Empty judge panel");
+  }
+  return {
+    id: id(p.id),
+    judges,
+    processReference: p.processReference === undefined ? undefined : path(p.processReference),
+  };
+}
+
+export function parseSpec(value: unknown): RunSpec {
+  const s = object(value);
+  return {
+    suite: id(s.suite),
+    cases: named(s.cases, parseCase),
+    variants: named(s.variants, parseVariant),
+    reps: positive(s.reps, "reps"),
+    timeout: positive(s.timeout, "timeout"),
+  };
+}
+function number(value: unknown) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    fail("Expected finite number");
+  }
+  return value;
+}
+function string(value: unknown) {
+  if (typeof value !== "string") {
+    fail("Expected string");
+  }
+  return value;
+}
+function outcome(value: unknown): TrialOutcome {
+  const o = object(value);
+  const wallMs = number(o.wallMs);
+  switch (o.status) {
+    case "timed_out":
+      return {
+        status: o.status,
+        wallMs,
+        sessionId: o.sessionId === undefined ? undefined : string(o.sessionId),
+        partialOutputPath:
+          o.partialOutputPath === undefined ? undefined : path(o.partialOutputPath),
+      };
+    case "failed":
+      return {
+        status: o.status,
+        wallMs,
+        exitCode: o.exitCode === null ? null : number(o.exitCode),
+        stderrTail: string(o.stderrTail),
+      };
+    case "completed": {
+      const m = object(o.metrics);
+      const t = object(m.tokens);
+      if (typeof m.partial !== "boolean") {
+        fail("Expected metrics.partial");
+      }
+      return {
+        status: o.status,
+        wallMs,
+        sessionId: text(o.sessionId, "sessionId"),
+        outputPath: path(o.outputPath),
+        diffPath: o.diffPath === undefined ? undefined : path(o.diffPath),
+        metrics: {
+          tokens: {
+            input: number(t.input),
+            output: number(t.output),
+            reasoning: number(t.reasoning),
+            cacheRead: number(t.cacheRead),
+            cacheWrite: number(t.cacheWrite),
+          },
+          reportedCost: number(m.reportedCost),
+          estimatedCost: number(m.estimatedCost),
+          errors: number(m.errors),
+          toolCalls: number(m.toolCalls),
+          subagents: number(m.subagents),
+          partial: m.partial,
+        },
+      };
+    }
+    default:
+      return fail("Unknown trial outcome");
+  }
+}
+export function parseTrial(value: unknown): Trial {
+  const t = object(value);
+  return {
+    caseId: id(t.caseId),
+    variantId: id(t.variantId),
+    rep: positive(t.rep, "rep"),
+    outcome: outcome(t.outcome),
+  };
+}
+export function parseChecks(value: unknown): Array<Check> {
+  return list(value, (v): Check => {
+    const c = object(v);
+    if (c.status !== "passed" && c.status !== "failed" && c.status !== "timed_out") {
+      fail("Unknown check status");
+    }
+    return {
+      trialKey: string(c.trialKey),
+      id: id(c.id),
+      status: c.status,
+      wallMs: number(c.wallMs),
+      output: string(c.output),
+    };
+  });
+}
+export function parseGrade(value: unknown): GradeRecord {
+  const g = object(value);
+  return {
+    panel: id(g.panel),
+    judge: judge(g.judge),
+    seed: number(g.seed),
+    processRef: string(g.processRef),
+    unblind: Object.fromEntries(
+      Object.entries(object(g.unblind)).map(([label, key]) => [label, string(key)]),
+    ),
+    scores: list(g.scores, (v) => {
+      const s = object(v);
+      return { trialKey: string(s.trialKey), score: number(s.score), reason: string(s.reason) };
+    }),
+  };
+}

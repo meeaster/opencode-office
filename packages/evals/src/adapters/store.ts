@@ -1,0 +1,69 @@
+import { parseSpec, parseTrial, parseChecks, parseGrade } from "../core/parse.ts";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
+import { join, dirname } from "node:path";
+import { trialKey } from "../core/matrix.ts";
+import type { Id, RunSpec, Trial, Check, GradeRecord } from "../core/types.ts";
+function atomic(path: string, data: string) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, data, { mode: 0o600, flag: "wx" });
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+export function store(root: string, run: Id) {
+  const dir = join(root, "runs", run);
+  const spec = join(dir, "run.json");
+  function save(path: string, data: unknown) {
+    atomic(join(dir, path + ".json"), JSON.stringify(data, null, 2));
+  }
+  function records<T>(name: string, parse: (v: unknown) => T): Array<T> {
+    const folder = join(dir, name);
+    return existsSync(folder)
+      ? readdirSync(folder)
+          .filter((f) => f.endsWith(".json"))
+          .sort()
+          .map((f) => parse(JSON.parse(readFileSync(join(folder, f), "utf8"))))
+      : [];
+  }
+  return {
+    create(value: RunSpec) {
+      mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+      mkdirSync(dir, { mode: 0o700 });
+      save("run", value);
+    },
+    spec: (): RunSpec => parseSpec(JSON.parse(readFileSync(spec, "utf8"))),
+    saveTrial(t: Trial, checks: Array<Check>) {
+      const key = trialKey(t);
+      save(`checks/${key}`, checks);
+      // The trial is the commit marker, so an interrupted check is retried.
+      save(`trials/${key}`, t);
+    },
+    trials: () => records("trials", parseTrial),
+    checks: () => records("checks", parseChecks).flat(),
+    saveGrade(g: GradeRecord) {
+      save(`grades/${crypto.randomUUID()}`, g);
+    },
+    grades: () => records("grades", parseGrade),
+    artifact(key: string, kind: "output" | "diff", body: string) {
+      const path = join("artifacts", key + "." + kind);
+      atomic(join(dir, path), body);
+      return path;
+    },
+    path: (relative: string) => join(dir, relative),
+    promote(format: "md" | "json", body: string) {
+      atomic(join(root, "reports", `${run}.${format}`), body);
+    },
+  };
+}
+export type Store = ReturnType<typeof store>;

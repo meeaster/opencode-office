@@ -1,0 +1,8 @@
+# Replace both model references with available models from different families.
+id: default
+judges:
+  - id: first
+    model: provider-a/model-a
+  - id: second
+    model: provider-b/model-b
+processReference: process-references/default.md

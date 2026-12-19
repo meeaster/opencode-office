@@ -27,6 +27,7 @@ workspace-diagnostics
 # agent-skills            skill delivery closure
 # bootstrap-build         realizes the full seed generation
 # bootstrap-stage         exports a disposable harness closure for the Debian daemon fixture
+# evals                   OpenCode delivery and seed reactivation
 # foundation              builds and activates multiple profiles
 # foundation-diagnostics  activates standalone contributions
 # foundation-distribution module upgrades and rollback

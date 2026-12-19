@@ -1,0 +1,281 @@
+import { expect, test, afterEach } from "bun:test";
+import { Database } from "bun:sqlite";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join, dirname } from "node:path";
+import { store } from "../src/adapters/store.ts";
+import { pinCase, workspace } from "../src/adapters/workspace.ts";
+import { runChecks } from "../src/adapters/checks.ts";
+import { metrics } from "../src/adapters/session-db.ts";
+import { id, parseCase } from "../src/core/parse.ts";
+function git(cwd: string, ...args: Array<string>) {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+}
+const roots: Array<string> = [];
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "eval-test-"));
+  roots.push(root);
+  return root;
+}
+afterEach(() => {
+  for (const root of roots.splice(0)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+function write(path: string, body: string) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, body);
+}
+test("store refuses spec replacement and publishes only explicit snapshots", () => {
+  const root = fixture();
+  const s = store(root, id("test"));
+  const spec = { suite: id("demo"), cases: [], variants: [], reps: 1, timeout: 10 };
+  s.create(spec);
+  expect(() => s.create({ ...spec, reps: 3 })).toThrow();
+  expect(s.spec()).toEqual(spec);
+  expect(existsSync(join(root, "reports"))).toBe(false);
+  s.promote("md", "hello");
+  expect(readFileSync(join(root, "reports/test.md"), "utf8")).toBe("hello");
+});
+test("pinned checkout excludes newer objects, refs, remotes and reflogs; captures new files", () => {
+  const office = fixture(),
+    repo = join(office, "repos/sample");
+  write(join(repo, "base"), "before");
+  git(repo, "init", "-q");
+  function commit() {
+    git(repo, "add", ".");
+    git(
+      repo,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.org",
+      "commit",
+      "-qm",
+      "change",
+    );
+    return git(repo, "rev-parse", "HEAD");
+  }
+  const ref = commit();
+  write(join(repo, "future"), "answer");
+  const future = commit();
+  git(repo, "tag", "solution");
+  write(join(office, "packets/info"), "brief");
+  const c = pinCase(
+    office,
+    office,
+    parseCase({
+      id: "demo",
+      prompt: "work",
+      workspace: [{ repo: "sample", ref }],
+      packets: [{ from: "info", to: "docs/info" }],
+    }),
+  );
+  const w = workspace(office, office, id(crypto.randomUUID()), "cell", c);
+  try {
+    expect(git(w.dir, "rev-parse", "HEAD")).toBe(ref);
+    expect(git(w.dir, "rev-parse", "--abbrev-ref", "HEAD")).toBe("HEAD");
+    expect(git(w.dir, "for-each-ref")).toBe("");
+    expect(git(w.dir, "remote")).toBe("");
+    expect(git(w.dir, "reflog")).toBe("");
+    expect(() => git(w.dir, "cat-file", "-e", future)).toThrow();
+    expect(readFileSync(join(w.dir, "docs/info"), "utf8")).toBe("brief");
+    write(join(w.dir, "new"), "added");
+    const diff = w.diff();
+    expect(diff).toContain("+added");
+    expect(diff).not.toContain("docs/info");
+    expect(git(w.dir, "diff", "--cached")).toBe("");
+  } finally {
+    w.cleanup();
+  }
+  expect(existsSync(w.dir)).toBe(false);
+  expect(git(repo, "rev-parse", "HEAD")).toBe(future);
+});
+test("hidden checks run outside scripts with workspace cwd and enforce deadline", async () => {
+  const root = fixture(),
+    cwd = join(root, "work");
+  mkdirSync(cwd);
+  write(join(root, "checks/test"), 'test ! -e test && grep ok "$EVAL_OUTPUT"');
+  write(join(root, "output"), "ok");
+  const checks = await runChecks(
+    [
+      { id: id("pass"), command: 'sh "$EVAL_CHECKS/test"' },
+      { id: id("fail"), command: "exit 1" },
+      { id: id("slow"), command: "sleep 15", timeoutSeconds: 1 },
+    ],
+    "k",
+    cwd,
+    join(root, "output"),
+    join(root, "checks"),
+  );
+  expect(checks.map((c) => c.status)).toEqual(["passed", "failed", "timed_out"]);
+});
+test("SQLite reads descendants and counts tools without multiplying message tokens", () => {
+  const path = join(fixture(), "db");
+  const db = new Database(path, { create: true });
+  db.run("CREATE TABLE session_v2(id,parent_id);");
+  db.run("CREATE TABLE session_message(id,session_id,type,data)");
+  db.run("CREATE TABLE session_part(message_id,type,data)");
+  db.run("INSERT INTO session_v2 VALUES ('a',NULL),('b','a'),('c','b'),('d',NULL)");
+  db.run(
+    `INSERT INTO session_message SELECT id,id,'assistant','{"tokens":{"input":10,"output":2,"reasoning":0,"cache":{"read":0,"write":0}},"cost":1}' FROM session_v2`,
+  );
+  db.run(
+    `INSERT INTO session_part VALUES ('c','tool','{}'),('c','tool','{"state":{"status":"error"}}')`,
+  );
+  db.close();
+  expect(metrics(path, "a", {})).toMatchObject({
+    subagents: 2,
+    toolCalls: 2,
+    errors: 1,
+    reportedCost: 3,
+    tokens: { input: 30 },
+    partial: false,
+  });
+});
+test("CLI validates, dry runs, isolates providers, resumes, grades and promotes", () => {
+  const office = fixture(),
+    root = join(office, "evals"),
+    bin = join(office, "fake"),
+    home = join(office, "home");
+  const env = {
+    PATH: process.env.PATH,
+    HOME: home,
+    OFFICE_DIR: office,
+    OFFICE_EVALS_OPENCODE_BIN: bin,
+    OPENCODE_CONFIG_CONTENT: "leak",
+    LD_LIBRARY_PATH: join(office, "fixture-lib"),
+    OPENCODE_CLAUDE_PATH: join(office, "fixture-claude"),
+    XDG_DATA_HOME: join(home, "data"),
+  };
+  function cli(...args: Array<string>) {
+    return execFileSync(process.execPath, [join(import.meta.dir, "../src/cli.ts"), ...args], {
+      cwd: office,
+      env,
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  }
+  write(
+    join(root, "suites/demo/cases/one.yaml"),
+    "id: one\nprompt: hello\nchecks: [{ id: works, command: 'grep answer \"$EVAL_OUTPUT\"' }]",
+  );
+  write(
+    join(root, "variants/plain.yaml"),
+    "id: plain\nmodel: test/model\nenvironment: {kind: minimal, skills: [demo], instructions: [rules.md], mcps: [safe], projectConfig: disable}",
+  );
+  write(join(office, "skills/demo/SKILL.md"), "demo");
+  write(join(office, "rules.md"), "rules");
+  write(
+    join(office, ".opencode/opencode.json"),
+    '{"mcp":{"servers":{"safe":{"type":"local"},"hidden":{}}}}',
+  );
+  write(join(root, "panels/jury.yaml"), "id: jury\njudges: [{id: j, model: opencode-go/judge}]");
+  write(
+    join(home, "data/opencode/auth.json"),
+    '{"test":{"type":"api","key":"fixture"},"other":{}}',
+  );
+  write(
+    bin,
+    `#!/bin/sh
+set -eu
+case "$*" in *--standalone*) ;; *) exit 5;; esac
+test -z "\${OPENCODE_CONFIG_CONTENT:-}"
+test "$OPENCODE_DISABLE_PROJECT_CONFIG" = 1
+case "$LD_LIBRARY_PATH" in */fixture-lib) ;; *) exit 9;; esac
+case "$OPENCODE_CLAUDE_PATH" in */fixture-claude) ;; *) exit 10;; esac
+grep -q fixture "$XDG_DATA_HOME/opencode/auth.json"
+if grep -q other "$XDG_DATA_HOME/opencode/auth.json"; then exit 6; fi
+prompt=$(cat)
+if [ "$prompt" = hello ]; then
+ grep -q demo "$OPENCODE_CONFIG_DIR/skills/demo/SKILL.md"
+ grep -q rules "$OPENCODE_CONFIG_DIR/instruction-0.md"
+ grep -q safe "$OPENCODE_CONFIG_DIR/opencode.json"
+ if grep -q hidden "$OPENCODE_CONFIG_DIR/opencode.json"; then exit 7; fi
+ echo '{"sessionID":"ses_trial","type":"text","part":{"text":"answer"}}'
+else
+ test ! -e "$OPENCODE_CONFIG_DIR/skills/demo"
+ printf '%s' "$prompt" | grep -q 'Candidate A'
+ if printf '%s' "$prompt" | grep -q plain; then exit 8; fi
+ grep -q '"opencode":' "$XDG_DATA_HOME/opencode/auth.json"
+ grep -q from-db-fixture "$XDG_DATA_HOME/opencode/auth.json"
+ echo '{"sessionID":"ses_judge","type":"text","part":{"text":"[{\\\\"label\\\\":\\\\"Candidate A\\\\",\\\\"score\\\\":8,\\\\"reason\\\\":\\\\"ok\\\\"}]"}}'
+fi
+`,
+  );
+  chmodSync(bin, 0o700);
+  expect(cli("validate", "demo", "--variants", "plain", "--panel", "jury")).toContain("Valid");
+  expect(
+    JSON.parse(cli("run", "demo", "--variants", "plain", "--dry-run", "--reps", "2")),
+  ).toHaveLength(2);
+  expect(existsSync(join(root, "runs"))).toBe(false);
+  expect(cli("run", "demo", "--variants", "plain")).toContain("completed");
+  const [run] = readdirSync(join(root, "runs"));
+  expect(cli("run", "--resume", run)).toContain("0 pending");
+  const db = new Database(join(home, "data/opencode/opencode.db"), { create: true });
+  db.run("CREATE TABLE credential(integration_id,active,time_created,value)");
+  db.run(
+    `INSERT INTO credential VALUES ('opencode',1,1,'{"type":"key","key":"from-db-fixture"}'),('opencode',0,2,'{"type":"key","key":"other"}')`,
+  );
+  db.close();
+  expect(cli("grade", run, "--panel", "jury")).toContain("1 grades");
+  expect(cli("grade", run, "--panel", "jury")).toContain("0 grades");
+  const report = JSON.parse(cli("report", run, "--format", "json"));
+  expect(report.variants[0]).toMatchObject({ passed: 1, score: { mean: 8 } });
+  expect(cli("report", run, "--promote")).toBe(
+    readFileSync(join(root, "reports", run + ".md"), "utf8"),
+  );
+});
+
+test("personal launch records partial timeout and stream errors; resume skips both", () => {
+  const office = fixture(),
+    root = join(office, "evals"),
+    bin = join(office, "opencode");
+  write(join(root, "suites/sample/cases/one.yaml"), "id: slow\nprompt: slow");
+  write(join(root, "suites/sample/cases/two.yaml"), "id: error\nprompt: error");
+  write(join(root, "variants/p.yaml"), "id: p\nmodel: test/local\nenvironment: {kind: personal}");
+  write(
+    bin,
+    `#!/bin/sh
+case "$*" in *--standalone*) exit 1;; esac
+if [ "$(cat)" = slow ]; then
+ echo '{"sessionID":"ses_slow","type":"text","part":{"text":"partial"}}'
+ sleep 20
+else
+ echo '{"sessionID":"ses_error","type":"error","error":{"message":"rejected"}}'
+fi`,
+  );
+  chmodSync(bin, 0o700);
+  function cli(...args: Array<string>) {
+    return Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), ...args], {
+      cwd: office,
+      env: {
+        HOME: office,
+        PATH: office + ":" + process.env.PATH,
+        OFFICE_EVALS_DEFAULT_TIMEOUT: "1",
+      },
+    });
+  }
+  const first = cli("run", "sample", "--variants", "p", "--concurrency", "2");
+  expect(first.exitCode).toBe(1);
+  const [run] = readdirSync(join(root, "runs"));
+  const s = store(root, id(run));
+  const [failed, slow] = s.trials();
+  expect(failed.outcome).toMatchObject({ status: "failed", exitCode: 0 });
+  expect(slow.outcome).toMatchObject({ status: "timed_out", sessionId: "ses_slow" });
+  if (slow.outcome.status !== "timed_out" || !slow.outcome.partialOutputPath) {
+    throw Error("Missing partial output");
+  }
+  expect(readFileSync(s.path(slow.outcome.partialOutputPath), "utf8")).toBe("partial");
+  expect(cli("run", "--resume", run).stdout.toString()).toContain("0 pending");
+});
