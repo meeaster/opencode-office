@@ -47,7 +47,15 @@ export type SessionTreeMetrics = {
   errors: number;
   partial: boolean;
 };
+export type QuotaExhausted = {
+  status: "quota_exhausted";
+  provider: string;
+  model: string;
+  wallMs: number;
+  message: string;
+};
 export type TrialOutcome =
+  | QuotaExhausted
   | {
       status: "completed";
       sessionId: string;
@@ -66,11 +74,13 @@ export type Check = {
   wallMs: number;
   output: string;
 };
-export type GradeRecord = {
+export type GradePlan = {
   panel: Id;
   judge: Judge;
   seed: number;
   processRef: string;
   unblind: Record<string, string>;
-  scores: Array<{ trialKey: string; score: number; reason: string }>;
 };
+export type Score = { trialKey: string; score: number; reason: string };
+export type GradeRecord = GradePlan &
+  ({ status?: "completed"; scores: Array<Score> } | (QuotaExhausted & { scores: readonly [] }));

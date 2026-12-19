@@ -184,6 +184,9 @@ test("operational reliability includes all attempts, missing cost and ungraded t
   const result = audit([{ ...r, trials, grades: [] }]);
   expect(result.ops).toEqual({
     trials: 4,
+    quotaExhausted: 0,
+    quotaExhaustedGrades: 0,
+    quotaExhaustedVotes: 0,
     completionRate: 0.5,
     timeoutRate: 0.25,
     failureRate: 0.25,

@@ -1,3 +1,4 @@
+import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
 import type { Trial, Check, GradeRecord, Id } from "./types.ts";
 
@@ -22,7 +23,9 @@ export function aggregateRun(
   const panels = [...new Set(selected.map((g) => g.panel))].sort();
   const variants = [...new Set(trials.map((t) => t.variantId))].sort().map((variant) => {
     const rows = trials.filter((t) => t.variantId === variant);
-    const keys = new Set(rows.map(trialKey));
+    const keys = new Set(
+      rows.flatMap((t) => (t.outcome.status === "completed" ? [trialKey(t)] : [])),
+    );
     const results = checks.filter((c) => keys.has(c.trialKey));
     const metrics = rows.flatMap((t) =>
       t.outcome.status === "completed" ? [t.outcome.metrics] : [],
@@ -46,6 +49,7 @@ export function aggregateRun(
       attempts: rows.length,
       completed: metrics.length,
       failed: rows.filter((t) => t.outcome.status === "failed").length,
+      quotaExhausted: rows.filter((t) => t.outcome.status === "quota_exhausted").length,
       timedOut: rows.filter((t) => t.outcome.status === "timed_out").length,
       wallMs: stats(rows.map((t) => t.outcome.wallMs)),
       checks: results.length,
@@ -71,7 +75,7 @@ export function aggregateRun(
       partial: metrics.some((m) => m.partial) || metrics.length !== rows.length,
     };
   });
-  return { variants, trials, checks, grades: selected, panels };
+  return { variants, trials, checks, grades: selected, panels, ...quotaCounts(trials, selected) };
 }
 type Report = ReturnType<typeof aggregateRun>;
 export function formatJsonReport(r: Report) {
@@ -96,16 +100,19 @@ export function formatMarkdownReport(r: Report) {
       }),
       "",
     ]),
+    `Quota exhausted: ${r.quotaExhausted} trials, ${r.quotaExhaustedGrades} judge requests (${r.quotaExhaustedVotes} votes).`,
+    "",
     "## Trials",
     "",
-    "Variant | Completed / attempts | Failed | Timeout | Mean ms | Checks passed | Reported USD | Estimated USD | Partial",
-    "---|---|---|---|---|---|---|---|---",
+    "Variant | Completed / attempts | Failed | Timeout | Quota exhausted | Mean ms | Checks passed | Reported USD | Estimated USD | Partial",
+    "---|---|---|---|---|---|---|---|---|---",
     ...r.variants.map((v) =>
       [
         v.variant,
         `${v.completed}/${v.attempts}`,
         v.failed,
         v.timedOut,
+        v.quotaExhausted,
         v.wallMs?.mean.toFixed(0),
         `${v.passed}/${v.checks}`,
         v.reportedCost.toFixed(4),

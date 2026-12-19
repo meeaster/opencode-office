@@ -1,3 +1,4 @@
+import { providerOf } from "../core/quota.ts";
 import { object } from "../core/parse.ts";
 import { Database } from "bun:sqlite";
 import {
@@ -290,7 +291,7 @@ async function isolated(
   seconds: number,
 ): Promise<NodeJS.ProcessEnv> {
   const dir = join(home, "config/opencode");
-  const provider = modelRef.split("/")[0];
+  const provider = providerOf(modelRef);
   const model = modelRef.slice(provider.length + 1).split("#")[0];
   const { skills, instructions, servers } = resources(office, e);
   mkdirSync(dir, { recursive: true });
@@ -372,12 +373,78 @@ async function isolated(
   }
   return env;
 }
+// OpenCode 2.6 emits the same provider error on terminal errors and scheduled retries.
+// Keep raw provider responses (which can include request details) out of saved quota messages.
+export function quotaSignal(source: "stdout" | "stderr", line: string) {
+  let text = line;
+  if (source === "stdout") {
+    try {
+      const event = object(JSON.parse(line));
+      if (event.type !== "error" && event.type !== "retry") {
+        return;
+      }
+      const error = fields(event.error);
+      const data = fields(error.data);
+      const response = fields(error.response);
+      for (const code of [
+        error.status,
+        error.statusCode,
+        data.statusCode,
+        data.status,
+        response.status,
+      ]) {
+        if (code === 402 || code === 429 || code === "402" || code === "429") {
+          return `HTTP ${code}`;
+        }
+      }
+      if (
+        typeof error.type === "string" &&
+        /^provider\.(quota|rate-limit|(?:free|go|budget|model-budget|chatgpt|chatgpt-workspace)-limit)$/.test(
+          error.type,
+        )
+      ) {
+        return error.type;
+      }
+      text = [
+        event.error,
+        event.message,
+        error.type,
+        error.name,
+        error.code,
+        error.message,
+        data.message,
+        data.responseBody,
+        response.body,
+      ]
+        .filter((v) => typeof v === "string")
+        .join(" ");
+    } catch {
+      return;
+    }
+  }
+  const status =
+    /(?:^|\b(?:HTTP(?:\/[\d.]+)?|status(?:\s*code)?|error|code)["']?\s*[:=]?\s*)(402|429)\b/im.exec(
+      text,
+    );
+  if (status) {
+    return `HTTP ${status[1]}`;
+  }
+  if (
+    /\b(?:quota(?:\s*(?:exceeded|exhausted))?|rate\s*limit(?:ed|ing|error)?|(?:usage|subscription|spend|budget)\s*limit|resource\s*exhausted|insufficient\s+credits?|credit balance is too low|too many requests|payment required)\b/i.test(
+      text.replaceAll(/[-_]/g, " "),
+    )
+  ) {
+    return "Provider quota or rate limit";
+  }
+}
+
 export async function invoke(
   office: string,
   cwd: string,
   v: Variant,
   prompt: string,
   seconds: number,
+  onQuota?: (model: string) => void,
 ) {
   const e = v.environment;
   const home = e.kind === "minimal" ? mkdtempSync("/tmp/opencode/eval-home-") : undefined;
@@ -397,7 +464,41 @@ export async function invoke(
       ...(v.agent ? ["--agent", v.agent] : []),
       ...(home ? ["--standalone"] : []),
     ];
-    const result = await execute(command, args, cwd, env, seconds, prompt);
+    const provider = providerOf(v.model);
+    let message: string | undefined;
+    let pending = "",
+      diagnostics = "";
+    function detect(source: "stdout" | "stderr", line: string) {
+      if (!message) {
+        message = quotaSignal(source, line);
+        if (message) {
+          onQuota?.(v.model);
+        }
+      }
+      return !!message;
+    }
+    const result = await execute(command, args, cwd, env, seconds, prompt, (source, chunk) => {
+      if (source === "stderr") {
+        const text = diagnostics + chunk;
+        diagnostics = text.slice(-256);
+        return detect(source, text);
+      }
+      const lines = (pending + chunk).split("\n");
+      pending = lines.pop() ?? "";
+      return lines.some((line) => detect(source, line));
+    });
+    if (pending) {
+      detect("stdout", pending);
+    }
+    if (message) {
+      return {
+        status: "quota_exhausted" as const,
+        provider,
+        model: v.model,
+        wallMs: result.wallMs,
+        message,
+      };
+    }
     let sessionId: string | undefined,
       error = "",
       output = "";
@@ -457,7 +558,7 @@ export function capture(
   result: Awaited<ReturnType<typeof invoke>>,
   save: (data: string) => string,
 ): TrialOutcome {
-  if (result.status === "failed") {
+  if (result.status === "failed" || result.status === "quota_exhausted") {
     return result;
   }
   if (result.status === "timed_out") {

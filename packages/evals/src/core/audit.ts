@@ -1,3 +1,4 @@
+import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
 import type { Check, GradeRecord, Id, RunSpec, Trial } from "./types.ts";
 
@@ -54,7 +55,12 @@ function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
       throw Error(`Unknown variant for ${runId}/${key}`);
     }
     // Each judge model has equal weight on a trial, regardless of regrading.
-    const judges = [...Map.groupBy(votes.get(key) ?? [], (v) => v.model)].map(([judge, rows]) => {
+    const judges = [
+      ...Map.groupBy(
+        trial.outcome.status === "completed" ? (votes.get(key) ?? []) : [],
+        (v) => v.model,
+      ),
+    ].map(([judge, rows]) => {
       const scores = rows.map((v) => v.score);
       return { judge, scores, score: sum(scores) / scores.length };
     });
@@ -258,7 +264,13 @@ export function audit(runs: ReadonlyArray<RunSnapshot>) {
     judges,
     cases: batches.flatMap(caseSignal),
     checkAlignment: alignment(rows),
-    ops: reliability(rows),
+    ops: {
+      ...reliability(rows),
+      ...quotaCounts(
+        rows.map((r) => r.trial),
+        runs.flatMap((r) => r.grades),
+      ),
+    },
     models,
   };
 }
@@ -286,6 +298,8 @@ export function formatAuditMarkdown({
     "",
     `Runs: ${runIds.join(", ") || "none"}`,
     `Trials: ${ops.trials} · completed ${pct(ops.completionRate)} · timeout ${pct(ops.timeoutRate)} · failed ${pct(ops.failureRate)} · partial cost ${pct(ops.partialCostRate)} · wall ms p50/max ${ops.p50WallMs ?? "—"}/${ops.maxWallMs ?? "—"}`,
+    "",
+    `Quota exhausted: ${ops.quotaExhausted} trials, ${ops.quotaExhaustedGrades} judge requests (${ops.quotaExhaustedVotes} votes).`,
     "",
     "## Judges",
     "",

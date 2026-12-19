@@ -1,4 +1,4 @@
-import type { Rubric } from "./types.ts";
+import type { Rubric, GradePlan, Panel } from "./types.ts";
 export function buildBlindBundles(
   trials: ReadonlyArray<{ trialKey: string; output: string; diff?: string }>,
   rubric: Rubric | undefined,
@@ -25,4 +25,25 @@ export function buildBlindBundles(
     return { label, output, diff };
   });
   return { bundle: { rubric, processRef, candidates }, unblind };
+}
+
+export function gradeKey({ panel, judge, seed, processRef, unblind }: GradePlan) {
+  return JSON.stringify([panel, judge.id, judge.model, judge.agent, seed, processRef, unblind]);
+}
+
+export function* planGrades(
+  candidates: Parameters<typeof buildBlindBundles>[0],
+  rubric: Rubric | undefined,
+  panel: Panel,
+  processRef: string,
+  seed: number,
+  completed: ReadonlySet<string>,
+) {
+  for (const [index, judge] of panel.judges.entries()) {
+    const { bundle, unblind } = buildBlindBundles(candidates, rubric, processRef, seed + index);
+    const plan = { panel: panel.id, judge, seed: seed + index, processRef, unblind };
+    if (!completed.has(gradeKey(plan))) {
+      yield { plan, bundle };
+    }
+  }
 }

@@ -1,3 +1,4 @@
+import { providerLimits } from "./core/quota.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -17,13 +18,15 @@ import { grade } from "./adapters/judges.ts";
 function print(line: string) {
   process.stdout.write(line + "\n");
 }
+const limits = providerLimits();
 const help = `office-eval validate <suite> [--variants v1,v2] [--panel name]
 office-eval run <suite> --variants v1,v2 [--reps N] [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval grade <run-id> --panel name [--process-ref path] [--seed N]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]
-office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]`;
+office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
+Exit 3: quota exhausted. Work for that provider stops. Only resume or regrade after owner approval.`;
 const office = resolve(process.env.OFFICE_DIR || process.cwd());
 const root = join(office, "evals");
 const suiteDir = (suite: Id) => join(root, "suites", suite);
@@ -97,13 +100,16 @@ async function run(
       if (!c || !variant) {
         throw Error("Invalid matrix cell");
       }
+      if (limits.skip(variant.model)) {
+        continue;
+      }
       const start = performance.now();
       let outcome: TrialOutcome;
       let checks: Array<Check> = [];
       try {
         const w = workspace(office, suite, runId, "cell", c);
         try {
-          const result = await invoke(office, w.dir, variant, c.prompt, timeout);
+          const result = await invoke(office, w.dir, variant, c.prompt, timeout, limits.block);
           outcome = capture(result, (body) => storage.artifact(key, "output", body));
           if (outcome.status === "completed") {
             const diff = w.diff();
@@ -263,7 +269,7 @@ async function main() {
       throw Error("Expected integer seed");
     }
     print(
-      `Recorded ${await grade(office, store(root, id(target)), p.value, p.reference, seed, timeout)} grades`,
+      `Recorded ${await grade(office, store(root, id(target)), p.value, p.reference, seed, timeout, limits)} grades`,
     );
     return;
   }
@@ -311,4 +317,12 @@ try {
 } catch (error) {
   process.stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
   process.exitCode = 1;
+} finally {
+  for (const [provider, stop] of limits.stops) {
+    const unit = process.argv[2] === "grade" ? "votes" : "cells";
+    process.stderr.write(
+      `Quota exhausted: provider ${provider}, model ${stop.model}; skipped ${stop.skipped} ${unit}. Await owner approval before resuming.\n`,
+    );
+    process.exitCode = 3;
+  }
 }

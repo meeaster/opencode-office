@@ -3,6 +3,7 @@ import type {
   TrialOutcome,
   Trial,
   GradeRecord,
+  QuotaExhausted,
   Check,
   Case,
   Environment,
@@ -210,10 +211,30 @@ function string(value: unknown) {
   }
   return value;
 }
+function quota(o: Record<string, Json>): QuotaExhausted {
+  const provider = text(o.provider, "provider");
+  const model = text(o.model, "model");
+  if (
+    !model.startsWith(`${provider}/`) ||
+    provider.includes("/") ||
+    model.length <= provider.length + 1
+  ) {
+    fail("Invalid quota provider/model");
+  }
+  return {
+    status: "quota_exhausted",
+    provider,
+    model,
+    wallMs: number(o.wallMs),
+    message: text(o.message, "quota message"),
+  };
+}
 function outcome(value: unknown): TrialOutcome {
   const o = object(value);
   const wallMs = number(o.wallMs);
   switch (o.status) {
+    case "quota_exhausted":
+      return quota(o);
     case "timed_out":
       return {
         status: o.status,
@@ -288,7 +309,7 @@ export function parseChecks(value: unknown): Array<Check> {
 }
 export function parseGrade(value: unknown): GradeRecord {
   const g = object(value);
-  return {
+  const plan = {
     panel: id(g.panel),
     judge: judge(g.judge),
     seed: number(g.seed),
@@ -296,6 +317,18 @@ export function parseGrade(value: unknown): GradeRecord {
     unblind: Object.fromEntries(
       Object.entries(object(g.unblind)).map(([label, key]) => [label, string(key)]),
     ),
+  };
+  if (g.status === "quota_exhausted") {
+    if (g.model !== plan.judge.model || !Array.isArray(g.scores) || g.scores.length) {
+      fail("Invalid quota grade");
+    }
+    return { ...plan, ...quota(g), scores: [] as const };
+  }
+  if (g.status !== undefined && g.status !== "completed") {
+    fail("Unknown grade status");
+  }
+  return {
+    ...plan,
     scores: list(g.scores, (v) => {
       const s = object(v);
       return { trialKey: string(s.trialKey), score: number(s.score), reason: string(s.reason) };

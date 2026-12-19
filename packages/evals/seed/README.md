@@ -46,8 +46,14 @@ office-eval report RUN_ID --panel default
 office-eval report RUN_ID --format md --promote
 ```
 
-`--case` and `--variant` narrow a run. Resume skips every recorded attempt,
-including failures and timeouts. Run only one writer per run ID. Start a new
+`--case` and `--variant` narrow a run. Resume skips completed trials,
+failures and timeouts. Exit 3 means quota exhausted (including HTTP 402/429).
+New work for that provider stops; other planned providers and in-flight work
+can finish. Stop and ask the owner. Never automatically retry, substitute
+another model or fall back to a paid API. Once approved, use the same
+`run --resume` or `grade` inputs to pick up quota-blocked and unstarted work.
+A successful retry replaces the quota marker; a judge request can cover
+several votes. Run only one writer per run ID. Start a new
 run after changing inputs. Case and variant definitions and resolved commits
 are saved; keep packet files, checks, instructions and skills unchanged between
 attempts. Retrying the same panel skips completed votes. Use a new seed for another round. The process reference is relative to `evals/`;

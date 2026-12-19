@@ -1,3 +1,4 @@
+import { gradeKey } from "../core/blind.ts";
 import { id, parseSpec, parseTrial, parseChecks, parseGrade } from "../core/parse.ts";
 import {
   existsSync,
@@ -65,7 +66,8 @@ export function store(root: string, run: Id) {
     trials: () => records("trials", parseTrial),
     checks: () => records("checks", parseChecks).flat(),
     saveGrade(g: GradeRecord) {
-      save(`grades/${crypto.randomUUID()}`, g);
+      // Replace the quota marker atomically when the owner resumes the same vote.
+      save(`grades/${new Bun.CryptoHasher("sha256").update(gradeKey(g)).digest("hex")}`, g);
     },
     grades: () => records("grades", parseGrade),
     artifact(key: string, kind: "output" | "diff", body: string) {
