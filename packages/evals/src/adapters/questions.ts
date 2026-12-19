@@ -94,7 +94,6 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
   const { pricing } = pricingContext();
   return inputs(root, selected).flatMap(({ questions: group, catalog }) =>
     group.map((q) => {
-      const { cells, estUsd } = planIncrement([{ questions: [q], catalog }], runs, pricing, budget);
       const fingerprint = cache
         ? new Bun.CryptoHasher("sha256").update(JSON.stringify([q, runs, catalog])).digest("hex")
         : "";
@@ -102,6 +101,12 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
       const detail =
         prior?.fingerprint === fingerprint ? prior.detail : evaluateQuestion(q, runs, catalog);
       cache?.set(q.id, { fingerprint, detail });
+      const { cells, estUsd } = planIncrement(
+        [{ questions: [q], catalog, details: new Map([[q.id, detail]]) }],
+        runs,
+        pricing,
+        budget,
+      );
       return { ...detail, nextIncrement: { cells, estUsd } };
     }),
   );

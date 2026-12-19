@@ -256,3 +256,9 @@ Audit flags `saturated_defect_recall` when every vote for at least two
 variants found all defects on the saved key. This is independent of score
 spread. Questions using defect evidence skip further repetition requests
 for these cases. Their evidence minimums still apply.
+
+The planner prioritizes cases that address the criteria limiting confidence,
+then cells shared across questions, then lower estimated cost. Alarm criteria
+need clean controls; recall needs known defects. Ranking prioritizes the
+missing kind when only one is missing. Provisional controls can collect
+evidence while their confirmation remains an open gap.

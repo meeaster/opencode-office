@@ -2,6 +2,7 @@ import { judgeCosts } from "./costs.ts";
 import type { Pricing } from "./metrics.ts";
 import { summarizeSessionTree } from "./metrics.ts";
 import {
+  evaluateQuestion,
   historicalCase,
   includesCase,
   matches,
@@ -9,13 +10,17 @@ import {
   saturatedCases,
   select,
 } from "./questions.ts";
-import type { Catalog } from "./questions.ts";
+import type { Catalog, QuestionDetail } from "./questions.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
 import type { Case, Id, Panel, Variant, Cell, SessionTreeMetrics } from "./types.ts";
 import { nextReps } from "./matrix.ts";
 
-export type SuiteInput = { questions: Array<Question>; catalog: Catalog };
+export type SuiteInput = {
+  questions: Array<Question>;
+  catalog: Catalog;
+  details?: ReadonlyMap<Id, QuestionDetail>;
+};
 type Estimate = { usd: number; source: "observed" | "repriced" };
 type PlannedCell = Cell & { model: string; questions: Array<Id>; subject: Estimate };
 type Bundle = {
@@ -101,6 +106,26 @@ function estimates(runs: ReadonlyArray<RunSnapshot>, catalog: Catalog, pricing: 
   return { subject, vote };
 }
 
+function bindingCases(q: Question, detail: QuestionDetail) {
+  const rule = q.settle.criteria.find((c) => c.id === detail.confidence.limitedBy.criterionId);
+  if (!rule) {
+    throw Error("Missing limiting criterion");
+  }
+  if (rule.kind === "rank") {
+    const clean = detail.arms.some((a) => a.falseAlarmsPerClean === null);
+    const defects = detail.arms.some((a) => a.defectRecall === null);
+    if (clean !== defects) {
+      return clean ? "clean" : "defects";
+    }
+  }
+  if (rule.kind === "retain" || ("measure" in rule && rule.measure === "defect_recall")) {
+    return "defects";
+  }
+  if ("measure" in rule && rule.measure.includes("alarm")) {
+    return "clean";
+  }
+  return "all";
+}
 function opportunities(
   input: SuiteInput,
   history: ReadonlyArray<RunSnapshot>,
@@ -154,24 +179,41 @@ function opportunities(
       );
       return [{ task, count }];
     });
+    const detail = input.details?.get(q.id) ?? evaluateQuestion(q, runs, catalog);
+    const binding = bindingCases(q, detail);
     const complete = counts.filter((c) => c.count >= q.settle.minReps).length;
-    if (complete >= q.settle.minCases) {
+    if (
+      complete >= q.settle.minCases &&
+      (binding === "all" || counts.some((c) => c.task.expect?.kind === binding && c.count > 0))
+    ) {
       return [];
     }
-    return [{ q, variants, panels, counts, saturated, remaining: q.settle.minCases - complete }];
+    return [
+      {
+        q,
+        variants,
+        panels,
+        counts,
+        saturated,
+        binding,
+        remaining: Math.max(1, q.settle.minCases - complete),
+      },
+    ];
   });
   const options: Array<{
     bundle: Bundle;
     shared: number;
     closing: number;
-    provisional: boolean;
-    fresh: boolean;
+    binding: number;
     depth: number;
     targets: typeof active;
   }> = [];
   let unknown = false;
   for (const task of catalog.cases) {
-    const involved = active.filter((a) => includesCase(a.q, task) && !a.saturated.has(task.id));
+    const involved = active.filter((a) => includesCase(a.q, task));
+    if (involved.some((a) => a.saturated.has(task.id))) {
+      continue;
+    }
     if (!involved.length) {
       continue;
     }
@@ -252,8 +294,8 @@ function opportunities(
         closing,
         depth,
         targets,
-        provisional: task.expect?.kind === "clean" && !!task.expect.provisional,
-        fresh: depth === 0 && cells.every((c) => c.rep === 1),
+        binding: targets.filter((a) => a.binding === "all" || a.binding === task.expect?.kind)
+          .length,
       });
     }
   }
@@ -287,11 +329,10 @@ export function planIncrement(
     );
     eligible.sort(
       (a, b) =>
-        Number(a.provisional) - Number(b.provisional) ||
-        b.closing - a.closing ||
+        b.binding - a.binding ||
         b.shared - a.shared ||
-        Number(b.fresh) - Number(a.fresh) ||
         a.bundle.estUsd - b.bundle.estUsd ||
+        b.closing - a.closing ||
         a.bundle.caseId.localeCompare(b.bundle.caseId),
     );
     const best = eligible[0];

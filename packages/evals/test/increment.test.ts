@@ -263,3 +263,42 @@ console.error("HTTP 429");`,
     rmSync(office, { recursive: true, force: true });
   }
 });
+
+test("the limiting alarm criterion outranks cheaper defects, including for ranking and provisional controls", () => {
+  const cases = catalog.cases.map((c) => ({
+    ...c,
+    expect:
+      c.id === "big"
+        ? { kind: "clean" as const, provisional: true }
+        : { kind: "defects" as const, defects: [{ id: id("bug"), description: "bug" }] },
+  }));
+  const graded = {
+    ...snapshot,
+    spec: { ...spec, cases },
+    grades: snapshot.grades.map((g) => ({
+      ...g,
+      status: "completed" as const,
+      scores: g.scores.map((s) => ({
+        ...s,
+        defects: [{ id: id("bug"), found: true }],
+        falseAlarms: [],
+      })),
+    })),
+  };
+  const alarms = parseQuestion(
+    raw.replace("measure: score", "measure: false_alarms").replace("op: gt", "op: lte"),
+  );
+  const rank = parseQuestion(
+    raw.replace(/- \{id: score.*$/m, "- {id: rank, kind: rank, text: Winner, tiePoints: 0.5}"),
+  );
+  for (const q of [alarms, rank]) {
+    const suite = { questions: [q], catalog: { ...catalog, cases } };
+    const plan = planIncrement([suite], [graded], {}, 1);
+    expect(plan.groups.map((g) => g.caseId)).toEqual([id("big")]);
+    expect(plan.groups[0].cells.every((c) => c.subject.source === "observed")).toBe(true);
+    const more = { ...suite, questions: [{ ...q, settle: { ...q.settle, minReps: 2 } }] };
+    expect(planIncrement([more], [graded], {}, 5).groups.some((g) => g.caseId === "done")).toBe(
+      false,
+    );
+  }
+});
