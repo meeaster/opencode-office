@@ -4,7 +4,16 @@ export type Location = Id | `/${string}`;
 export type Rubric = { criteria: Array<string>; notes?: string };
 export type Expectation =
   | { kind: "clean"; provisional?: boolean }
-  | { kind: "defects"; defects: Array<{ id: Id; description: string }> };
+  | {
+      kind: "defects";
+      defects: Array<{
+        id: Id;
+        description: string;
+        evidence?: string;
+        addedAfter?: Id;
+        reason?: string;
+      }>;
+    };
 export type FalseAlarm = { severity: "important" | "nit"; text: string };
 export type Findings =
   | { defects?: never; falseAlarms?: never }

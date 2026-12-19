@@ -242,3 +242,8 @@ criterion limits the question. Missing measurements score zero. History
 uses record creation times (file modification times for older evidence),
 with up to 64 chronological points. This measures robustness to more of
 the same evidence; it cannot establish representativeness or judge accuracy.
+
+When correcting a known defect list, record the fix in the defect's
+`evidence`, the last run under the prior key in `addedAfter`, and the
+`reason`. Judges see the defect ID and description only. Runs keep their
+saved expectations and grades.

@@ -132,8 +132,17 @@ function expectation(x: unknown): Expectation {
     fail("Invalid expectation");
   }
   const defects = named(e.defects, (v) => {
-    const d = object(v, "id description");
-    return { id: id(d.id), description: text(d.description, "description") };
+    const d = object(v, "id description evidence addedAfter reason");
+    if (d.addedAfter !== undefined && (d.evidence === undefined || d.reason === undefined)) {
+      fail("A revised defect needs evidence and a reason");
+    }
+    return {
+      id: id(d.id),
+      description: text(d.description, "description"),
+      evidence: d.evidence === undefined ? undefined : text(d.evidence, "evidence"),
+      addedAfter: d.addedAfter === undefined ? undefined : id(d.addedAfter),
+      reason: d.reason === undefined ? undefined : text(d.reason, "reason"),
+    };
   });
   if (!defects.length) {
     fail("Empty defects");

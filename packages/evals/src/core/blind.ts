@@ -25,7 +25,11 @@ export function buildBlindBundles(
     unblind[label] = trialKey;
     return { label, output, diff };
   });
-  return { bundle: { expect, rubric, processRef, candidates }, unblind };
+  const key =
+    expect?.kind === "defects"
+      ? { ...expect, defects: expect.defects.map(({ id, description }) => ({ id, description })) }
+      : expect;
+  return { bundle: { expect: key, rubric, processRef, candidates }, unblind };
 }
 
 export function gradeKey({ panel, judge, seed, processRef, unblind }: GradePlan) {

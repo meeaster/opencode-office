@@ -543,3 +543,36 @@ test("history groups simultaneous evidence, sorts by creation and excludes futur
   expect(history).toHaveLength(64);
   expect(history.at(-1)?.at).toBe(70);
 });
+
+test("answer key amendments keep provenance outside the blind prompt and preserve prior keys", () => {
+  const original = spec.cases[0];
+  const amendment = {
+    id: "z",
+    description: "missing install step",
+    addedAfter: "prior",
+    reason: "incomplete",
+    evidence: "later fix",
+  };
+  const revised = parseCase({
+    ...original,
+    expect: {
+      kind: "defects",
+      defects: [...(original.expect?.kind === "defects" ? original.expect.defects : []), amendment],
+    },
+  });
+  expect(revised.expect).toMatchObject({ defects: [{ id: "x" }, { id: "y" }, amendment] });
+  const { bundle } = buildBlindBundles([], undefined, "", 1, revised.expect);
+  expect(JSON.stringify(bundle)).toContain("missing install step");
+  expect(JSON.stringify(bundle)).not.toContain("prior");
+  expect(JSON.stringify(bundle)).not.toContain("later fix");
+  expect(
+    evaluateQuestion(parseQuestion(raw), [run()], { ...catalog, cases: [revised, spec.cases[1]] })
+      .arms[0].defectRecall,
+  ).toBe(0.5);
+  expect(() =>
+    parseCase({
+      ...original,
+      expect: { kind: "defects", defects: [{ ...amendment, evidence: undefined }] },
+    }),
+  ).toThrow();
+});
