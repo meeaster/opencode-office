@@ -1,3 +1,4 @@
+import { modelName } from "../src/core/model-name.ts";
 import type { Json } from "../src/core/types.ts";
 import { test, expect } from "bun:test";
 import {
@@ -427,4 +428,43 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     await server.stop(true);
     rmSync(officeDir, { recursive: true, force: true });
   }
+});
+
+test("criteria require paired case and rep minima before reporting a verdict", () => {
+  const q = parseQuestion(raw);
+  const two = { ...q, settle: { ...q.settle, minReps: 2 } };
+  const first = run(),
+    second = run("second", true);
+  const early = evaluateQuestion(two, [first], catalog);
+  expect(early.status).toBe("insufficient");
+  expect(early.criteria[1]).toMatchObject({ result: "insufficient", leaning: "toward_met" });
+  expect(early.criteria[1].detail).toContain("8.000 vs 7.500");
+  const unbalanced = {
+    ...second,
+    trials: second.trials.filter((t) => t.caseId === "bug" || t.variantId === "a"),
+  };
+  expect(evaluateQuestion(two, [first, unbalanced], catalog).criteria[1].result).toBe(
+    "insufficient",
+  );
+  expect(evaluateQuestion(two, [first, second], catalog).criteria[1].result).toBe("met");
+  const more = { ...q, settle: { ...q.settle, minCases: 3 } };
+  expect(evaluateQuestion(more, [second], catalog).criteria[0]).toMatchObject({
+    result: "insufficient",
+    leaning: "toward_not_met",
+  });
+  expect(evaluateQuestion(more, [], catalog).criteria[0]).not.toHaveProperty("leaning");
+});
+test("model labels preserve the model version and effort without exposing provider paths", () => {
+  expect(modelName("openai/gpt-6.2-sol#medium")).toBe("Sol 6.2 · medium");
+  expect(modelName("claude-agent/opus#medium")).toBe("Opus · medium");
+  const data = run();
+  const variants = spec.variants.map((v) => ({
+    ...v,
+    model: "openai/gpt-6.3-astra#medium",
+    axes: { model: id("astra") },
+  }));
+  const q = parseQuestion(documentFor([rank], { compare: { by: "model" } }));
+  expect(
+    evaluateQuestion(q, [{ ...data, spec: { ...spec, variants } }], catalog).arms[0].displayName,
+  ).toBe("Astra 6.3 · medium");
 });

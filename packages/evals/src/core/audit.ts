@@ -1,3 +1,4 @@
+import { modelName } from "./model-name.ts";
 import { judgeCosts, subjectCosts, money } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
@@ -247,6 +248,7 @@ export function audit(runs: ReadonlyArray<RunSnapshot>) {
   );
   const judges = [...Map.groupBy(observations(rows), (r) => r.judge)].map(([model, items]) => ({
     model,
+    displayName: modelName(model),
     ...judgeStats(items),
     ...judgeCosts(grades.get(model) ?? []),
   }));
@@ -264,7 +266,7 @@ export function audit(runs: ReadonlyArray<RunSnapshot>) {
           }
         : null;
       const asJudge = judges.find((j) => j.model === model) ?? null;
-      return { model, asSubject, asJudge };
+      return { model, displayName: modelName(model), asSubject, asJudge };
     });
   return {
     runIds: runs.map((r) => r.runId),

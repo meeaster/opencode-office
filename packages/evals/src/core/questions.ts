@@ -1,3 +1,4 @@
+import { modelName } from "./model-name.ts";
 import { trialKey } from "./matrix.ts";
 import { subjectCosts, judgeCosts } from "./costs.ts";
 import type { RunSnapshot } from "./audit.ts";
@@ -234,7 +235,7 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
         r.votes.flatMap(({ score }) =>
           recorded(r, score)
             ? (score.defects?.map((d) => ({
-                key: `${r.model} ${r.task.id}/${d.id}`,
+                key: `${modelName(r.model)} ${r.task.id}/${d.id}`,
                 found: d.found,
               })) ?? [])
             : [],
@@ -264,7 +265,7 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
       {
         pass:
           c.op === "lte" ? a <= b - c.margin : c.op === "gt" ? a > b + c.margin : a >= b + c.margin,
-        detail: `${model ?? c.arm}: ${a.toFixed(3)} vs ${b.toFixed(3)}`,
+        detail: `${model ? modelName(model) : c.arm}: ${a.toFixed(3)} vs ${b.toFixed(3)}`,
       },
     ];
   });
@@ -276,6 +277,32 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
     : missing;
 }
 
+function sufficient(q: Question, rule: Criterion, groups: Map<Id, Array<Row>>, keys: Set<Id>) {
+  const required =
+    rule.kind === "rank" ? [...keys] : "against" in rule ? [rule.arm, rule.against] : [rule.arm];
+  if (rule.kind === "rank" && required.length < 2) {
+    return false;
+  }
+  const byArm = required.map((key) => groups.get(key) ?? []);
+  const byModel = rule.kind === "compare" && rule.scope === "any_model";
+  const models = byModel ? [...new Set(byArm.flat().map((r) => r.model))] : [undefined];
+  return (
+    models.length > 0 &&
+    models.every((model) => {
+      const counts = byArm.map((rows) =>
+        Map.groupBy(
+          rows.filter((r) => !model || model === r.model),
+          (r) => r.task.id,
+        ),
+      );
+      return (
+        [...counts[0].keys()].filter((k) =>
+          counts.every((group) => (group.get(k)?.length ?? 0) >= q.settle.minReps),
+        ).length >= q.settle.minCases
+      );
+    })
+  );
+}
 export function evaluateQuestion(
   question: Question,
   snapshots: ReadonlyArray<RunSnapshot>,
@@ -286,7 +313,17 @@ export function evaluateQuestion(
   const runs = [...new Set(rows.map((r) => r.run))];
   const groups = Map.groupBy(rows, (r) => r.key);
   const arms = [...groups]
-    .map(([key, items]) => summarize(key, items))
+    .map(([key, items]) => {
+      const models = [...new Set(items.map((r) => r.model))].map((model) => ({
+        model,
+        displayName: modelName(model),
+      }));
+      return {
+        ...summarize(key, items),
+        displayName: q.compare.by === "model" ? models.map((m) => m.displayName).join(", ") : key,
+        models,
+      };
+    })
     .sort((a, b) => a.key.localeCompare(b.key));
   const { criteria: rules, minCases, minReps } = q.settle;
   const required = new Set(q.measures);
@@ -459,6 +496,19 @@ export function evaluateQuestion(
   }
   const criteria = rules.map((rule) => {
     const item = check(rule, groups);
+    if (!sufficient(q, rule, groups, keys)) {
+      if (!gaps.length) {
+        gap(`Need ${minCases} matched cases × ${minReps} reps for ${rule.id}.`);
+      }
+      if (item.result === "insufficient") {
+        return item;
+      }
+      return {
+        ...item,
+        result: "insufficient" as const,
+        leaning: item.result === "met" ? ("toward_met" as const) : ("toward_not_met" as const),
+      };
+    }
     const costMeasure =
       rule.kind === "rank" ? "total_cost" : "measure" in rule ? rule.measure : undefined;
     if (
@@ -552,7 +602,7 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
     "---|---|---|---|---|---|---|---|---",
     ...d.arms.map((a) =>
       [
-        a.key,
+        a.displayName,
         a.n,
         a.cases,
         a.reps,
@@ -564,7 +614,9 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
       ].join(" | "),
     ),
     "",
-    ...d.criteria.map((c) => `- ${c.result}: ${c.text} — ${c.detail}`),
+    ...d.criteria.map(
+      (c) => `- ${c.result}${"leaning" in c ? ` (${c.leaning})` : ""}: ${c.text} — ${c.detail}`,
+    ),
     ...d.gaps.map((g) => `- Gap: ${g.text} (${usd(g.estUsd, g.billing)})`),
     `Runs: ${d.runs.join(", ")}`,
     `Conclusion: ${d.conclusion ?? "pending"}`,

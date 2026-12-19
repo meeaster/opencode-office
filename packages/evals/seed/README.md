@@ -216,3 +216,5 @@ severities per clean review vote, `important_false_alarms` counts only important
 ones. `cost_per_trial` covers subjects, `judge_cost_per_trial` covers judges
 and `total_cost` adds both. Gap estimates use observed rates; overlapping
 questions can share evidence. Missing evidence keeps the status insufficient.
+
+Before the minimum number of shared cases each has enough reps in every compared arm, the observed direction is only a leaning. The criterion remains `insufficient`.
