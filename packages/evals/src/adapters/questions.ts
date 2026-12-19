@@ -80,7 +80,11 @@ export function increment(root: string, ids: Array<Id>, budget: number) {
   );
   return { plan, suites };
 }
-export function questionDetails(root: string, target?: Id) {
+export type QuestionCache = Map<
+  Id,
+  { fingerprint: string; detail: ReturnType<typeof evaluateQuestion> }
+>;
+export function questionDetails(root: string, target?: Id, cache?: QuestionCache) {
   const selected = questions(root, target);
   if (!selected.length) {
     return [];
@@ -91,7 +95,14 @@ export function questionDetails(root: string, target?: Id) {
   return inputs(root, selected).flatMap(({ questions: group, catalog }) =>
     group.map((q) => {
       const { cells, estUsd } = planIncrement([{ questions: [q], catalog }], runs, pricing, budget);
-      return { ...evaluateQuestion(q, runs, catalog), nextIncrement: { cells, estUsd } };
+      const fingerprint = cache
+        ? new Bun.CryptoHasher("sha256").update(JSON.stringify([q, runs, catalog])).digest("hex")
+        : "";
+      const prior = cache?.get(q.id);
+      const detail =
+        prior?.fingerprint === fingerprint ? prior.detail : evaluateQuestion(q, runs, catalog);
+      cache?.set(q.id, { fingerprint, detail });
+      return { ...detail, nextIncrement: { cells, estUsd } };
     }),
   );
 }

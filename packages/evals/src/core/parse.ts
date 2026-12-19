@@ -401,6 +401,7 @@ function outcome(value: unknown): TrialOutcome {
 export function parseTrial(value: unknown): Trial {
   const t = object(value);
   return {
+    createdAt: t.createdAt === undefined ? undefined : number(t.createdAt),
     caseId: id(t.caseId),
     variantId: id(t.variantId),
     rep: positive(t.rep, "rep"),
@@ -425,6 +426,7 @@ export function parseChecks(value: unknown): Array<Check> {
 export function parseGrade(value: unknown): GradeRecord {
   const g = object(value);
   const plan = {
+    createdAt: g.createdAt === undefined ? undefined : number(g.createdAt),
     panel: id(g.panel),
     judge: judge(g.judge),
     seed: number(g.seed),

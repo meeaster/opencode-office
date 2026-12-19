@@ -231,3 +231,14 @@ or quota. A single request can exceed its estimate. Resume and grade commands
 are separate operations outside this budget. New runs reserve rep numbers
 across the suite. Set `OFFICE_EVALS_INCREMENT_BUDGET` for the question
 detail preview (default 2 USD).
+
+### Confidence
+
+Each criterion reports the lower of paired coverage and stability, rounded
+to 0–100. Coverage caps repetitions per case at the required count.
+Stability measures how often 1,000 seeded resamples of cases, repetitions
+and votes preserve the verdict, leaning or ranked winner. The least confident
+criterion limits the question. Missing measurements score zero. History
+uses record creation times (file modification times for older evidence),
+with up to 64 chronological points. This measures robustness to more of
+the same evidence; it cannot establish representativeness or judge accuracy.

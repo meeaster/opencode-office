@@ -1,3 +1,4 @@
+import type { QuestionCache } from "./questions.ts";
 import { questionDetails } from "./questions.ts";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
@@ -9,9 +10,10 @@ import { object } from "../core/parse.ts";
 
 function dependencies(officeDir: string): EvalApiDeps {
   const root = join(officeDir, "evals");
+  const cache: QuestionCache = new Map();
   const profiles = join(root, "models");
   return {
-    questions: (target) => questionDetails(root, target),
+    questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),
     loadRun: (runId) => loadRuns(root, [runId])[0],
     loadAllRuns: (ids, suite) => loadRuns(root, ids, suite),

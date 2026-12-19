@@ -87,7 +87,7 @@ export type TrialOutcome =
     }
   | { status: "timed_out"; sessionId?: string; wallMs: number; partialOutputPath?: string }
   | { status: "failed"; wallMs: number; exitCode: number | null; stderrTail: string };
-export type Trial = Cell & { outcome: TrialOutcome };
+export type Trial = Cell & { createdAt?: number; outcome: TrialOutcome };
 export type Check = {
   trialKey: string;
   id: Id;
@@ -103,8 +103,7 @@ export type GradePlan = {
   unblind: Record<string, string>;
 };
 export type Score = Findings & { trialKey: string; score: number; reason: string };
-export type GradeRecord = GradePlan &
-  (
+export type GradeRecord = GradePlan & { createdAt?: number } & (
     | {
         status?: "completed";
         scores: Array<Score>;

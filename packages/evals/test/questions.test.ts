@@ -468,3 +468,78 @@ test("model labels preserve the model version and effort without exposing provid
     evaluateQuestion(q, [{ ...data, spec: { ...spec, variants } }], catalog).arms[0].displayName,
   ).toBe("Astra 6.3 · medium");
 });
+
+test("confidence resamples the same cases on both sides, caps coverage and ignores unmatched cells", () => {
+  const q = parseQuestion(documentFor([compare]));
+  const r = run();
+  for (const [i, g] of r.grades.entries()) {
+    for (const score of g.scores) {
+      score.score -= i * 7;
+    }
+  }
+  const full = evaluateQuestion(q, [r], catalog);
+  expect(full.criteria[0].confidence).toEqual({ value: 100, stability: 100, coverage: 100 });
+  const larger = { ...q, settle: { ...q.settle, minCases: 4, minReps: 2 } };
+  const capped = evaluateQuestion(larger, [r], catalog);
+  expect(capped.confidence).toMatchObject({
+    value: 25,
+    limitedBy: { criterionId: "c0", factor: "coverage" },
+  });
+  expect(capped.criteria[0]).toMatchObject({ result: "insufficient", leaning: "toward_met" });
+  const trials = r.trials.filter((t) => t.caseId === "bug" || t.variantId === "a");
+  expect(evaluateQuestion(q, [{ ...r, trials }], catalog).criteria[0].confidence.coverage).toBe(50);
+});
+test("stability responds to rep and vote disagreement deterministically", () => {
+  const q = parseQuestion(documentFor([compare]));
+  const first = run(),
+    second = run("other");
+  for (const g of second.grades) {
+    for (const score of g.scores) {
+      score.score = score.score === 8 ? 7 : 7.5;
+    }
+  }
+  const votes = { ...first, grades: [...first.grades, ...second.grades] };
+  for (const runs of [[first, second], [votes]]) {
+    const d = evaluateQuestion(q, runs, catalog);
+    expect(d.confidence).toEqual(evaluateQuestion(q, runs, catalog).confidence);
+    expect(d.confidence.limitedBy.factor).toBe("stability");
+    expect(d.confidence.value).toBeGreaterThan(40);
+    expect(d.confidence.value).toBeLessThan(90);
+  }
+});
+test("the lowest criterion limits confidence and absent findings have a reason", () => {
+  const q = parseQuestion(documentFor([compare, retain]));
+  const d = evaluateQuestion(q, [run("legacy", false, true)], catalog);
+  expect(d.criteria[0].confidence.value).toBe(100);
+  expect(d.criteria[1].confidence.reason).toBeTruthy();
+  expect(d.confidence).toMatchObject({
+    value: 0,
+    limitedBy: { criterionId: "c1", factor: "stability" },
+  });
+  expect(summary(d).confidence).not.toHaveProperty("history");
+  expect(evaluateQuestion(q, [], catalog).confidence.value).toBe(0);
+});
+test("history groups simultaneous evidence, sorts by creation and excludes future votes", () => {
+  const q = parseQuestion(documentFor([compare]));
+  const r = run();
+  for (const t of r.trials) {
+    t.createdAt = t.caseId === "bug" ? 10 : 30;
+  }
+  r.grades[0].createdAt = 20;
+  r.grades[1].createdAt = 40;
+  const d = evaluateQuestion(q, [{ ...r, grades: [...r.grades].reverse() }], catalog);
+  expect(d.confidence.history.map((p) => p.at)).toEqual([10, 20, 30, 40]);
+  expect(d.confidence.history.slice(0, 2)).toEqual([
+    { at: 10, confidence: 0 },
+    { at: 20, confidence: 50 },
+  ]);
+  expect(d.confidence.history.at(-1)).toEqual({ at: 40, confidence: 100 });
+  const many = Array.from({ length: 70 }, (_, i) => ({
+    ...r,
+    trials: r.trials.map((t) => ({ ...t, createdAt: i + 1 })),
+    grades: [],
+  }));
+  const history = evaluateQuestion(q, many, catalog).confidence.history;
+  expect(history).toHaveLength(64);
+  expect(history.at(-1)?.at).toBe(70);
+});

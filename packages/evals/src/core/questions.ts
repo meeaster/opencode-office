@@ -1,3 +1,4 @@
+import { confidence, compared } from "./confidence.ts";
 import { modelName } from "./model-name.ts";
 import { trialKey } from "./matrix.ts";
 import { subjectCosts, judgeCosts } from "./costs.ts";
@@ -7,8 +8,8 @@ import type { Case, Variant, Id, Panel, Score, Trial, GradeRecord } from "./type
 
 export type Catalog = { cases: Array<Case>; variants: Array<Variant>; panels: Array<Panel> };
 type Vote = { score: Score; grade: GradeRecord };
-type Row = { run: Id; trial: Trial; model: string; key: Id; task: Case; votes: Array<Vote> };
-type Criterion = Question["settle"]["criteria"][number];
+export type Row = { run: Id; trial: Trial; model: string; key: Id; task: Case; votes: Array<Vote> };
+export type Criterion = Question["settle"]["criteria"][number];
 type Result = "met" | "not_met" | "insufficient";
 function mean(values: Array<number>) {
   return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
@@ -155,10 +156,11 @@ function measure(rows: Array<Row>, name: Question["measures"][number]) {
   if (!rows.length) {
     return null;
   }
+  if (name === "score") {
+    return mean(rows.flatMap((r) => r.votes.map((v) => v.score.score)));
+  }
   const a = summarize(rows[0].key, rows);
   switch (name) {
-    case "score":
-      return a.score;
     case "defect_recall":
       return a.defectRecall;
     case "false_alarms":
@@ -176,9 +178,9 @@ function measure(rows: Array<Row>, name: Question["measures"][number]) {
   }
 }
 function check(c: Criterion, groups: Map<Id, Array<Row>>) {
-  function result(pass: boolean | null, detail: string) {
+  function result(pass: boolean | null, detail: string, winner?: Id) {
     const outcome: Result = pass === null ? "insufficient" : pass ? "met" : "not_met";
-    return { id: c.id, text: c.text, result: outcome, detail };
+    return { id: c.id, text: c.text, result: outcome, detail, winner };
   }
   const missing = result(null, "Not recorded for all required arms.");
   if (c.kind === "rank") {
@@ -213,6 +215,7 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
     return result(
       true,
       `Winner: ${tied[0].key} (${tied.length > 1 ? "cost tie-break" : "quality"}).`,
+      tied[0].key,
     );
   }
   const left = groups.get(c.arm) ?? [];
@@ -278,8 +281,7 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
 }
 
 function sufficient(q: Question, rule: Criterion, groups: Map<Id, Array<Row>>, keys: Set<Id>) {
-  const required =
-    rule.kind === "rank" ? [...keys] : "against" in rule ? [rule.arm, rule.against] : [rule.arm];
+  const required = compared(rule, keys);
   if (rule.kind === "rank" && required.length < 2) {
     return false;
   }
@@ -494,8 +496,13 @@ export function evaluateQuestion(
   ) {
     gap("Judge pricing is partial.");
   }
-  const criteria = rules.map((rule) => {
-    const item = check(rule, groups);
+  const { criteria: ratings, overall } = confidence(q, rows, keys, (rule, sample) => {
+    const { result, winner } = check(rule, sample);
+    return result === "insufficient" ? null : (winner ?? result);
+  });
+  const criteria = rules.map((rule, i) => {
+    const { id, text, result, detail } = check(rule, groups);
+    const item = { id, text, result, detail, confidence: ratings[i] };
     if (!sufficient(q, rule, groups, keys)) {
       if (!gaps.length) {
         gap(`Need ${minCases} matched cases × ${minReps} reps for ${rule.id}.`);
@@ -536,7 +543,17 @@ export function evaluateQuestion(
           ? "not_met"
           : "mixed";
   const headline = q.conclusion ?? gaps[0]?.text ?? criteria.map((c) => c.detail).join("; ");
-  return { question, headline, arms, criteria, status, gaps, runs, conclusion: q.conclusion };
+  return {
+    confidence: overall,
+    question,
+    headline,
+    arms,
+    criteria,
+    status,
+    gaps,
+    runs,
+    conclusion: q.conclusion,
+  };
 }
 export type QuestionDetail = ReturnType<typeof evaluateQuestion>;
 function gapBilling(gaps: QuestionDetail["gaps"]) {
@@ -554,6 +571,7 @@ export function summary(d: QuestionDetail) {
     title,
     area,
     purpose,
+    confidence: { value: d.confidence.value, limitedBy: d.confidence.limitedBy },
     status: d.status,
     headline: d.headline,
     gaps: { count: d.gaps.length, estUsd, billing: gapBilling(d.gaps) },
@@ -577,13 +595,14 @@ function usd(n: number | null, mode: string, partial = false) {
 export function formatQuestions(details: Array<QuestionDetail>, single: boolean) {
   if (!single) {
     return [
-      "Question | Status | Runs | Trials | Gaps | Est. USD",
-      "---|---|---:|---:|---:|---:",
+      "Question | Status | Confidence | Runs | Trials | Gaps | Est. USD",
+      "---|---|---:|---:|---:|---:|---:",
       ...details.map((d) => {
         const s = summary(d);
         return [
           s.id,
           s.status,
+          `${s.confidence.value}/100`,
           s.evidence.runs,
           s.evidence.trials,
           s.gaps.count,
@@ -595,6 +614,7 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
   const d = details[0];
   return [
     `# ${d.question.title} — ${d.status}`,
+    `Confidence: ${d.confidence.value}/100 · ${d.confidence.limitedBy.criterionId} (${d.confidence.limitedBy.factor})`,
     d.question.decision,
     d.question.body,
     "",
@@ -615,7 +635,8 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
     ),
     "",
     ...d.criteria.map(
-      (c) => `- ${c.result}${"leaning" in c ? ` (${c.leaning})` : ""}: ${c.text} — ${c.detail}`,
+      (c) =>
+        `- ${c.result}${"leaning" in c ? ` (${c.leaning})` : ""} · ${c.confidence.value}/100: ${c.text} — ${c.detail}`,
     ),
     ...d.gaps.map((g) => `- Gap: ${g.text} (${usd(g.estUsd, g.billing)})`),
     `Runs: ${d.runs.join(", ")}`,

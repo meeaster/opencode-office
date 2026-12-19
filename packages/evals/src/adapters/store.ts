@@ -4,6 +4,7 @@ import { gradeKey } from "../core/blind.ts";
 import { id, parseSpec, parseTrial, parseChecks, parseGrade } from "../core/parse.ts";
 import {
   existsSync,
+  statSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -49,7 +50,19 @@ export function store(root: string, run: Id) {
       ? readdirSync(folder)
           .filter((f) => f.endsWith(".json"))
           .sort()
-          .map((f) => parse(JSON.parse(readFileSync(join(folder, f), "utf8"))))
+          .map((f) => {
+            const path = join(folder, f);
+            const value = parse(JSON.parse(readFileSync(path, "utf8")));
+            if (
+              name !== "checks" &&
+              value &&
+              typeof value === "object" &&
+              !("createdAt" in value && value.createdAt !== undefined)
+            ) {
+              return { ...value, createdAt: Math.trunc(statSync(path).mtimeMs) };
+            }
+            return value;
+          })
       : [];
   }
   return {
@@ -63,13 +76,16 @@ export function store(root: string, run: Id) {
       const key = trialKey(t);
       save(`checks/${key}`, checks);
       // The trial is the commit marker, so an interrupted check is retried.
-      save(`trials/${key}`, t);
+      save(`trials/${key}`, { ...t, createdAt: t.createdAt ?? Date.now() });
     },
     trials: () => records("trials", parseTrial),
     checks: () => records("checks", parseChecks).flat(),
     saveGrade(g: GradeRecord) {
       // Replace the quota marker atomically when the owner resumes the same vote.
-      save(`grades/${new Bun.CryptoHasher("sha256").update(gradeKey(g)).digest("hex")}`, g);
+      save(`grades/${new Bun.CryptoHasher("sha256").update(gradeKey(g)).digest("hex")}`, {
+        ...g,
+        createdAt: g.createdAt ?? Date.now(),
+      });
     },
     grades: () => records("grades", parseGrade),
     artifact(key: string, kind: "output" | "diff", body: string) {
