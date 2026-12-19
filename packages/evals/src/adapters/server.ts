@@ -3,6 +3,8 @@ import { extname, join, relative, sep } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
 import type { EvalApiDeps } from "../core/web-api.ts";
 import { listRuns, loadRuns } from "./store.ts";
+import { eventChannel } from "./events.ts";
+import { object } from "../core/parse.ts";
 
 function dependencies(officeDir: string): EvalApiDeps {
   const root = join(officeDir, "evals");
@@ -91,11 +93,30 @@ async function staticResponse(
     return new Response(null, { status: 400 });
   }
   const headers = new Headers({ "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
+  function revalidate(bytes: Uint8Array<ArrayBuffer>) {
+    const tag = `W/"${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}"`;
+    headers.set("ETag", tag);
+    if (
+      request.headers
+        .get("If-None-Match")
+        ?.split(/\s*,\s*/)
+        .includes(tag)
+    ) {
+      return new Response(null, { status: 304, headers });
+    }
+    return new Response(gzip ? Bun.gzipSync(bytes) : bytes, { headers });
+  }
+  headers.set("Vary", "Accept-Encoding");
+  const gzip = acceptsGzip(request) && extname(name) !== ".gz";
+  if (gzip) {
+    headers.set("Content-Encoding", "gzip");
+  }
   if (!root && name === "index.html") {
     headers.set("Content-Type", "text/html; charset=utf-8");
-    return new Response(
-      `<!doctype html><html lang="en"><meta charset="utf-8"><title>Office evaluations</title><h1>Office evaluations</h1><p>The API is running. <a href="./api/health">Health</a> · <a href="./api/runs">Runs</a></p></html>`,
-      { headers },
+    return revalidate(
+      new TextEncoder().encode(
+        `<!doctype html><html lang="en"><meta charset="utf-8"><title>Office evaluations</title><h1>Office evaluations</h1><p>The API is running. <a href="./api/health">Health</a> · <a href="./api/runs">Runs</a></p></html>`,
+      ),
     );
   }
   const file = root && asset(root, name);
@@ -104,12 +125,11 @@ async function staticResponse(
   }
   const ext = extname(name).toLowerCase();
   headers.set("Content-Type", types.get(ext) ?? (file.type || "application/octet-stream"));
-  if ([".wasm", ".js", ".mjs", ".woff", ".woff2", ".ttf", ".otf"].includes(ext)) {
-    headers.set("Cache-Control", "public, max-age=3600");
+  if (!/^assets\/[a-f0-9]{64}\//.test(name)) {
+    return revalidate(await file.bytes());
   }
-  headers.set("Vary", "Accept-Encoding");
-  if (acceptsGzip(request) && ext !== ".gz") {
-    headers.set("Content-Encoding", "gzip");
+  headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  if (gzip) {
     const compressed = asset(root, `${name}.gz`);
     return new Response(compressed ?? Bun.gzipSync(await file.bytes()), { headers });
   }
@@ -130,15 +150,35 @@ export function startEvalServer({
   officeDir: string;
 }) {
   const prefix = normalizeBasePath(basePath);
-  const handler = createEvalApi(dependencies(officeDir), prefix);
+  const deps = dependencies(officeDir);
   const root = webDir ? realpathSync(webDir) : undefined;
   if (root && !statSync(root).isDirectory()) {
     throw Error("Expected a web directory");
   }
+  if (root) {
+    const version = () => {
+      try {
+        const file = asset(root, "build.json");
+        if (file?.name) {
+          const { buildId } = object(JSON.parse(readFileSync(file.name, "utf8")));
+          if (typeof buildId === "string" && buildId) {
+            return buildId;
+          }
+        }
+      } catch {
+        // A missing or malformed manifest must not invalidate an open viewer.
+      }
+      return undefined;
+    };
+    deps.version = version;
+    deps.events = eventChannel(root, join(officeDir, "evals/runs"), version).connect;
+  }
+  const handler = createEvalApi(deps, prefix);
   return Bun.serve({
     hostname: host,
     port,
     development: false,
+    idleTimeout: 60,
     fetch(request) {
       return handler(request, (path) => staticResponse(request, path, root, prefix));
     },

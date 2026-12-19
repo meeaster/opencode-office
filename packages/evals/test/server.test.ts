@@ -1,5 +1,6 @@
+import { eventChannel } from "../src/adapters/events.ts";
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startEvalServer } from "../src/adapters/server.ts";
@@ -7,7 +8,7 @@ import { store } from "../src/adapters/store.ts";
 import { createEvalApi } from "../src/core/web-api.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
-import { id, parseCase, parseVariant } from "../src/core/parse.ts";
+import { object, id, parseCase, parseVariant } from "../src/core/parse.ts";
 
 const roots: Array<string> = [];
 function fixture() {
@@ -189,20 +190,25 @@ test("prefixed static server negotiates WASM gzip and confines files and sidecar
       expect([400, 404]).toContain(response.status);
       expect(await response.text()).not.toContain("private");
     }
-    const sidecar = join(webDir, "app.wasm.gz");
+    expect(plain.headers.get("cache-control")).toBe("no-cache");
+    expect(plain.headers.get("etag")).toBeTruthy();
+    const folder = "assets/" + "a".repeat(64);
+    mkdirSync(join(webDir, folder), { recursive: true });
+    writeFileSync(join(webDir, folder, "app.wasm"), payload);
+    const sidecar = join(webDir, folder, "app.wasm.gz");
     symlinkSync(join(officeDir, "private"), sidecar);
-    const zipped = await get("/evals/app.wasm", "br, gzip");
+    const zipped = await get(`/evals/${folder}/app.wasm`, "br, gzip");
     expect(zipped.headers.get("content-type")).toBe("application/wasm");
     expect(zipped.headers.get("content-encoding")).toBe("gzip");
     expect(zipped.headers.get("vary")).toBe("Accept-Encoding");
-    expect(zipped.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect(zipped.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     const bytes = await zipped.bytes();
     expect(bytes.length).toBeLessThan(payload.length);
     expect(Bun.gunzipSync(bytes)).toEqual(payload);
     rmSync(sidecar);
     const encoded = Bun.gzipSync(payload, { level: 0 });
     writeFileSync(sidecar, encoded);
-    expect(await (await get("/evals/app.wasm", "gzip")).bytes()).toEqual(encoded);
+    expect(await (await get(`/evals/${folder}/app.wasm`, "gzip")).bytes()).toEqual(encoded);
     for (const [ext, type] of [
       ["js", "application/javascript"],
       ["css", "text/css"],
@@ -257,5 +263,96 @@ test("serve CLI honors environment defaults and gives explicit flags precedence"
       child.kill();
       await child.exited;
     }
+  }
+});
+
+test("publish changes the whole asset graph, revalidates HTML and pushes versions under a base path", async () => {
+  const officeDir = fixture(),
+    webDir = join(officeDir, "public"),
+    bundle = join(officeDir, "bundle");
+  mkdirSync(join(bundle, "snippets"), { recursive: true });
+  const web = join(import.meta.dir, "../web");
+  writeFileSync(join(bundle, "index.html"), readFileSync(join(web, "index.html")));
+  writeFileSync(join(bundle, "app.js"), "import './snippets/bridge.js'");
+  writeFileSync(join(bundle, "app_bg.wasm"), "fixture");
+  function publish(value: string) {
+    writeFileSync(join(bundle, "snippets/bridge.js"), value);
+    const p = Bun.spawnSync(["bash", join(web, "publish.sh"), bundle, webDir]);
+    expect(p.exitCode).toBe(0);
+    const { buildId } = object(JSON.parse(readFileSync(join(webDir, "build.json"), "utf8")));
+    if (typeof buildId !== "string") {
+      throw Error("Missing build ID");
+    }
+    return { buildId };
+  }
+  const first = publish("first");
+  expect(first.buildId).toMatch(/^[0-9a-f]{64}$/);
+  expect(publish("first")).toEqual(first);
+  seed(officeDir, "1-run", "demo");
+  const server = startEvalServer({ officeDir, webDir, port: 0, basePath: "/evals" });
+  const get = (path: string, headers?: Record<string, string>) =>
+    fetch(new URL(`/evals/${path}`, server.url), { headers, signal: AbortSignal.timeout(3000) });
+  try {
+    const index = await get("");
+    const html = await index.text();
+    const tag = index.headers.get("etag") ?? "";
+    expect(tag).toBeTruthy();
+    expect((await get("", { "If-None-Match": tag })).status).toBe(304);
+    for (const ext of ["js", "wasm"]) {
+      const path = `assets/${first.buildId}/app.${first.buildId}.${ext}`;
+      expect(html).toContain(`./${path}`);
+      expect((await get(path)).headers.get("cache-control")).toBe(
+        "public, max-age=31536000, immutable",
+      );
+      expect((await get(`${path}.gz`)).status).toBe(200);
+    }
+    const response = await get("api/events");
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const reader = response.body!.getReader();
+    const next = async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await next()).toBe(`event: version\ndata: ${JSON.stringify(first)}\n\n`);
+    const version = await get("api/version");
+    expect(version.headers.get("cache-control")).toBe("no-store");
+    expect(await version.json()).toEqual(first);
+    const second = publish("second");
+    expect(second).not.toEqual(first);
+    expect(await next()).toBe(`event: version\ndata: ${JSON.stringify(second)}\n\n`);
+    expect(await (await get("api/version")).json()).toEqual(second);
+    const fresh = await get("", { "If-None-Match": tag });
+    expect(fresh.status).toBe(200);
+    expect(await fresh.text()).toContain(second.buildId);
+    writeFileSync(join(officeDir, "evals/runs/1-run/run.json"), "{}");
+    expect(await next()).toContain("event: runs\n");
+    await reader.cancel();
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("event streams send heartbeat comments and release disconnected subscribers", async () => {
+  const dir = fixture();
+  const channel = eventChannel(dir, join(dir, "missing"), () => "a", 30);
+  const readers = Array.from({ length: 40 }, () => channel.connect().body!.getReader());
+  expect(channel.size()).toBe(40);
+  try {
+    await Promise.all(readers.map((r) => r.read()));
+    expect(new TextDecoder().decode((await readers[0].read()).value)).toBe(": heartbeat\n\n");
+  } finally {
+    await Promise.all(readers.map((r) => r.cancel()));
+  }
+  expect(channel.size()).toBe(0);
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => channel.connect() });
+  try {
+    for (let i = 0; i < 20; i++) {
+      const abort = new AbortController();
+      const response = await fetch(server.url, { signal: abort.signal });
+      await response.body!.getReader().read();
+      abort.abort();
+    }
+    await Bun.sleep(100);
+    expect(channel.size()).toBe(0);
+  } finally {
+    await server.stop(true);
   }
 });

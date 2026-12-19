@@ -5,6 +5,8 @@ import { aggregateRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
+  version?: () => string | undefined;
+  events?: () => Response;
   listRuns(): ReadonlyArray<Id>;
   loadRun(runId: Id): RunSnapshot;
   loadAllRuns(runIds: ReadonlyArray<Id>, suite?: Id): ReadonlyArray<RunSnapshot>;
@@ -56,6 +58,13 @@ function filter(params: URLSearchParams, key: string) {
 }
 
 function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
+  if (path === "/api/version") {
+    const buildId = deps.version?.();
+    return buildId ? json({ buildId }) : error("Build unavailable", 404);
+  }
+  if (path === "/api/events" && deps.events) {
+    return deps.events();
+  }
   if (path === "/api/health") {
     return json({ ok: true, runsCount: deps.listRuns().length });
   }

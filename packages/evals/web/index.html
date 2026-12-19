@@ -7,10 +7,31 @@
 <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:pinch-zoom}main{font:16px system-ui;padding:24px}</style>
 <main>Loading scores…</main>
 <script type="module">
+const buildId = "__BUILD_ID__";
+globalThis.watchEvalBuild = (notify, refresh) => {
+  const events = new EventSource("./api/events");
+  let notified = false;
+  function version({buildId: latest}) {
+    if (notified || !/^[a-f0-9]{64}$/.test(latest) || latest === buildId) return;
+    notified = true;
+    document.removeEventListener("visibilitychange", check);
+    notify();
+  }
+  events.addEventListener("version", event => version(JSON.parse(event.data)));
+  events.addEventListener("runs", refresh);
+  async function check() {
+    if (document.hidden || notified) return;
+    try {
+      const response = await fetch("./api/version", {cache: "no-store"});
+      if (response.ok) version(await response.json());
+    } catch { return; }
+  }
+  document.addEventListener("visibilitychange", check);
+};
 try {
-  const [{default:init},adapter]=await Promise.all([import("./app.js"),navigator.gpu?.requestAdapter().catch(()=>null)]);
+  const [{default:init},adapter]=await Promise.all([import("./assets/__BUILD_ID__/app.__BUILD_ID__.js"),navigator.gpu?.requestAdapter().catch(()=>null)]);
   if (!adapter) globalThis.RUNE_CPU_FIRST="only";
-  await init();
+  await init({module_or_path: "./assets/__BUILD_ID__/app.__BUILD_ID__.wasm"});
   document.querySelector("main").remove();
 } catch(e) { document.querySelector("main").textContent=e.message;console.error(e) }
 </script></html>

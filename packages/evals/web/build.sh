@@ -22,6 +22,4 @@ bundle="$stage/dist"
 wasm-bindgen --target web --no-typescript --remove-name-section \
   --out-dir "$bundle" --out-name app "$target/wasm32-unknown-unknown/release/evals_rune.wasm"
 cp "$here/index.html" "$rune"/themes/opencode/assets/fonts/*-LICENSE.txt "$bundle/"
-find "$bundle" -type f \( -name '*.wasm' -o -name '*.js' \) -exec gzip -nk -6 {} +
-mkdir -p "$out"
-cp -R "$bundle/." "$out/"
+bash "$here/publish.sh" "$bundle" "$out"

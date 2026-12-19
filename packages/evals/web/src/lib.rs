@@ -2,6 +2,13 @@ mod api;
 use api::{Results, Run, Snapshot};
 use rune::{App, AppHandle, AppSpec, Color, Cx, El, ScrollSpec, TextStyle, col, el, row, text};
 use rune_theme_opencode as oc;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name = watchEvalBuild)]
+    fn watch_build(notify: JsValue, refresh: JsValue);
+}
 
 struct State {
     handle: AppHandle<State>,
@@ -10,6 +17,8 @@ struct State {
     error: Option<String>,
     choosing: bool,
     panel: String,
+    update_available: bool,
+    pending_refresh: bool,
 }
 
 impl State {
@@ -39,6 +48,9 @@ impl State {
                         s.data = Some(data);
                     }
                     Err(message) => s.error = Some(message),
+                }
+                if std::mem::take(&mut s.pending_refresh) {
+                    s.refresh();
                 }
             });
         });
@@ -198,7 +210,7 @@ fn scores(mut page: El, run: &Run, results: &Results, selected: &str, w: f32, da
         } else {
             "USD · API equivalent + estimated spend"
         };
-        page = page.child(label(mode, 13., 550., ink));
+        page = page.child(label(mode, 13., 550., ink).pt(6.));
         let prices: Vec<_> = columns.iter().map(|v| v.prices(panel)).collect();
         let cw = ((w - 68.) / columns.len() as f32).floor();
         let mut names = row().w_full().child(el().w(68.));
@@ -389,6 +401,31 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     )),
             ),
     );
+    let mut header = col().w(w).child(bar);
+    if s.update_available {
+        header = header.child(
+            row()
+                .w_full()
+                .center_y()
+                .fill(c.layer_01)
+                .radius(7.)
+                .child(
+                    label("Update available", 14., 500., c.text_strong)
+                        .pl(12.)
+                        .grow(1.),
+                )
+                .child(
+                    button("Reload")
+                        .w(76.)
+                        .child(label("Reload", 14., 600., c.text_strong))
+                        .on_press(|_: &mut State| {
+                            if let Some(window) = web_sys::window() {
+                                let _ = window.location().reload();
+                            }
+                        }),
+                ),
+        );
+    }
     let mut page = col().w_full().pb(24.);
     if let Some(err) = &s.error {
         page = page.child(
@@ -463,7 +500,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pl(left)
         .pr(right)
         .center()
-        .child(col().w(w).child(bar))
+        .child(header)
         .child(
             col()
                 .key(if s.choosing { "runs" } else { "results" })
@@ -493,8 +530,33 @@ pub fn start() {
         error: None,
         choosing: false,
         panel: String::new(),
+        update_available: false,
+        pending_refresh: false,
     })
     .on_ready(move |_| {
+        let updates = handle.clone();
+        let runs = handle.clone();
+        let refresh = Closure::<dyn FnMut()>::new(move || {
+            runs.update(|s, tx| {
+                tx.instant();
+                if s.busy {
+                    s.pending_refresh = true;
+                } else {
+                    let choosing = s.choosing;
+                    s.refresh();
+                    s.choosing = choosing;
+                }
+            });
+        });
+        watch_build(
+            Closure::once_into_js(move || {
+                updates.update(|s, tx| {
+                    tx.instant();
+                    s.update_available = true;
+                });
+            }),
+            refresh.into_js_value(),
+        );
         handle.update(|s, tx| {
             tx.instant();
             s.refresh();

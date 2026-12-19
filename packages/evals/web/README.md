@@ -8,7 +8,7 @@ already loaded. A failed refresh keeps the previous results visible.
 
 ## Build and serve
 
-Use Bash, gzip, Rust with `wasm32-unknown-unknown`, and `wasm-bindgen` CLI
+Use Bash, GNU coreutils and findutils, gzip, Rust with `wasm32-unknown-unknown`, and `wasm-bindgen` CLI
 0.2.129 (matching `Cargo.lock`). Tested with Rust 1.100.1 and
 [anomalyco/rune](https://github.com/anomalyco/rune) at `e323a403d`.
 From this directory, with `OFFICE_DIR` set to the office containing the runs:
@@ -30,9 +30,25 @@ snippets, font licenses and gzip sidecars. Serve the whole output directory.
 No Trunk or Node runtime is needed. The OpenCode theme follows system
 appearance. Browsers without a WebGPU adapter use Rune's CPU canvas.
 
+## Updating an open viewer
+
+Run the same build command again while the server is running. Each content
+hash gets its own immutable `assets/<hash>/` directory, including nested
+imports and compressed files. The build replaces `index.html` by rename,
+then publishes `build.json` last. Earlier bundles remain available to open
+tabs. Unversioned files revalidate with an ETag.
+
+The viewer listens to `./api/events` (Server-Sent Events). A `version` event
+arrives on connection and after publication. **Update available** offers
+**Reload** without interrupting the current view. Returning to a visible tab
+also checks `./api/version` once. Both endpoints bypass caches. The server
+sends a heartbeat comment every 25 seconds. When the runs directory exists
+at connection time, a `runs` event refreshes results after run, trial or grade
+records change. The last disconnect releases the shared watchers and timer.
+
 ## Check a build
 
-- In a mobile browser, check that `app_bg.wasm` is `application/wasm` with
+- In a mobile browser, check that `app.<hash>.wasm` is `application/wasm` with
   `Content-Encoding: gzip` and that `./api/runs`, `./api/runs/<id>` and
   `./api/audit` return JSON.
 - Change panels and compare scores with the selected run report. Each case
