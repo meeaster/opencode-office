@@ -1,0 +1,134 @@
+import { audit } from "./audit.ts";
+import type { RunSnapshot } from "./audit.ts";
+import { id, InputError, unique } from "./parse.ts";
+import { aggregateRun } from "./report.ts";
+import type { Id } from "./types.ts";
+
+export interface EvalApiDeps {
+  listRuns(): ReadonlyArray<Id>;
+  loadRun(runId: Id): RunSnapshot;
+  loadAllRuns(runIds: ReadonlyArray<Id>, suite?: Id): ReadonlyArray<RunSnapshot>;
+  listModels(): ReadonlyArray<string>;
+  readModel(modelId: string): string;
+}
+
+export function normalizeBasePath(path = "") {
+  const prefix = path.replace(/\/+$/, "");
+  if (prefix && !/^(\/[\w-][\w.-]*)+$/.test(prefix)) {
+    throw Error("Expected a base path such as /evals");
+  }
+  return prefix;
+}
+
+function json(body: unknown, status = 200) {
+  return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+function error(message: string, status: number) {
+  return json({ error: message }, status);
+}
+
+function panels({ grades }: RunSnapshot) {
+  return [...new Set(grades.map((g) => g.panel))].sort();
+}
+
+function summary(run: RunSnapshot) {
+  const { runId, spec, trials } = run;
+  const timestamp = Number(runId.split("-")[0]);
+  return {
+    runId,
+    suite: spec.suite,
+    createdAt: Number.isSafeInteger(timestamp) ? timestamp : null,
+    cases: spec.cases.map((c) => c.id),
+    variants: spec.variants.map((v) => v.id),
+    panels: panels(run),
+    completedTrials: trials.filter((t) => t.outcome.status === "completed").length,
+    totalTrials: spec.cases.length * spec.variants.length * spec.reps,
+  };
+}
+
+function filter(params: URLSearchParams, key: string) {
+  const values = params.getAll(key);
+  if (values.length > 1) {
+    throw new InputError(`Repeated ${key}`);
+  }
+  return values.length ? values[0] : undefined;
+}
+
+function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
+  if (path === "/api/health") {
+    return json({ ok: true, runsCount: deps.listRuns().length });
+  }
+  if (path === "/api/runs") {
+    const runs = deps.listRuns().map((runId) => summary(deps.loadRun(runId)));
+    return json(
+      runs.sort(
+        (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || b.runId.localeCompare(a.runId),
+      ),
+    );
+  }
+  if (path.startsWith("/api/runs/")) {
+    const runId = id(decodeURIComponent(path.slice("/api/runs/".length)));
+    const panel = filter(params, "panel");
+    const selectedPanel = panel === undefined ? undefined : id(panel);
+    if (!deps.listRuns().includes(runId)) {
+      return error("Run not found", 404);
+    }
+    const run = deps.loadRun(runId);
+    const availablePanels = panels(run);
+    if (selectedPanel && !availablePanels.includes(selectedPanel)) {
+      return error("Panel not found", 404);
+    }
+    return json({
+      runId,
+      suite: run.spec.suite,
+      availablePanels,
+      selectedPanel: selectedPanel ?? null,
+      ...aggregateRun(run.trials, run.checks, run.grades, selectedPanel),
+    });
+  }
+  if (path === "/api/audit") {
+    const suite = filter(params, "suite");
+    const runs = filter(params, "runs");
+    const known = deps.listRuns();
+    const selected = runs === undefined ? known : unique(runs.split(",").map(id), (value) => value);
+    if (runs !== undefined && selected.some((runId) => !known.includes(runId))) {
+      return error("Run not found", 404);
+    }
+    return json(audit(deps.loadAllRuns(selected, suite === undefined ? undefined : id(suite))));
+  }
+  if (path === "/api/models") {
+    const models = deps.listModels().map((modelId) => {
+      const content = deps.readModel(modelId);
+      const name = /^#\s+(.+)$/m.exec(content)?.[1]?.trim() || modelId;
+      return { id: modelId, name, content };
+    });
+    return json({ models });
+  }
+  return error("Not found", 404);
+}
+
+export function createEvalApi(deps: EvalApiDeps, basePath = "") {
+  const prefix = normalizeBasePath(basePath);
+  return (request: Request, serveAsset?: (path: string) => Response | Promise<Response>) => {
+    const { pathname, searchParams } = new URL(request.url);
+    if (prefix && pathname !== prefix && !pathname.startsWith(`${prefix}/`)) {
+      return error("Not found", 404);
+    }
+    const path = pathname.slice(prefix.length);
+    if (path !== "/api" && !path.startsWith("/api/")) {
+      return serveAsset?.(path) ?? error("Not found", 404);
+    }
+    if (request.method !== "GET") {
+      return error("Method not allowed", 405);
+    }
+    try {
+      return routes(path, searchParams, deps);
+    } catch (error_) {
+      if (error_ instanceof InputError || error_ instanceof URIError) {
+        return error("Invalid request", 400);
+      }
+      return error("Unable to read evaluation data", 500);
+    }
+  };
+}

@@ -1,0 +1,21 @@
+[package]
+name = "evals-rune"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rune = { path = "rune/crates/rune", default-features = false, features = ["web-browser", "cpu-boot", "full-runtime", "a11y-tree"] }
+rune-theme-opencode = { path = "rune/themes/opencode", features = ["slim-web-icons"] }
+wasm-bindgen = "=0.2.129"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Response", "Window"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"

@@ -1,0 +1,261 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startEvalServer } from "../src/adapters/server.ts";
+import { store } from "../src/adapters/store.ts";
+import { createEvalApi } from "../src/core/web-api.ts";
+import { trialKey } from "../src/core/matrix.ts";
+import { summarizeSessionTree } from "../src/core/metrics.ts";
+import { id, parseCase, parseVariant } from "../src/core/parse.ts";
+
+const roots: Array<string> = [];
+function fixture() {
+  const officeDir = mkdtempSync(join(tmpdir(), "eval-serve-"));
+  roots.push(officeDir);
+  return officeDir;
+}
+afterEach(() => {
+  for (const root of roots.splice(0)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function seed(office: string, run: string, suite: string) {
+  const s = store(join(office, "evals"), id(run));
+  const task = parseCase({ id: "one", prompt: "hello" });
+  const variant = parseVariant({
+    id: "sample",
+    model: "demo/model",
+    environment: { kind: "personal" },
+  });
+  s.create({ suite: id(suite), cases: [task], variants: [variant], reps: 2, timeout: 5 });
+  const cell = { caseId: task.id, variantId: variant.id, rep: 1 };
+  s.saveTrial(
+    {
+      ...cell,
+      outcome: {
+        status: "completed",
+        wallMs: 20,
+        outputPath: "output",
+        sessionId: "s",
+        metrics: summarizeSessionTree([], {}),
+      },
+    },
+    [],
+  );
+  for (const [panel, score] of [
+    ["first", 8],
+    ["second", 3],
+  ] as const) {
+    s.saveGrade({
+      panel: id(panel),
+      judge: { id: id("judge"), model: "other/model" },
+      seed: 1,
+      processRef: "",
+      unblind: {},
+      scores: [{ trialKey: trialKey(cell), score, reason: "ok" }],
+    });
+  }
+}
+
+const fail = (): never => {
+  throw Error("private file");
+};
+
+test("pure handler rejects malformed IDs, unknown selections and writes before reading records", async () => {
+  const handler = createEvalApi(
+    {
+      listRuns: () => [id("demo")],
+      loadRun: fail,
+      loadAllRuns: fail,
+      listModels: fail,
+      readModel: fail,
+    },
+    "/evals/",
+  );
+  for (const [path, status] of [
+    ["/api/runs", 404],
+    ["/evals2/api/health", 404],
+    ["/evals/api/unknown", 404],
+    ["/evals/api/runs/missing", 404],
+    ["/evals/api/runs/%2e%2e%2Ffile", 400],
+    ["/evals/api/runs/%zz", 400],
+    ["/evals/api/runs/demo?panel=../file", 400],
+    ["/evals/api/audit?runs=demo,demo", 400],
+    ["/evals/api/audit?runs=missing", 404],
+    ["/evals/api/audit?suite=a&suite=b", 400],
+    ["/evals/api/runs/demo", 500],
+  ] as const) {
+    const response = await handler(new Request(`http://localhost${path}`));
+    expect(response.status).toBe(status);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ error: expect.any(String) });
+  }
+  const post = await handler(new Request("http://localhost/evals/api/health", { method: "POST" }));
+  expect(post.status).toBe(405);
+});
+
+test("loopback API derives summaries, filtered reports and audits from live run snapshots", async () => {
+  const officeDir = fixture();
+  const server = startEvalServer({ officeDir, port: 0 });
+  const get = (path: string) => fetch(new URL(path, server.url));
+  try {
+    expect(await (await get("/api/health")).json()).toEqual({ ok: true, runsCount: 0 });
+    expect(await (await get("/")).text()).toContain("./api/health");
+    seed(officeDir, "9-earlier", "old");
+    seed(officeDir, "10-later", "demo");
+    const health = await get("/api/health");
+    expect(health.headers.get("cache-control")).toBe("no-store");
+    expect(await health.json()).toEqual({ ok: true, runsCount: 2 });
+    expect(await (await get("/api/runs")).json()).toMatchObject([
+      {
+        runId: "10-later",
+        suite: "demo",
+        createdAt: 10,
+        cases: ["one"],
+        variants: ["sample"],
+        panels: ["first", "second"],
+        completedTrials: 1,
+        totalTrials: 2,
+      },
+      { runId: "9-earlier" },
+    ]);
+    expect(await (await get("/api/runs/10-later")).json()).toMatchObject({
+      availablePanels: ["first", "second"],
+      selectedPanel: null,
+      panels: ["first", "second"],
+      variants: [{ score: null }],
+    });
+    expect(await (await get("/api/runs/10-later?panel=first")).json()).toMatchObject({
+      availablePanels: ["first", "second"],
+      selectedPanel: "first",
+      panels: ["first"],
+      variants: [{ score: { mean: 8 } }],
+      grades: [{ panel: "first" }],
+    });
+    expect((await get("/api/runs/10-later?panel=unknown")).status).toBe(404);
+    expect(await (await get("/api/audit")).json()).toMatchObject({ ops: { trials: 2 } });
+    expect(await (await get("/api/audit?suite=demo&runs=9-earlier,10-later")).json()).toMatchObject(
+      { runIds: ["10-later"], ops: { trials: 1 } },
+    );
+    expect(await (await get("/api/audit?suite=demo&runs=9-earlier")).json()).toMatchObject({
+      runIds: [],
+    });
+    expect(await (await get("/api/models")).json()).toEqual({ models: [] });
+    const profiles = join(officeDir, "evals/models");
+    mkdirSync(profiles);
+    writeFileSync(join(profiles, "README.md"), "template");
+    writeFileSync(join(profiles, "demo-model.md"), "# Demo\nnotes");
+    writeFileSync(join(profiles, "ignore.txt"), "ignore");
+    symlinkSync(join(profiles, "ignore.txt"), join(profiles, "link.md"));
+    expect(await (await get("/api/models")).json()).toEqual({
+      models: [{ id: "demo-model", name: "Demo", content: "# Demo\nnotes" }],
+    });
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("prefixed static server negotiates WASM gzip and confines files and sidecars to webDir", async () => {
+  const officeDir = fixture(),
+    webDir = join(officeDir, "public");
+  mkdirSync(webDir);
+  seed(officeDir, "1-run", "demo");
+  writeFileSync(join(officeDir, "private"), "private");
+  symlinkSync(join(officeDir, "private"), join(webDir, "escape"));
+  writeFileSync(join(webDir, "index.html"), "index");
+  const payload = new Uint8Array(16_384).fill(42);
+  writeFileSync(join(webDir, "app.wasm"), payload);
+  const server = startEvalServer({ officeDir, webDir, port: 0, basePath: "/evals/" });
+  const get = (path: string, encoding = "identity") =>
+    fetch(new URL(path, server.url), {
+      headers: { "Accept-Encoding": encoding },
+      decompress: false,
+      redirect: "manual",
+    });
+  try {
+    expect((await get("/evals")).headers.get("location")).toBe("/evals/");
+    expect((await get("/api/runs")).status).toBe(404);
+    expect(await (await get("/evals/api/runs")).json()).toMatchObject([{ runId: "1-run" }]);
+    const index = await get("/evals/");
+    expect(index.headers.get("cache-control")).toBe("no-cache");
+    expect(await index.text()).toBe("index");
+    const plain = await get("/evals/app.wasm", "br, gzip;q=0");
+    expect(plain.headers.get("content-encoding")).toBeNull();
+    expect(await plain.bytes()).toEqual(payload);
+    for (const filename of ["escape", "..%2fprivate", "%2E%2E%5Cprivate", "%00", "missing"]) {
+      const response = await get(`/evals/${filename}`);
+      expect([400, 404]).toContain(response.status);
+      expect(await response.text()).not.toContain("private");
+    }
+    const sidecar = join(webDir, "app.wasm.gz");
+    symlinkSync(join(officeDir, "private"), sidecar);
+    const zipped = await get("/evals/app.wasm", "br, gzip");
+    expect(zipped.headers.get("content-type")).toBe("application/wasm");
+    expect(zipped.headers.get("content-encoding")).toBe("gzip");
+    expect(zipped.headers.get("vary")).toBe("Accept-Encoding");
+    expect(zipped.headers.get("cache-control")).toBe("public, max-age=3600");
+    const bytes = await zipped.bytes();
+    expect(bytes.length).toBeLessThan(payload.length);
+    expect(Bun.gunzipSync(bytes)).toEqual(payload);
+    rmSync(sidecar);
+    const encoded = Bun.gzipSync(payload, { level: 0 });
+    writeFileSync(sidecar, encoded);
+    expect(await (await get("/evals/app.wasm", "gzip")).bytes()).toEqual(encoded);
+    for (const [ext, type] of [
+      ["js", "application/javascript"],
+      ["css", "text/css"],
+      ["json", "application/json"],
+      ["woff2", "font/woff2"],
+    ]) {
+      writeFileSync(join(webDir, `file.${ext}`), "test");
+      expect((await get(`/evals/file.${ext}`)).headers.get("content-type")).toBe(type);
+    }
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("serve CLI honors environment defaults and gives explicit flags precedence", async () => {
+  const office = fixture();
+  const webDir = join(office, "site");
+  mkdirSync(webDir);
+  writeFileSync(join(webDir, "index.html"), "served by CLI");
+  for (const explicit of [false, true]) {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        "--config=/dev/null",
+        join(import.meta.dir, "../src/cli.ts"),
+        "serve",
+        "--base-path",
+        "/evals",
+        ...(explicit ? ["--web-dir", webDir, "--port", "0"] : []),
+      ],
+      {
+        cwd: office,
+        env: {
+          HOME: office,
+          OFFICE_DIR: office,
+          OFFICE_EVALS_WEB_DIR: explicit ? "missing" : webDir,
+          OFFICE_EVALS_PORT: explicit ? "invalid" : "0",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    try {
+      const { value } = await child.stdout.getReader().read();
+      const output = new TextDecoder().decode(value);
+      const url = new URL(output.trim().split(" ").at(-1) ?? "");
+      expect(url.hostname).toBe("127.0.0.1");
+      expect(url.pathname).toStartWith("/evals");
+      expect(await (await fetch(url)).text()).toBe("served by CLI");
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  }
+});

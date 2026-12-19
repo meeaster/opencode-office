@@ -1,0 +1,221 @@
+use js_sys::futures::JsFuture;
+use serde::{Deserialize, de::DeserializeOwned};
+use std::collections::HashMap;
+use wasm_bindgen::JsCast;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub run_id: String,
+    pub suite: String,
+    pub cases: Vec<String>,
+    pub variants: Vec<String>,
+    pub completed_trials: usize,
+    pub total_trials: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Report {
+    available_panels: Vec<String>,
+    variants: Vec<Variant>,
+    grades: Vec<Grade>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Variant {
+    variant: String,
+    checks: usize,
+    passed: usize,
+    wall_ms: Option<Stats>,
+    scores_by_panel: Vec<PanelScore>,
+}
+#[derive(Deserialize)]
+struct Stats {
+    mean: f64,
+}
+#[derive(Deserialize)]
+struct PanelScore {
+    panel: String,
+    score: Option<Stats>,
+}
+#[derive(Deserialize)]
+struct Grade {
+    panel: String,
+    judge: Judge,
+    scores: Vec<Vote>,
+}
+#[derive(Deserialize)]
+struct Judge {
+    id: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Vote {
+    trial_key: String,
+    score: f64,
+}
+
+#[derive(Deserialize)]
+pub struct Audit {
+    pub judges: Vec<Calibration>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Calibration {
+    pub model: String,
+    pub mean_score: Option<f64>,
+    pub leniency_delta: Option<f64>,
+    pub mean_peer_mae: Option<f64>,
+}
+
+pub struct Column {
+    pub name: String,
+    pub checks: String,
+    pub time: String,
+}
+pub struct Panel {
+    pub id: String,
+    pub title: String,
+    pub means: Vec<Option<f64>>,
+    pub cells: Vec<Vec<Option<f64>>>,
+}
+pub struct Results {
+    pub columns: Vec<Column>,
+    pub panels: Vec<Panel>,
+}
+
+pub fn short<'a>(suite: &str, id: &'a str) -> &'a str {
+    id.strip_prefix(suite)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .unwrap_or(id)
+}
+
+impl Report {
+    fn results(self, run: &Run) -> Results {
+        let variants: Vec<_> = run
+            .variants
+            .iter()
+            .map(|id| self.variants.iter().find(|v| &v.variant == id))
+            .collect();
+        let columns = run
+            .variants
+            .iter()
+            .zip(&variants)
+            .map(|(id, v)| Column {
+                name: short(&run.suite, id).to_string(),
+                checks: v.filter(|v| v.checks > 0).map_or_else(
+                    || "No checks".into(),
+                    |v| format!("{}/{} checks", v.passed, v.checks),
+                ),
+                time: v
+                    .and_then(|v| v.wall_ms.as_ref())
+                    .map_or_else(|| "—".into(), |s| format!("{:.1}s avg", s.mean / 1000.)),
+            })
+            .collect();
+
+        let mut panels = Vec::new();
+        for id in self.available_panels {
+            let mut votes = HashMap::new();
+            let mut judges = Vec::new();
+            for grade in self.grades.iter().filter(|g| g.panel == id) {
+                if !judges.contains(&grade.judge.id.as_str()) {
+                    judges.push(grade.judge.id.as_str());
+                }
+                for vote in &grade.scores {
+                    // Matrix keys forbid "__" inside IDs. Pool all reps and judges for each cell.
+                    let mut parts = vote.trial_key.split("__");
+                    if let (Some(case), Some(variant)) = (parts.next(), parts.next()) {
+                        let entry = votes.entry((case, variant)).or_insert((0., 0u32));
+                        entry.0 += vote.score;
+                        entry.1 += 1;
+                    }
+                }
+            }
+            let cells = run
+                .cases
+                .iter()
+                .map(|case| {
+                    run.variants
+                        .iter()
+                        .map(|variant| {
+                            votes
+                                .get(&(case.as_str(), variant.as_str()))
+                                .map(|(sum, n)| sum / f64::from(*n))
+                        })
+                        .collect()
+                })
+                .collect();
+            let means = variants
+                .iter()
+                .map(|v| {
+                    v.and_then(|v| v.scores_by_panel.iter().find(|s| s.panel == id))
+                        .and_then(|s| s.score.as_ref())
+                        .map(|s| s.mean)
+                })
+                .collect();
+            let title = match short(&run.suite, &id) {
+                "panel" => {
+                    judges.sort_unstable();
+                    judges.join(" + ")
+                }
+                other => other.to_string(),
+            };
+            panels.push(Panel {
+                id,
+                title,
+                means,
+                cells,
+            });
+        }
+        Results { columns, panels }
+    }
+}
+
+async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
+    let network = || "Cannot reach the eval server.".to_owned();
+    let request = web_sys::window().ok_or_else(network)?.fetch_with_str(url);
+    let response = JsFuture::from(request)
+        .await
+        .map_err(|_| network())?
+        .dyn_into::<web_sys::Response>()
+        .map_err(|_| network())?;
+    if !response.ok() {
+        return Err(format!("Request failed (HTTP {}).", response.status()));
+    }
+    let body = JsFuture::from(response.text().map_err(|_| network())?)
+        .await
+        .map_err(|_| network())?
+        .as_string()
+        .ok_or_else(network)?;
+    serde_json::from_str(&body).map_err(|_| "Unexpected evaluation data.".to_owned())
+}
+
+pub struct Snapshot {
+    pub runs: Vec<Run>,
+    pub active: usize,
+    pub results: Option<Results>,
+    pub audit: Result<Audit, String>,
+}
+pub async fn load(requested: Option<String>) -> Result<Snapshot, String> {
+    let runs: Vec<Run> = get("./api/runs").await?;
+    let active = runs
+        .iter()
+        .position(|r| Some(&r.run_id) == requested.as_ref())
+        .unwrap_or(0);
+    let results = if let Some(run) = runs.get(active) {
+        let id = js_sys::encode_uri_component(&run.run_id);
+        let report: Report = get(&format!("./api/runs/{id}")).await?;
+        Some(report.results(run))
+    } else {
+        None
+    };
+    let audit = get("./api/audit").await;
+    Ok(Snapshot {
+        runs,
+        active,
+        results,
+        audit,
+    })
+}

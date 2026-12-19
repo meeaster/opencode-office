@@ -10,9 +10,9 @@ function stats(values: Array<number>) {
 }
 
 export function aggregateRun(
-  trials: Array<Trial>,
-  checks: Array<Check>,
-  grades: Array<GradeRecord>,
+  trials: ReadonlyArray<Trial>,
+  checks: ReadonlyArray<Check>,
+  grades: ReadonlyArray<GradeRecord>,
   panel?: Id,
 ) {
   const selected = panel === undefined ? grades : grades.filter((g) => g.panel === panel);

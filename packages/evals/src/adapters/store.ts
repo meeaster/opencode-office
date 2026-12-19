@@ -80,3 +80,22 @@ export function store(root: string, run: Id) {
   };
 }
 export type Store = ReturnType<typeof store>;
+
+export function loadRuns(root: string, runIds: ReadonlyArray<Id>, suite?: Id) {
+  return runIds.flatMap((runId) => {
+    const storage = store(root, runId);
+    const spec = storage.spec();
+    if (suite && spec.suite !== suite) {
+      return [];
+    }
+    return [
+      {
+        runId,
+        spec,
+        trials: storage.trials(),
+        checks: storage.checks(),
+        grades: storage.grades(),
+      },
+    ];
+  });
+}

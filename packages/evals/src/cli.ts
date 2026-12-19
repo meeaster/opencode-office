@@ -6,7 +6,8 @@ import { planMatrix, trialKey } from "./core/matrix.ts";
 import type { RunSpec, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
 import { audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
-import { listRuns, store } from "./adapters/store.ts";
+import { startEvalServer } from "./adapters/server.ts";
+import { listRuns, loadRuns, store } from "./adapters/store.ts";
 import type { Store } from "./adapters/store.ts";
 import { pinCase, workspace } from "./adapters/workspace.ts";
 import { capture, invoke, validateEnvironment } from "./adapters/opencode.ts";
@@ -21,7 +22,8 @@ office-eval run <suite> --variants v1,v2 [--reps N] [--case id] [--variant id] [
 office-eval run --resume <run-id> [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval grade <run-id> --panel name [--process-ref path] [--seed N]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
-office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]`;
+office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]
+office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]`;
 const office = resolve(process.env.OFFICE_DIR || process.cwd());
 const root = join(office, "evals");
 const suiteDir = (suite: Id) => join(root, "suites", suite);
@@ -145,6 +147,10 @@ async function main() {
     allowPositionals: true,
     options: {
       help: { type: "boolean", short: "h" },
+      host: { type: "string" },
+      port: { type: "string" },
+      "base-path": { type: "string" },
+      "web-dir": { type: "string" },
       variants: { type: "string" },
       suite: { type: "string" },
       runs: { type: "string" },
@@ -175,9 +181,11 @@ async function main() {
     grade: "panel process-ref seed",
     report: "panel format promote",
     audit: "suite runs format",
+    serve: "host port base-path web-dir",
   };
   if (
     !(
+      command === "serve" ||
       command === "audit" ||
       command === "report" ||
       command === "validate" ||
@@ -185,7 +193,9 @@ async function main() {
       command === "run"
     ) ||
     rest.length ||
-    (command === "audit" || o.resume !== undefined ? target !== undefined : !target)
+    (command === "serve" || command === "audit" || o.resume !== undefined
+      ? target !== undefined
+      : !target)
   ) {
     throw Error(help);
   }
@@ -193,6 +203,21 @@ async function main() {
     if (!allowed[command].split(" ").includes(flag)) {
       throw Error(`Unexpected --${flag} for ${command}`);
     }
+  }
+  if (command === "serve") {
+    const port = o.port ?? process.env.OFFICE_EVALS_PORT;
+    if (port !== undefined && (!/^\d+$/.test(port) || Number(port) > 65_535)) {
+      throw Error("Expected a port between 0 and 65535");
+    }
+    const server = startEvalServer({
+      host: o.host,
+      port: port === undefined ? undefined : Number(port),
+      basePath: o["base-path"],
+      webDir: o["web-dir"] ?? process.env.OFFICE_EVALS_WEB_DIR,
+      officeDir: office,
+    });
+    print(`Serving office evaluations at ${new URL(o["base-path"] || "/", server.url).href}`);
+    return;
   }
   const format = o.format ?? "md";
   if (format !== "md" && format !== "json") {
@@ -202,24 +227,7 @@ async function main() {
     const filter = o.suite === undefined ? undefined : id(o.suite);
     const runs =
       o.runs === undefined ? listRuns(root) : unique(o.runs.split(",").map(id), (v) => v);
-    const summary = audit(
-      runs.flatMap((runId) => {
-        const storage = store(root, runId);
-        const spec = storage.spec();
-        if (filter && spec.suite !== filter) {
-          return [];
-        }
-        return [
-          {
-            runId,
-            spec,
-            trials: storage.trials(),
-            checks: storage.checks(),
-            grades: storage.grades(),
-          },
-        ];
-      }),
-    );
+    const summary = audit(loadRuns(root, runs, filter));
     print(format === "md" ? formatAuditMarkdown(summary) : formatAuditJson(summary));
     return;
   }
