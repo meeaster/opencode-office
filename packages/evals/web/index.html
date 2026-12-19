@@ -5,10 +5,19 @@
 <link rel="icon" href="data:,">
 <title>Office evaluations</title>
 <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:pinch-zoom}main{font:16px system-ui;padding:24px}</style>
-<main>Loading scores…</main>
+<main>Loading questions…</main>
 <script type="module">
 const buildId = "__BUILD_ID__";
+globalThis.evalNavigate = (route, back) => {
+  if (back && history.state?.evalLink) return history.back();
+  if (back) location.replace("#" + route);
+  else if (location.hash !== "#" + route) {
+    history.pushState({evalLink: true}, "", "#" + route);
+    dispatchEvent(new Event("hashchange"));
+  }
+};
 globalThis.watchEvalBuild = (notify, refresh) => {
+  addEventListener("hashchange", refresh);
   const events = new EventSource("./api/events");
   let notified = false;
   function version({buildId: latest}) {
@@ -19,6 +28,13 @@ globalThis.watchEvalBuild = (notify, refresh) => {
   }
   events.addEventListener("version", event => version(JSON.parse(event.data)));
   events.addEventListener("runs", refresh);
+  events.addEventListener("questions", refresh);
+  let reconnecting = false;
+  events.onerror = () => { reconnecting = true; };
+  events.onopen = () => {
+    if (reconnecting) refresh();
+    reconnecting = false;
+  };
   async function check() {
     if (document.hidden || notified) return;
     try {

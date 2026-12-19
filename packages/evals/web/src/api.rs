@@ -258,30 +258,126 @@ async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
     serde_json::from_str(&body).map_err(|_| "Unexpected evaluation data.".to_owned())
 }
 
-pub struct Snapshot {
-    pub runs: Vec<Run>,
-    pub active: usize,
-    pub results: Option<Results>,
-    pub audit: Result<Audit, String>,
+#[derive(Deserialize)]
+pub struct Summary {
+    pub id: String,
+    pub area: String,
+    pub title: String,
+    pub status: String,
+    pub headline: String,
+    pub gaps: GapSummary,
 }
-pub async fn load(requested: Option<String>) -> Result<Snapshot, String> {
-    let runs: Vec<Run> = get("./api/runs").await?;
-    let active = runs
-        .iter()
-        .position(|r| Some(&r.run_id) == requested.as_ref())
-        .unwrap_or(0);
-    let results = if let Some(run) = runs.get(active) {
-        let id = js_sys::encode_uri_component(&run.run_id);
-        let report: Report = get(&format!("./api/runs/{id}")).await?;
-        Some(report.results(run))
-    } else {
-        None
-    };
-    let audit = get("./api/audit").await;
-    Ok(Snapshot {
-        runs,
-        active,
-        results,
-        audit,
-    })
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GapSummary {
+    pub count: usize,
+    pub est_usd: Option<f64>,
+    pub billing: String,
+}
+
+#[derive(Deserialize)]
+pub struct Question {
+    pub title: String,
+    pub decision: String,
+    pub selector: Selector,
+    pub compare: Compare,
+}
+
+#[derive(Deserialize)]
+pub struct Selector {
+    pub panel: Panels,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Panels {
+    Single(String),
+    Multiple(Vec<String>),
+}
+impl Panels {
+    pub fn first(&self) -> Option<&str> {
+        match self {
+            Panels::Single(id) => Some(id),
+            Panels::Multiple(ids) => ids.first().map(String::as_str),
+        }
+    }
+}
+#[derive(Deserialize)]
+pub struct Compare {
+    pub by: String,
+}
+
+#[derive(Deserialize)]
+pub struct Answer {
+    pub question: Question,
+    pub status: String,
+    pub headline: String,
+    pub conclusion: Option<String>,
+    pub criteria: Vec<Criterion>,
+    pub arms: Vec<Arm>,
+    pub gaps: Vec<Gap>,
+    pub runs: Vec<String>,
+}
+#[derive(Deserialize)]
+pub struct Criterion {
+    pub text: String,
+    pub result: String,
+    pub detail: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Arm {
+    pub key: String,
+    pub n: usize,
+    pub score: Option<f64>,
+    pub defect_recall: Option<f64>,
+    pub false_alarms_per_clean: Option<f64>,
+    pub cost_per_trial: Option<f64>,
+    pub judge_cost_per_trial: Option<f64>,
+    pub billing: String,
+    pub judge_billing: String,
+    pub partial: bool,
+    pub judge_partial: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gap {
+    pub text: String,
+    pub est_usd: Option<f64>,
+    pub billing: String,
+}
+
+pub enum Page {
+    Home(Vec<Summary>),
+    Question(Answer),
+    Runs(Vec<Run>),
+    Run(Run, Results),
+    Judges(Audit),
+}
+
+pub async fn load(route: &str) -> Result<Page, String> {
+    match route.split_once('/') {
+        Some(("question", id)) => {
+            let id_path = js_sys::encode_uri_component(id);
+            get(&format!("./api/questions/{id_path}"))
+                .await
+                .map(Page::Question)
+        }
+        Some(("run", id)) => {
+            let runs: Vec<Run> = get("./api/runs").await?;
+            let run = runs
+                .into_iter()
+                .find(|r| r.run_id == id)
+                .ok_or("Run no longer available.")?;
+            let id = js_sys::encode_uri_component(id);
+            let report: Report = get(&format!("./api/runs/{id}")).await?;
+            let results = report.results(&run);
+            Ok(Page::Run(run, results))
+        }
+        _ => match route {
+            "runs" => get("./api/runs").await.map(Page::Runs),
+            "judges" => get("./api/audit").await.map(Page::Judges),
+            _ => get("./api/questions").await.map(Page::Home),
+        },
+    }
 }

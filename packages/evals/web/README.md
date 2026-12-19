@@ -1,10 +1,22 @@
 # Office evaluations viewer
 
 This mobile Rune client reads the same origin as `office-eval serve`. The bundle
-contains no run data. Opening the viewer picks the newest run; **Runs** selects
-another one. **Refresh** updates the list, selected run and all-run audit,
-keeping the selected panel when available. Changing panels uses the grades
-already loaded. A failed refresh keeps the previous results visible.
+contains no evaluation data. **Questions** groups decisions by area. Tap a
+question to see the answer, pre-registered criteria, comparisons, missing
+evidence and the runs that contributed. Evidence links request the question’s
+first selected panel and indicate when it is unavailable. **Runs** lists all
+runs, newest first. **Judges** shows calibration across runs.
+
+The URL fragment identifies the page. Use browser Back or the **Back** button
+to retrace a question and its evidence. **Refresh** updates the current page
+without reloading WASM. Changing panels uses the grades already loaded.
+A failed refresh keeps the previous results visible.
+
+Costs for subscription usage are API-equivalent estimates. Per-review
+costs combine subject and judge costs only when both are recorded. An
+asterisk marks partial estimates. Bugs caught is the percentage of known
+defects found; false alarms are counted per clean case. A dash means the
+measure was not recorded.
 
 ## Build and serve
 
@@ -42,15 +54,17 @@ The viewer listens to `./api/events` (Server-Sent Events). A `version` event
 arrives on connection and after publication. **Update available** offers
 **Reload** without interrupting the current view. Returning to a visible tab
 also checks `./api/version` once. Both endpoints bypass caches. The server
-sends a heartbeat comment every 25 seconds. When the runs directory exists
-at connection time, a `runs` event refreshes results after run, trial or grade
-records change. The last disconnect releases the shared watchers and timer.
+sends a heartbeat comment every 25 seconds. When their directories exist at
+connection time, `questions` and `runs` events refresh the visible page.
+Reconnecting also requests fresh data. The last disconnect releases the
+shared watchers and timer.
 
 ## Check a build
 
 - In a mobile browser, check that `app.<hash>.wasm` is `application/wasm` with
-  `Content-Encoding: gzip` and that `./api/runs`, `./api/runs/<id>` and
-  `./api/audit` return JSON.
+  `Content-Encoding: gzip`. Open a question, follow an evidence run, then
+  use browser Back twice. Check that `./api/questions`, `./api/questions/<id>`,
+  `./api/runs`, `./api/runs/<id>` and `./api/audit` return JSON on their screens.
 - Change panels and compare scores with the selected run report. Each case
   averages all panel votes across repetitions. Green marks the highest means,
   including ties. Missing values appear as dashes. The judge table uses
