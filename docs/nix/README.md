@@ -4,8 +4,13 @@ For x86-64 Linux (including WSL), with Git, Nix flakes and a Home Manager user p
 
 [Bootstrap a dedicated Linux or WSL account](bootstrap.md) if starting without Nix.
 
-Run `office --help` for everyday commands and owner tools, or `office --help --all`
-for subsystem commands. With a [shared workspace](updates.md#shared-workspace),
+Run `office --help` for the complete list in the active generation. **Core**
+covers `apply`, `update`, `up`, `down`, `status` and `check`. Each accepts
+`--help`. **Maintenance** keeps `policy` and `release` available even in an
+empty office. **Modules** lists commands contributed by enabled modules.
+Use `office repos` in place of `office workspace` and `office check --wait`
+in place of `office ready` in existing scripts. Timer and seed activation
+use private `libexec` launchers. With a [shared workspace](updates.md#shared-workspace),
 commit local edits, preview with `office apply --check`, then run `office apply`
 to switch offline. Use `office update` to discover and advance eligible pins.
 
@@ -161,6 +166,35 @@ Use one copy of the module. `nix flake lock` records the reviewed revision; buil
 
 See the [independent fixture](../../nix/tests/fixtures/third-party/module.nix) and [provider selection example](../../nix/tests/fixtures/providers.nix). Remove overrides along with a withdrawn module. Use `lib.mkDefault` for preset choices. Multiple tool consumers contribute distinct `floors` keys. Missing executables fail at build time. Skills use `office.agent.skills.<id>.source` directories with `SKILL.md`; MCP uses `command` (argv), `environment` (public), `secretEnv` (variable → declared name). Plugin keys must match actual runtime IDs. An optional agent contribution warns without a consumer; a required consumer needs an explicit module assertion.
 
+### Add a module command
+
+Register a store executable alongside the module's other contributions:
+
+```nix
+{ config, lib, pkgs, ... }: {
+  options.office.greeting.enable = lib.mkEnableOption "workspace greeting";
+  config = lib.mkIf config.office.greeting.enable {
+    office.cli.commands.hello = {
+      description = "Print the workspace directory";
+      executable = pkgs.writeShellScript "hello" ''
+        printf '%s\n' "$OFFICE_ROOT"
+      '';
+    };
+  };
+}
+```
+
+After enabling and switching, `office hello` runs the executable recorded in
+`current.json` under `cli.commands.hello`. For a package with a `bin/`
+directory, use `lib.getExe` or an explicit store executable path. Names start
+with a lowercase letter and contain lowercase letters, digits and hyphens.
+Core names, maintenance names and `help` are reserved.
+
+The executable inherits the terminal and standard streams, receives all
+arguments after the command name, and controls the exit code. `OFFICE_ROOT`
+is `office.dir`; `OFFICE_MANIFEST` selects the trusted manifest used for
+dispatch. Only use reviewed manifests: they select programs to execute.
+
 ### Contributor entry points
 
 - `nix/modules/<name>/default.nix` registers options automatically. Guard every contribution with `mkIf`. Use `office.machine.manage = true` for machine-wide resources beyond tools, jobs, services and agent runtimes. Add package-specific runtime data under `office.manifest.<name>`. Use `office.manifestFile` to refer to the immutable result outside the manifest.
@@ -204,15 +238,15 @@ Run Nix and Home Manager in the configuration checkout. Run `office` from the ac
 | `pin`, `bump`, `upgrade-tools`, `tools postinstall` | Review derivations, hashes, exact holds, floors and lock changes; build and switch. No mutable postinstall. `office policy check` reports the activated acquisitions and **fails** while coverage is missing. |
 | `typecheck`, `plan` | `nix flake check --no-update-lock-file`, build, inspect `result` and `result/home-files/.local/share/office/current.json`. Check application code with its own compiler. |
 | `setup [--install-deps]`, `refresh` | Supply prerequisites and provider access separately. Build, switch, initialize selected secrets, sync workspace, start services, onboard apps, then check. No automatic host installer. |
-| `sync --packages`, `sync` | Switch. For full sync follow with `office workspace sync` (explicit Git access). `office workspace check` diagnoses checkouts. |
+| `sync --packages`, `sync` | Switch. For full sync follow with `office repos sync` (explicit Git access). `office repos check` diagnoses checkouts. |
 | `status [--json]`, `check` | `office status` prints JSON for desired, approved and live services, including `.providers.compose` when enabled. `office check` runs activated checks, timers and probes; it does not compare source edits. |
 | `settings get ID`, `env host-service` | For applied bundles: `jq --arg id ID '.packages[$id]' "$(jq -r .dir "$m")/.office/runtime/settings.json"` in a private terminal. Other public contributions are in `$m`. Use explicit unit environments and private files; no general secret export. |
 | `up [--upgrade]`, `down`, `sync --release-machine` | `office up` starts approved units, timers and Compose; `office up --upgrade` adopts held changes. `office down` stops from records and retains volumes. `office release` also drops the claim. Withdraw managed profile files separately by switching to the empty configuration. |
-| `cron list`, `cron run ID`, `applied cron run ID`, `applied command …` | `jq -r '.jobs \| keys[]' "$m"`, `systemctl --user list-timers`, `office run-job ID`. Use systemd calendar expressions. Timers run the activated programs; no generic project dispatcher. |
-| `references list`, `references update`, `seeds diff [path]`, `seeds settle path` | Same helper names. `office workspace hooks` reconciles the selected `commit-hooks` after Git initialization. `office-worktrees` reports leftovers. |
+| `cron list`, `cron run ID`, `applied cron run ID`, `applied command …` | `jq -r '.jobs \| keys[]' "$m"`, `systemctl --user list-timers`, `~/.nix-profile/libexec/office-run-job ID`. Use systemd calendar expressions. Timers run the activated programs; no generic project dispatcher. |
+| `references list`, `references update`, `seeds diff [path]`, `seeds settle path` | `office references list` / `update`; `~/.nix-profile/libexec/office-seeds diff [path]` / `settle path`. `office repos hooks` reconciles the selected `commit-hooks` after Git initialization. `office-worktrees` reports leftovers. |
 | `skills list`, `instructions [folder]` | `office-skills list`, `office-skills check`, `office-instructions [folder]`. `office-workflows-check` checks discovery metadata. |
 | `opencode upgrade`, `opencode withdraw` | Change the reviewed derivation, switch, then `office up --upgrade` outside the service. To withdraw, disable dependents and OpenCode, then switch. No native updater. |
-| `opencode inspect`, `opencode context [probe]`, `opencode instructions --session`, `opencode pair`, `opencode gui dev` | Inspect `jq -r .opencodeConfig "$m"` and run `office ready [--timeout SECONDS]` for the live server. `office opencode-desktop sync-plugins` repeats [desktop plugin installation](agents.md). No full source inventory, context profiling, stored instruction viewer, pairing or panel watcher yet. |
+| `opencode inspect`, `opencode context [probe]`, `opencode instructions --session`, `opencode pair`, `opencode gui dev` | Inspect `jq -r .opencodeConfig "$m"` and run `office check --wait [--timeout SECONDS]` for the live server. `office opencode-desktop sync-plugins` repeats [desktop plugin installation](agents.md). No full source inventory, context profiling, stored instruction viewer, pairing or panel watcher yet. |
 | Claude and Codex installation/update | `office-claude` uses generation-owned Claude with `provision` and `acceptLicense`, otherwise an installed Claude; `office-codex` uses the selected derivation. Change the package pin and switch to update. |
 | `setup --generate-age-key`, `secrets set/get/remove/list/decrypt` | `office secrets init`, then `office secrets set owner.NAME`, `get owner.NAME`, `remove owner.NAME`, `list`, `decrypt relative/file.enc.json`. Use `office secrets apply`, `clear`, `rekey owner.NAME` for scoped delivery and rotation. No `list --env` export. |
 | Compose-only operations | `office compose up [--upgrade]`, `office compose status`, `office compose check`, `office compose down`. See backup and removal rules in [Services](services.md). |
@@ -252,11 +286,11 @@ Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast
 
 | Change under `nix/` | First check | Escalate to |
 |---|---|---|
-| `helper/commands/workspace.ts`, `seeds.ts` | `workspace-git` or `workspace-seeds` | `'workspace-*'` for shared behavior |
+| `helper/commands/repos.ts`, `seeds.ts` | `workspace-git` or `workspace-seeds` | `'workspace-*'` for shared behavior |
 | `modules/*` options | `eval`, then `foundation-diagnostics` or `workspace-diagnostics` | affected activation scenario; `integration-all` for shared defaults |
 | `policy/`, `helper/commands/policy.ts` | `admission-evaluation` | `admission-selected`, `admission-stage`, `native-releases`, `tools-policy`, `update-admission` |
 | `helper/update-*.ts`, `modules/update` | `update-discovery`, `update-lock`, `update-input` | `update-transaction`, `update-manager` for switching or recovery |
-| `modules/systemd`, helper up/down/ready | `lifecycle-jobs` for jobs, `foundation-runtime` for readiness | `lifecycle-manager`, `lifecycle-reboot`, `services-engine-guest` for engine changes |
+| `modules/systemd`, helper up/down/check | `lifecycle-jobs` for jobs, `foundation-runtime` for readiness | `lifecycle-manager`, `lifecycle-reboot`, `services-engine-guest` for engine changes |
 | `bootstrap/` | `bootstrap-recorder`, `bootstrap-seed` | `nix/bootstrap/test-container` for administrator lifecycle; queue `bootstrap-build` for full seed |
 | `modules/desktop` API | `windows-desktop-api` | `windows-desktop` for service wiring |
 | `tests/run.sh`, `lib.sh`, boot or shared fixtures | valid and invalid plans, `fast` | review all consumers; exercise affected serial and parallel paths |

@@ -29,7 +29,7 @@ gen=$(build)
 test ! -e "$repo"
 office references list | grep -F $'example\t/home/dev/up.git @ main\texample-module'
 if office check >"$HOME/missing" 2>&1; then fail "missing reference passed check"; fi
-office workspace sync
+office repos sync
 office check
 test ! -e "$root/repos/local"
 test "$(git -C "$repo" branch --show-current)" = topic
@@ -44,7 +44,7 @@ git -C "$repo" worktree add -q -b dirty "$root/worktrees/active" origin/main
 echo private >"$root/worktrees/active/local"
 git -C "$repo" worktree add -q -b gone "$root/worktrees/gone" origin/main
 rm -r "$root/worktrees/gone"
-office workspace check 2>"$HOME/leftovers"
+office repos check 2>"$HOME/leftovers"
 grep 'worktrees/done: .*merged into' "$HOME/leftovers"
 grep 'worktrees/gone: prunable' "$HOME/leftovers"
 if grep -E 'worktrees/(keep|active)' "$HOME/leftovers"; then fail "unsafe cleanup advice"; fi
@@ -63,7 +63,7 @@ sha256sum "$repo"/{.git/index,tracked,untracked} "$root/worktrees/active/local" 
 "$gen/activate"
 snapshot
 test "$(git -C "$repo" rev-parse origin/main)" = "$old"
-office workspace sync
+office repos sync
 snapshot
 test "$(git -C "$repo" rev-parse origin/main)" = "$(git -C "$up" rev-parse HEAD)"
 test "$(git -C "$repo" rev-parse origin/stale)" = "$old"
@@ -87,24 +87,24 @@ cat >>"$repo/.git/config" <<'EOF'
     url = https://user:dummy-canary@example.invalid/repo
 EOF
 (cd "$up" || exit; echo newest >tracked; commit newest; git push -q origin main)
-if office workspace sync >"$HOME/error" 2>&1; then fail "mismatched origin"; fi
+if office repos sync >"$HOME/error" 2>&1; then fail "mismatched origin"; fi
 grep 'mismatched origin' "$HOME/error" >/dev/null
 if grep -qFf <(printf '%s\n' dummy-canary) "$HOME/error"; then fail "credential leak"; fi
 grep -x newest "$ref/tracked"
 test "$(git -C "$ref" rev-parse mine)" = "$(git -C "$up" rev-parse HEAD~)"
 git -C "$repo" remote set-url origin "$HOME/up.git"
 git -C "$repo" config url."$up".insteadOf "$HOME/up.git"
-if office workspace sync >"$HOME/error" 2>&1; then fail "accepted origin redirect"; fi
+if office repos sync >"$HOME/error" 2>&1; then fail "accepted origin redirect"; fi
 grep 'insteadOf' "$HOME/error"
 git -C "$repo" config --unset url."$up".insteadOf
 pass "redacted failure isolated to wrong origin; insteadOf rejected; reference branch retained"
 mv "$repo" "$HOME/aside"
 ln -s "$HOME/aside" "$repo"
-if office workspace sync >"$HOME/error" 2>&1; then fail "followed checkout link"; fi
+if office repos sync >"$HOME/error" 2>&1; then fail "followed checkout link"; fi
 grep 'not a link' "$HOME/error"
 unlink "$repo"
 git clone -q --separate-git-dir="$HOME/foreign" "$HOME/up.git" "$repo"
-if office workspace sync >"$HOME/error" 2>&1; then fail "accepted foreign metadata"; fi
+if office repos sync >"$HOME/error" 2>&1; then fail "accepted foreign metadata"; fi
 grep 'metadata outside' "$HOME/error"
 test ! -e "$HOME/foreign/FETCH_HEAD"
 mv "$repo" "$HOME/separate"
@@ -113,7 +113,7 @@ pass "redirected checkout and external Git metadata refused"
 cp empty office.nix
 activate
 snapshot
-test -z "$(office references list)"
+if office references list; then fail "withdrawn command"; fi
 grep -x newest "$ref/tracked"
 "$gen/activate"
 snapshot

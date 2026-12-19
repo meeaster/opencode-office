@@ -20,7 +20,7 @@ office status --json
    still be reading its own retained settings and assets. Keep private
    overlays out of diagnostic output.
 3. **Running server.** Compare approved and running state with the active
-   generation. Use `office ready` for a managed server. A held process keeps
+   generation. Use `office check --wait` for a managed server. A held process keeps
    its launcher and configuration until an approved upgrade from a separate
    terminal.
 4. **Desktop.** Rune plugins have a separate installation. From WSL,

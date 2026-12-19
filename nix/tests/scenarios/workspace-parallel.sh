@@ -44,7 +44,7 @@ EOF
 chmod +x "$HOME"/upload-?
 git -C "$a" config remote.origin.uploadpack "$HOME/upload-a"
 git -C "$b" config remote.origin.uploadpack "$HOME/upload-b"
-timeout 15 office workspace sync
+timeout 15 office repos sync
 test ! -e "$HOME/overlap"
 test "$(wc -l <"$HOME/calls")" = 2
 for checkout in "$a" "$b"; do

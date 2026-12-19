@@ -33,6 +33,10 @@ in {
       { warnings = lib.optional (!o.opencode.enable) "office.executor: plugin undelivered; enable office.opencode.enable"; }
       { office.opencode.bundles.executor = lib.mkIf o.opencode.enable { inherit settings; }; }
       {
+        office.cli.commands.apps = {
+          description = "Manage Executor apps";
+          executable = "${pkgs.callPackage ../../pkgs/office.nix {}}/libexec/office-apps";
+        };
         office.secretStore.enable = lib.mkDefault true;
         office.compose.enable = lib.mkDefault true;
         office.compose.services.executor = {

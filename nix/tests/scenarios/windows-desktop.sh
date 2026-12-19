@@ -111,7 +111,7 @@ pass "Windows installer, shortcut launch and uninstall receive only an owner and
 start opencode
 server=$pid
 trap 'kill -- -"$desktop" -"$server" 2>/dev/null || :' EXIT
-office ready --timeout 45 | jq -e '.loaded.skills | contains(["baku","style-pack","office-desktop"])'
+office check --wait --timeout 45 | jq -e '.loaded.skills | contains(["baku","style-pack","office-desktop"])'
 kill -- -"$server"
 pass "real OpenCode discovered Desktop, Baku and style-pack"
 sed -i s/v1/v2/ api.mjs

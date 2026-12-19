@@ -63,7 +63,7 @@ start() {
   setsid "$command" >"$HOME/server.log" 2>&1 </dev/null &
   pid=$!
   trap 'kill -- -"$pid" 2>/dev/null || :' EXIT
-  office ready --timeout 12 >"$HOME/ready.log" || { tail "$HOME/server.log"; return 1; }
+  office check --wait --timeout 12 >"$HOME/ready.log" || { tail "$HOME/server.log"; return 1; }
   jq .loaded.skills "$HOME/ready.log"
 }
 start

@@ -48,7 +48,7 @@ start=$(sed -n 's/^ExecStart=//p' "$unit")
 setsid "$start" >"$HOME/server.log" 2>&1 </dev/null &
 pid=$!
 trap 'kill -- -"$pid" "$mcp" 2>/dev/null || true' EXIT
-office ready >"$HOME/ready.log"
+office check --wait >"$HOME/ready.log"
 jq -e '(.loaded.skills | index("github")) != null and (.loaded.skills | index("executor")) != null' "$HOME/ready.log"
 pass "real OpenCode loaded namespaced plugins and their skills"
 echo '{"url":"http://localhost:41440","envFile":"/home/dev/connection"}' >"$HOME/office/.office/executor/connection.json"
@@ -80,7 +80,7 @@ for (const route of ["config","info","mcp","plugin"]) {
 office secrets remove github.GITHUB_TOKEN
 rm "$HOME/connection"
 for n in {1..50}; do
-  office ready >"$HOME/ready.log"
+  office check --wait >"$HOME/ready.log"
   if jq -e '.loaded.mcp == []' "$HOME/ready.log"; then break; fi
   sleep .2
 done

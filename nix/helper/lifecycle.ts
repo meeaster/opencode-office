@@ -209,7 +209,7 @@ function checkTimers(m: Manifest) {
         : id === "office-update"
         ? lines.includes("ExecStart=%h/.local/share/office/update-job") &&
           realpathSync(join(homedir(), ".local/share/office/update-job")) === m.updateLauncher
-        : lines.some(line => line.startsWith("ExecStart=") && line.endsWith(` run-job ${id} --timer ${program}`))
+        : lines.some(line => line.startsWith("ExecStart=") && line.endsWith(`/libexec/office-run-job ${id} --timer ${program}`))
       if (!current) { throw new Error(`${unit}: schedule or launch command differs from the activated job`) }
     }
   }

@@ -114,7 +114,7 @@ export default function seeds(m: Seeds, args: Array<string>) {
   if (rest[0] === "--") { rest.shift() }
   const [selected] = rest
   if (rest.length > 1 || !(verb === "diff" || (verb === "apply" && !rest.length) || (verb === "settle" && selected))) {
-    throw new Error("usage: office seeds diff [path] | settle <path>")
+    throw new Error("usage: ~/.nix-profile/libexec/office-seeds diff [path] | settle <path>")
   }
 
   const store = join(m.dir, ".office/seeds")
@@ -163,7 +163,7 @@ export default function seeds(m: Seeds, args: Array<string>) {
         compare(m.seedDiff, join(store, base), seed.source)
         say("What you changed:")
         compare(m.seedDiff, join(store, base), target)
-        say(`Keep owner deletions. After review use office seeds settle ${path}`)
+        say(`Keep owner deletions. After review use ~/.nix-profile/libexec/office-seeds settle ${path}`)
       } else { say(`${path} is current`) }
       continue
     }

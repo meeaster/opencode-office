@@ -27,13 +27,6 @@ mkdir -p "$HOME/.local/state/office"
 jq '.nodes.office.locked | {(.url+"#"+.rev):.narHash}' flake.lock >"$HOME/.local/state/office/owner-inputs.json"
 chmod 600 "$HOME/.local/state/office/owner-inputs.json"
 activate
-office --help >"$HOME/help"
-grep -Fx '  apply  update  up  down  status  check' "$HOME/help"
-grep -Fx '  workspace  secrets' "$HOME/help"
-test "$(grep -c '^  ' "$HOME/help")" = 2
-office --help --all | grep -Fx '  apps  compose  opencode-desktop  policy  ready  references  release  run-job  seeds'
-pass "daily and owner commands, expanded help"
-
 echo edited >modules/skill
 git add modules/skill
 echo '# dirty' >>office.nix

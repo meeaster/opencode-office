@@ -25,7 +25,7 @@ unit=$(jq -r .services.opencode.unit "$MANIFEST")
 test ! -e "$HOME/.config/systemd/user/office-personal-opencode.service"
 test ! -e "$HOME/.config/opencode/opencode.json"
 office status | jq -e '.running.unavailable and .approved == null'
-if office ready --timeout 0; then fail "stopped server ready"; fi
+if office check --wait --timeout 0; then fail "stopped server ready"; fi
 pass "held definition is data and stopped server is not ready"
 
 sed -i '/ticker.enable/a\    tools.jq = { bins = [ "jq" ]; floors.test = "1.7"; };' local.nix
@@ -68,7 +68,7 @@ echo '{"password":"stale","cors":["https://example.invalid"]}' >"$config"
 setsid "$start" >"$HOME/server.log" 2>&1 </dev/null &
 pid=$!
 trap 'kill -- -"$pid" 2>/dev/null || :' EXIT
-office ready >"$HOME/ready.log" || { grep -vFf "$HOME/password" "$HOME/server.log" | tail -20; fail startup; }
+office check --wait >"$HOME/ready.log" || { grep -vFf "$HOME/password" "$HOME/server.log" | tail -20; fail startup; }
 cat "$HOME/ready.log"
 registration="$HOME/.local/state/opencode/service.json"
 for file in "$config" "$registration"; do

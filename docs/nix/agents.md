@@ -14,7 +14,7 @@ office.scratch.enable = true;
 office.worktrees.enable = true;
 ```
 
-Follow [the frozen build and switch instructions](README.md). Run `office check` and `office-skills list`. Start `opencode` in the workspace. For a managed server use `office status` and `office ready`. A switch alone need not change a running server. Upgrade from outside the target server.
+Follow [the frozen build and switch instructions](README.md). Run `office check` and `office-skills list`. Start `opencode` in the workspace. For a managed server use `office status` and `office check --wait`. A switch alone need not change a running server. Upgrade from outside the target server.
 
 By default the CLI and server use `OPENCODE_CONFIG_DIR` and the approved server unit pins its generated configuration. Set `office.opencode.projectConfig = true;` for three layers, in increasing priority:
 
@@ -102,7 +102,7 @@ For `office settings get` read the bundle entry in `<workspace>/.office/runtime/
 
 `office.opencode.desktopPlugins.<name>` takes a Rune plugin directory (`plugin.toml`, `init.js`, optional `icons/`) with ID `office-<name>`. Home Manager copies these folders into `$XDG_DATA_HOME/rune-opencode.stable/plugins/` (default `~/.local/share/rune-opencode.stable/plugins/`). Under WSL it also reads `%APPDATA%` through Windows PowerShell and copies to `%APPDATA%\rune-opencode.stable\plugins\`. If interop is unavailable, set `office.opencode.windowsAppData` to the mounted directory, e.g. `/mnt/c/Users/Example/AppData/Roaming`. Missing Windows mounts are skipped.
 
-Run `office opencode-desktop sync-plugins` to retry from the current generation without installing the app. `office opencode-desktop` also syncs before checking the Windows installation. Office replaces or removes only folders marked `.office-owner` for this office. Move any conflicting manual copy aside first. Review capability requests in Rune after installation and updates. `office.warming.desktopPlugin` defaults to `office.warming.enable`; select it independently for a remote warming server.
+With desktop plugins or `office.opencode.windowsDesktop` enabled, run `office opencode-desktop sync-plugins` to retry from the current generation without installing the app. `office opencode-desktop` also syncs before checking the Windows installation. Office replaces or removes only folders marked `.office-owner` for this office. Move any conflicting manual copy aside first. Review capability requests in Rune after installation and updates. `office.warming.desktopPlugin` defaults to `office.warming.enable`; select it independently for a remote warming server.
 
 ## Module switches
 

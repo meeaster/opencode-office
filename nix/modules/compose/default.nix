@@ -59,6 +59,10 @@ in {
           ''}";
         };
       };
+      office.cli.commands.compose = {
+        description = "Manage Docker Compose services";
+        executable = "${pkgs.callPackage ../../pkgs/office.nix {}}/libexec/office-compose";
+      };
       office.manifest.compose = {
         services = lib.mapAttrs (_: s: s // {
           source = "${s.source}";

@@ -92,7 +92,7 @@ mv "$HOME/saved-service" "$service"
 setsid "$command" >"$HOME/server.log" 2>&1 </dev/null &
 pid=$!
 trap 'kill -- -"$pid" 2>/dev/null || :' EXIT
-office ready --timeout 15 >"$HOME/ready"
+office check --wait --timeout 15 >"$HOME/ready"
 jq -e '.loaded | (["global","office.personal.probe","project"] - .plugins == []) and
   (["global","middle","project"] - .mcp == []) and (.skills | index("ticker"))' "$HOME/ready"
 jq '{version,pid,problems}' "$HOME/ready"

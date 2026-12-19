@@ -37,7 +37,7 @@ mkdir -p "$HOME/office" "$HOME/.local/state"
 office up
 office status
 office check
-office run-job daily
+~/.nix-profile/libexec/office-run-job daily
 ```
 
 ## Service ownership
@@ -68,9 +68,9 @@ effects and check resumed subagents before sending more work.
 | `opencode.server.url`, `listen_host`, upgrade policy | `office.opencode.server.port`, `hostname` (default `127.0.0.1`), `afterUpgrade` (`hold` or `restart`). The probe always uses loopback. The server registers with the declared private password. Use `environment` for public settings only. |
 | `sync`, `opencode upgrade` | Select reviewed package/lock changes and switch. `office status` compares activated **desired**, **approved**, manager invocation (`units`) and OpenCode's response (`running`). Source edits are not visible until activation. There is no native self-updater. |
 | `up`, `up --upgrade` | `office up` approves the first definition and starts approved services; `office up --upgrade` also adopts changed definitions. `afterUpgrade = "restart"` does this for an already-running changed service during activation. |
-| `check` | `office check` compares recorded units with systemd, checks timers and probes desired OpenCode. `office ready [--timeout SECONDS]` checks only the authenticated server, including loaded skills, plugins and MCP. |
+| `check` | `office check` compares recorded units with systemd, checks timers and probes desired OpenCode. `office check --wait [--timeout SECONDS]` checks only the authenticated server, including loaded skills, plugins and MCP. |
 | `down`, `sync --release-machine` | `office down` stops schedules and removes approved services and roots. `office release` does that and drops the matching machine claim. Neither evaluates the owner project. Switch to an empty profile to withdraw Home Manager files, including inactive timer definitions. |
-| `Cron()`, `cron list`, `applied cron run ID` | Define `office.jobs.<id>`, read `.jobs` in `~/.local/share/office/current.json`, inspect `systemctl --user list-timers`, or use `office run-job ID`. |
+| `Cron()`, `cron list`, `applied cron run ID` | Define `office.jobs.<id>`, read `.jobs` in `~/.local/share/office/current.json`, inspect `systemctl --user list-timers`, or use `~/.nix-profile/libexec/office-run-job ID`. |
 
 For the former `env_commands`, set e.g.
 `office.opencode.server.envCommands.RUNTIME_USER = "id -un";`.
@@ -130,7 +130,7 @@ Home Manager owns the persistent timer and oneshot. An activation can switch
 the schedule of an already started office. `office up` enables scheduling after
 service checks. Unlike the legacy timers, enabled jobs also need the Office machine claim. `office down` clears the scheduling marker. Persistent timers
 can catch up for missed time. The oneshot refuses direct starts, including
-a duplicate start during a Home Manager switch. Use `office run-job ID` for
+a duplicate start during a Home Manager switch. Use `~/.nix-profile/libexec/office-run-job ID` for
 manual runs independent of the schedule.
 
 `command` is Bash source, stored publicly. Both triggers use the active

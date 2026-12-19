@@ -1,5 +1,5 @@
-import type { Workspace } from "./workspace.ts"
-import { checkouts } from "./workspace.ts"
+import type { Workspace } from "./repos.ts"
+import { checkouts } from "./repos.ts"
 
 export default async function references(m: Workspace, args: Array<string>) {
   if (args.length !== 1 || !["list", "update"].includes(args[0])) {

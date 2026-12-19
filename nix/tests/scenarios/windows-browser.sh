@@ -120,6 +120,6 @@ start=$(sed -n 's/^ExecStart=//p' "$unit")
 setsid "$start" >"$HOME/server.log" 2>&1 </dev/null &
 pid=$!
 trap 'kill -- -"$pid" 2>/dev/null || :' EXIT
-office ready --timeout 45 >ready
+office check --wait --timeout 45 >ready
 jq -e '.loaded | (.skills | contains(["browser-automation","hex"])) and (.mcp | contains(["agent-browser","browse","hex"]))' ready
 pass "OpenCode loaded both skills and connected to two real browser MCPs and Hex fixture"

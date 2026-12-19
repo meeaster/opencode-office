@@ -31,24 +31,28 @@ in {
     })
     (lib.mkIf (repos != {}) {
       office.agent.instructions.repos = lib.concatStringsSep "\n" (
-        [ "# Working repositories (office workspace sync clones or fetches; follow checkout instructions)" ] ++
+        [ "# Working repositories (office repos sync clones or fetches; follow checkout instructions)" ] ++
         lib.mapAttrsToList (name: r: "- `repos/${name}/`: ${r.description} (${if r.url == null then "local only" else r.url})") repos);
     })
     (lib.mkIf active {
       assertions = checkEntries "repos" "[A-Za-z0-9][A-Za-z0-9._-]*" repos ++
         checkEntries "references" "[a-z0-9][a-z0-9-]*" references;
+      office.cli.commands.repos = lib.mkIf (repos != {} || hooks.enable || o.workspace.checkWorktrees) {
+        description = "Sync and check repositories and references";
+        executable = "${helper}/libexec/office-repos";
+      };
       office.manifest.workspace = {
         inherit repos references;
         git = "${pkgs.git}/bin/git";
         checkWorktrees = repos != {} || o.workspace.checkWorktrees;
         hook = if hooks.enable then "${hook}" else null;
       };
-      office.checks.workspace = "exec ${helper}/bin/office workspace check";
+      office.checks.workspace = "exec ${helper}/libexec/office-repos check";
     })
     {
       home.activation.officeHooks = lib.hm.dag.entryAfter [ "officeSeeds" ] ''
         if [[ ${if hooks.enable then "1" else "0"} == 1 || -f ${lib.escapeShellArg "${o.stateDir}/workspace-hook.json"} ]]; then
-          run env OFFICE_MANIFEST=${o.manifestFile} ${helper}/bin/office workspace hooks
+          run env OFFICE_MANIFEST=${o.manifestFile} ${helper}/libexec/office-repos hooks
         fi
       '';
     }

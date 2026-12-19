@@ -1,0 +1,14 @@
+{
+  "Core": {
+    "apply": "[--check] [--json]",
+    "update": "[--check | --lock] [--json]",
+    "up": "[--upgrade]",
+    "down": "",
+    "status": "[--json]",
+    "check": "[--wait [--timeout SECONDS]]"
+  },
+  "Maintenance": {
+    "policy": "check [--json] | admit FLAKE-DIR[#PROFILE] [--json] [--verify-metadata | --offline] [--screen]",
+    "release": ""
+  }
+}

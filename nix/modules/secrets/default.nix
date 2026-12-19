@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 let
   inherit (lib) mkOption types;
   o = config.office;
@@ -38,6 +38,10 @@ in {
       }) cfg.entries;
     }
     (lib.mkIf cfg.enable {
+      office.cli.commands.secrets = {
+        description = "Manage encrypted secrets";
+        executable = "${pkgs.callPackage ../../pkgs/office.nix {}}/libexec/office-secrets";
+      };
       office.tools = {
         age = { bins = [ "age" "age-keygen" ]; floors.secrets = "1.3.2"; };
         sops = { bins = [ "sops" ]; floors.secrets = "3.13.3"; };

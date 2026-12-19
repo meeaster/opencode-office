@@ -5,7 +5,7 @@ import { claim } from "../lifecycle.ts"
 export default async function (m: Manifest, args: Array<string>) {
   const [id, mode, expected] = args
   const timer = args.length === 3 && mode === "--timer"
-  if (!timer && args.length !== 1) { throw new Error("usage: office run-job ID") }
+  if (!timer && args.length !== 1) { throw new Error("usage: ~/.nix-profile/libexec/office-run-job ID") }
   const program = Object.hasOwn(m.jobPrograms, id) && m.jobPrograms[id]
   if (!program || (timer && (expected !== program || !existsSync(`${m.stateDir}/approved/jobs`)))) {
     throw new Error(`stale or disabled job: ${id}`)

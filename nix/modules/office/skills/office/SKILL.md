@@ -14,6 +14,6 @@ Find the configuration flake and confirm the selected Home Manager profile. The 
 
 For routine updates, preview with `office update --check`. `office update` builds and switches eligible changes. Use `office compose status` and `office compose check` for containers; `office compose up --upgrade` applies pending upgrades after review.
 
-Declare repositories and references under `office.workspace`. After switching, run `office workspace sync` for clones and fetches, `office references update` for a reference refresh and `office workspace check` for diagnostics. Inspect seeded edits with `office seeds diff` before settling them.
+Declare repositories and references under `office.workspace`. After switching, run `office repos sync` for clones and fetches, `office references update` for a reference refresh and `office repos check` for diagnostics. Inspect seeded edits with `~/.nix-profile/libexec/office-seeds diff` before settling them.
 
 Define `office.jobs.<id>` with a systemd calendar `schedule` and `command`. Check `systemctl --user list-timers` and the user journal. For a new module follow `office-package-creator`; for catalog apps follow `executor`.

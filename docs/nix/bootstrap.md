@@ -192,9 +192,9 @@ of mutable data, isolated ports and no live credentials or scheduled jobs.
 4. From outside managed services, build offline, compare the activation path
    with the admitted output and replay it. For an approved switch, quiesce
    old jobs and services, then run the reviewed generation’s `activate`.
-   Check `office status`, `office check`, `office workspace check` when
+   Check `office status`, `office check`, `office repos check` when
    configured, and the timer list. Start approved services with `office up`;
-   verify `office ready` for OpenCode, endpoints and held versions. Adopt
+   verify `office check --wait` for OpenCode, endpoints and held versions. Adopt
    changed holds with `office up --upgrade` only after separate review.
 5. On failure stop the new jobs and services with `office down`, preserve the
    failed status and journal, restore the matching checkout and private

@@ -99,13 +99,17 @@ in {
       }) plugins;
     })
     (lib.mkIf cfg.enable {
+      office.cli.commands.opencode-desktop = lib.mkIf (cfg.windowsDesktop || cfg.desktopPlugins != {}) {
+        description = "Sync desktop plugins" + lib.optionalString cfg.windowsDesktop " and install OpenCode on Windows";
+        executable = "${helper}/libexec/office-opencode-desktop";
+      };
       office.manifest.desktopPlugins = {
         source = "${desktopPlugins}";
         dataHome = config.xdg.dataHome;
         inherit (cfg) windowsAppData;
       };
       home.activation.officeDesktopPlugins = lib.hm.dag.entryAfter [ "officeClaim" ] ''
-        run env OFFICE_MANIFEST=${o.manifestFile} ${helper}/bin/office opencode-desktop sync-plugins
+        run env OFFICE_MANIFEST=${o.manifestFile} ${helper}/libexec/office-opencode-desktop sync-plugins
       '';
     })
   ];
