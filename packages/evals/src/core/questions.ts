@@ -23,15 +23,21 @@ export function matches(q: Question, v: Variant) {
         ([k, value]) => v.axes && Object.hasOwn(v.axes, k) && v.axes[k] === value,
       );
 }
-export function includesCase(q: Question, key: Id) {
-  return q.selector.cases === "all" || q.selector.cases.includes(key);
+export function includesCase(q: Question, task: Case) {
+  const { size, cases } = q.selector;
+  return (
+    (cases === "all" || cases.includes(task.id)) &&
+    (!size || (task.size !== undefined && task.size >= size.min && task.size <= size.max))
+  );
 }
 export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
-  if (task.expect) {
+  if (task.expect && task.size !== undefined) {
     return task;
   }
   const match = cases.find((c) => c.id === task.id && c.prompt === task.prompt);
-  return match ? { ...task, expect: match.expect } : task;
+  return match
+    ? { ...task, expect: task.expect ?? match.expect, size: task.size ?? match.size }
+    : task;
 }
 function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
   const rows: Array<Row> = [];
@@ -52,7 +58,7 @@ function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog)
       }
     }
     for (const trial of run.trials) {
-      if (trial.outcome.status !== "completed" || !includesCase(q, trial.caseId)) {
+      if (trial.outcome.status !== "completed") {
         continue;
       }
       const task = run.spec.cases.find((c) => c.id === trial.caseId);
@@ -64,13 +70,14 @@ function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog)
         ? variant
         : (catalog.variants.find((v) => v.id === variant.id && v.model === variant.model) ??
           variant);
-      if (!matches(q, v)) {
+      const enriched = historicalCase(task, catalog.cases);
+      if (!matches(q, v) || !includesCase(q, enriched)) {
         continue;
       }
       rows.push({
         run: run.runId,
         trial,
-        task: historicalCase(task, catalog.cases),
+        task: enriched,
         model: v.model,
         key: axis(v, q.compare.by),
         votes: votes.get(trialKey(trial)) ?? [],
@@ -331,8 +338,11 @@ export function evaluateQuestion(
     required.has("judge_cost_per_trial") ||
     required.has("total_cost");
   const cases = new Set(
-    q.selector.cases === "all"
-      ? [...catalog.cases.map((c) => c.id), ...rows.map((r) => r.task.id)]
+    q.selector.cases === "all" || q.selector.size
+      ? [
+          ...catalog.cases.flatMap((c) => (includesCase(q, c) ? [c.id] : [])),
+          ...rows.map((r) => r.task.id),
+        ]
       : q.selector.cases,
   );
   const panelIds = [q.selector.panel].flat();

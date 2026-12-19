@@ -335,7 +335,7 @@ async function main() {
       !q ||
       q.selector.suite !== suite ||
       select(variants, o.variant).some((v) => !matches(q, v)) ||
-      select(cases, o.case).some((c) => !includesCase(q, c.id))
+      select(cases, o.case).some((c) => !includesCase(q, c))
     ) {
       throw Error("Unknown question or selection outside question");
     }

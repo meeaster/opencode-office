@@ -166,7 +166,7 @@ export function findings(s: Record<string, Json>, expect?: Expectation): Finding
   return { defects, falseAlarms };
 }
 export function parseCase(value: unknown): Case {
-  const c = object(value, "id prompt source workspace packets checks rubric expect");
+  const c = object(value, "id prompt source workspace packets checks rubric expect size");
   const rubric = c.rubric === undefined ? undefined : object(c.rubric, "criteria notes");
   const criteria = rubric && list(rubric.criteria, (v) => text(v, "criterion"));
   if (criteria && !criteria.length) {
@@ -174,6 +174,7 @@ export function parseCase(value: unknown): Case {
   }
   return {
     id: id(c.id),
+    size: c.size === undefined ? undefined : positive(c.size, "lines changed"),
     expect: c.expect === undefined ? undefined : expectation(c.expect),
     prompt: text(c.prompt, "prompt"),
     source:

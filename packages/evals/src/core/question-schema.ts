@@ -99,7 +99,15 @@ export function parseQuestion(raw: string) {
       value,
       "id title area purpose decision selector compare measures settle budget conclusion",
     );
-    const s = object(q.selector, "suite cases variants panel");
+    const s = object(q.selector, "suite cases variants panel size");
+    const range = s.size === undefined ? undefined : object(s.size, "min max");
+    const size = range && {
+      min: range.min === undefined ? 1 : positive(range.min, "min lines"),
+      max: range.max === undefined ? 2_147_483 : positive(range.max, "max lines"),
+    };
+    if (size && size.min > size.max) {
+      throw new InputError("Inverted case size range");
+    }
     const c = object(q.compare, "by baseline");
     const settle = object(q.settle, "minCases minReps criteria");
     const variants = Array.isArray(s.variants)
@@ -117,7 +125,7 @@ export function parseQuestion(raw: string) {
       area: id(q.area),
       purpose: choice(q.purpose, ["choose", "guard", "calibrate", "learn"]),
       decision: text(q.decision, "decision"),
-      selector: { suite: id(s.suite), cases, variants, panel },
+      selector: { suite: id(s.suite), cases, variants, panel, size },
       compare: { by: id(c.by), baseline: c.baseline === undefined ? undefined : id(c.baseline) },
       measures: items(
         q.measures,

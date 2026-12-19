@@ -10,6 +10,7 @@ export type Findings =
   | { defects?: never; falseAlarms?: never }
   | { defects: Array<{ id: Id; found: boolean }>; falseAlarms: Array<FalseAlarm> };
 export type Case = {
+  size?: number;
   expect?: Expectation;
   id: Id;
   prompt: string;

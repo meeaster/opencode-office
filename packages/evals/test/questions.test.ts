@@ -255,11 +255,25 @@ test("arms combine matching runs without trial-key collisions, respect cases, ax
   expect(d.status).toBe("met");
   const one = parseQuestion(
     documentFor([compare], {
-      selector: { ...q.selector, cases: ["bug"], variants: ["a", "b"] },
+      selector: { suite: "demo", panel: "p", cases: ["bug"], variants: ["a", "b"] },
       settle: { minCases: 1, minReps: 1, criteria: [{ ...compare, id: "c", text: "x" }] },
     }),
   );
   expect(summary(evaluateQuestion(one, [a], catalog)).evidence.trials).toBe(2);
+});
+test("size ranges are inclusive and apply to matching legacy snapshots only", () => {
+  const r = run();
+  const cases = spec.cases.map((c) => ({ ...c, size: c.id === "bug" ? 100 : 101 }));
+  const selector = { ...parseQuestion(raw).selector, size: { min: 100, max: 100 } };
+  const q = parseQuestion(documentFor([compare], { selector }));
+  expect(summary(evaluateQuestion(q, [r], { ...catalog, cases })).evidence.trials).toBe(2);
+  expect(summary(evaluateQuestion(q, [r], catalog)).evidence.trials).toBe(0);
+  expect(() =>
+    parseQuestion(
+      documentFor([compare], { selector: { ...selector, size: { min: 101, max: 100 } } }),
+    ),
+  ).toThrow();
+  expect(() => parseCase({ id: "zero", prompt: "p", size: -1 })).toThrow();
 });
 test("retain compares defect identities even at equal recall; mixed, not_met and owner conclusion", () => {
   const q = parseQuestion(raw);

@@ -191,6 +191,8 @@ conclusion: null
 `office-eval questions [id] [--format json]` reads all matching completed
 trials, including untagged runs. `run SUITE --variants ... --question ID`
 validates and tags the requested matrix. Planning and spending remain manual.
+Set case `size` to additions plus deletions. Optional `selector.size: {min: 1,
+max: 200}` includes both endpoints and excludes cases without sizes.
 Use a case list or `all`, one panel ID or a list, and variant IDs or
 `variants: {axes: {skill: new}}`. A variant can declare `axes: {skill: new,
 model: small}`; grouping falls back to its ID. Each arm needs the requested
