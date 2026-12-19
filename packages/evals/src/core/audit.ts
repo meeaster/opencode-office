@@ -1,3 +1,4 @@
+import { recallSaturated } from "./saturation.ts";
 import { modelName } from "./model-name.ts";
 import { judgeCosts, subjectCosts, money } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
@@ -46,6 +47,7 @@ function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
         key: s.trialKey,
         model: g.judge.model,
         score: s.score,
+        record: s,
       })),
     ),
     (v) => v.key,
@@ -72,6 +74,8 @@ function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
       trial,
       key,
       model,
+      task: spec.cases.find((c) => c.id === trial.caseId),
+      votes: (votes.get(key) ?? []).map((v) => ({ score: v.record })),
       checks: results.get(key) ?? [],
       judges,
       score: mean(judges.map((j) => j.score)),
@@ -180,6 +184,9 @@ function caseSignal(rows: Array<Row>) {
     const range = min === null || max === null ? null : max - min;
     const maxRepSpread = spreads.length ? Math.max(...spreads) : null;
     const flags = [];
+    if (recallSaturated(group)) {
+      flags.push("saturated_defect_recall");
+    }
     if (means.length >= 2 && range !== null && range <= 0.5) {
       flags.push("saturated");
     }

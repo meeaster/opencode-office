@@ -1,3 +1,4 @@
+import { recallSaturated } from "./saturation.ts";
 import { confidence, compared } from "./confidence.ts";
 import { modelName } from "./model-name.ts";
 import { trialKey } from "./matrix.ts";
@@ -87,6 +88,15 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
     }
   }
   return rows;
+}
+export function saturatedCases(rows: Array<Row>) {
+  const cases = new Set<Id>();
+  for (const [key, group] of Map.groupBy(rows, (r) => r.task.id)) {
+    if (recallSaturated(group)) {
+      cases.add(key);
+    }
+  }
+  return cases;
 }
 export function recorded({ task }: Row, score: Score) {
   const e = task.expect;
@@ -384,6 +394,7 @@ export function evaluateQuestion(
         ]
       : q.selector.cases,
   );
+  const saturated = needsBugs ? saturatedCases(rows) : new Set<Id>();
   const panelIds = [q.selector.panel].flat();
   const slots = panelIds.flatMap<{ panel: Id; judge?: Id }>((panel) => {
     const judges = catalog.panels.find((p) => p.id === panel)?.judges;
@@ -427,7 +438,9 @@ export function evaluateQuestion(
   for (const key of keys) {
     const items = groups.get(key) ?? [];
     const missing = [...cases].reduce(
-      (n, k) => n + Math.max(0, minReps - items.filter((r) => r.task.id === k).length),
+      (n, k) =>
+        n +
+        (saturated.has(k) ? 0 : Math.max(0, minReps - items.filter((r) => r.task.id === k).length)),
       0,
     );
     if (!items.length) {

@@ -251,3 +251,8 @@ saved expectations and grades.
 Question summaries and details expose a single `leaning` from the directions
 criteria report. Agreement gives `toward_met` or `toward_not_met`, disagreement
 gives `mixed`, and no directions gives `null`.
+
+Audit flags `saturated_defect_recall` when every vote for at least two
+variants found all defects on the saved key. This is independent of score
+spread. Questions using defect evidence skip further repetition requests
+for these cases. Their evidence minimums still apply.

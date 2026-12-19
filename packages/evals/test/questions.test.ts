@@ -1,3 +1,4 @@
+import { audit } from "../src/core/audit.ts";
 import { modelName } from "../src/core/model-name.ts";
 import type { Json } from "../src/core/types.ts";
 import { test, expect } from "bun:test";
@@ -592,4 +593,31 @@ test("summary and detail agree on unanimous, mixed, absent and negative question
   const negative = { ...early, settle: { ...early.settle, criteria: [q.settle.criteria[0]] } };
   expect(evaluateQuestion(negative, [run("second", true)], catalog).leaning).toBe("toward_not_met");
   expect(evaluateQuestion(q, [run()], catalog).leaning).toBeNull();
+});
+
+test("recall saturation needs complete unanimous votes, independent of score spread, and suppresses rep requests", () => {
+  const r = run();
+  const q = parseQuestion(raw);
+  const two = { ...q, settle: { ...q.settle, minReps: 2 } };
+  for (const vote of r.grades[0].scores) {
+    for (const defect of vote.defects ?? []) {
+      defect.found = true;
+    }
+  }
+  const vote = r.grades[0].scores[0];
+  vote.score = 2;
+  expect(audit([r]).cases[0].flags).toContain("saturated_defect_recall");
+  expect(audit([r]).cases[0].flags).not.toContain("saturated");
+  expect(audit([r]).cases[1].flags).not.toContain("saturated_defect_recall");
+  const result = evaluateQuestion(two, [r], catalog);
+  expect(result.status).toBe("insufficient");
+  expect(result.gaps.map((g) => g.text)).toContain("new: add 1 trial to reach 2 per case.");
+  expect(audit([{ ...r, trials: r.trials.slice(0, 1) }]).cases[0].flags).not.toContain(
+    "saturated_defect_recall",
+  );
+  if (vote.defects) {
+    vote.defects[0].found = false;
+  }
+  expect(audit([r]).cases[0].flags).not.toContain("saturated_defect_recall");
+  expect(audit([run("old", false, true)]).cases[0].flags).not.toContain("saturated_defect_recall");
 });

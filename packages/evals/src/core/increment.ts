@@ -1,7 +1,14 @@
 import { judgeCosts } from "./costs.ts";
 import type { Pricing } from "./metrics.ts";
 import { summarizeSessionTree } from "./metrics.ts";
-import { historicalCase, includesCase, matches, recorded, select } from "./questions.ts";
+import {
+  historicalCase,
+  includesCase,
+  matches,
+  recorded,
+  saturatedCases,
+  select,
+} from "./questions.ts";
 import type { Catalog } from "./questions.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
@@ -120,7 +127,9 @@ function opportunities(
           c.measure.includes("alarm") ||
           c.measure === "defect_recall",
       );
-    const usable = select(q, runs, catalog).filter((r) =>
+    const rows = select(q, runs, catalog);
+    const saturated = wantsFindings ? saturatedCases(rows) : new Set<Id>();
+    const usable = rows.filter((r) =>
       panels.every((key) => {
         const panel = catalog.panels.find((p) => p.id === key);
         return panel?.judges.every((j) =>
@@ -149,7 +158,7 @@ function opportunities(
     if (complete >= q.settle.minCases) {
       return [];
     }
-    return [{ q, variants, panels, counts, remaining: q.settle.minCases - complete }];
+    return [{ q, variants, panels, counts, saturated, remaining: q.settle.minCases - complete }];
   });
   const options: Array<{
     bundle: Bundle;
@@ -162,7 +171,7 @@ function opportunities(
   }> = [];
   let unknown = false;
   for (const task of catalog.cases) {
-    const involved = active.filter((a) => includesCase(a.q, task));
+    const involved = active.filter((a) => includesCase(a.q, task) && !a.saturated.has(task.id));
     if (!involved.length) {
       continue;
     }
