@@ -1,3 +1,4 @@
+import { caseOrder } from "./identity.ts";
 import type { RunSnapshot } from "./audit.ts";
 import { judgePrices, reviewerPrices } from "./effort-pricing.ts";
 import { link } from "./pairs.ts";
@@ -56,8 +57,7 @@ export function comparisonWork(
     );
     // Keep complete pairs first, then reuse the most evidence within the coverage cap.
     const used = new Set(g.pairs.flatMap((p) => [p.left, p.right]));
-    const ranked = [...cases]
-      .sort()
+    const ranked = caseOrder(q.selector.eval, cases)
       .map((id) => {
         const pairs = g.pairs
           .filter((p) => p.caseId === id)

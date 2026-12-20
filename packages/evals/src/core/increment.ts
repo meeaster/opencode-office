@@ -1,3 +1,4 @@
+import { caseOrder } from "./identity.ts";
 import { quotes, reservation } from "./reservations.ts";
 import type { Quote, Charge, Capacity } from "./reservations.ts";
 import { promptVersion } from "./blind.ts";
@@ -304,19 +305,22 @@ function opportunities(input: EvalInput, work: Planner) {
     const rows = select(q, runs, catalog);
     const effort = q.settle.criteria.some((c) => c.kind === "reviewer_effort");
     const saturated = wantsFindings && !q.quality ? saturatedCases(rows) : new Set<Id>();
-    const usable = rows.filter((r) =>
-      panels.every((key) => {
-        const panel = catalog.panels.find((p) => p.id === key);
-        return panel?.judges.every(
-          (j) =>
-            !eligibleJudge(q, r.model, j.model) ||
-            r.votes.some(
-              (v) =>
-                judgeKey(v.grade.judge) === judgeKey(j) && (!wantsFindings || recorded(r, v.score)),
-            ),
+    const usable = q.quality
+      ? rows
+      : rows.filter((r) =>
+          panels.every((key) => {
+            const panel = catalog.panels.find((p) => p.id === key);
+            return panel?.judges.every(
+              (j) =>
+                !eligibleJudge(q, r.model, j.model) ||
+                r.votes.some(
+                  (v) =>
+                    judgeKey(v.grade.judge) === judgeKey(j) &&
+                    (!wantsFindings || recorded(r, v.score)),
+                ),
+            );
+          }),
         );
-      }),
-    );
     const counts = catalog.cases.flatMap((task) => {
       if (!includesCase(q, task) || !variants.length) {
         return [];
@@ -356,7 +360,17 @@ function opportunities(input: EvalInput, work: Planner) {
         counts,
         effort,
         coverage: counts.reduce((sum, c) => sum + Math.min(c.count, q.settle.minReps), 0),
-        seen: new Set(rows.map((r) => r.task.id)),
+        seen: new Set(
+          counts
+            .filter(({ task }) =>
+              variants.every((v) =>
+                rows.some(
+                  (r) => r.task.id === task.id && r.trial.variantId === v.id && r.model === v.model,
+                ),
+              ),
+            )
+            .map((c) => c.task.id),
+        ),
         saturated,
         binding,
         remaining: Math.max(1, q.settle.minCases - complete),
@@ -369,7 +383,7 @@ function opportunities(input: EvalInput, work: Planner) {
     shared: number;
     closing: number;
     binding: number;
-    seen: boolean;
+    distinct: boolean;
     provisional: boolean;
     depth: number;
     targets: typeof active;
@@ -501,7 +515,7 @@ function opportunities(input: EvalInput, work: Planner) {
         closing,
         depth,
         targets,
-        seen: depth > 0 || involved.some((a) => a.seen.has(task.id)),
+        distinct: depth === 0 && targets.some((a) => !a.seen.has(task.id)),
         provisional: task.expect?.kind === "clean" && !!task.expect.provisional,
         binding: targets.filter((a) => a.binding === "all" || a.binding === task.expect?.kind)
           .length,
@@ -542,6 +556,17 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
     }
     return groups.map((questions) => opportunities({ ...input, questions }, work));
   });
+  const order = inputs.map(({ catalog, questions }) => {
+    const evalId = questions[0].selector.eval;
+    return {
+      eval: evalId,
+      cases: caseOrder(
+        evalId,
+        catalog.cases.filter((c) => questions.some((q) => includesCase(q, c))).map((c) => c.id),
+      ),
+    };
+  });
+  const rank = (b: Bundle) => order.find((o) => o.eval === b.eval)?.cases.indexOf(b.caseId) ?? -1;
   const options = choices.flatMap((c) => c.options);
   const groups: Array<Bundle> = [];
 
@@ -577,6 +602,7 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
     );
     affordable.sort(
       (a, b) =>
+        Number(b.distinct) - Number(a.distinct) ||
         b.binding - a.binding ||
         Number(b.bundle.cells.length === 1 && b.targets[0].variants.length > 1) -
           Number(a.bundle.cells.length === 1 && a.targets[0].variants.length > 1) ||
@@ -584,9 +610,9 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
           ? a.targets[0].coverage - b.targets[0].coverage
           : 0) ||
         a.depth - b.depth ||
-        Number(a.seen) - Number(b.seen) ||
         Number(a.provisional) - Number(b.provisional) ||
         b.shared - a.shared ||
+        rank(a.bundle) - rank(b.bundle) ||
         a.bundle.estUsd - b.bundle.estUsd ||
         b.closing - a.closing ||
         a.bundle.caseId.localeCompare(b.bundle.caseId),
@@ -629,6 +655,7 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
   const cells = groups.reduce((n, g) => n + g.cells.length, 0);
   return {
     budget,
+    caseOrder: order,
     guard: work.guard,
     stops: [...work.stops],
     cells,

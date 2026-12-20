@@ -178,6 +178,14 @@ test("reuse priced medium votes, balance groups and charge only missing reps", (
     true,
   );
   expect(small.estUsd).toBeCloseTo(4 + (2 * (1 / 3) * (1 + 1 / 8)) / 2);
+  const ungraded = planIncrement(
+    [{ questions: [q], catalog }],
+    [{ ...prior, grades: prior.grades.map((g) => ({ ...g, promptVersion: "retired" })) }],
+    {},
+    80,
+  );
+  expect(ungraded.cells).toBe(20);
+  expect(ungraded.groups.slice(0, 6).every((g) => g.cells.every((c) => c.rep === 1))).toBe(true);
   const full = plan(80);
   expect(full.cells).toBe(20);
   const pair = full.groups.filter(

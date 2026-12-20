@@ -4,6 +4,13 @@ export function sha256(text: string) {
   return new Bun.CryptoHasher("sha256").update(text).digest("hex");
 }
 
+export function caseOrder<T extends string>(evalId: string, ids: Iterable<T>) {
+  return [...ids]
+    .map((id) => ({ id, rank: sha256(evalId + "/" + id) }))
+    .sort((a, b) => a.rank.localeCompare(b.rank))
+    .map((c) => c.id);
+}
+
 export function caseRevision(c: Case) {
   return sha256(JSON.stringify([c.id, c.prompt, c.workspace, c.source, c.packets]));
 }

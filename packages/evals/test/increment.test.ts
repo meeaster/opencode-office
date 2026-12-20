@@ -193,6 +193,15 @@ test("next reps reserve planned and recorded indexes independently and resume ex
   });
   const plan = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 2);
   expect(plan.groups.map((g) => g.caseId)).toEqual([id("small"), id("big")]);
+  expect(plan.caseOrder).toEqual([{ eval: "demo", cases: ["small", "done", "big"] }]);
+  const reversed = planIncrement(
+    [{ questions: [q], catalog: { ...catalog, cases: [...catalog.cases].reverse() } }],
+    [snapshot],
+    {},
+    2,
+  );
+  expect(reversed.caseOrder).toEqual(plan.caseOrder);
+  expect(reversed.groups).toEqual(plan.groups);
   const repeat = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 4);
   expect(repeat.groups.find((g) => g.caseId === "done")?.cells.map((c) => c.rep)).toEqual([2, 2]);
 });

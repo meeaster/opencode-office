@@ -277,9 +277,11 @@ variants found all defects on the saved key. This is independent of score
 spread. Questions using defect evidence skip further repetition requests
 for these cases. Their evidence minimums still apply.
 
-The planner prioritizes cases that address the criteria limiting confidence,
-then unseen cases before repeats, confirmed controls before provisional
-controls, shared cells, and lower estimated cost. A completed matching trial
+The planner favors missing distinct cases before repetitions among affordable
+options, then considers limiting criteria, incomplete comparisons, balanced
+effort coverage, confirmed controls and shared work. The preview records
+`caseOrder` per eval: SHA-256 order of `eval/case` IDs, independent of prices,
+outcomes and file order. This breaks ties before cost. A completed matching trial
 counts as seen even without a grade. Planning a round also marks the case
 seen for subsequent rounds in the same increment. Alarm criteria
 need clean controls; recall needs known defects. Ranking prioritizes the
@@ -379,7 +381,7 @@ Use `compare: {by: variant}` with one `reviewer_effort` criterion per model:
 `arm` and `against` name high and medium variants of the same model and skill.
 Apply the quality rule above to high. Count a defect when a strict majority
 credits it. `wall_ms_per_trial` is elapsed time per review. The budget planner can buy one model pair at
-a time. It reuses graded, current-key cells, charges only missing reviews and
+a time. It reuses current reviews even without ordinary scores, charges only missing reviews and
 their votes, and prefers one-review completions. Among equally sized effort
 options it favors the model with fewer completed or planned pairs. Dry runs mark prices for unseen efforts `unobserved`. The `uplift` field
 shows the nearest observed effort, multiplier, source and contributing models.
