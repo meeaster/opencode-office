@@ -296,7 +296,23 @@ pub struct Model {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PriorRule {
+    pub version: usize,
+    pub at: String,
+    pub rule: String,
+    pub status: String,
+    pub criteria: Vec<PriorCriterion>,
+}
+#[derive(Deserialize)]
+pub struct PriorCriterion {
+    pub text: String,
+    pub result: String,
+    pub detail: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Answer {
+    pub rule_history: Vec<PriorRule>,
     pub quality: Option<crate::quality::Quality>,
     pub evidence: Vec<crate::questions::Evidence>,
     pub by_judge: Option<Vec<crate::quality::Scorer>>,

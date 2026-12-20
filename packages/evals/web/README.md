@@ -3,6 +3,7 @@
 This mobile Rune client reads the same origin as `office-eval serve`. The bundle
 contains no evaluation data. **Questions** groups reviewer reports by area. Read each answer, confidence
 and summary together. Tap a report for model comparisons and measured prices.
+Open **What counts as a win?** for the current rule and archived rules with their recorded outcomes.
 **Cases and source runs** links to the underlying reviews and answer keys.
 
 **Evals** lists the definitions. Open an eval for its process and cases, then

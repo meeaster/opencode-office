@@ -24,6 +24,7 @@ import { verdict } from "../src/adapters/judges.ts";
 import { promptVersion, answerKeyVersion, buildBlindBundles } from "../src/core/blind.ts";
 import {
   id,
+  object,
   parseCase,
   parseVariant,
   parseGrade,
@@ -356,7 +357,7 @@ test("missing cases, reps, arms and historical votes are priced separately; abse
   expect(summary(evaluateQuestion(q, [], catalog)).gaps.estUsd).toBeNull();
 });
 
-test("CLI, prefixed API and SSE share questions; bootstrap trials and new blind grades round trip", async () => {
+test("question API refreshes read-only rule history without owner decisions; grades round trip", async () => {
   const officeDir = mkdtempSync(join(tmpdir(), "questions-")),
     root = join(officeDir, "evals"),
     webDir = join(root, "web");
@@ -447,7 +448,7 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     const list = await (await get("questions")).json();
     expect(list).toMatchObject([{ id: "q", status: "mixed", evidence: { runs: 1, trials: 4 } }]);
     expect(JSON.parse(cli("questions", "--format", "json").stdout.toString())).toEqual(list);
-    const detail = await (await get("questions/q")).json();
+    const detail = object(await (await get("questions/q")).json());
     expect(detail).toMatchObject({
       arms: [
         { defectRecall: 1, falseAlarmsPerClean: 0 },
@@ -455,6 +456,22 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
       ],
     });
     expect(JSON.parse(cli("questions", "q", "--format", "json").stdout.toString())).toEqual(detail);
+    expect(detail.ruleHistory).toEqual([]);
+    const priorRule = {
+      version: 1,
+      at: "2026-12-01T00:00:00Z",
+      status: "insufficient",
+      rule: "Prior rule",
+      criteria: [{ text: "Prior criterion", result: "insufficient", detail: "Missing" }],
+    };
+    writeFileSync(
+      join(root, "questions/q.history.json"),
+      JSON.stringify([{ ...priorRule, decisions: [{ choice: "private" }] }]),
+    );
+    expect(await (await get("questions/q")).json()).toEqual({
+      ...detail,
+      ruleHistory: [priorRule],
+    });
     expect(cli("questions", "q").stdout.toString()).toContain("Rule 0");
     expect((await get("questions/unknown")).status).toBe(404);
     const gradesDir = storage.path("grades");

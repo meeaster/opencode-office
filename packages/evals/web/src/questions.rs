@@ -304,6 +304,24 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State) -> El {
     );
     if s.criteria {
         page = page.child(prose(&a.question.decision, dark));
+        for prior in &a.rule_history {
+            let date = prior.at.split('T').next().unwrap_or(&prior.at);
+            page = page
+                .child(heading(
+                    &format!("Previous rule v{} · {date} · {}", prior.version, prior.status),
+                    dark,
+                ))
+                .child(prose(&prior.rule, dark));
+            for criterion in &prior.criteria {
+                page = page.child(prose(
+                    &format!("{}: {}", criterion.text, criterion.result),
+                    dark,
+                ));
+                if let Some(detail) = &criterion.detail {
+                    page = page.child(prose(detail, dark));
+                }
+            }
+        }
     }
     page = page.child(rule(dark)).child(
         toggle("How confidence works", s.info, dark).on_press(|s: &mut State| s.info = !s.info),

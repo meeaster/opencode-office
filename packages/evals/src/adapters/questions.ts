@@ -1,9 +1,19 @@
 import { processReference } from "./paths.ts";
 import { pinCase } from "./workspace.ts";
 import type { Question } from "../core/question-schema.ts";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { InputError, yaml, parseCase, parseVariant, parsePanel } from "../core/parse.ts";
+import {
+  list,
+  object,
+  positive,
+  text,
+  InputError,
+  yaml,
+  parseCase,
+  parseVariant,
+  parsePanel,
+} from "../core/parse.ts";
 import type { Case, Id } from "../core/types.ts";
 import { parseQuestion } from "../core/question-schema.ts";
 import { evaluateQuestion, matches } from "../core/questions.ts";
@@ -95,6 +105,34 @@ export function questionInputs(root: string, ids: Array<Id>, evalId?: Id, pairPa
   }
   return evals;
 }
+function ruleHistory(root: string, key: Id) {
+  const path = join(root, "questions", key + ".history.json");
+  if (!existsSync(path)) {
+    return [];
+  }
+  return list(JSON.parse(readFileSync(path, "utf8")), (value) => {
+    const r = object(value);
+    const at = text(r.at, "archive date");
+    if (!Number.isFinite(Date.parse(at))) {
+      throw new InputError("Invalid rule archive date");
+    }
+    return {
+      version: positive(r.version, "version"),
+      at,
+      rule: text(r.rule, "rule"),
+      status: text(r.status, "status"),
+      criteria: list(r.criteria, (item) => {
+        const c = object(item);
+        return {
+          text: text(c.text, "criterion"),
+          result: text(c.result, "result"),
+          detail: typeof c.detail === "string" ? c.detail : null,
+        };
+      }),
+    };
+  });
+}
+
 export type QuestionCache = Map<
   Id,
   { fingerprint: string; detail: ReturnType<typeof evaluateQuestion> }
@@ -116,7 +154,7 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
       const detail =
         prior?.fingerprint === fingerprint ? prior.detail : evaluateQuestion(q, runs, catalog);
       cache?.set(q.id, { fingerprint, detail });
-      return detail;
+      return { ...detail, ruleHistory: ruleHistory(root, q.id) };
     }),
   );
 }
