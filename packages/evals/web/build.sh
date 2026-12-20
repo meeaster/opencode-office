@@ -149,6 +149,7 @@ import json, pathlib, sys
 manifest = pathlib.Path(sys.argv[1])
 data = json.loads(manifest.read_text())
 data["admitted"] = False
+data["unadmitted"] = ["collection-receipts-skipped", "local-toolchain"]
 manifest.write_text(json.dumps(data) + "\n")
 PY
   mv -T "$private" "$out"

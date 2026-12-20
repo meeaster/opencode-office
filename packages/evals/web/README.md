@@ -147,7 +147,10 @@ office-eval serve --port 8789 --web-dir "$dir/viewer" --base-path /evals
 
 Open `http://127.0.0.1:8789/evals/`. Keep it private: reports may contain
 sensitive material. A preview requires a new output directory and records
-`"admitted": false` in `build.json`. Never deploy it to the held service,
+`"admitted": false` and `"unadmitted": ["collection-receipts-skipped", "local-toolchain"]`
+in `build.json`. Run `bash test-preview.sh` with the same local inputs to check
+the refusal paths and compile a temporary preview. Exit 77 means compilation
+is pending Rune eligibility. Never deploy a preview to the held service,
 Nix packages or releases. The switch is rejected under CI and Nix builds;
 release automation must set `OFFICE_EVALS_VIEWER_RELEASE=1`. Start a new
 directory for each preview. The in-place updates below apply to admitted builds.
