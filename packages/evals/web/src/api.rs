@@ -345,7 +345,7 @@ pub struct Arm {
 }
 
 pub enum Page {
-    Audits(Vec<crate::audits::Summary>),
+    Audits(crate::audits::Index),
     AuditReport(crate::audits::Report),
     Changes(Vec<crate::audits::Change>),
     Baseline(Vec<crate::audits::Judge>),

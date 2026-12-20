@@ -6,6 +6,7 @@ import { atomic, store } from "../src/adapters/store.ts";
 import { auditCommand } from "../src/adapters/audits.ts";
 import { evidenceCheck, recordRules } from "../src/adapters/evidence.ts";
 import { questionDetails } from "../src/adapters/questions.ts";
+import { startEvalServer } from "../src/adapters/server.ts";
 import { comparisonPlan, pairVerdict } from "../src/core/pairs.ts";
 import { id, parseSpec, parsePanel } from "../src/core/parse.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
@@ -226,7 +227,7 @@ function library(single = false) {
     },
   };
 }
-test("104 to 73 pair votes: a fresh audit cannot decide, backfill or finish after the prompt edit", () => {
+test("104 to 73 pair votes: a fresh audit cannot decide, backfill or finish after the prompt edit", async () => {
   using f = library();
   f.reviews();
   f.pairs([31, 73]);
@@ -235,6 +236,15 @@ test("104 to 73 pair votes: a fresh audit cannot decide, backfill or finish afte
   f.fresh();
   f.blocked();
   expect(f.check().counts.pair.eligible).toBe(73);
+  const server = startEvalServer({ officeDir: f.officeDir, port: 0 });
+  try {
+    const body = await (await fetch(new URL("api/audits", server.url))).json();
+    expect(body).toMatchObject({
+      warning: "31 votes and 2 reviews no longer count · no recorded change",
+    });
+  } finally {
+    await server.stop(true);
+  }
   f.edit(0);
   expect(f.check().warning).toBe("");
 });

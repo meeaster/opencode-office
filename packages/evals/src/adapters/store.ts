@@ -673,7 +673,7 @@ export function watchResults(
     const child = join(dir, relative(dir, target).split(sep)[0]);
     watcher = watch(
       dir,
-      { recursive: ready && (kind === "runs" || kind === "definitions") },
+      { recursive: ready && (kind === "runs" || kind === "definitions" || kind === "audits") },
       (_, file) => {
         if (!ready) {
           if (existsSync(child)) {

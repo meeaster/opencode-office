@@ -179,9 +179,10 @@ test("CLI and read-only views agree on the ledger and its change log", async () 
   });
   const get = (path: string, method = "GET") =>
     api(new Request("http://localhost/api/" + path, { method }));
-  expect(await (await get("audits")).json()).toEqual(
-    JSON.parse(auditCommand(f.root, "list", undefined, undefined, "json")),
-  );
+  expect(await (await get("audits")).json()).toEqual({
+    warning: "",
+    audits: JSON.parse(auditCommand(f.root, "list", undefined, undefined, "json")),
+  });
   expect(await (await get("audits/trial")).json()).toMatchObject({
     applied: 1,
     usd: 0.03,

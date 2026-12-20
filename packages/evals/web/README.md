@@ -22,7 +22,8 @@ questions and runs behind it. The all-run calibration table is under
 requests across all runs. Tap the effort for the counts. In compact labels, L, M and H stand for low, medium
 and high effort.
 
-**Audits** lists investigations and their participant costs. Open a date
+**Audits** shows unrecorded rule changes and unexplained losses of reviews
+or votes above the investigations and their participant costs. Open a date
 for the outcome. Tap a proposal for structured citations, the challenge and the reason
 for its disposition. **Changes** lists applied changes with the claim to
 check and its latest result. These pages are read-only.

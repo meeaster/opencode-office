@@ -17,6 +17,7 @@ import { aggregateRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
+  evidenceWarning?: () => string;
   audits?: () => Array<AuditRecord>;
   baseline?: () => Array<object>;
   filterMetadata?: (value: string) => string;
@@ -204,7 +205,10 @@ function routes(
     });
   }
   if (path === "/api/audits") {
-    return json((deps.audits?.() ?? []).map(auditSummary));
+    return json({
+      warning: deps.evidenceWarning?.() ?? "",
+      audits: (deps.audits?.() ?? []).map(auditSummary),
+    });
   }
   if (path.startsWith("/api/audits/")) {
     const key = id(decodeURIComponent(path.slice("/api/audits/".length)));

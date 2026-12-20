@@ -284,7 +284,8 @@ both configuration digests and a preregistered threshold. Backfills
 cannot retire evidence. The future policy allows at most one batch per
 UTC month and at most $3 in regrades.
 
-GET `/api/audits` returns summaries, `/api/audits/ID` groups proposals
+GET `/api/audits` returns `{warning, audits}` with a public warning string
+(empty when clear) and an array of summaries, `/api/audits/ID` groups proposals
 by disposition, `/api/changes` lists applied changes newest first, and
 `/api/judge-baseline` shows aggregate counts and costs from the most
 recently dated audit with a selected development run. No private reference

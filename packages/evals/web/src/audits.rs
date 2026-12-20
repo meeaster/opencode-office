@@ -10,7 +10,12 @@ use rune_theme_opencode as oc;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-pub struct Summary {
+pub struct Index {
+    warning: String,
+    audits: Vec<Summary>,
+}
+#[derive(Deserialize)]
+struct Summary {
     id: String,
     date: String,
     counts: String,
@@ -66,8 +71,12 @@ fn line(title: &str, value: &str, dark: bool) -> El {
         )
         .child(label(value, 13., 500., c.text_base))
 }
-pub fn list(mut page: El, audits: &[Summary], dark: bool) -> El {
+pub fn list(mut page: El, index: &Index, dark: bool) -> El {
     page = page.child(heading("Audits", dark));
+    if !index.warning.is_empty() {
+        page = page.child(prose(&index.warning, dark));
+    }
+    let audits = &index.audits;
     if audits.is_empty() {
         page = page.child(prose("No audits yet", dark));
     }
