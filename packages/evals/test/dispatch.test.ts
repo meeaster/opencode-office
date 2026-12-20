@@ -25,7 +25,7 @@ test("parallel reservations include the guard, settle actual usage and drain bef
   };
   const result = await pool
     .run(
-      Array.from({ length: 6 }, () => ({ model: "p/j", usd: 0.25, start })),
+      Array.from({ length: 6 }, () => ({ model: "p/j", reservedUsd: 0.5, start })),
       "judge",
     )
     .catch((error: unknown) => error);
@@ -54,7 +54,7 @@ test("pressure holds dispatch; a rate signal halves only that provider across st
     await Promise.resolve();
     active--;
   };
-  const tasks = Array.from({ length: 17 }, () => ({ model: "p/j", usd: 1, start }));
+  const tasks = Array.from({ length: 17 }, () => ({ model: "p/j", reservedUsd: 2, start }));
   await pool.run(tasks, "judge");
   expect(peak).toBe(8);
   expect(events).toMatchObject([
@@ -72,7 +72,7 @@ test("quota stops pending work while preserving in-flight completions", async ()
   await pool.run(
     Array.from({ length: 20 }, () => ({
       model: "p/j",
-      usd: 1,
+      reservedUsd: 2,
       start: async () => {
         blocked = true;
         await Promise.resolve();
@@ -109,8 +109,8 @@ test("decision traces obey budget, independent ceilings and idempotent settlemen
         expect(transition(state, settle)).toEqual(state);
       }
       const pending = [
-        { model: "p/j", usd: 0.05 },
-        { model: "other/j", usd: 0.02 },
+        { model: "p/j", reservedUsd: 0.1 },
+        { model: "other/j", reservedUsd: 0.04 },
       ];
       const pressure = draw() < 0.2 ? ["temp"] : [];
       const choice = decide(state, {
@@ -119,7 +119,6 @@ test("decision traces obey budget, independent ceilings and idempotent settlemen
         pressure,
         stopped: false,
         budget: 1,
-        factor: 2,
         spent,
       });
       if (choice.action === "dispatch") {
@@ -146,7 +145,7 @@ test("judge lanes span independent providers without a global ceiling", async ()
   await pool.run(
     Array.from({ length: 20 }, (_, i) => ({
       model: i < 17 ? "p/j" : "other/j",
-      usd: 1,
+      reservedUsd: 2,
       start: async () => {
         peak = Math.max(peak, ++active);
         await Promise.resolve();
@@ -163,7 +162,7 @@ test("two $0.30 estimates settling at $0.60 cannot jointly spend $1.20 under a $
   let started = 0;
   const task = {
     model: "p/j",
-    usd: 0.3,
+    reservedUsd: 0.6,
     start: async () => {
       started++;
       await Promise.resolve();

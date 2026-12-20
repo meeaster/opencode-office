@@ -467,9 +467,9 @@ test("a judge that cannot start a session records a failed attempt without charg
     { quota: () => {}, rate: () => {} },
     join(office, "missing"),
   );
-  expect(await grade(executor, s, { ...request, usd: 0.2 }, 5, providerLimits(), limit)).toBe(
-    false,
-  );
+  expect(
+    await grade(executor, s, { ...request, reservedUsd: 0.4 }, 5, providerLimits(), limit),
+  ).toBe(false);
   expect(limit.balance().spent).toBe(0);
   expect(s.attempts()).toMatchObject([{ status: "failed" }]);
 });

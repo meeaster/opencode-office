@@ -1,4 +1,7 @@
-import { admission as price, guardFactor, risk } from "./budget.ts";
+import { quotes, reservation } from "./reservations.ts";
+import type { Quote, Charge, Capacity } from "./reservations.ts";
+import { promptVersion } from "./blind.ts";
+import { risk } from "./budget.ts";
 import { admission } from "./room.ts";
 import type { Room, Workload } from "./room.ts";
 import { exhaustedProviders, providerOf } from "./quota.ts";
@@ -26,17 +29,18 @@ export type EvalInput = {
   catalog: Catalog;
   details?: ReadonlyMap<Id, QuestionDetail>;
 };
-type PlannedCell = Cell & { model: string; questions: Array<Id>; subject: Estimate };
+type PlannedCell = Cell & { model: string; questions: Array<Id>; subject: Quote };
 type Bundle = {
   eval: Id;
   caseId: Id;
   cells: Array<PlannedCell>;
-  judges: Array<{ panel: Id; judge: Id; variants: Array<Id>; model: string } & Estimate>;
+  judges: Array<{ panel: Id; judge: Id; variants: Array<Id>; model: string } & Quote>;
   estUsd: number;
 };
 const round = (value: number) => Math.round(value * 1e8) / 1e8;
 
 export type Filters = {
+  capacity?: Capacity;
   bootstrapUsd?: number;
   releases?: ReadonlyMap<string, number>;
   caseId?: Id;
@@ -70,7 +74,7 @@ export function planner(
   }
   const bootstrap: Estimate | undefined =
     usd === undefined ? undefined : { usd, source: "unobserved", basis: "bootstrap" };
-  const factor = guardFactor(history);
+  const capacity = filters.capacity ?? { reviews: 4, provider: () => 16 };
   const blocked = exhaustedProviders(history, filters.releases);
   const check = room ? admission(room) : undefined;
   const stops = new Set<string>();
@@ -100,42 +104,54 @@ export function planner(
     (!filters.judges || filters.judges.includes(j.model)) && available(j.model);
   const task = (key: Id) => !filters.caseId || filters.caseId === key;
   const cap = budget ?? Infinity;
-  let total: number | null = 0;
-  function fits(usd: number | null) {
-    if (budget === null) {
-      return true;
-    }
-    const amount = price({ budget, spent: 0, factor }, (total ?? 0) * factor, usd);
-    return typeof amount === "number";
+  const charges: Charge[] = [];
+  let unpriced = false;
+  function fits(items: Charge[], limit = cap, prior = charges) {
+    return reservation([...prior, ...items], capacity) <= limit + Number.EPSILON * limit * 8;
   }
-  function withinBudget(usd: number | null, label: string) {
-    if (fits(usd)) {
-      return true;
-    }
+  function withinBudget(item: Charge | null, label: string) {
+    if (budget === null || (item && fits([item]))) return true;
     stops.add(
-      `budget_stopped: ${label} blocked; ${usd === null ? "missing price" : `requires $${(usd * factor).toFixed(6)} reserved`}`,
+      `budget_stopped: ${label} blocked; ${item ? `requires $${item.quote.reservedUsd.toFixed(6)} reserved` : "missing price"}`,
     );
     return false;
   }
-  function reserve(usd: number | null) {
-    total = total === null || usd === null ? null : total + usd;
+  function reserve(items: Charge[] | null) {
+    if (items) charges.push(...items);
+    else unpriced = true;
     return true;
   }
+  const priceBooks = new Map<Id, ReturnType<typeof buildPrices>>();
   function evalPrices(evalId: Id) {
+    const prior = priceBooks.get(evalId);
+    if (prior) return prior;
+    const book = buildPrices(evalId);
+    priceBooks.set(evalId, book);
+    return book;
+  }
+  function buildPrices(evalId: Id) {
     const runs = history.filter((r) => r.spec.eval === evalId);
+    const seal = quotes(runs);
     const review = reviewerPrices(runs, pricing),
       grade = judgePrices(runs, "usd", allowPeakPrice ? pricing : undefined);
     return {
       runs,
-      review: (...args: Parameters<typeof review>) => review(...args) ?? bootstrap,
-      grade: (model: string, count: number, pair = false) =>
-        grade(model, count, pair) ?? (pair ? undefined : bootstrap),
+      review: (v: Variant, task: RunSpec["cases"][number]) =>
+        seal.review(v.model, task, review(v, task) ?? bootstrap),
+      grade: (model: string, count: number, version: string, pair = false) =>
+        seal.judge(
+          model,
+          count,
+          pair,
+          version,
+          grade(model, count, pair) ?? (pair ? undefined : bootstrap),
+        ),
       next: nextReps(runs),
     };
   }
   function requests<
     T extends {
-      plan: { judge: { model: string } };
+      plan: { judge: { model: string }; promptVersion: string };
       bundle?: { candidates: Array<unknown> };
       pairPrompt?: string;
       c: { id: Id };
@@ -150,9 +166,13 @@ export function planner(
         grade(
           item.plan.judge.model,
           item.bundle?.candidates.length ?? 2,
+          item.plan.promptVersion,
           item.pairPrompt !== undefined,
         ) ?? null;
-      return withinBudget(estimate?.usd ?? null, `${item.c.id} ${item.plan.judge.model}`) &&
+      const charge = estimate
+        ? { kind: "judge" as const, model: item.plan.judge.model, quote: estimate }
+        : null;
+      return withinBudget(charge, `${item.c.id} ${item.plan.judge.model}`) &&
         admit([
           {
             model: item.plan.judge.model,
@@ -160,8 +180,15 @@ export function planner(
             count: item.pairPrompt ? 1 : (item.bundle?.candidates.length ?? 1),
           },
         ]) &&
-        reserve(estimate?.usd ?? null)
-        ? [{ ...item, estimate, usd: estimate?.usd ?? null }]
+        reserve(charge ? [charge] : null)
+        ? [
+            {
+              ...item,
+              estimate,
+              usd: estimate?.usd ?? null,
+              reservedUsd: estimate?.reservedUsd ?? null,
+            },
+          ]
         : [];
     });
   }
@@ -189,21 +216,22 @@ export function planner(
       }
       bootstrapped.add(v.id);
       const subject = review(v, c) ?? null;
-      return withinBudget(
-        subject?.usd ?? null,
-        `${cell.caseId} ${cell.variantId} rep ${cell.rep}`,
-      ) &&
+      const charge = subject ? { kind: "review" as const, model: v.model, quote: subject } : null;
+      return withinBudget(charge, `${cell.caseId} ${cell.variantId} rep ${cell.rep}`) &&
         admit([{ model: v.model, role: "review", count: 1 }]) &&
-        reserve(subject?.usd ?? null)
+        reserve(charge ? [charge] : null)
         ? [{ ...cell, subject, model: v.model, questions: spec.questions }]
         : [];
     });
   }
   return {
     matrix,
-    factor,
     get guard() {
-      return { factor, reservedUsd: total === null ? null : total * factor, risk };
+      return {
+        serial: charges.some((c) => c.quote.basis === "bootstrap"),
+        reservedUsd: unpriced ? null : reservation(charges, capacity),
+        risk,
+      };
     },
     admit,
     stops,
@@ -218,7 +246,7 @@ export function planner(
     fits,
     reserve,
     get total() {
-      return total;
+      return unpriced ? null : round(charges.reduce((n, c) => n + c.quote.usd, 0));
     },
   };
 }
@@ -423,7 +451,7 @@ function opportunities(input: EvalInput, work: Planner) {
             continue;
           }
           requests.add(request);
-          const requestPrice = grade(judge.model, ids.length);
+          const requestPrice = grade(judge.model, ids.length, promptVersion(task.rubric));
           if (!requestPrice || requestPrice.usd <= 0) {
             missing = true;
             break;
@@ -434,7 +462,6 @@ function opportunities(input: EvalInput, work: Planner) {
             variants: ids,
             model: judge.model,
             ...requestPrice,
-            usd: round(requestPrice.usd),
           });
         }
       }
@@ -514,7 +541,13 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
   const options = choices.flatMap((c) => c.options);
   const groups: Array<Bundle> = [];
 
-  const used = new Map<Id, number>();
+  function charges(bundle: Bundle): Charge[] {
+    return [
+      ...bundle.cells.map((c) => ({ kind: "review" as const, model: c.model, quote: c.subject })),
+      ...bundle.judges.map((j) => ({ kind: "judge" as const, model: j.model, quote: j })),
+    ];
+  }
+  const used = new Map<Id, Charge[]>();
   const progress = new Map<string, number>();
   while (options.length) {
     const eligible = options.filter(
@@ -532,15 +565,10 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
     );
     const affordable = eligible.filter(
       ({ bundle, targets }) =>
-        work.fits(bundle.estUsd) &&
+        work.fits(charges(bundle)) &&
         targets.every(
           (a) =>
-            !a.q.budget ||
-            typeof price(
-              { budget: a.q.budget.maxUsd, spent: 0, factor: work.factor },
-              (used.get(a.q.id) ?? 0) * work.factor,
-              bundle.estUsd,
-            ) === "number",
+            !a.q.budget || work.fits(charges(bundle), a.q.budget.maxUsd, used.get(a.q.id) ?? []),
         ),
     );
     affordable.sort(
@@ -580,11 +608,12 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
       break;
     }
     groups.push(bundle);
-    work.reserve(bundle.estUsd);
+    work.reserve(charges(bundle));
+    if (work.filters.bootstrapUsd !== undefined) break;
     progress.set(best.chain, depth + 1);
     for (const a of targets) {
       a.coverage++;
-      used.set(a.q.id, round((used.get(a.q.id) ?? 0) + bundle.estUsd));
+      used.set(a.q.id, [...(used.get(a.q.id) ?? []), ...charges(bundle)]);
       const before = a.counts.find((c) => c.task.id === bundle.caseId)?.count ?? 0;
       if (before + depth + 1 === a.q.settle.minReps) {
         a.remaining--;

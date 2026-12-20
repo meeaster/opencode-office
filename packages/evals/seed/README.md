@@ -28,8 +28,7 @@ office-eval run --question better --case units --bootstrap-usd 0.25 --budget 2 -
 
 These estimates are marked `unobserved` with basis `bootstrap`. Observed
 prices take precedence. Use this flag only for initial calibration, with
-explicit approval of the estimate and budget. The same reservation factor
-(at least 2×) applies. A budget limits dispatch; an in-flight request can
+explicit approval of the estimate and budget. Bootstrap plans run one request at a time. A question preview with this flag selects one comparison. A budget limits dispatch; an in-flight request can
 still cost more than its reservation. Stop on a policy stop or empty plan.
 
 Only if the owner approves the exact preview, repeat it without `--dry-run`, keeping every other flag. For the original $2 plan with observed prices:
@@ -239,8 +238,8 @@ matching count, `scaled-request` treats half the mean request cost as fixed
 and scales the rest by candidate count relative to the observed mean.
 Effort uplifts compare matching bundles. Per-vote costs in reports allocate
 actual charges and are not used as request prices. Unknown prices block a group. The planner and dispatcher use a
-guarded estimate for each request. The guard is at least twice the point
-estimate and can increase with observed cost variation. Each live run,
+guarded estimate for each request. Each quote includes its own `factor` and `reservedUsd`. Judges use completed tool-free current packets with matching prompt and bundle size, then recent eligible model observations (up to 30), then historical pricing. Use the peak/mean ratio for five or more matching observations (reviews by model and case); sparse groups use the model ratio, with a 2× floor for sparse models and unobserved prices.
+Plan admission adds the largest concurrent reservation margins to total estimates, respecting provider and stage limits. Dispatch reserves each full amount against actual spend. A partial failure retains at least that reservation. Each live run,
 resume or grade requires an explicit `--budget USD`. Incomplete cost
 capture and overspend stop execution. A single request can exceed the
 budget. New runs reserve repetition numbers across the eval.

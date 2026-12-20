@@ -121,7 +121,7 @@ async function run(
     }
     return {
       model: variant.model,
-      usd: prices.get(key) ?? null,
+      reservedUsd: prices.get(key) ?? null,
       start: async () => {
         using _reservation = await tracker?.start(variant.model, "review", 1);
         if (limits.stops.size || lifetime?.signal.aborted) {
@@ -220,10 +220,10 @@ type Batch = {
   estUsd: number | null;
   panels: Array<
     ReturnType<typeof panel> & {
-      charges: Array<{ judge: Id; usd: number; variants: Array<Id> }>;
+      charges: Array<{ judge: Id; usd: number; reservedUsd: number; variants: Array<Id> }>;
     }
   >;
-  pending?: Array<PendingGrade & { usd: number | null }>;
+  pending?: Array<PendingGrade & { reservedUsd: number | null }>;
 };
 const minutes = (s: number) => Number((s / 60).toFixed(1));
 let estimateTime: ReturnType<typeof wallTime>;
@@ -309,9 +309,10 @@ async function execute(
   const { budget, guard } = work;
   if (budget !== null) {
     diagnostic(
-      `Budget $${budget}; guard ${guard.factor.toFixed(3)}×; reserved $${guard.reservedUsd?.toFixed(6) ?? "unknown"}. ${guard.risk}\n`,
+      `Budget $${budget}; ${guard.serial ? "bootstrap concurrency 1; " : ""}reserved $${guard.reservedUsd?.toFixed(6) ?? "unknown"}. ${guard.risk}\n`,
     );
   }
+  if (guard.serial) concurrency = 1;
   const items = schedule(batches, concurrency);
   if (dry) {
     previewTime(items);
@@ -320,11 +321,13 @@ async function execute(
   if (budget === null) {
     throw Error("Live execution requires --budget");
   }
-  const limit = spendingLimit(budget, guard.factor);
+  const limit = spendingLimit(budget);
   const config = {
     byKind: {
       review: concurrency,
-      judge: [...new Set(items.filter((i) => i.role === "judge").map((i) => providerOf(i.model)))],
+      judge: guard.serial
+        ? 1
+        : [...new Set(items.filter((i) => i.role === "judge").map((i) => providerOf(i.model)))],
     },
     byProvider: Object.fromEntries(
       items.map((i) => {
@@ -363,10 +366,7 @@ async function execute(
     return;
   }
   const votes: Array<Task> = [];
-  for (const { spec, existing, prices, panels, pending, estUsd } of batches) {
-    if (!pending && estUsd !== 0) {
-      limit.beforeBundle(estUsd);
-    }
+  for (const { spec, existing, prices, panels, pending } of batches) {
     const runId = existing ?? id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
     const storage = store(root, runId);
     job?.plan({ runId, eval: spec.eval });
@@ -387,12 +387,12 @@ async function execute(
           ...pendingGrades(office, storage, value, reference, 1, new Set(charges[0].variants)),
         ].flatMap((item) => {
           const charge = charges.find((j) => j.judge === item.plan.judge.id);
-          return charge ? [{ ...item, usd: charge.usd }] : [];
+          return charge ? [{ ...item, reservedUsd: charge.reservedUsd }] : [];
         });
       for (const request of requests) {
         votes.push({
           model: request.plan.judge.model,
-          usd: request.usd,
+          reservedUsd: request.reservedUsd,
           onCancel: () =>
             storage.saveAttempt(request.plan, "interrupted", 0, summarizeSessionTree([], {})),
           start: async () => {
@@ -468,7 +468,7 @@ function questionBatches(
     return {
       spec,
       panels,
-      prices: new Map(group.cells.map((c) => [trialKey(c), c.subject.usd])),
+      prices: new Map(group.cells.map((c) => [trialKey(c), c.subject.reservedUsd])),
       estUsd: group.estUsd,
     };
   });
@@ -713,6 +713,7 @@ async function main() {
     {
       caseId,
       variants: selected,
+      capacity: { reviews: concurrency, provider: providerLimit },
       releases: quotaReleases(root),
       bootstrapUsd: o["bootstrap-usd"] === undefined ? undefined : Number(o["bootstrap-usd"]),
       judges,
@@ -1003,7 +1004,7 @@ async function main() {
           cells: cells.map(({ caseId, variantId, rep }) => ({ caseId, variantId, rep })),
         },
         existing,
-        prices: new Map(cells.map((c) => [trialKey(c), c.subject?.usd ?? null])),
+        prices: new Map(cells.map((c) => [trialKey(c), c.subject?.reservedUsd ?? null])),
         panels: [],
         estUsd: work.total,
       },

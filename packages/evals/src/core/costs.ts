@@ -98,7 +98,16 @@ export function runCosts(
   const extra = [...(history.attempts ?? []), ...(history.pairs ?? [])].filter(
     (g) => !panel || g.panel === panel,
   );
-  const panels = Map.groupBy([...grades, ...extra], (g) => g.panel);
+  const panels = Map.groupBy(
+    [
+      ...grades.map((g) => ({
+        ...g,
+        keys: g.scores.length ? g.scores.map((s) => s.trialKey) : Object.values(g.unblind),
+      })),
+      ...extra.map((g) => ({ ...g, keys: Object.values(g.unblind) })),
+    ],
+    (g) => g.panel,
+  );
   const all: Array<Share> = [];
   function combined(shares: Array<Share>) {
     const judge = rollup(shares);
@@ -109,20 +118,16 @@ export function runCosts(
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([panel, records]) => {
       const shares = records.flatMap((g) => {
-        if (!("scores" in g) || !g.scores.length) {
-          // A cross-run pair belongs to its recording run. Split only among its local reviews.
-          const all = Object.values(g.unblind).flatMap((k) => {
-            if (!k.includes("/")) return [k];
-            const [owner, key] = k.split("/");
-            return owner === history.runId ? [key] : [];
-          });
-          const n = all.filter((k) => keys.has(k)).length;
-          return n && (g.metrics || g.status !== "quota_exhausted")
-            ? [{ metrics: g.metrics, fraction: n / all.length }]
-            : [];
-        }
-        const votes = g.scores.filter((s) => keys.has(s.trialKey)).length;
-        return votes ? [{ metrics: g.metrics, fraction: votes / g.scores.length }] : [];
+        // A cross-run pair belongs to its recording run. Split only among its local reviews.
+        const all = g.keys.flatMap((k) => {
+          if (!k.includes("/")) return [k];
+          const [owner, key] = k.split("/");
+          return owner === history.runId ? [key] : [];
+        });
+        const n = all.filter((k) => keys.has(k)).length;
+        return n && (g.metrics || g.status !== "quota_exhausted")
+          ? [{ metrics: g.metrics, fraction: n / all.length }]
+          : [];
       });
       all.push(...shares);
       return { panel, ...combined(shares) };

@@ -121,7 +121,7 @@ export type PendingGrade =
 export async function grade(
   executor: ReturnType<typeof judgeExecutor>,
   store: Store,
-  request: PendingGrade & { usd: number | null },
+  request: PendingGrade & { reservedUsd: number | null },
   timeout: number,
   limits: ReturnType<typeof providerLimits>,
   limit: ReturnType<typeof spendingLimit>,
@@ -176,7 +176,7 @@ export async function grade(
     store.saveAttempt(plan, result.status, result.wallMs, result.metrics, result.sessionId);
     finish?.("failed", result.metrics);
     if (result.sessionId) {
-      limit.recordFailure(result.metrics, request.usd);
+      limit.recordFailure(result.metrics, request.reservedUsd);
     }
     return executor.cancelled ? undefined : false;
   }
@@ -210,7 +210,7 @@ export async function grade(
           "\n",
       );
     }
-    limit.recordFailure(result.metrics, request.usd);
+    limit.recordFailure(result.metrics, request.reservedUsd);
     return false;
   }
   if ("result" in response) {

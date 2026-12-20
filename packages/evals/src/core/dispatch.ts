@@ -9,7 +9,7 @@ export type Limits = {
   byProvider: Record<string, number>;
 };
 export type Backoff = { at: number; reason: string; provider: string | null; limit: number | null };
-export type Request = { model: string; usd: number | null };
+export type Request = { model: string; reservedUsd: number | null };
 type Reservation = { provider: string; amount: number };
 export type Pool = { limits: Limits; active: ReadonlyMap<number, Reservation> };
 type Event =
@@ -59,7 +59,8 @@ export function decide(
   if (!pending.length) {
     return { action: "done" };
   }
-  if (kind === "review" && state.active.size >= state.limits.byKind.review) {
+  const ceiling = state.limits.byKind[kind];
+  if (typeof ceiling === "number" && state.active.size >= ceiling) {
     return { action: "wait" };
   }
   if (pressure.length) {
@@ -80,7 +81,7 @@ export function decide(
     if ((counts.get(provider) ?? 0) >= cap) {
       continue;
     }
-    const amount = admission(input, reserved, task.usd);
+    const amount = admission(input, reserved, task.reservedUsd);
     if (typeof amount === "string") {
       return { action: amount === "budget_stopped" && state.active.size ? "wait" : amount };
     }

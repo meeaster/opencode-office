@@ -7,7 +7,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { BudgetStop, spendingLimit, guardFactor } from "../src/core/budget.ts";
+import { BudgetStop, spendingLimit } from "../src/core/budget.ts";
 import { planIncrement, planner, questionPlan } from "../src/core/increment.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { parseSpec, id, parsePanel } from "../src/core/parse.ts";
@@ -125,7 +125,7 @@ const snapshot: RunSnapshot = {
 };
 const input = { questions: [question], catalog };
 test("budget includes judges, prices size, pairs arms, and deduplicates shared cases and panel votes", () => {
-  expect(planIncrement([input], [snapshot], {}, 0.6799).cells).toBe(0);
+  expect(planIncrement([input], [snapshot], {}, 0.6399).cells).toBe(0);
   const exact = planIncrement([input], [snapshot], {}, 0.68);
   expect(exact).toMatchObject({
     cells: 2,
@@ -208,9 +208,9 @@ test("first comparison uses an explicit guarded price only for missing observati
   const preview = (budget: number) => questionPlan([input], planner([], {}, budget, filters));
   expect(() => planner([], {}, null, filters)).toThrow("--budget");
   expect(() => planner([], {}, 2, { ...filters, reps: 2 })).toThrow("one repetition");
-  expect(preview(1.49).cells).toBe(0);
-  const plan = preview(1.5);
-  expect(plan).toMatchObject({ cells: 2, estUsd: 0.75, guard: { reservedUsd: 1.5 } });
+  expect(preview(0.99).cells).toBe(0);
+  const plan = preview(1);
+  expect(plan).toMatchObject({ cells: 2, estUsd: 0.75, guard: { reservedUsd: 1 } });
   const group = plan.groups[0];
   for (const price of [...group.cells.map((c) => c.subject), ...group.judges]) {
     expect(price).toMatchObject({ usd: 0.25, source: "unobserved", basis: "bootstrap" });
@@ -221,8 +221,8 @@ test("first comparison uses an explicit guarded price only for missing observati
 test("measured spend blocks further calls and incomplete pricing fails closed", () => {
   const limit = spendingLimit(1);
   limit.record(usage(0.8));
-  expect(() => limit.beforeBundle(0.1)).not.toThrow();
-  expect(() => limit.beforeBundle(0.11)).toThrow(BudgetStop);
+  expect(() => limit.beforeBundle(0.2)).not.toThrow();
+  expect(() => limit.beforeBundle(0.22)).toThrow(BudgetStop);
   expect(() => limit.record(usage(0.21))).toThrow(BudgetStop);
   expect(() => spendingLimit(1).record(summarizeSessionTree([], {}))).toThrow("incomplete");
 });
@@ -338,7 +338,7 @@ test.each([false, true])(
           },
         ],
       });
-      expect(JSON.parse(cli(...narrow, "--budget", "0.45").stdout.toString()).cells).toBe(0);
+      expect(JSON.parse(cli(...narrow, "--budget", "0.42").stdout.toString()).cells).toBe(0);
       expect(
         JSON.parse(
           cli(...narrow.map((v) => (v === "paid/j" ? "unavailable/judge" : v))).stdout.toString(),
@@ -443,13 +443,13 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         "2",
         "--budget",
       ];
-      expect(JSON.parse(cli(...gradeArgs, "0.024", "--dry-run").stdout.toString())).toEqual([]);
+      expect(JSON.parse(cli(...gradeArgs, "0.018", "--dry-run").stdout.toString())).toEqual([]);
       expect(JSON.parse(cli(...gradeArgs, "0.05", "--dry-run").stdout.toString())).toMatchObject([
         { judge: { model: "paid/j" } },
       ]);
-      expect(cli(...gradeArgs, "0.024").exitCode).toBe(4);
+      expect(cli(...gradeArgs, "0.018").exitCode).toBe(4);
       expect(created.grades()).toHaveLength(1);
-      expect(cli(...gradeArgs, "0.025").exitCode).toBe(4);
+      expect(cli(...gradeArgs, "0.019").exitCode).toBe(4);
       expect(created.grades()).toHaveLength(1);
       expect(cli(...gradeArgs, "0.05").exitCode).toBe(0);
       expect(listJobs(root).recent[0]).toMatchObject({
@@ -719,17 +719,16 @@ test("matrix preview and dispatch agree at the cap and with a high historical pe
       { ...trials[0], outcome: { ...trials[0].outcome, metrics: usage(4) } },
     ],
   };
-  const factor = guardFactor([costly]);
-  expect(factor).toBeGreaterThan(3);
+  expect(planner([costly], {}, 100).matrix(spec)[0].subject?.factor).toBeGreaterThan(3);
   for (let i = 1; i <= 80; i++) {
     const cap = i / 10;
     const work = planner([costly], {}, cap);
     const cells = work.matrix(spec);
-    const limit = spendingLimit(cap, factor);
+    const limit = spendingLimit(cap);
     expect(work.guard.reservedUsd ?? Infinity).toBeLessThanOrEqual(cap + 1e-12);
     for (const c of cells.reverse()) {
-      limit.beforeBundle(c.subject?.usd ?? null);
-      limit.record(usage((c.subject?.usd ?? 0) * factor * 0.99));
+      limit.beforeBundle(c.subject?.reservedUsd ?? null);
+      limit.record(usage((c.subject?.usd ?? 0) * 0.99));
     }
     if (cells.length < 6) {
       expect([...work.stops].join()).toContain("budget_stopped");

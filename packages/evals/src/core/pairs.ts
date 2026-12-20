@@ -133,7 +133,15 @@ export function link(r: Row) {
   return `${r.run}/${trialKey(r.trial)}`;
 }
 function change(r: Row) {
-  const t = r.task;
+  return taskChange(r.task);
+}
+export function pairVersion(task: Row["task"]) {
+  return promptVersion(
+    task.rubric,
+    judgeRevision(digest(["pair-v3", instruction, taskChange(task)])),
+  );
+}
+function taskChange(t: Row["task"]) {
   return digest([
     t.id,
     t.prompt,
@@ -224,10 +232,7 @@ export function comparisonPlan(
   const revision = {
     processRef: sha256(processRef),
     answerKeyVersion: answerKeyVersion(left.task.expect),
-    promptVersion: promptVersion(
-      left.task.rubric,
-      judgeRevision(digest(["pair-v3", instruction, change(left)])),
-    ),
+    promptVersion: pairVersion(left.task),
   };
   return {
     judge,

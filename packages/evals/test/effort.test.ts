@@ -163,7 +163,7 @@ test("reuse priced medium votes, balance groups and charge only missing reps", (
   const plan = (budget: number) =>
     planIncrement([{ questions: [q], catalog }], [prior], {}, budget);
   const small = plan(8.8);
-  expect(plan(4.2).cells).toBe(0);
+  expect(plan(4.18).cells).toBe(0);
   expect(small.groups[0].cells[0].subject).toMatchObject({
     source: "unobserved",
     usd: 2,
@@ -409,6 +409,8 @@ test("unseen reviewer effort learns only from matched case and skill pairs", () 
   const history = { ...r, trials: r.trials.filter((t) => t.variantId !== "two-high") };
   const plan = planIncrement([{ questions: [q], catalog }], [history], {}, 10);
   expect(plan.groups[0].cells[0].subject).toEqual({
+    factor: 2,
+    reservedUsd: 3.2,
     source: "unobserved",
     usd: 1.6,
     basis: "case-effort",
