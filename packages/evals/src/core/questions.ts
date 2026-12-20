@@ -460,6 +460,12 @@ export function evaluateQuestion(
       };
     })
     .sort((a, b) => a.key.localeCompare(b.key));
+  function display(key: string) {
+    const arm = arms.find((a) => a.key === key);
+    if (arm?.displayName) return arm.displayName;
+    const variant = catalog.variants.find((v) => matches(q, v) && axis(v, q.compare.by) === key);
+    return variant && q.compare.by === "model" ? modelName(variant.model) : key;
+  }
   const { criteria: rules, minCases, minReps } = q.settle;
   const required = new Set(q.measures);
   const keys = new Set(observedGroups.keys());
@@ -586,10 +592,10 @@ export function evaluateQuestion(
         0,
       );
       if (!items.length) {
-        gap(`Missing arm: ${key}.`, missing);
+        gap(`Missing arm: ${display(key)}.`, missing);
       } else if (missing) {
         gap(
-          `${key}: add ${missing} ${missing === 1 ? "trial" : "trials"} to reach ${minReps} per case.`,
+          `${display(key)}: add ${missing} ${missing === 1 ? "trial" : "trials"} to reach ${minReps} per case.`,
           missing,
         );
       }
@@ -658,7 +664,7 @@ export function evaluateQuestion(
       );
     }
   }
-  const quality = qualityEvidence(q, reviews, catalog, snapshots);
+  const quality = qualityEvidence(q, reviews, catalog, snapshots, display);
   const { criteria: ratings, overall } =
     (quality
       ? { criteria: quality.criteria.map((c) => c.confidence), overall: quality.overall }
@@ -731,7 +737,7 @@ export function evaluateQuestion(
     q.conclusion ??
     (quality
       ? quality.winner
-        ? `Quality leader: ${quality.winner}`
+        ? `Quality leader: ${display(quality.winner)}`
         : quality.criteria.map((c) => c.detail).join("; ")
       : gaps[0]?.text) ??
     criteria.map((c) => c.detail).join("; ");

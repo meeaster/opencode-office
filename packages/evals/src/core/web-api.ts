@@ -9,6 +9,7 @@ import { summary } from "./questions.ts";
 import { audit } from "./audit.ts";
 import type { RunSnapshot } from "./audit.ts";
 import { id, InputError, unique } from "./parse.ts";
+import { runCosts } from "./costs.ts";
 import { aggregateRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
@@ -49,10 +50,16 @@ function panels({ grades, panels }: RunSnapshot) {
 
 export function runSummary(run: RunSnapshot) {
   const { runId, spec, trials } = run;
+  const { usd, billing, partial } = runCosts(trials, run.grades).total;
+  const cell = (c: { caseId: string; variantId: string }) =>
+    JSON.stringify([c.caseId, c.variantId]);
   const timestamp = Number(runId.split("-")[0]);
   return {
     runId,
     eval: spec.eval,
+    cost: { usd, billing, partial },
+    totalCells: new Set(spec.cells.map(cell)).size,
+    coveredCells: new Set(trials.filter((t) => t.outcome.status === "completed").map(cell)).size,
     createdAt: Number.isSafeInteger(timestamp) ? timestamp : null,
     cases: spec.cases.map((c) => c.id),
     models: spec.variants.map((v) => ({ variant: v.id, ...modelIdentity(v.model) })),
@@ -156,6 +163,7 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
     return json({
       runId,
       eval: run.spec.eval,
+      summary: runSummary(run),
       availablePanels,
       selectedPanel: selectedPanel ?? null,
       ...report,

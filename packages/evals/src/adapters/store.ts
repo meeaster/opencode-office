@@ -540,9 +540,20 @@ export type JobWriter = ReturnType<typeof startJob>;
 
 // Follow the nearest existing ancestor until the first writer creates the directory.
 // Invalidate on attachment too: atomic publication may already have finished.
-export function watchResults(root: string, kind: "jobs" | "runs" | "room", notify: () => void) {
-  const target =
-    kind === "jobs" ? jobDir(root) : join(root, kind === "room" ? "runs/.room" : "runs");
+export function watchResults(
+  root: string,
+  kind:
+    | "jobs"
+    | "runs"
+    | "room"
+    | "questions"
+    | "definitions"
+    | "variants"
+    | "panels"
+    | "process-references",
+  notify: () => void,
+) {
+  const target = kind === "jobs" ? jobDir(root) : join(root, kind === "room" ? "runs/.room" : kind);
   let watcher: ReturnType<typeof watch> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -584,26 +595,30 @@ export function watchResults(root: string, kind: "jobs" | "runs" | "room", notif
     }
     const ready = dir === target;
     const child = join(dir, relative(dir, target).split(sep)[0]);
-    watcher = watch(dir, { recursive: ready && kind === "runs" }, (_, file) => {
-      if (!ready) {
-        if (existsSync(child)) {
-          watcher?.close();
-          attach();
-          if (existsSync(target)) {
-            changed();
+    watcher = watch(
+      dir,
+      { recursive: ready && (kind === "runs" || kind === "definitions") },
+      (_, file) => {
+        if (!ready) {
+          if (existsSync(child)) {
+            watcher?.close();
+            attach();
+            if (existsSync(target)) {
+              changed();
+            }
           }
+          return;
         }
-        return;
-      }
-      if (
-        !file ||
-        (kind !== "runs"
-          ? file.endsWith(".json")
-          : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs)\/[^/]+)\.json$/.test(file))
-      ) {
-        changed();
-      }
-    });
+        if (
+          !file ||
+          (kind !== "runs"
+            ? /\.(?:json|md|yaml)$/.test(file)
+            : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs|attempts)\/[^/]+)\.json$/.test(file))
+        ) {
+          changed();
+        }
+      },
+    );
     if (!ready && existsSync(child)) {
       watcher.close();
       attach();

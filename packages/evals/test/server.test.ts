@@ -154,7 +154,9 @@ test("loopback API derives summaries, filtered reports and audits from live run 
       availablePanels: ["first", "second"],
       selectedPanel: null,
       panels: ["first", "second"],
-      variants: [{ scoresByPanel: [{ panel: "first" }, { panel: "second" }] }],
+      summary: { coveredCells: 1, totalCells: 1, cost: { partial: true } },
+      cases: [{ scores: [{ variant: "sample", meanScore: 5.5 }] }],
+      variants: [{ meanScore: 5.5, scoresByPanel: [{ panel: "first" }, { panel: "second" }] }],
     });
     expect(await (await get("/api/runs/10-later?panel=first")).json()).toMatchObject({
       availablePanels: ["first", "second"],
@@ -162,6 +164,7 @@ test("loopback API derives summaries, filtered reports and audits from live run 
       panels: ["first"],
       variants: [
         {
+          meanScore: 8,
           displayName: "Sol 6.2 · high",
           scoresByPanel: [{ judges: [{ displayName: "First · medium" }] }],
         },
@@ -349,6 +352,14 @@ test("publish changes the whole asset graph, revalidates HTML and pushes version
     expect(await fresh.text()).toContain(second.buildId);
     writeFileSync(join(officeDir, "evals/runs/1-run/run.json"), "{}");
     expect(await next()).toContain("event: runs\n");
+    for (const [file, event] of [
+      ["definitions/demo/eval.yaml", "evals"],
+      ["questions/demo.md", "questions"],
+      ["runs/1-run/attempts/first.json", "runs"],
+    ]) {
+      atomic(join(officeDir, "evals", file), "{}");
+      expect(await next()).toContain(`event: ${event}\n`);
+    }
     await reader.cancel();
   } finally {
     await server.stop(true);
@@ -513,12 +524,22 @@ test("eval details link default panel, answer key, setup coverage and history", 
   const get = (suffix: string) => fetch(new URL("/api/evals" + suffix, server.url));
   try {
     expect(await (await get("")).json()).toMatchObject([
-      { id: "demo", caseCount: 1, setupCount: 1, runCount: 1 },
+      {
+        id: "demo",
+        caseCount: 1,
+        setupCount: 1,
+        runCount: 1,
+        cleanCount: 1,
+        totalCells: 1,
+        coveredCells: 1,
+        latestRunId: "first",
+        cost: { partial: true },
+      },
     ]);
     expect(await (await get("/demo")).json()).toMatchObject({
       defaultJudgePanel: "jury",
       process: ["Check", "Review"],
-      cases: [{ kind: "clean" }],
+      cases: [{ kind: "clean", answerKeyVersion: answerKeyVersion({ kind: "clean" }) }],
       coverage: [{ caseId: "one", variantId: "sample", completed: 1 }],
       runs: [{ eval: "demo", runId: "first" }],
     });

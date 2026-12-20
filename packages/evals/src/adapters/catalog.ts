@@ -4,6 +4,7 @@ import { id, object, parsePanel, text, yaml, InputError, list } from "../core/pa
 import type { Id } from "../core/types.ts";
 import { evalCases, questions } from "./questions.ts";
 import { loadRuns, listRuns, definitions } from "./store.ts";
+import { answerKeyVersion } from "../core/blind.ts";
 import { runSummary } from "../core/web-api.ts";
 import { modelIdentity } from "../core/model-name.ts";
 
@@ -41,6 +42,7 @@ export function evalCatalog(root: string, target?: Id) {
       size: c.size ?? null,
       prompt: c.prompt,
       refs: c.workspace.map((w) => w.ref),
+      answerKeyVersion: answerKeyVersion(c.expect),
       expect: c.expect ?? null,
       rubric: c.rubric ?? null,
       checks: c.checks.map((x) => x.id),
@@ -79,7 +81,24 @@ export function evalCatalog(root: string, target?: Id) {
     const linked = registered.flatMap((q) =>
       q.selector.eval === key ? [{ id: q.id, title: q.title }] : [],
     );
+    const summaries = runs
+      .map(runSummary)
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || b.runId.localeCompare(a.runId));
+    const billing = new Set(summaries.map((r) => r.cost.billing).filter((b) => b !== "unknown"));
     const summary = {
+      cost: {
+        usd: summaries.reduce<number | null>(
+          (total, { cost }) => (cost.usd === null ? total : (total ?? 0) + cost.usd),
+          null,
+        ),
+        partial: summaries.some((r) => r.cost.partial),
+        billing: billing.size > 1 ? "mixed" : (billing.values().next().value ?? "unknown"),
+      },
+      latestRunId: summaries[0]?.runId ?? null,
+      coveredCells: coverage.filter((c) => c.completed > 0).length,
+      totalCells: coverage.length,
+      defectCount: cases.filter((c) => c.kind === "defects").length,
+      cleanCount: cases.filter((c) => c.kind === "clean").length,
       id: key,
       title,
       defaultJudgePanel,
@@ -99,7 +118,7 @@ export function evalCatalog(root: string, target?: Id) {
           setups,
           coverage,
           questions: linked,
-          runs: runs.map(runSummary).reverse(),
+          runs: summaries,
         },
       },
     ];

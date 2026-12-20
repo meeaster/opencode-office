@@ -31,6 +31,14 @@ export function aggregateRun(
   const selected =
     panel === undefined ? grades : grades.filter((g) => members.has(judgeKey(g.judge)));
   const grouped = trialVotes(selected);
+  function meanScore(rows: ReadonlyArray<Trial>) {
+    const values = rows.flatMap((t) =>
+      t.outcome.status === "completed"
+        ? byJudge(grouped.get(trialKey(t)) ?? []).map((v) => v.score)
+        : [],
+    );
+    return stats(values)?.mean ?? null;
+  }
   const variants = [...new Set(trials.map((t) => t.variantId))].sort().map((variant) => {
     const rows = trials.filter((t) => t.variantId === variant);
     const keys = new Set(
@@ -59,6 +67,7 @@ export function aggregateRun(
     });
     return {
       variant,
+      meanScore: meanScore(rows),
       costs: runCosts(rows, selected),
       attempts: rows.length,
       completed: metrics.length,
@@ -89,6 +98,10 @@ export function aggregateRun(
   });
   const cases = [...Map.groupBy(trials, (t) => t.caseId)].map(([caseId, items]) => ({
     caseId,
+    scores: [...Map.groupBy(items, (t) => t.variantId)].map(([variant, rows]) => ({
+      variant,
+      meanScore: meanScore(rows),
+    })),
     costs: runCosts(items, selected),
   }));
   return {

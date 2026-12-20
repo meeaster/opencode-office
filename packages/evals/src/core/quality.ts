@@ -176,6 +176,7 @@ export function qualityEvidence(
   rows: Array<Row>,
   catalog: Catalog,
   runs: ReadonlyArray<RunSnapshot>,
+  display: (key: string) => string,
 ) {
   const config = q.quality;
   if (!config) {
@@ -219,7 +220,7 @@ export function qualityEvidence(
       result.winner === "arm" ? rule.arm : result.winner === "against" ? rule.against : null;
     const met = q.compare.by === "model" ? !!winner : winner === rule.arm;
     const detail = result.total
-      ? `${rule.arm} ${result.arm.wins}/${result.total}, ${rule.against} ${result.against.wins}/${result.total}, none ${result.none}; meaningful/critical false alarms ${result.arm.seriousFalseAlarms}/${result.against.seriousFalseAlarms}.`
+      ? `${display(rule.arm)} ${result.arm.wins}/${result.total}, ${display(rule.against)} ${result.against.wins}/${result.total}, none ${result.none}; meaningful/critical false alarms ${result.arm.seriousFalseAlarms}/${result.against.seriousFalseAlarms}.`
       : "No pair votes.";
     const rating = {
       id: rule.id,

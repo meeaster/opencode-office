@@ -1,6 +1,5 @@
 import { watchResults } from "./store.ts";
-import { join } from "node:path";
-import { existsSync, watch } from "node:fs";
+import { watch } from "node:fs";
 
 function subscribe(
   dir: string,
@@ -69,18 +68,10 @@ export function eventChannel(
         ),
       );
     }
-    const questions = join(root, "questions");
-    if (existsSync(questions)) {
-      stop.push(
-        subscribe(
-          questions,
-          false,
-          (file) => file.endsWith(".md") || file.endsWith(".json"),
-          () => send(frame("questions", {})),
-        ),
-      );
+    for (const folder of ["definitions", "variants", "panels", "process-references"] as const) {
+      stop.push(watchResults(root, folder, () => send(frame("evals", {}))));
     }
-    for (const kind of ["runs", "jobs", "room"] as const) {
+    for (const kind of ["runs", "jobs", "room", "questions"] as const) {
       stop.push(watchResults(root, kind, () => send(frame(kind, {}))));
     }
     const timer = setInterval(() => send(encoder.encode(": heartbeat\n\n")), heartbeatMs);
