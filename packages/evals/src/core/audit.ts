@@ -47,16 +47,36 @@ function confidence(n: number, runs: number) {
 export function family(model: string) {
   const [provider, ...path] = model.toLowerCase().split("/");
   const name = path.at(-1)?.split("#")[0] ?? "";
-  if (/^(claude|opus|sonnet|haiku)/.test(name)) return "anthropic";
-  if (/^(gpt-|o[134]\\b|codex)/.test(name)) return "openai";
-  if (/^(gemini|gemma)/.test(name)) return "google";
-  if (name.startsWith("glm")) return "zai";
-  if (name.startsWith("deepseek")) return "deepseek";
-  if (name.startsWith("qwen")) return "alibaba";
-  if (name.startsWith("kimi")) return "moonshot";
-  if (name.startsWith("llama")) return "meta";
-  if (name.startsWith("grok")) return "xai";
-  if (path.length > 1) return path[0];
+  if (/^(claude|opus|sonnet|haiku)/.test(name)) {
+    return "anthropic";
+  }
+  if (/^(gpt-|o[134]\b|codex)/.test(name)) {
+    return "openai";
+  }
+  if (/^(gemini|gemma)/.test(name)) {
+    return "google";
+  }
+  if (name.startsWith("glm")) {
+    return "zai";
+  }
+  if (name.startsWith("deepseek")) {
+    return "deepseek";
+  }
+  if (name.startsWith("qwen")) {
+    return "alibaba";
+  }
+  if (name.startsWith("kimi")) {
+    return "moonshot";
+  }
+  if (name.startsWith("llama")) {
+    return "meta";
+  }
+  if (name.startsWith("grok")) {
+    return "xai";
+  }
+  if (path.length > 1) {
+    return path[0];
+  }
   return provider === "claude-agent" ? "anthropic" : provider;
 }
 

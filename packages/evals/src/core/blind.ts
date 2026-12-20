@@ -103,7 +103,9 @@ export function* planGrades(
       ),
     );
     const pending = candidates.filter((c) => !done.has(c.trialKey));
-    if (!pending.length) continue;
+    if (!pending.length) {
+      continue;
+    }
     const keys = JSON.stringify(pending.map((c) => c.trialKey).sort());
     // Replays use the recorded permutation, including on a corrected answer key.
     const recorded = history.find(

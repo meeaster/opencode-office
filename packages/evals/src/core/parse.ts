@@ -336,8 +336,9 @@ export function parseSpec(value: unknown): RunSpec {
   const s = object(value, "cases variants eval timeout reps questions cells");
   const cases = named(s.cases, parseCase),
     variants = named(s.variants, parseVariant);
-  if (cases.some((c) => c.packets.some((p) => !p.sha256 || !/^[a-f0-9]{64}$/.test(p.sha256))))
+  if (cases.some((c) => c.packets.some((p) => !p.sha256 || !/^[a-f0-9]{64}$/.test(p.sha256)))) {
     fail("Expected pinned packet digest");
+  }
   const cells = unique(
     list(s.cells, (v) => {
       const cell = object(v, "caseId variantId rep");
@@ -379,8 +380,9 @@ function interrupted(o: Record<string, Json>) {
   };
 }
 export function quotaTime(value: unknown) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
     fail("Invalid quota timestamp");
+  }
   return value;
 }
 export function quota(o: Record<string, Json>): QuotaExhausted {

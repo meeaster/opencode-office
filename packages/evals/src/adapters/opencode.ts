@@ -396,7 +396,9 @@ export function quotaSignal(source: "stdout" | "stderr", line: string) {
           : typeof reset === "string"
             ? Date.parse(reset)
             : 0;
-      if (Number.isSafeInteger(ms) && ms > Date.now()) resetsAt = ms;
+      if (Number.isSafeInteger(ms) && ms > Date.now()) {
+        resetsAt = ms;
+      }
       for (const code of [
         error.status,
         error.statusCode,
@@ -404,9 +406,12 @@ export function quotaSignal(source: "stdout" | "stderr", line: string) {
         data.status,
         response.status,
       ]) {
-        if (code === 402 || code === "402")
+        if (code === 402 || code === "402") {
           return { kind: "quota" as const, message: "HTTP 402", resetsAt };
-        if (code === 429 || code === "429") rate = true;
+        }
+        if (code === 429 || code === "429") {
+          rate = true;
+        }
       }
       if (
         typeof error.type === "string" &&
@@ -454,8 +459,9 @@ export function quotaSignal(source: "stdout" | "stderr", line: string) {
     rate ||
     status?.[1] === "429" ||
     /\b(?:rate\s*limit(?:ed|ing|error)?|too many requests|resource exhausted)\b/i.test(normalized)
-  )
+  ) {
     return { kind: "rate" as const };
+  }
 }
 
 export function judgeEnvironment(
@@ -579,7 +585,9 @@ export async function invoke(
       }
       if (!message) {
         const event = quotaSignal(source, line);
-        if (event?.kind === "rate") onRate?.(v.model);
+        if (event?.kind === "rate") {
+          onRate?.(v.model);
+        }
         if (event?.kind === "quota") {
           message = event.message;
           resetsAt = event.resetsAt;

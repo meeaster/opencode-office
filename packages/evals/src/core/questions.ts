@@ -95,7 +95,9 @@ export function ordinaryVotes(
     votes.filter(({ grade }) =>
       panels.some((panel) => {
         const processRef = references?.get(panel.id) ?? "";
-        if (panel.processReference && !processRef) return false;
+        if (panel.processReference && !processRef) {
+          return false;
+        }
         return panel.judges.some((judge) => !exclusion(grade, { ...revision, judge, processRef }));
       }),
     ),
@@ -124,8 +126,9 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
       if (!matches(q, variant) || !includesCase(q, enriched)) {
         continue;
       }
-      if (catalog.cases.some((c) => c.id === task.id && caseRevision(c) !== caseRevision(task)))
+      if (catalog.cases.some((c) => c.id === task.id && caseRevision(c) !== caseRevision(task))) {
         continue;
+      }
       const current = ordinaryVotes(
         votes.get(trialKey(trial)) ?? [],
         enriched,

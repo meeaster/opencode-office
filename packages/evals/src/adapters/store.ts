@@ -648,6 +648,9 @@ export function quotaReleases(root: string) {
   );
 }
 export function releaseQuota(root: string, provider: Id) {
+  if (process.getuid?.() !== statSync(root).uid) {
+    throw Error("Only the eval library owner may release quota holds");
+  }
   const at = Date.now();
   atomic(join(root, "runs/.quota-releases", provider + ".json"), JSON.stringify(at));
   return { provider, at };

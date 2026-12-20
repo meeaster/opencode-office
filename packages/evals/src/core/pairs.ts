@@ -159,10 +159,14 @@ export function matchPairs(
       .sort((a, b) => a.createdAt - b.createdAt)) {
       const { A, B } = vote.unblind;
       const i = rows.findIndex((r) => link(r) === A || link(r) === B);
-      if (i < 0) continue;
+      if (i < 0) {
+        continue;
+      }
       const other = link(rows[i]) === A ? B : A;
       const j = others.findIndex((r) => link(r) === other);
-      if (j >= 0) pairs.push({ left: rows.splice(i, 1)[0], right: others.splice(j, 1)[0] });
+      if (j >= 0) {
+        pairs.push({ left: rows.splice(i, 1)[0], right: others.splice(j, 1)[0] });
+      }
     }
     const rest = [];
     for (const row of rows.sort(order)) {
@@ -231,11 +235,13 @@ export function pairVotes(
   reference: string,
   history: ReadonlyArray<PairRecord>,
 ) {
-  const keys = [link(pair.left), link(pair.right)];
+  const keys = new Set([link(pair.left), link(pair.right)]);
   const votes = history
     .filter((r) => r.status === "completed")
     .filter((record) => {
-      if (!keys.includes(record.unblind.A) || !keys.includes(record.unblind.B)) return false;
+      if (!keys.has(record.unblind.A) || !keys.has(record.unblind.B)) {
+        return false;
+      }
       return judges.some((judge) => {
         const plan = comparisonPlan(pair, judge, panel, reference, record.draw, [record]);
         return !exclusion(record, plan) && pairKey(record) === pairKey(plan);

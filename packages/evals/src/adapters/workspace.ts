@@ -29,8 +29,12 @@ function packet(root: string, from: string) {
 }
 function packetDigest(path: string): string {
   const stat = lstatSync(path);
-  if (stat.isFile()) return new Bun.CryptoHasher("sha256").update(readFileSync(path)).digest("hex");
-  if (!stat.isDirectory()) throw Error("Expected a regular packet file or directory");
+  if (stat.isFile()) {
+    return new Bun.CryptoHasher("sha256").update(readFileSync(path)).digest("hex");
+  }
+  if (!stat.isDirectory()) {
+    throw Error("Expected a regular packet file or directory");
+  }
   const tree = readdirSync(path)
     .sort()
     .map((name) => [name, packetDigest(join(path, name))]);
@@ -134,7 +138,9 @@ export function workspace(office: string, definitionDir: string, run: Id, key: s
           return true;
         },
       });
-      if (packetDigest(target) !== p.sha256) throw Error("Packet changed since planning");
+      if (packetDigest(target) !== p.sha256) {
+        throw Error("Packet changed since planning");
+      }
     }
     const bases = repos.map(({ cwd, ref }) => (c.packets.length ? snapshot(cwd, ref) : ref));
     return {

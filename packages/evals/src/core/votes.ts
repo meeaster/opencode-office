@@ -75,12 +75,24 @@ export function exclusion(
   record: Recorded,
   target: Pick<GradePlan, "judge" | "answerKeyVersion" | "promptVersion" | "processRef">,
 ) {
-  if (record.status !== "completed") return "not-completed";
-  if (record.metrics?.toolCalls) return "judge-used-tools";
-  if (judgeKey(record.judge) !== judgeKey(target.judge)) return "judge";
-  if (record.answerKeyVersion !== target.answerKeyVersion) return "answer-key";
-  if (record.promptVersion !== target.promptVersion) return "prompt";
-  if (record.processRef !== target.processRef) return "process";
+  if (record.status !== "completed") {
+    return "not-completed";
+  }
+  if (record.metrics?.toolCalls) {
+    return "judge-used-tools";
+  }
+  if (judgeKey(record.judge) !== judgeKey(target.judge)) {
+    return "judge";
+  }
+  if (record.answerKeyVersion !== target.answerKeyVersion) {
+    return "answer-key";
+  }
+  if (record.promptVersion !== target.promptVersion) {
+    return "prompt";
+  }
+  if (record.processRef !== target.processRef) {
+    return "process";
+  }
 }
 export function latestVotes<T>(items: ReadonlyArray<T>, record: (item: T) => Recorded) {
   const latest = new Map<string, T>();
@@ -88,7 +100,9 @@ export function latestVotes<T>(items: ReadonlyArray<T>, record: (item: T) => Rec
     const vote = record(item);
     const key = JSON.stringify([judgeKey(vote.judge), vote.draw]);
     const old = latest.get(key);
-    if (!old || (record(old).createdAt ?? 0) <= (vote.createdAt ?? 0)) latest.set(key, item);
+    if (!old || (record(old).createdAt ?? 0) <= (vote.createdAt ?? 0)) {
+      latest.set(key, item);
+    }
   }
   return [...latest.values()];
 }

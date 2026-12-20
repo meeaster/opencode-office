@@ -40,7 +40,9 @@ export function aggregateRun(
   function votesFor(key: string, panels: ReadonlyArray<Panel>) {
     const votes = grouped.get(key) ?? [];
     const task = tasks.get(key);
-    if (!task) return [];
+    if (!task) {
+      return [];
+    }
     return ordinaryVotes(
       votes,
       historicalCase(task, run.currentCases ?? []),

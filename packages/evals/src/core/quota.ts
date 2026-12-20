@@ -37,10 +37,16 @@ export function exhaustedProviders(
   for (const run of history) {
     for (const record of [...run.grades, ...(run.pairs ?? []), ...run.trials]) {
       const outcome = "outcome" in record ? record.outcome : record;
-      if (outcome.status !== "quota_exhausted") continue;
+      if (outcome.status !== "quota_exhausted") {
+        continue;
+      }
       const { provider, resetsAt } = outcome;
-      if ((releases.get(provider) ?? -1) > (record.createdAt ?? 0)) continue;
-      if (resetsAt !== undefined && resetsAt <= now) continue;
+      if ((releases.get(provider) ?? -1) > (record.createdAt ?? 0)) {
+        continue;
+      }
+      if (resetsAt !== undefined && resetsAt <= now) {
+        continue;
+      }
       held.add(provider);
     }
   }
