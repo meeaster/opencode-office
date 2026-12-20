@@ -527,3 +527,8 @@ To exclude an already attempted pair request with no usable verdict, pass
 original pair plan. An unmatched exclusion aborts before dispatch. Always
 deduct previous spending from the remaining budget. Both judge formats
 accept a JSON code fence around the response.
+
+An invalid pair response is charged and its key reported on stderr. It
+contributes no evidence. The job finishes with failure after processing
+independent requests; quota, reserve and budget stops still halt dispatch.
+There is no automatic retry.

@@ -1,5 +1,5 @@
 import type { trackRoom } from "./room.ts";
-import { pairVerdict } from "../core/pairs.ts";
+import { pairKey, pairVerdict } from "../core/pairs.ts";
 import type { Case, GradePlan } from "../core/types.ts";
 import type { spendingLimit } from "../core/increment.ts";
 import type { Id } from "../core/types.ts";
@@ -173,13 +173,33 @@ export async function grade(
         wallMs: result.wallMs,
         metrics: result.metrics,
       };
+      let parsed;
+      if (pair) {
+        try {
+          parsed = pairVerdict(JSON.parse(judgeJson(result.output)));
+        } catch {
+          finish?.("failed", result.metrics);
+          process.exitCode = 1;
+          process.stderr.write(
+            "Invalid pair verdict: " +
+              JSON.stringify({
+                key: pairKey(plan),
+                model: judge.model,
+                costUsd: result.metrics.estimatedCost + result.metrics.reportedCost,
+              }) +
+              "\n",
+          );
+          limit.record(result.metrics);
+          continue;
+        }
+      }
       try {
-        if (pair) {
+        if (parsed) {
           store.savePair({
             ...completed,
             createdAt: Date.now(),
             voteId: crypto.randomUUID(),
-            result: pairVerdict(JSON.parse(judgeJson(result.output))),
+            result: parsed,
           });
         } else {
           store.saveGrade({ ...completed, scores: verdict(result.output, unblind, c.expect) });

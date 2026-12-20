@@ -464,6 +464,13 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       ).toMatchObject({
         quality: { groups: [{ total: 1, none: 1, arm: { share: 0 }, against: { share: 0 } }] },
       });
+      const valid = readFileSync(bin, "utf8");
+      writeFileSync(bin, valid.replace("whatsDifferent:", "whatsDifference:"));
+      const invalid = cli(...compare, "--seed", "9");
+      expect(invalid.exitCode).toBe(1);
+      expect(invalid.stderr.toString()).toContain("Invalid pair verdict:");
+      expect(created.pairs()).toHaveLength(1);
+      expect(listJobs(root).recent[0]).toMatchObject({ spentUsd: 0.01, state: "failed" });
       writeFileSync(join(root, "questions/which.md"), raw.replace("minCases: 2", "minCases: 3"));
       writeFileSync(
         bin,
@@ -473,7 +480,9 @@ appendFileSync(${JSON.stringify(log)},"stop\\n");
 console.error("HTTP 429");`,
       );
       expect(cli("run", "--question", "which", "--budget", "2").exitCode).toBe(3);
-      expect(readFileSync(log, "utf8")).toBe("paid/b\npaid/a\npaid/j\npaid/j\npaid/j\nstop\n");
+      expect(readFileSync(log, "utf8")).toBe(
+        "paid/b\npaid/a\npaid/j\npaid/j\npaid/j\npaid/j\nstop\n",
+      );
     } finally {
       rmSync(office, { recursive: true, force: true });
     }
