@@ -380,3 +380,8 @@ a reduction of at least `maeGain`, or drift at most `driftRatio` times a
 positive baseline. If only drift could settle the decision, require exact
 repeats on both sides. Gap estimates use the other effort's observed rate
 for an unmeasured arm and exclude optional repeats.
+
+Model identities in question, audit, run and active job responses include the
+full model ID and a display name with effort. Missing effort is shown as
+“unspecified”. Variant and judge IDs are retained for lookups. Older job
+records may contain only those IDs.

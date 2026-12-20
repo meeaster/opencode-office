@@ -139,6 +139,7 @@ function judgeStats(rows: Array<Observation>) {
     ),
   ].map(([model, pairs]) => ({
     model,
+    displayName: modelName(model),
     sharedCells: pairs.length,
     mae: sum(pairs.map((p) => p.error)) / pairs.length,
     withinOne: pairs.filter((p) => p.error <= 1).length / pairs.length,

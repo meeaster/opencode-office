@@ -154,6 +154,12 @@ test("reuse priced medium votes, balance groups and charge only missing reps", (
   const plan = (budget: number) =>
     planIncrement([{ questions: [q], catalog }], [prior], {}, budget);
   const small = plan(2.1);
+  expect(evaluateQuestion(q, [prior], catalog).arms.map((a) => a.displayName)).toEqual([
+    "One · high",
+    "One · medium",
+    "Two · high",
+    "Two · medium",
+  ]);
   expect(small.cells).toBe(2);
   expect(small.groups.map((g) => g.cells[0].variantId)).toEqual([id("one-high"), id("two-high")]);
   expect(small.groups.every((g) => g.judges[0].variants.length === 1 && g.caseId !== "clean")).toBe(
@@ -243,6 +249,7 @@ test("judge effort compares pinned reviews, excludes self and omits severity tie
   const { r, data } = calibrationSample();
   const question = doc(data);
   const detail = evaluateQuestion(question, [r], calibrationCatalog);
+  expect(detail.arms.find((a) => a.key === "high")?.displayName).toBe("J · high");
   expect(detail.criteria[0].result).toBe("met");
   expect(detail.arms.find((a) => a.key === "low")?.judgeMetrics).toMatchObject({
     classification: null,

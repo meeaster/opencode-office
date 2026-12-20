@@ -8,7 +8,7 @@ import { family } from "./audit.ts";
 import { answerKeyVersion, promptVersion, versionedGrade } from "./blind.ts";
 import { recallSaturated } from "./saturation.ts";
 import { confidence, compared } from "./confidence.ts";
-import { modelName } from "./model-name.ts";
+import { modelName, modelIdentity } from "./model-name.ts";
 import { trialKey } from "./matrix.ts";
 import { subjectCosts, judgeCosts } from "./costs.ts";
 import type { RunSnapshot } from "./audit.ts";
@@ -394,12 +394,25 @@ export function evaluateQuestion(
             rows.filter((r) => r.votes.length),
             (r) => r.key,
           );
+  if (effort.length) {
+    for (const rule of effort) {
+      for (const key of [rule.arm, rule.against]) {
+        if (!observedGroups.has(key)) {
+          observedGroups.set(key, []);
+        }
+      }
+    }
+  }
   const arms = [...observedGroups]
     .map(([key, items]) => {
       const models = [...new Set(items.map((r) => r.model))].map((model) => ({
         model,
         displayName: modelName(model),
       }));
+      const variant = effort.length ? catalog.variants.find((v) => v.id === key) : undefined;
+      if (variant && !models.length) {
+        models.push(modelIdentity(variant.model));
+      }
       const metrics = calibration ? judgeMetrics(items) : undefined;
       const arm = summarize(key, calibration ? [] : items);
       if (metrics) {
@@ -421,7 +434,10 @@ export function evaluateQuestion(
       return {
         judgeMetrics: metrics,
         ...arm,
-        displayName: q.compare.by === "model" ? models.map((m) => m.displayName).join(", ") : key,
+        displayName:
+          calibration || effort.length || q.compare.by === "model"
+            ? models.map((m) => m.displayName).join(", ")
+            : key,
         models,
       };
     })
@@ -662,7 +678,10 @@ export function evaluateQuestion(
     return result === "insufficient" ? null : (winner ?? result);
   });
   const criteria = rules.map((rule, i) => {
-    const { id, text, result, detail } = check(rule, groups);
+    const { id, text, result, detail: raw, winner } = check(rule, groups);
+    const named =
+      winner && q.compare.by === "model" ? arms.find((a) => a.key === winner) : undefined;
+    const detail = named ? raw.replace(named.key, () => named.displayName) : raw;
     const item = { id, text, result, detail, confidence: ratings[i] };
     if (!sufficient(q, rule, groups, keys)) {
       if (!gaps.length) {
@@ -715,6 +734,7 @@ export function evaluateQuestion(
     referencedReviews: calibration
       ? new Set(rows.map((r) => r.run + "/" + trialKey(r.trial))).size
       : undefined,
+    judges: slots.map((j) => ({ id: j.id, ...modelIdentity(j.model) })),
     judgePolicy: q.judgePolicy,
     confidence: overall,
     question,
@@ -747,6 +767,10 @@ export function summary(d: QuestionDetail) {
     area,
     purpose,
     confidence: { value: d.confidence.value, limitedBy: d.confidence.limitedBy },
+    models: [
+      ...new Map(d.arms.flatMap((a) => a.models.map((m) => [m.model, m] as const))).values(),
+    ],
+    judges: d.judges,
     leaning: d.leaning,
     status: d.status,
     headline: d.headline,
@@ -801,7 +825,7 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
           ...d.arms.map((a) => {
             const m = a.judgeMetrics;
             return [
-              a.key,
+              a.displayName,
               a.n,
               ...[
                 m?.classification,

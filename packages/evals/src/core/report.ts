@@ -1,3 +1,4 @@
+import { modelIdentity } from "./model-name.ts";
 import { reportPanels, byJudge, judgeSet, trialVotes, judgeKey } from "./votes.ts";
 import { runCosts, costTable } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
@@ -44,13 +45,16 @@ export function aggregateRun(
       const votes = [...keys].flatMap((key) =>
         byJudge(grouped.get(key) ?? []).flatMap((v) => {
           const judge = roster.get(v.key);
-          return judge ? [{ judge: judge.id, score: v.score }] : [];
+          return judge ? [{ judge: judge.id, model: judge.model, score: v.score }] : [];
         }),
       );
-      const judges = [...new Set(votes.map((v) => v.judge))].sort().map((judge) => ({
-        judge,
-        score: stats(votes.flatMap((v) => (v.judge === judge ? [v.score] : []))),
-      }));
+      const judges = [...Map.groupBy(votes, (v) => v.model)]
+        .map(([model, items]) => ({
+          judge: items[0].judge,
+          ...modelIdentity(model),
+          score: stats(items.map((v) => v.score)),
+        }))
+        .sort((a, b) => a.judge.localeCompare(b.judge));
       return { panel: id, score: stats(votes.map((v) => v.score)), judges };
     });
     return {

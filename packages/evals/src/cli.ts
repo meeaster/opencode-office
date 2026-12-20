@@ -135,7 +135,7 @@ async function run(
         continue;
       }
       meter?.limit.before(meter.prices.get(cell.variantId) ?? 0);
-      const finish = job?.start({ case: c.id, variant: variant.id });
+      const finish = job?.start({ case: c.id, model: variant.model, variant: variant.id });
       const start = performance.now();
       let outcome: TrialOutcome;
       let checks: Array<Check> = [];

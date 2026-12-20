@@ -27,7 +27,7 @@ function seed(office: string, run: string, suite: string) {
   const task = parseCase({ id: "one", prompt: "hello" });
   const variant = parseVariant({
     id: "sample",
-    model: "demo/model",
+    model: "openai/gpt-6.2-sol#high",
     environment: { kind: "personal" },
   });
   s.create({ suite: id(suite), cases: [task], variants: [variant], reps: 2, timeout: 5 });
@@ -51,7 +51,7 @@ function seed(office: string, run: string, suite: string) {
   ] as const) {
     s.saveGrade({
       panel: id(panel),
-      judge: { id: id("judge"), model: `other/${panel}` },
+      judge: { id: id("judge"), model: `other/${panel}#medium` },
       seed: 1,
       processRef: "",
       unblind: {},
@@ -132,8 +132,14 @@ test("loopback API derives summaries, filtered reports and audits from live run 
       availablePanels: ["first", "second"],
       selectedPanel: "first",
       panels: ["first"],
-      variants: [{ score: { mean: 8 } }],
-      grades: [{ panel: "first" }],
+      variants: [
+        {
+          displayName: "Sol 6.2 · high",
+          score: { mean: 8 },
+          scoresByPanel: [{ judges: [{ displayName: "First · medium" }] }],
+        },
+      ],
+      grades: [{ panel: "first", judge: { displayName: "First · medium" } }],
     });
     expect((await get("/api/runs/10-later?panel=unknown")).status).toBe(404);
     expect(await (await get("/api/audit")).json()).toMatchObject({ ops: { trials: 2 } });
@@ -373,9 +379,18 @@ test("new run and job directories notify an already connected viewer", async () 
     expect(await next()).toContain("event: runs");
     const job = startJob(root, "run");
     try {
+      job.start({ case: id("one"), variant: id("sample"), model: "openai/gpt-6.2-sol#high" });
+      job.start({ case: id("one"), judge: id("j"), model: "opencode-go/glm-5.4#max" });
       expect(await next()).toContain("event: jobs");
       expect(await (await get("jobs")).json()).toMatchObject({
-        running: [{ kind: "run", state: "running" }],
+        running: [
+          {
+            kind: "run",
+            state: "running",
+            cells: { running: [{ displayName: "Sol 6.2 · high" }] },
+            votes: { running: [{ displayName: "GLM 5.4 · max" }] },
+          },
+        ],
         recent: [],
       });
     } finally {

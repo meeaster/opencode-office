@@ -1,3 +1,4 @@
+import { modelIdentity } from "../core/model-name.ts";
 import { staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
 import type { Job, JobEnd, JobPlan } from "../core/jobs.ts";
 import { pricingContext } from "./pricing.ts";
@@ -202,6 +203,9 @@ function parseProgress<T>(value: unknown, read: (item: Record<string, Json>) => 
     running: list(data.running, (v) => read(object(v))),
   };
 }
+function workIdentity(v: Record<string, Json>) {
+  return v.model === undefined ? {} : modelIdentity(text(v.model, "model"));
+}
 function parseJob(value: unknown): Job {
   const j = object(value);
   const { kind, phase, state } = j;
@@ -236,11 +240,13 @@ function parseJob(value: unknown): Job {
     spentUsd: nonnegative(j.spentUsd),
     lastEvent: text(j.lastEvent, "last event"),
     cells: parseProgress(j.cells, (v) => ({
+      ...workIdentity(v),
       case: id(v.case),
       variant: id(v.variant),
       startedAt: nonnegative(v.startedAt),
     })),
     votes: parseProgress(j.votes, (v) => ({
+      ...workIdentity(v),
       case: id(v.case),
       judge: id(v.judge),
       startedAt: nonnegative(v.startedAt),
@@ -269,8 +275,8 @@ export function startJob(root: string, kind: Job["kind"]) {
   const timer = setInterval(() => publish(), 10_000);
   return {
     plan: (plan: JobPlan) => publish({ plan }),
-    start(item: { case: Id; variant: Id } | { case: Id; judge: Id }) {
-      const work = { ...item, startedAt: Date.now() };
+    start(item: { model: string; case: Id } & ({ variant: Id } | { judge: Id })) {
+      const work = { ...item, ...modelIdentity(item.model), startedAt: Date.now() };
       publish({ work });
       return (result: JobEnd, metrics?: SessionTreeMetrics) => publish({ work, result, metrics });
     },

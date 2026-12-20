@@ -7,7 +7,11 @@ export function modelName(model: string) {
     .replace(/^(\d+)-(.+)$/, "$2 $1");
   const name = words
     .split(/[- ]/)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .map((word) => (word === "glm" ? "GLM" : word.charAt(0).toUpperCase() + word.slice(1)))
     .join(" ");
-  return effort ? `${name} · ${effort}` : name;
+  return `${name} · ${effort ?? "unspecified"}`;
+}
+
+export function modelIdentity(model: string) {
+  return { model, displayName: modelName(model) };
 }

@@ -1,3 +1,4 @@
+import { modelIdentity } from "./model-name.ts";
 import type { jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
 import type { QuestionDetail } from "./questions.ts";
@@ -48,6 +49,7 @@ function runSummary(run: RunSnapshot) {
     suite: spec.suite,
     createdAt: Number.isSafeInteger(timestamp) ? timestamp : null,
     cases: spec.cases.map((c) => c.id),
+    models: spec.variants.map((v) => ({ variant: v.id, ...modelIdentity(v.model) })),
     variants: spec.variants.map((v) => v.id),
     panels: panels(run),
     completedTrials: trials.filter((t) => t.outcome.status === "completed").length,
@@ -105,12 +107,21 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
     if (selectedPanel && !availablePanels.includes(selectedPanel)) {
       return error("Panel not found", 404);
     }
+    const report = aggregateRun(run.trials, run.checks, run.grades, selectedPanel, run.panels);
     return json({
       runId,
       suite: run.spec.suite,
       availablePanels,
       selectedPanel: selectedPanel ?? null,
-      ...aggregateRun(run.trials, run.checks, run.grades, selectedPanel, run.panels),
+      ...report,
+      variants: report.variants.map((v) => {
+        const variant = run.spec.variants.find((x) => x.id === v.variant);
+        return variant ? { ...v, ...modelIdentity(variant.model) } : v;
+      }),
+      grades: report.grades.map((g) => ({
+        ...g,
+        judge: { ...g.judge, ...modelIdentity(g.judge.model) },
+      })),
     });
   }
   if (path === "/api/audit") {
