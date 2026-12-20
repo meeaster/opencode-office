@@ -345,7 +345,7 @@ The runner converts unsupported findings to zero-based `falseAlarmIndexes`
 and uses the summary for reasons and differences prose. Existing valid
 votes keep their original prompt hashes and blinding. Use `--only-keys`
 with comma-separated dry-run keys to require an exact pending set; any
-unmatched key stops the entire plan before dispatch.
+unmatched key stops the entire plan before dispatch (exit 1 during preview, exit 6 during execution).
 Counts by level are judge annotations. Resample cases, repetitions and
 judge clusters 1,000 times; `interval95` is the preference share percentile
 interval. Confidence is the smaller of verdict stability and coverage.

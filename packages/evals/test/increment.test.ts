@@ -229,7 +229,7 @@ test("measured spend blocks further calls and incomplete pricing fails closed", 
 });
 
 test.each([false, true])(
-  "CLI previews paired work and preserves completed evidence (budget stop: %s)",
+  "CLI previews paired work, refuses stale pair keys and preserves completed evidence (budget stop: %s)",
   (stop) => {
     const office = mkdtempSync(join(tmpdir(), "eval-budget-")),
       root = join(office, "evals"),
@@ -512,6 +512,25 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       ).toMatchObject({ votes: 0 });
       expect(cli(...compare, "--skip-keys", "typo", "--dry-run").exitCode).toBe(1);
       expect(cli(...compare, "--only-keys", "missing", "--dry-run").exitCode).toBe(1);
+      const review = created.trials()[0].outcome;
+      if (review.status !== "completed") {
+        throw Error("missing review");
+      }
+      const artifact = created.path(review.outputPath),
+        original = readFileSync(artifact);
+      for (const flag of ["--only-keys", "--skip-keys"]) {
+        const args = [...compare, flag, preview.requests[0].judges[0].key];
+        const plan = /Plan ID: ([a-f0-9]{64})/.exec(
+          cli(...args, "--dry-run").stderr.toString(),
+        )?.[1];
+        if (!plan) {
+          throw Error("missing pair plan");
+        }
+        writeFileSync(artifact, "changed");
+        expect(cli(...args, "--dry-run").exitCode).toBe(1);
+        expect(cli(...args, "--plan", plan).exitCode).toBe(6);
+        writeFileSync(artifact, original);
+      }
       const blocked = cli(
         ...compare.slice(0, -1),
         "0.001",

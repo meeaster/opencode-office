@@ -896,11 +896,16 @@ async function main() {
         }
       }
     }
-    if (only?.size) {
-      throw Error("Unmatched requested pair key");
-    }
-    if (skip.size) {
-      throw Error("Unmatched pair request exclusion");
+    if (only?.size || skip.size) {
+      const message = only?.size
+        ? "Unmatched requested pair key"
+        : "Unmatched pair request exclusion";
+      if (!dry) {
+        throw new PlanMismatch(
+          "Plan mismatch: " + message + ". Preview again and request fresh approval.",
+        );
+      }
+      throw Error(message);
     }
     if (blockedKeys.length) {
       requests.length = 0;
