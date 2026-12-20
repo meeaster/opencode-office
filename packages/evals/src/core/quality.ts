@@ -1,4 +1,4 @@
-import { originalPairKey, comparisonPlan, link, matchPairs, pairKey } from "./pairs.ts";
+import { previousPairKeys, comparisonPlan, link, matchPairs, pairKey } from "./pairs.ts";
 import type { PairRecord } from "./pairs.ts";
 import { sampler } from "./confidence.ts";
 import { judgeKey } from "./votes.ts";
@@ -197,7 +197,7 @@ export function qualityEvidence(
             record,
           ]);
           const key = pairKey(record);
-          return key === pairKey(plan) || key === originalPairKey(pair, plan);
+          return key === pairKey(plan) || previousPairKeys(pair, plan).includes(key);
         })
         .map((record) => unblind(record, left))
         .toArray();

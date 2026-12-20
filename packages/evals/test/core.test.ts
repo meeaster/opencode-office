@@ -190,6 +190,11 @@ test("grade identity ignores names but binds the judge, ordered candidates, proc
     metrics: summarizeSessionTree([], {}),
     scores: [],
   };
+  const previous = { ...done, promptVersion: promptVersion(rubric, "v1") };
+  expect(gradeKey(previous)).not.toBe(key);
+  expect([
+    ...planGrades(candidates, rubric, panel, "reference", 1, [previous], { kind: "clean" }),
+  ]).toEqual([]);
   expect(plan.seed).toBe(shuffleSeed(judges[0].model, 1));
   expect(plan.seed).not.toBe(shuffleSeed("provider/model#medium", 1));
   const frozen = buildBlindBundles(candidates, rubric, "reference", 12, { kind: "clean" });

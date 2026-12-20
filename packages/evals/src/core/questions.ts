@@ -96,7 +96,10 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
       const current = (votes.get(trialKey(trial)) ?? []).filter((v) => {
         const grade = v.grade;
         return (
-          grade.answerKeyVersion === version && grade.promptVersion === promptVersion(task.rubric)
+          grade.answerKeyVersion === version &&
+          [promptVersion(task.rubric), promptVersion(task.rubric, "v1")].includes(
+            grade.promptVersion,
+          )
         );
       });
       rows.push({

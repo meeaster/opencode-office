@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   parsePairResponse,
-  originalPairKey,
+  previousPairKeys,
   comparisonPlan,
   comparisonPrompt,
   link,
@@ -49,10 +49,11 @@ test("prefer shared runs, pair each repetition once, never cross changes", () =>
 });
 test("pair identity covers run, draw, judge, process and order; prompt contains only blinded evidence", () => {
   const plan = comparisonPlan(pair, judge, id("panel"), "reference", 1);
-  expect(originalPairKey(pair, plan)).not.toBe(pairKey(plan));
+  expect(new Set([...previousPairKeys(pair, plan), pairKey(plan)]).size).toBe(3);
   const prompt = comparisonPrompt(pair, plan, (r) => ({
     output: r === pair.left ? "alpha" : "beta",
   }));
+  expect(prompt).toContain("Length or thoroughness alone earns nothing");
   expect(prompt).not.toMatch(/private|first\/|other\/|peer\/|trialKey|variantId/);
   const packet: { candidates: Array<{ label: string; output: string }> } = JSON.parse(
     prompt.split("\n")[1],

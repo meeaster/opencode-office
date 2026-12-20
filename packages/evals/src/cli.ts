@@ -2,7 +2,7 @@ import { trackRoom, roomReport } from "./adapters/room.ts";
 import { ReserveStop } from "./core/room.ts";
 let tracker: Awaited<ReturnType<typeof trackRoom>> | undefined;
 let plannedStops: Set<string> | undefined;
-import { originalPairKey, comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
+import { previousPairKeys, comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
 import { matchups } from "./core/quality.ts";
 import { select } from "./core/questions.ts";
 import { pricingContext } from "./adapters/pricing.ts";
@@ -642,7 +642,7 @@ async function main() {
               if (
                 skip.delete(key) ||
                 seen.has(key) ||
-                seen.has(originalPairKey(pair, plan)) ||
+                previousPairKeys(pair, plan).some((previous) => seen.has(previous)) ||
                 (only && !only.has(key))
               ) {
                 return [];

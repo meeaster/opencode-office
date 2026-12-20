@@ -637,3 +637,11 @@ model and counts exact matches including none. `majority` requires at least
 two other judges and a strict majority. Match on both run-qualified trials,
 draw, answer key and process reference; unblind each vote before comparing.
 Descriptive only: these measures never change question verdicts.
+
+### Review credit
+
+Ordinary prompt v2 and pair prompt v3 credit additional content only when
+useful and supported. Length or thoroughness alone earns nothing. Judges
+reward more real defects caught, fewer false alarms and clearer actionable
+fixes. Prior votes retain their prompt hashes and still satisfy the same
+draw when the evidence, answer key, rubric and process reference match.

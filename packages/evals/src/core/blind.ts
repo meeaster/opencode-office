@@ -20,7 +20,9 @@ export function answerKeyVersion(expect?: Expectation) {
     .update(JSON.stringify(blindKey(expect) ?? null))
     .digest("hex");
 }
-export function promptVersion(rubric?: Rubric, revision = "v1") {
+export const creditRule =
+  "Give additional content credit only when it is useful and supported. Length or thoroughness alone earns nothing. Reward more real defects caught, fewer false alarms and clearer actionable fixes.";
+export function promptVersion(rubric?: Rubric, revision = "ordinary-v2:" + creditRule) {
   return new Bun.CryptoHasher("sha256")
     .update(JSON.stringify([revision, rubric?.criteria, rubric?.notes]))
     .digest("hex");
@@ -118,7 +120,10 @@ export function* planGrades(
       processRef,
       unblind,
     };
-    if (!completed.has(gradeKey(plan))) {
+    if (
+      !completed.has(gradeKey(plan)) &&
+      !completed.has(gradeKey({ ...plan, promptVersion: promptVersion(rubric, "v1") }))
+    ) {
       yield { plan, bundle };
     }
   }
