@@ -32,7 +32,7 @@ explicit approval of the estimate and budget. The same reservation factor
 (at least 2×) applies. A budget limits dispatch; an in-flight request can
 still cost more than its reservation. Stop on a policy stop or empty plan.
 
-Only if the owner approves that exact $2 plan, repeat it without `--dry-run`:
+Only if the owner approves the exact preview, repeat it without `--dry-run`, keeping every other flag. For the original $2 plan with observed prices:
 
 ```sh
 office-eval run --question better --budget 2 --concurrency 1
@@ -52,7 +52,7 @@ scope (optionally restricted by eval). An explicit variant list defaults
 to one new repetition per selected case and variant. Use `--reps` to
 raise that limit within the question's remaining needs. Question runs
 include grading. Without registered questions, a standalone
-matrix needs a separate grading plan and its own price history.
+matrix needs a separate grading plan. Both commands accept the same guarded bootstrap option.
 
 Judges use exact model IDs including effort. On a question or named panel,
 `--judges` filters dispatch. A question cannot start new work if a required judge is unavailable or omitted. Without a panel, grade uses the listed models
@@ -71,8 +71,8 @@ attempts. `grade --dry-run` lists pending judges without model calls. Grading sk
 Within a run, vote identity includes the exact model and variant, agent,
 answer key, rubric and judge instruction revision, process reference contents,
 shuffle seed and label-to-trial mapping. The immutable trial keys identify
-the candidate artifacts. Each grade stores the requested `draw`, effective `seed`, `unblind`
-mapping, `answerKeyVersion` and `promptVersion`. For a new draw the shuffle
+the candidate artifacts; their digests bind the original bundle to the vote. Each grade stores the requested `draw`, effective `seed`, `unblind`
+mapping, `answerKeyVersion`, `promptVersion`, `processRef` digest and `packetDigest`. For a new draw the shuffle
 depends on the full judge model including effort and the requested seed.
 Regrading the same candidate set and draw reuses its recorded shuffle.
 Each scored candidate has a unique `voteId`, including repeat votes.

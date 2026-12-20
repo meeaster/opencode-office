@@ -436,9 +436,12 @@ test("new run and job directories notify an already connected viewer", async () 
       expect(await (await get("jobs")).json()).toMatchObject({
         running: [
           {
+            backoffs: [{ providerDisplayName: "ChatGPT" }],
             limits: {
               byKind: { review: { configured: 1, current: 1, running: 1 } },
-              byProvider: { openai: { configured: 16, current: 8, running: 1 } },
+              byProvider: {
+                openai: { displayName: "ChatGPT", configured: 16, current: 8, running: 1 },
+              },
             },
           },
         ],

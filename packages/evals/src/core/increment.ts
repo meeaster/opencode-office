@@ -95,7 +95,7 @@ export function planner(
     return true;
   }
   const reviewer = (v: Variant) =>
-    available(v.model) && (!filters.variants || filters.variants.includes(v.id));
+    (!filters.variants || filters.variants.includes(v.id)) && available(v.model);
   const judge = (j: { model: string }) =>
     (!filters.judges || filters.judges.includes(j.model)) && available(j.model);
   const task = (key: Id) => !filters.caseId || filters.caseId === key;
@@ -128,8 +128,8 @@ export function planner(
     return {
       runs,
       review: (...args: Parameters<typeof review>) => review(...args) ?? bootstrap,
-      grade: (...args: Parameters<typeof grade>) =>
-        grade(...args) ?? (args[2] ? undefined : bootstrap),
+      grade: (model: string, count: number, pair = false) =>
+        grade(model, count, pair) ?? (pair ? undefined : bootstrap),
       next: nextReps(runs),
     };
   }
@@ -167,7 +167,9 @@ export function planner(
   }
   function matrix(spec: RunSpec, prior?: Array<Trial>) {
     const { review, next } = evalPrices(spec.eval);
-    const variants = spec.variants.filter(reviewer);
+    const variants = spec.variants.filter(
+      (v) => !filters.variants || filters.variants.includes(v.id),
+    );
     const cases = spec.cases.filter((c) => task(c.id));
     const cells = prior
       ? pendingCells(spec, prior, {})
@@ -175,12 +177,17 @@ export function planner(
           ...c,
           rep: next(c.caseId, c.variantId) + c.rep - 1,
         }));
+    const bootstrapped = new Set<Id>();
     return cells.flatMap((cell) => {
       const v = variants.find((v) => v.id === cell.variantId);
       const c = cases.find((c) => c.id === cell.caseId);
-      if (!v || !c) {
+      if (!v || !c || !reviewer(v)) {
         return [];
       }
+      if (bootstrap && bootstrapped.has(v.id)) {
+        return [];
+      }
+      bootstrapped.add(v.id);
       const subject = review(v, c) ?? null;
       return withinBudget(
         subject?.usd ?? null,

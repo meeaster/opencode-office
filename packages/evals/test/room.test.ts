@@ -189,6 +189,7 @@ test("Configured Go has no reserve on any window, including just after reset", (
       reserve: "daily",
       windows: null,
     });
+    expect(report.providers[0].displayName).toBe("OpenCode Go");
     expect(report.providers[0].reserve).toBe("none");
     expect(report.providers[0].windows?.map((w) => w.ceilingPercent)).toEqual([100, 100, 100]);
     expect(
