@@ -1,5 +1,5 @@
 import { reportRun } from "./questions.ts";
-import { safeJson } from "./redaction.ts";
+import { evidence } from "./redaction.ts";
 import { evalCatalog } from "./catalog.ts";
 import { cachedUsage, machineReport, roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
@@ -17,7 +17,7 @@ function dependencies(officeDir: string): EvalApiDeps {
   const usage = cachedUsage();
   const cache: QuestionCache = new Map();
   return {
-    encode: safeJson,
+    filterMetadata: evidence,
     evals: (key) => evalCatalog(root, key),
     room: () => roomReport(root, undefined, usage),
     machine: () => machineReport(root),

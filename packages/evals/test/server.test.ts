@@ -1,3 +1,4 @@
+import { protect } from "../src/adapters/redaction.ts";
 import { sha256, packetDigest } from "../src/core/identity.ts";
 import { Database } from "bun:sqlite";
 import { cachedUsage } from "../src/adapters/room.ts";
@@ -27,7 +28,7 @@ afterEach(() => {
   }
 });
 
-function seed(office: string, run: string, evalId: string) {
+function seed(office: string, run: string, evalId: string, reason = "ok") {
   const s = store(join(office, "evals"), id(run));
   const task = parseCase({ id: "one", prompt: "hello" });
   const variant = parseVariant({
@@ -56,7 +57,7 @@ function seed(office: string, run: string, evalId: string) {
         metrics: summarizeSessionTree([], {}),
       },
     },
-    [],
+    [{ trialKey: trialKey(cell), id: id("check"), status: "passed", wallMs: 1, output: reason }],
   );
   for (const [panel, score] of [
     ["first", 8],
@@ -89,7 +90,7 @@ function seed(office: string, run: string, evalId: string) {
           voteId: crypto.randomUUID(),
           trialKey: trialKey(cell),
           score,
-          reason: "ok",
+          reason,
         },
       ],
     });
@@ -850,6 +851,27 @@ test("broken runs and missing references isolate only their own evidence", async
     expect(await get("/api/runs/intact?panel=first")).toMatchObject({
       variants: [{ meanScore: 8 }],
     });
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("API preserves sealed reasons and checks when reader credentials change", async () => {
+  const officeDir = fixture(),
+    marker = crypto.randomUUID();
+  seed(officeDir, "sealed", "demo", marker);
+  atomic(join(officeDir, "evals/definitions/demo/eval.yaml"), `title: ${marker}`);
+  const server = startEvalServer({ officeDir, port: 0 });
+  const get = async (path: string) => (await fetch(new URL(path, server.url))).json();
+  try {
+    const before = await get("/api/runs/sealed?panel=first");
+    expect(before).toMatchObject({
+      grades: [{ scores: [{ reason: marker }] }],
+      checks: [{ output: marker }],
+    });
+    protect(marker);
+    expect(await get("/api/runs/sealed?panel=first")).toEqual(before);
+    expect(await get("/api/evals")).toMatchObject([{ title: "[redacted]" }]);
   } finally {
     await server.stop(true);
   }

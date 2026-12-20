@@ -70,7 +70,7 @@ peers. The historical mapping remains attached to every request.
 
 New review artifacts and verdict prose are filtered for known secrets and
 credential formats when captured. Stored review bytes define the packet
-and are read verbatim. A newly detected credential blocks dispatch. Check
+and are read verbatim. The API preserves captured checks and judge verdicts even when reader credentials change. The judge checks the final prompt for credentials immediately before sending it. Check
 evidence contains stdout only; stderr is diagnostic. Keep secrets out of
 IDs, models and commands: these fields must retain their exact meaning.
 

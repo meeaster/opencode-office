@@ -1,4 +1,4 @@
-import { filteredJson } from "./redact.ts";
+import { filterText } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
 import { modelGrid } from "./profiles.ts";
@@ -15,7 +15,7 @@ import { aggregateRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
-  encode?: (body: unknown) => string;
+  filterMetadata?: (value: string) => string;
   evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
   decide?: (key: Id, value: unknown) => object;
   machine?: () => object;
@@ -248,7 +248,33 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "", serveHost?: stri
     throw Error("Expected a Serve hostname without port");
   }
   const prefix = normalizeBasePath(basePath);
-  const json = response(deps.encode ?? filteredJson);
+  const filterMetadata = deps.filterMetadata ?? filterText;
+  // Score reasons, check output, pair summaries and finding text are sealed at write.
+  const json = response((body) =>
+    JSON.stringify(
+      body,
+      function (
+        this: { voteId?: string; severity?: string; presentIn?: string },
+        key,
+        value: unknown,
+      ) {
+        if (typeof value !== "string") {
+          return value;
+        }
+        if (
+          (key === "reason" && "voteId" in this) ||
+          (key === "text" && ("severity" in this || "presentIn" in this))
+        ) {
+          return value;
+        }
+        return /^(source|note|body|description|why|prompt|reason|text|message|title|decision|conclusion|detail)$/.test(
+          key,
+        )
+          ? filterMetadata(value)
+          : value;
+      },
+    ),
+  );
   return (request: Request, serveAsset?: (path: string) => Response | Promise<Response>) => {
     const url = new URL(request.url);
     const authority = request.headers.get("host") ?? url.host;
