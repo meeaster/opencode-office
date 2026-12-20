@@ -94,3 +94,58 @@ ambient settings remain external, as do inherited project settings. Only section
 under the user cache directory for mismatch explanations. Every live run
 and grade requires the ID the agent checked against the owner-approved intent, candidates and cap. The job records `planId`; null
 means no plan was recorded (including jobs predating plan approval).
+
+
+## Private judge reference pilot
+
+`office-eval reference EVAL --panel PANEL --dry-run` verifies a private
+reference set and prints aggregate counts and estimates. There is no live
+mode. Use a panel with one seat for an individual judge. `current` covers
+two draws on the named panel. `pairedAtCurrentRates` models a second
+configuration at the same rates. Each draw prices one bundle of originals
+per case, each control separately, and one comparison per paired edit.
+Reverse bundle order and swap sides on draw two. Prices use historical
+request sizes and pair rates; unknown totals are null. These estimates
+do not reserve budget or authorize dispatch.
+
+**Import once, privately.** From the office root, back up `evals/questions`
+to a new timestamped directory under `~/.local/state/office-evals-backups/`.
+With umask 077 copy the verified set to a fresh `evals/references/EVAL/`
+outside served files. Ignore the directory in version control. Preserve
+`dev/` and `holdout/` with their `source-labels.jsonl`, `decoys.jsonl` and
+`reviews/` outputs and edit patches. Add `families.json` mapping each case
+ID to a family ID; related cases stay on the same side. Run the preview and
+compare the fingerprint and counts with the staged set. Check the original
+questions against the backup and replay eligibility, shares, vetoes and
+confidence. Import adds no runs, question fields, votes or verdict inputs.
+File permissions alone do not isolate a holdout from the same account.
+
+Schema 1 rows carry `status` (draft or verified), `split`, `case` and
+`provenance` (source base/target). Only verified cohorts can be planned.
+Original `identity` binds run/trial, artifact path and SHA-256, stored case
+revision and current key file SHA-256; `provenance.draftVersion` binds the
+blinded answer key. Label every keyed and acceptable ID present or absent.
+Keep claim quotes and citations private. Only `role: finding` enters alarm
+truth: `unsupported` means source-contradicted, `supported` is a valid
+finding, and `can't settle` is unknown. A contradicted finding implies
+`falseAlarm: true`; otherwise unresolved findings imply null, excluded
+from alarm accuracy. Context and remedy claims stay available for audit.
+
+Controls bind the output, case file, and any base and edit patch by SHA-256.
+`label.keyed` and `label.acceptable` map IDs to presence. For `omission`
+credit the removed finding on the base; for `injection` flag the inserted
+claim on the edited side. A `padding` edit preserves all labels and requires
+no differences and no preference in both orientations. A `clean-negative`
+has no pair and must receive no alarms. After parsing normal production
+responses, a blinded adjudicator maps each alarm and pair difference to
+a frozen finding ID (injected claim: control ID), or null if unresolved.
+Score known presence, absence, supported findings, contradicted allegations
+and clean controls separately. Unknowns and invalid or missing calls
+cannot establish a pass. Never send annotations or split metadata to judges.
+
+Lock both configurations, family split, endpoint and draws before a holdout
+read. Release aggregates only. For promotion require a paired reduction of
+at least ten percentage points, a one-sided exact sign test across independent
+non-tied families at p ≤ .05, no observed regression in other objective or
+invalid rates, and all required controls. Three holdout families cannot
+meet this threshold even on a sweep (p = .125). Keep the baseline.

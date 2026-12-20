@@ -1,3 +1,4 @@
+import { classification } from "./reference.ts";
 import type { RunSnapshot } from "./audit.ts";
 import { judgePrices } from "./effort-pricing.ts";
 import { answerKeyVersion } from "./blind.ts";
@@ -25,7 +26,6 @@ function assess(row: Row, ref: Reference, judge: Judge, verified: boolean) {
   if (!own || !key || answerKeyVersion(key) !== ref.version) {
     return [];
   }
-  const defects = key.kind === "clean" ? [] : key.defects;
   const acceptable = key.acceptable ?? [];
   const peers = panel.filter((j) => j !== own);
   const delta = consensusDelta(
@@ -63,22 +63,13 @@ function assess(row: Row, ref: Reference, judge: Judge, verified: boolean) {
     accepted: Array<number> = [],
     alarmCall: Array<number> = [];
   if (verified && "defects" in ref) {
-    if (
-      ref.defects.some((id) => !defects.some((d) => d.id === id)) ||
-      ref.acceptable.some((id) => !acceptable.some((d) => d.id === id))
-    ) {
-      throw Error("Unknown finding in reference " + ref.run + "/" + ref.trial);
-    }
     for (const { score } of own.group) {
-      for (const { id } of defects) {
-        defect.push(
-          Number(score.defects?.find((d) => d.id === id)?.found === ref.defects.includes(id)),
-        );
+      const calls = classification(key, ref, score);
+      defect.push(...calls.defect.map((c) => c.correct));
+      accepted.push(...calls.accepted.map((c) => c.correct));
+      if (calls.alarm) {
+        alarmCall.push(calls.alarm.correct);
       }
-      for (const { id } of acceptable) {
-        accepted.push(Number(score.acceptable?.includes(id) === ref.acceptable.includes(id)));
-      }
-      alarmCall.push(Number(Boolean(score.falseAlarms?.length) === ref.falseAlarm));
     }
   }
   const weight = 1 / own.group.length;

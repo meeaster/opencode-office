@@ -1,3 +1,5 @@
+import { loadReferences } from "./adapters/references.ts";
+import { referencePlan } from "./core/reference.ts";
 import { exclusion } from "./core/votes.ts";
 import { checkPlan, claimPlan, PlanMismatch } from "./adapters/approval.ts";
 import { caseRevision, sha256 } from "./core/identity.ts";
@@ -63,6 +65,7 @@ office-eval grade --pairwise --question id,... [--panel name] [--case id] [--var
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
+office-eval reference <eval> --panel name --dry-run
 office-eval questions [id] [--format md|json]
 office-eval room
 office-eval release-quota <provider> (owner only)
@@ -635,12 +638,14 @@ async function main() {
       : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
     report: "panel format promote",
     audit: "eval runs format",
+    reference: "panel dry-run",
     serve: "host port base-path web-dir",
   };
   if (
     !(
       command === "release-quota" ||
       command === "room" ||
+      command === "reference" ||
       command === "questions" ||
       command === "serve" ||
       command === "audit" ||
@@ -681,9 +686,7 @@ async function main() {
       throw Error("Live run and grade require --budget USD");
     }
     if (!o.plan) {
-      throw new PlanMismatch(
-        "Live run and grade require --plan ID from a checked --dry-run",
-      );
+      throw new PlanMismatch("Live run and grade require --plan ID from a checked --dry-run");
     }
     lifetime = jobLifetime();
   }
@@ -729,6 +732,20 @@ async function main() {
   const format = o.format ?? "md";
   if (format !== "md" && format !== "json") {
     throw Error("Expected md or json");
+  }
+  if (command === "reference") {
+    if (!o["dry-run"]) {
+      throw Error("Reference planning requires --dry-run; live dispatch is unavailable");
+    }
+    const evalId = id(target);
+    const { fingerprint, reviews } = loadReferences(root, evalId);
+    const plan = referencePlan(
+      reviews,
+      panel(o.panel).value,
+      loadRuns(root, listRuns(root), evalId),
+    );
+    print(JSON.stringify({ fingerprint, ...plan }, null, 2));
+    return;
   }
   if (command === "questions") {
     const details = questionDetails(root, target === undefined ? undefined : id(target));
@@ -945,7 +962,9 @@ async function main() {
         : "Unmatched pair request exclusion";
       if (!dry) {
         throw new PlanMismatch(
-          "Plan mismatch: " + message + ". Stop and check a fresh preview against the authorized work.",
+          "Plan mismatch: " +
+            message +
+            ". Stop and check a fresh preview against the authorized work.",
         );
       }
       throw Error(message);

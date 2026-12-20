@@ -408,7 +408,7 @@ authorizing any grading. Grades cover whole bundles.
 Pin `references` by `run`, `trial` (trial key), and `version` (answer-key
 hash). With `referenceStatus: verified`, each entry must also have
 `split: dev` or `split: holdout`, `defects` and `acceptable` (arrays of the
-keyed IDs present in that review), and `falseAlarm` (boolean, any severity).
+keyed IDs present in that review), and `falseAlarm` (boolean, any severity; null excludes unresolved alarm truth). See [private reference pilots](FORMATS.md#private-judge-reference-pilot) for controls and restricted holdouts.
 Draft entries may omit labels; only verified labels affect classification.
 Keep sealed examples outside the served library until evaluation: question
 details expose references. Freeze the split before testing.
