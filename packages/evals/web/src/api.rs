@@ -121,6 +121,10 @@ pub struct Audit {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Calibration {
+    pub model: String,
+    pub invalid_rate: Option<f64>,
+    pub invalid: usize,
+    pub requests: usize,
     pub display_name: String,
     pub mean_score: Option<f64>,
     pub leniency_delta: Option<f64>,
@@ -408,7 +412,7 @@ pub enum Page {
     Eval(crate::evals::Definition),
     Run(Run, Results),
     Models(crate::models::Index, Option<Audit>),
-    Profile(crate::models::Profile),
+    Profile(crate::models::Profile, Option<Audit>),
 }
 
 async fn answer(id: &str) -> Result<Answer, String> {
@@ -416,6 +420,13 @@ async fn answer(id: &str) -> Result<Answer, String> {
     get(&format!("./api/questions/{id_path}")).await
 }
 
+async fn judge_audit(role: &str) -> Result<Option<Audit>, String> {
+    if role == "judge" {
+        Ok(Some(get("./api/audit").await?))
+    } else {
+        Ok(None)
+    }
+}
 pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
     match route.split_once('/') {
         Some(("session", tail)) => {
@@ -437,9 +448,8 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
             {
                 return Err("Unknown profile".into());
             }
-            get(&format!("./api/models/{id}?role={role}"))
-                .await
-                .map(Page::Profile)
+            let profile = get(&format!("./api/models/{id}?role={role}")).await?;
+            Ok(Page::Profile(profile, judge_audit(role).await?))
         }
         Some(("eval" | "case", tail)) => {
             let id = tail.split('/').next().unwrap_or_default();
@@ -498,12 +508,7 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
                     "judge"
                 };
                 let index = get(&format!("./api/models?role={role}")).await?;
-                let audit = if route == "models" {
-                    None
-                } else {
-                    Some(get("./api/audit").await?)
-                };
-                Ok(Page::Models(index, audit))
+                Ok(Page::Models(index, judge_audit(role).await?))
             }
             _ => {
                 let mut items: Vec<Summary> = get("./api/questions").await?;

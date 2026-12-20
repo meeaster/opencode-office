@@ -20,7 +20,8 @@ the viewer indicates that it is showing all judges.
 **Models** compares efforts within a role. Select **Reviewer** or **Judge**,
 then choose a measure. Tap a model × effort cell for its profile and the
 questions and runs behind it. The all-run calibration table is under
-**Models → Judge**. In compact labels, L, M and H stand for low, medium
+**Models → Judge**. An invalid-rate chip marks judge efforts with invalid
+requests across all runs. Tap the effort for the counts. In compact labels, L, M and H stand for low, medium
 and high effort.
 
 Effort questions show one verdict per model. Tap a row to see paired
@@ -39,11 +40,11 @@ A stale job has stopped reporting and its process is gone.
 When a forecast is available, the solid bar tracks elapsed time. The shaded
 band marks the likely total duration (p10–p90), with a tick at p50. Overrun
 means the job crossed a p90 estimate. Without a forecast the bar tracks
-completed requests. Tap a session for token counts, tools observed while
-the viewer was connected, and direct subagents. Counts and costs are local
-to each session. The API supplies the current tool and completed call count;
-short calls can be missed and historical tool names are unavailable.
-Older jobs may have no snapshot.
+completed requests. Tap a session for token counts, ordered tool calls and
+direct subagents. Timelines share a scale from the first to last tool timestamp
+in that session. A cross marks an error. “not captured” means tool history was
+unavailable, while zero calls means capture was active. Counts and costs are
+local to each session. Older jobs may have no snapshot.
 
 **Models → Room** shows provider usage and reserve ceilings for each window.
 The tick marks the ceiling. The remaining allowance for evals is shaded.

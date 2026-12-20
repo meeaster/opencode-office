@@ -466,16 +466,6 @@ impl Job {
 }
 
 impl Jobs {
-    pub fn observe(&self, tools: &mut crate::session::Tools) {
-        for s in self
-            .running
-            .iter()
-            .chain(&self.recent)
-            .flat_map(|j| &j.sessions)
-        {
-            s.observe(tools);
-        }
-    }
     pub fn ticking(&self) -> bool {
         self.running.iter().any(Job::active)
     }

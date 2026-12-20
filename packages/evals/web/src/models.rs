@@ -1,6 +1,6 @@
 use crate::{
     State,
-    api::{Answer, Audit},
+    api::{Answer, Audit, Calibration},
     button, decimal, label, link, navigate,
     questions::{cost_label, price},
     rule, run_link,
@@ -225,6 +225,32 @@ fn role(judge: bool) -> &'static str {
     if judge { "Judge" } else { "Reviewer" }
 }
 
+fn invalid<'a>(audit: Option<&'a Audit>, cell: &Cell) -> Option<&'a Calibration> {
+    audit?
+        .judges
+        .iter()
+        .find(|j| j.model == cell.id && j.invalid_rate.is_some_and(|v| v > 0.))
+}
+fn invalid_chip(j: &Calibration, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    let pct = j.invalid_rate.unwrap_or_default() * 100.;
+    let rate = if pct < 1. {
+        "<1%".into()
+    } else {
+        format!("{pct:.0}%")
+    };
+    el().h(18.)
+        .px(4.)
+        .radius(4.)
+        .center()
+        .fill(c.bg_base.mix(c.warning.fg, 0.14))
+        .child(label(
+            format!("{rate} invalid"),
+            11.5,
+            600.,
+            c.warning.fg.mix(c.text_strong, 0.48),
+        ))
+}
 pub fn grid(
     mut page: El,
     index: &Index,
@@ -381,39 +407,44 @@ pub fn grid(
                     cell.role,
                     js_sys::encode_uri_component(&cell.id)
                 );
-                let mut inner = col().center().w(width - 4.).h(56.).gap(2.).radius(7.);
+                let issue = invalid(audit, cell);
+                let mut inner = col().center().w(width - 4.).h(64.).gap(2.).radius(7.);
                 if cell.selected {
                     inner = inner.fill(c.bg_base.mix(c.success.fg, 0.13));
                 }
                 let second = if metric == "Cost" { "Time" } else { "Cost" };
-                button(&format!("{} · {}", name, cell.effort))
+                inner = inner
+                    .child(label(
+                        value(&cell.observed, metric, judge),
+                        15.,
+                        600.,
+                        c.text_strong,
+                    ))
+                    .child(label(
+                        if cell.observed.n == 0 {
+                            "No data".into()
+                        } else if metric == "Score"
+                            && cell.observed.score.is_none()
+                            && cell.observed.cost.is_none()
+                        {
+                            format!("{} reviews", cell.observed.n)
+                        } else {
+                            value(&cell.observed, second, judge)
+                        },
+                        12.5,
+                        450.,
+                        c.text_base,
+                    ));
+                let mut caption = format!("{} · {}", name, cell.effort);
+                if let Some(j) = issue {
+                    inner = inner.child(invalid_chip(j, dark));
+                    caption.push_str(&format!(" · {} of {} invalid", j.invalid, j.requests));
+                }
+                button(&caption)
                     .w(width)
                     .h(70.)
                     .on_press(move |_: &mut State| navigate(&path, false))
-                    .child(
-                        inner
-                            .child(label(
-                                value(&cell.observed, metric, judge),
-                                15.,
-                                600.,
-                                c.text_strong,
-                            ))
-                            .child(label(
-                                if cell.observed.n == 0 {
-                                    "No data".into()
-                                } else if metric == "Score"
-                                    && cell.observed.score.is_none()
-                                    && cell.observed.cost.is_none()
-                                {
-                                    format!("{} reviews", cell.observed.n)
-                                } else {
-                                    value(&cell.observed, second, judge)
-                                },
-                                12.5,
-                                450.,
-                                c.text_base,
-                            )),
-                    )
+                    .child(inner)
             });
         }
         let unit = if judge { "vote" } else { "review" };
@@ -494,7 +525,7 @@ fn measures_table(
     page.child(label(mode, 12.5, 450., c.text_base).pt(6.).pb(12.))
 }
 
-pub fn profile(mut page: El, p: &Profile, w: f32, dark: bool) -> El {
+pub fn profile(mut page: El, p: &Profile, audit: Option<&Audit>, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     let cell = &p.cell;
     let judge = cell.role == "judge";
@@ -512,6 +543,22 @@ pub fn profile(mut page: El, p: &Profile, w: f32, dark: bool) -> El {
             .pt(6.)
             .pb(10.),
         );
+    if let Some(j) = invalid(audit, cell) {
+        page = page.child(
+            row()
+                .w_full()
+                .gap(7.)
+                .center_y()
+                .pb(10.)
+                .child(invalid_chip(j, dark))
+                .child(label(
+                    format!("{} of {} requests · all runs", j.invalid, j.requests),
+                    13.,
+                    480.,
+                    c.text_base,
+                )),
+        );
+    }
     for r in &p.rows {
         page = page.child(label(r.scope(), 14., 500., c.text_base).pb(8.));
         let columns: Vec<_> = r

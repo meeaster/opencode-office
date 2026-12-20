@@ -38,7 +38,6 @@ struct State {
     group: Option<usize>,
     metric: [usize; 2],
     jobs: Option<jobs::Jobs>,
-    tools: session::Tools,
     jobs_error: Option<String>,
     jobs_busy: bool,
     jobs_pending: bool,
@@ -75,7 +74,6 @@ impl State {
                 s.jobs_busy = false;
                 match result {
                     Ok(jobs) => {
-                        jobs.observe(&mut s.tools);
                         s.jobs = Some(jobs);
                         s.jobs_error = None;
                     }
@@ -536,7 +534,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         page = match &s.data {
             Some(Page::Room(room)) => room::view(page, room, w, dark),
-            Some(Page::Session(job, detail)) => detail.view(page, job, w, dark, &s.tools),
+            Some(Page::Session(job, detail)) => detail.view(page, job, w, dark),
             Some(Page::Home(questions)) => questions::home(page, questions, dark),
             Some(Page::Evidence(answer, case, definition)) => {
                 questions::evidence(page, answer, Some((case, definition)), dark)
@@ -545,7 +543,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             Some(Page::Models(index, audit)) => {
                 models::grid(page, index, audit.as_ref(), s, w, dark)
             }
-            Some(Page::Profile(p)) => models::profile(page, p, w, dark),
+            Some(Page::Profile(p, audit)) => models::profile(page, p, audit.as_ref(), w, dark),
             Some(Page::Evals(items)) => {
                 page = evals::list(page, items, w, dark);
                 if let Some(jobs) = &s.jobs {
@@ -640,7 +638,6 @@ pub fn start() {
         group: None,
         metric: [0, 0],
         jobs: None,
-        tools: Default::default(),
         jobs_error: None,
         jobs_busy: false,
         jobs_pending: false,

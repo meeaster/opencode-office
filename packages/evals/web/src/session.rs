@@ -7,8 +7,6 @@ use crate::{
 use rune::{El, el, row};
 use rune_theme_opencode as oc;
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
-pub type Tools = BTreeMap<String, BTreeSet<String>>;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
@@ -20,6 +18,7 @@ pub struct Session {
     steps: usize,
     context: Context,
     current_tool: Option<String>,
+    tools: Option<Vec<Tool>>,
     subagents: Agents,
     metrics: Metrics,
 }
@@ -46,7 +45,6 @@ struct Agents {
 struct Metrics {
     tokens: Tokens,
     tool_calls: usize,
-    errors: usize,
     estimated_cost: f64,
     reported_cost: f64,
     partial: bool,
@@ -83,14 +81,6 @@ fn line(name: &str, value: &str, dark: bool) -> El {
         .child(label(value, 14., 560., c.text_strong))
 }
 impl Session {
-    pub fn observe(&self, tools: &mut Tools) {
-        if let Some(tool) = &self.current_tool {
-            tools
-                .entry(self.session_id.clone())
-                .or_default()
-                .insert(tool.clone());
-        }
-    }
     fn model(&self) -> String {
         let Some(m) = &self.model else {
             return "Model unknown".into();
@@ -135,8 +125,13 @@ impl Session {
             );
         }
         let tools = format!(
-            "{} calls{}",
+            "{} call{}{}",
             self.metrics.tool_calls,
+            if self.metrics.tool_calls == 1 {
+                ""
+            } else {
+                "s"
+            },
             self.current_tool
                 .as_ref()
                 .map_or_else(String::new, |v| format!(" · {v}"))
@@ -199,8 +194,95 @@ impl Session {
         .child(line(&tools, &agents, dark))
     }
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Tool {
+    name: Option<String>,
+    status: Option<String>,
+    started_at: Option<u64>,
+    ended_at: Option<u64>,
+    duration_ms: Option<u64>,
+    error: bool,
+}
+impl Tool {
+    fn duration(&self) -> String {
+        match self.duration_ms {
+            Some(ms) if ms < 1000 => format!("{ms} ms"),
+            Some(ms) if ms < 60000 => format!("{:.1} s", ms as f64 / 1000.),
+            Some(ms) => format!("{}m {:02}s", ms / 60000, ms / 1000 % 60),
+            None => match self.status.as_deref() {
+                Some("pending") => "Pending".into(),
+                Some("running") => "Running".into(),
+                _ => "—".into(),
+            },
+        }
+    }
+}
+fn history(mut page: El, tools: Option<&[Tool]>, w: f32, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    let Some(calls) = tools else {
+        return page.child(label("not captured", 14., 480., c.text_base));
+    };
+    if calls.is_empty() {
+        return page.child(line("Calls", "0", dark));
+    }
+    let start = calls.iter().filter_map(|t| t.started_at).min();
+    let end = calls
+        .iter()
+        .flat_map(|t| [t.started_at, t.ended_at])
+        .flatten()
+        .max();
+    let range = start.zip(end).filter(|(a, b)| b > a && w >= 320.);
+    let width = (w * 0.24).min(112.);
+    for (i, t) in calls.iter().enumerate() {
+        let ink = if t.error {
+            c.danger.fg.mix(c.text_strong, 0.24)
+        } else {
+            c.text_strong
+        };
+        let mut item = row()
+            .w_full()
+            .center_y()
+            .gap(6.)
+            .py(7.)
+            .child(label((i + 1).to_string(), 12., 480., c.text_base).w(25.))
+            .child(
+                label(t.name.as_deref().unwrap_or("—"), 13.5, 520., ink)
+                    .grow(1.)
+                    .shrink()
+                    .wrap_anywhere(),
+            );
+        if t.error {
+            item = item.child(label("✕", 14., 650., ink));
+        }
+        if let Some((first, last)) = range {
+            let mut bar = el().w(width).h(5.).radius(3.).fill(c.border_weak);
+            if let Some(at) = t.started_at {
+                let scale = width / (last - first) as f32;
+                let x = ((at - first) as f32 * scale).min(width - 3.);
+                let len = (t.duration_ms.unwrap_or(0) as f32 * scale).clamp(3., width - x);
+                bar = bar.child(
+                    el().absolute(x, 0.)
+                        .w(len)
+                        .h(5.)
+                        .radius(3.)
+                        .fill(if t.error { ink } else { c.success.fg }),
+                );
+            }
+            item = item.child(bar);
+        }
+        page = page.child(rule(dark)).child(
+            item.child(
+                label(t.duration(), 13., 520., ink)
+                    .w(70.)
+                    .align(rune::Align::End),
+            ),
+        );
+    }
+    page
+}
 impl Detail {
-    pub fn view(&self, mut page: El, job: &str, w: f32, dark: bool, tools: &Tools) -> El {
+    pub fn view(&self, mut page: El, job: &str, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         let s = &self.session;
         let t = &s.metrics.tokens;
@@ -239,29 +321,8 @@ impl Detail {
                 .child(rule(dark))
                 .child(line(name, &n.to_string(), dark));
         }
-        page = page.child(heading("Tools", dark)).child(line(
-            &format!("{} calls", s.metrics.tool_calls),
-            &format!("{} errors", s.metrics.errors),
-            dark,
-        ));
-        if let Some(names) = tools.get(&s.session_id) {
-            for name in names {
-                page = page.child(rule(dark)).child(line(
-                    name,
-                    if Some(name) == s.current_tool.as_ref() {
-                        "Current"
-                    } else {
-                        "Observed"
-                    },
-                    dark,
-                ));
-            }
-        } else if let Some(name) = &s.current_tool {
-            page = page.child(line(name, "Current", dark));
-        }
-        if s.metrics.tool_calls > 0 {
-            page = page.child(label("Tool history unavailable", 13., 450., c.text_base).pt(4.));
-        }
+        page = page.child(heading("Tools", dark));
+        page = history(page, s.tools.as_deref(), w, dark);
         page = page.child(heading(
             &format!("Subagents · {}", self.children.len()),
             dark,
