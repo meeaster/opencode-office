@@ -23,7 +23,7 @@ requests across all runs. Tap the effort for the counts. In compact labels, L, M
 and high effort.
 
 **Audits** lists investigations and their participant costs. Open a date
-for the outcome. Tap a proposal for evidence, the challenge and the reason
+for the outcome. Tap a proposal for structured citations, the challenge and the reason
 for its disposition. **Changes** lists applied changes with the claim to
 check and its latest result. These pages are read-only.
 
@@ -200,4 +200,4 @@ shared watchers and timer.
 - Refresh and switch runs. Each action should fetch fresh data without a
   second WASM request. Disconnect the server to check retry behavior.
 
-The viewer directory must be disjoint from `evals/references/`. The server checks resolved roots and asset paths, including compressed assets.
+The viewer directory must be disjoint from `evals/references/` and `evals/audits/`. The server checks resolved roots and asset paths, including compressed assets.

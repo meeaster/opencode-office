@@ -210,13 +210,18 @@ Only this ledger changes. Counts, status and the change log are derived.
   score IDs independently judged caught in prose while structured alarms
   remained unresolved. Creation checks the development run, fingerprint
   and matching prose catches before saving. This annotation is for display only.
-- `audits propose ID`: `{id,kind,area,title,summary,raisedBy,citations,check,
+- `audits propose ID`: `{id,kind,area,title,summary,raisedBy,citations,evidence,check,
   challenger,retirement}`. Use `fix` or `improvement`; areas are `judges`,
   `judge sessions`, `cases`, `reviewer runs`, `questions and bars`, `method`,
   `site`, `audit process`. List auditor IDs in `raisedBy`. `check` is
   `verified`, `overstated`, `wrong` or `interpretive`. `challenger` gives
   the verdict in plain words. `retirement` is a forecast `{reviews,votes}`;
-  zero cannot bypass the replay. Repeat to replace an undecided proposal.
+  zero cannot bypass the replay. Use structured citations: either
+  `{file,line}` (repository-relative, positive line number) or `{kind,id}`
+  for an audit, proposal, case, question, run, trial or vote. Put private
+  notes in `evidence` (array of strings). Review all public summaries,
+  including the challenge, reason, trigger, claim and outcome. Never
+  include private paths, credentials, raw reviews or holdout material. Repeat to replace an undecided proposal.
 - `audits decide ID`: `{id,disposition}` with the proposal ID.
   Every disposition has `status` and `reason`. `rejected` needs nothing
   else. `scheduled` requires `trigger`. `applied` requires `change`:
@@ -245,4 +250,5 @@ GET `/api/audits` returns summaries, `/api/audits/ID` groups proposals
 by disposition, `/api/changes` lists applied changes newest first, and
 `/api/judge-baseline` shows aggregate counts and costs from the most
 recently dated audit with a selected development run. No private reference
-texts or adjudication keys are served. SSE `audits` refreshes reports.
+texts, adjudication keys, manifest IDs, private evidence, data notes
+or recheck notes are served. SSE `audits` refreshes reports.

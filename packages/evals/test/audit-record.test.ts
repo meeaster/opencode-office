@@ -42,7 +42,8 @@ function fixture() {
       title: "Coverage",
       summary: "Check negative examples",
       raisedBy: ["auditor"],
-      citations: ["case:1"],
+      citations: [{ kind: "case", id: "demo" }],
+      evidence: [],
       check: "verified",
       challenger: "Limit scope",
       retirement: { votes, reviews },
@@ -205,4 +206,88 @@ test("a concurrent writer cannot replace an audit while the retirement check is 
   }
   f.send("finish", "first", { outcome: "No changes needed" });
   expect(readAudits(f.root)[0].outcome).toBe("No changes needed");
+});
+test("audit HTTP projections exclude session reports, private data and recheck evidence", async () => {
+  using f = fixture();
+  f.create("trial");
+  f.propose("trial", 0);
+  const p = readAudits(f.root)[0].proposals[0];
+  const { disposition: _, ...proposal } = p;
+  const note = "/home/example/.office/subagent-reports/ses_private/notes.md";
+  for (const summary of [
+    note,
+    "/tmp/report",
+    "session-reports/example",
+    String.raw`C:\private\note`,
+    "holdout answer",
+    "Authorization: Bearer sample",
+    "sk-" + "x".repeat(20),
+  ]) {
+    expect(() => f.send("propose", "trial", { ...proposal, summary })).toThrow("Unsafe public");
+  }
+  for (const file of [
+    "../report.md",
+    "/tmp/report.md",
+    ".office/subagent-reports/file.md",
+    "references/demo/holdout/key.md",
+  ]) {
+    expect(() =>
+      f.send("propose", "trial", { ...proposal, citations: [{ file, line: 1 }] }),
+    ).toThrow();
+  }
+  f.send("propose", "trial", {
+    ...proposal,
+    citations: [{ file: "src/check.ts", line: 17 }],
+    evidence: [note],
+  });
+  const change = {
+    date: "2026-01-02",
+    commits: [],
+    data: "private data",
+    claim: "Detect omissions",
+  };
+  const apply = (claim: string) =>
+    f.send("backfill", "trial", {
+      id: "A",
+      disposition: { status: "applied", reason: "Verified", change: { ...change, claim } },
+    });
+  expect(() => apply(note)).toThrow("Unsafe public");
+  apply(change.claim);
+  f.send("recheck", "trial", {
+    id: "A",
+    recheck: { date: "2026-01-04", result: "held", evidence: "private recheck" },
+  });
+  const api = createEvalApi({
+    audits: () => readAudits(f.root),
+    listRuns: () => [],
+    loadRun() {
+      throw Error("unexpected");
+    },
+    loadAllRuns: () => [],
+  });
+  for (const path of ["audits", "audits/trial", "changes"]) {
+    const res = await api(new Request("http://localhost/api/" + path));
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).not.toMatch(/private|subagent-reports|rechecks|manifest|participants|evidence":/);
+    if (path === "audits/trial") {
+      expect(body).toContain("src/check.ts:17");
+    }
+    if (path === "changes") {
+      expect(body).toContain('"result":"held"');
+    }
+  }
+  expect(readAudits(f.root)[0].proposals[0].evidence).toEqual([note]);
+});
+test("an overstated claim retains the original percentage and corrected denominator", () => {
+  using f = fixture();
+  f.create("trial");
+  f.propose("trial", 0);
+  const { disposition: _, ...p } = readAudits(f.root)[0].proposals[0];
+  const summary = "The auditor reported 71% by excluding 10 ties. Counting ties gives 15/31 (48%).";
+  f.send("propose", "trial", { ...p, summary, check: "overstated" });
+  f.send("decide", "trial", { id: "A", disposition: { status: "rejected", reason: "Keep ties" } });
+  const output = auditCommand(f.root, "show", "trial", undefined, "md");
+  expect(output).toContain(summary);
+  expect(output).toContain("Evidence (overstated)");
 });

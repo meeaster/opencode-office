@@ -64,13 +64,13 @@ function acceptsGzip(request: Request) {
     });
 }
 
-type Viewer = { root: string; privatePath: string };
-function asset({ root, privatePath }: Viewer, path: string) {
+type Viewer = { root: string; privatePaths: Array<string> };
+function asset({ root, privatePaths }: Viewer, path: string) {
   try {
     const target = realpathSync(join(root, path));
     if (
       !within(root, target) ||
-      within(resolved(privatePath), target) ||
+      privatePaths.some((p) => within(resolved(p), target)) ||
       !statSync(target).isFile()
     ) {
       return;
@@ -149,18 +149,20 @@ async function staticResponse(
   return new Response(file, { headers });
 }
 
-function viewerRoot(path: string, privatePath: string) {
-  const web = resolved(path),
-    restricted = resolved(privatePath);
-  if (within(web, restricted) || within(restricted, web)) {
-    throw Error("Viewer overlaps private references");
+function viewerRoot(path: string, privatePaths: Array<string>) {
+  const web = resolved(path);
+  for (const privatePath of privatePaths) {
+    const restricted = resolved(privatePath);
+    if (within(web, restricted) || within(restricted, web)) {
+      throw Error("Viewer overlaps private references or audits");
+    }
   }
   try {
     const real = realpathSync(path);
     if (!statSync(real).isDirectory()) {
       throw Error("Expected a web directory");
     }
-    return { root: real, privatePath };
+    return { root: real, privatePaths };
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return;
@@ -192,7 +194,12 @@ export function startEvalServer({
   const prefix = normalizeBasePath(basePath);
   const deps = dependencies(officeDir);
   const root =
-    webDir === undefined ? undefined : viewerRoot(webDir, join(officeDir, "evals/references"));
+    webDir === undefined
+      ? undefined
+      : viewerRoot(
+          webDir,
+          ["references", "audits"].map((folder) => join(officeDir, "evals", folder)),
+        );
   if (root) {
     const version = () => {
       try {

@@ -865,7 +865,7 @@ test("viewer rejects overlapping private roots and rechecks resolved assets", as
     webDir = join(library, "web");
   atomic(join(privateRoot, "demo/holdout/private.json"), "secret");
   symlinkSync(privateRoot, join(library, "alias"));
-  for (const path of [library, privateRoot, join(library, "alias/demo")]) {
+  for (const path of [library, privateRoot, join(library, "audits"), join(library, "alias/demo")]) {
     expect(() => startEvalServer({ officeDir, webDir: path, port: 0 })).toThrow("overlaps private");
   }
   atomic(join(webDir, "sub/private.json"), "private");

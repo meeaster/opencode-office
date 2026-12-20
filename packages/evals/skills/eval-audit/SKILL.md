@@ -77,7 +77,9 @@ paths and restricted answers out of these files: the site reports the ledger.
    unless selecting a verified development pass (see FORMATS.md). Verify
    the generated manifest against the frozen pack before proceeding.
 2. `propose` once per distinct proposal, replacing by ID until decided:
-   `{id,kind,area,title,summary,raisedBy,citations,check,challenger,retirement}`.
+   `{id,kind,area,title,summary,raisedBy,citations,evidence,check,challenger,retirement}`.
+   Use citations `{file,line}` or `{kind,id}` and a private `evidence` string array.
+   Review every public summary. Never quote holdout content or session reports.
    Use `fix` or `improvement`, a short plain title and one paragraph.
    Areas: judges, judge sessions, cases, reviewer runs, questions and bars,
    method, site, audit process. Supply auditor IDs, check

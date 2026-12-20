@@ -1,4 +1,5 @@
-import { fingerprint, id, InputError, list, object, text, unique } from "./parse.ts";
+import { diagnosticText } from "./redact.ts";
+import { positive, fingerprint, id, InputError, list, object, text, unique } from "./parse.ts";
 import { modelName } from "./model-name.ts";
 
 import { unavailable } from "./audit-gate.ts";
@@ -35,14 +36,49 @@ function revision(x: unknown) {
   check(/^[a-f0-9]{7,40}$/.test(s), "Expected Git commit");
   return s;
 }
+function reviewed(value: unknown, name: string) {
+  const s = text(value, name);
+  check(
+    s.length <= 1200 &&
+      diagnosticText(s) === s &&
+      !/[\r\n\\]|\[redacted\]|(?:^|[^\w])\/|%2f|%5c|subagent-reports|session-reports|(?:ses|msg)_[\w-]+|hold[-_ ]?out|(?:^|\/)references\/|\.office\//i.test(
+        s,
+      ),
+    `Unsafe public ${name}: use a short reviewed summary without private paths, identifiers or credentials`,
+  );
+  return s;
+}
+function publicId(value: unknown) {
+  return id(reviewed(value, "ID"));
+}
+function citation(value: unknown) {
+  const c = object(value);
+  if (c.file !== undefined) {
+    object(c, "file line");
+    const file = reviewed(c.file, "file");
+    check(
+      /^(?:[a-z0-9_][\w.-]*\/)*[a-z0-9_][\w.-]*\.[a-z0-9]+$/i.test(file),
+      "Expected repository-relative file",
+    );
+    return { file, line: positive(c.line, "line") };
+  }
+  object(c, "kind id");
+  return {
+    kind: choice(c.kind, ["audit", "case", "question", "run", "trial", "vote", "proposal"]),
+    id: publicId(c.id),
+  };
+}
+function formatCitation(c: ReturnType<typeof citation>) {
+  return c.file ? `${c.file}:${c.line}` : `${c.kind} ${c.id}`;
+}
 function participant(x: unknown) {
   const p = object(x, "id role model tokens usd missing");
-  const model = p.model === null ? null : text(p.model, "model");
-  check(!model || /^[^#\s]+\/[^#\s]+#[\w-]+$/.test(model), "Expected provider/model#effort");
+  const model = p.model === null ? null : reviewed(p.model, "model");
+  check(!model || /^[\w.-]+\/[\w.-]+#[\w-]+$/.test(model), "Expected provider/model#effort");
   const tokens = p.tokens === null ? null : amount(p.tokens, "tokens", true);
   const usd = p.usd === null ? null : amount(p.usd, "participant cost");
   return {
-    id: id(p.id),
+    id: publicId(p.id),
     role: choice(p.role, ["auditor", "checker", "challenger"]),
     model,
     tokens,
@@ -107,7 +143,7 @@ function change(x: unknown) {
     source: choice(c.source, ["recorded", "backfill"]),
     commits,
     data,
-    claim: text(c.claim, "claim"),
+    claim: reviewed(c.claim, "claim"),
     rechecks,
   };
 }
@@ -130,7 +166,7 @@ function recordDecision(input: unknown, backfill: boolean) {
 }
 function decision(x: unknown) {
   const d = object(x);
-  const reason = text(d.reason, "disposition reason");
+  const reason = reviewed(d.reason, "disposition reason");
   const status = choice(d.status, ["applied", "scheduled", "rejected"]);
   if (status === "applied") {
     object(x, "status reason change");
@@ -138,7 +174,7 @@ function decision(x: unknown) {
   }
   if (status === "scheduled") {
     object(x, "status reason trigger");
-    return { status, reason, trigger: text(d.trigger, "schedule trigger") };
+    return { status, reason, trigger: reviewed(d.trigger, "schedule trigger") };
   }
   object(x, "status reason");
   return { status, reason };
@@ -146,10 +182,10 @@ function decision(x: unknown) {
 function proposal(x: unknown) {
   const p = object(
     x,
-    "id kind area title summary raisedBy citations check challenger retirement disposition",
+    "id kind area title summary raisedBy citations evidence check challenger retirement disposition",
   );
   const raisedBy = unique(list(p.raisedBy, id), (v) => v);
-  const citations = list(p.citations, (v) => text(v, "citation"));
+  const citations = list(p.citations, citation);
   check(raisedBy.length && citations.length, "Expected auditors and citations");
   const r = object(p.retirement, "reviews votes");
   const retirement = {
@@ -157,7 +193,7 @@ function proposal(x: unknown) {
     votes: amount(r.votes, "retired votes", true),
   };
   return {
-    id: id(p.id),
+    id: publicId(p.id),
     kind: choice(p.kind, ["fix", "improvement"]),
     area: choice(p.area, [
       "judges",
@@ -169,12 +205,13 @@ function proposal(x: unknown) {
       "site",
       "audit process",
     ]),
-    title: text(p.title, "title"),
-    summary: text(p.summary, "summary"),
+    title: reviewed(p.title, "title"),
+    summary: reviewed(p.summary, "summary"),
     raisedBy,
     citations,
+    evidence: list(p.evidence, (v) => text(v, "private evidence")),
     check: choice(p.check, ["verified", "overstated", "wrong", "interpretive"]),
-    challenger: text(p.challenger, "challenger verdict"),
+    challenger: reviewed(p.challenger, "challenger verdict"),
     retirement,
     disposition: p.disposition === null ? null : decision(p.disposition),
   };
@@ -189,7 +226,7 @@ export function parseAudit(x: unknown) {
     );
   }
   const proposals = unique(list(a.proposals, proposal), (p) => p.id);
-  const outcome = a.outcome === null ? null : text(a.outcome, "outcome");
+  const outcome = a.outcome === null ? null : reviewed(a.outcome, "outcome");
   const date = day(a.date);
   for (const p of proposals) {
     check(
@@ -204,7 +241,7 @@ export function parseAudit(x: unknown) {
   }
   const b = a.baseline === null ? null : object(a.baseline, "eval run proseCatches");
   return {
-    id: id(a.id),
+    id: publicId(a.id),
     date,
     scope: text(a.scope, "scope"),
     manifest: manifest(a.manifest),
@@ -213,8 +250,8 @@ export function parseAudit(x: unknown) {
     outcome,
     baseline: b
       ? {
-          eval: id(b.eval),
-          run: id(b.run),
+          eval: publicId(b.eval),
+          run: publicId(b.run),
           proseCatches: unique(list(b.proseCatches, id), (v) => v),
         }
       : null,
@@ -263,7 +300,7 @@ export function editAudit(current: AuditRecord | undefined, action: string, inpu
     check(!old?.disposition, "Proposal already decided");
     const p = object(
       input,
-      "id kind area title summary raisedBy citations check challenger retirement",
+      "id kind area title summary raisedBy citations evidence check challenger retirement",
     );
     const candidate = proposal({ ...p, disposition: null });
     if (old) {
@@ -317,14 +354,17 @@ export function auditReport(a: AuditRecord) {
     const rows = a.proposals
       .filter((p) => (p.disposition?.status ?? "pending") === status)
       .map((p) => ({
-        ...p,
+        id: p.id,
+        title: p.title,
+        citations: p.citations,
+        check: p.check,
         category: (p.kind === "fix" ? "Fix" : "Improvement") + " · " + p.area,
         subtitle: p.disposition?.trigger ?? "",
         details: [
           p.summary,
           "Why · " + (p.disposition?.reason ?? "Under review"),
           "Challenge · " + p.challenger,
-          "Evidence (" + p.check + ") · " + p.citations.join("; "),
+          "Evidence (" + p.check + ") · " + p.citations.map(formatCitation).join("; "),
           "Raised by " + p.raisedBy.map((k) => names.get(k)).join(", "),
           ...(p.retirement.votes || p.retirement.reviews
             ? [`Would retire ${p.retirement.reviews} reviews and ${p.retirement.votes} votes`]
@@ -335,5 +375,5 @@ export function auditReport(a: AuditRecord) {
       }));
     return rows.length ? [{ title: status[0].toUpperCase() + status.slice(1), rows }] : [];
   });
-  return { ...auditSummary(a), scope: a.scope, outcome: a.outcome ?? "Audit in progress", groups };
+  return { ...auditSummary(a), outcome: a.outcome ?? "Audit in progress", groups };
 }

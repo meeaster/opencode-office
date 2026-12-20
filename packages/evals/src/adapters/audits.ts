@@ -9,11 +9,18 @@ import { auditReport, auditSummary, editAudit, parseAudit } from "../core/audit-
 import type { AuditRecord } from "../core/audit-record.ts";
 import { evidence } from "./redaction.ts";
 
+function readInput(path: string) {
+  return object(
+    JSON.parse(readFileSync(path, "utf8"), (_, v: unknown) =>
+      typeof v === "string" ? evidence(v) : v,
+    ),
+  );
+}
 export function readAudits(root: string) {
   const dir = join(root, "audits");
   const rows = files(dir, ".json")
     .map((file) => {
-      const a = parseAudit(JSON.parse(readFileSync(join(dir, file), "utf8")));
+      const a = parseAudit(readInput(join(dir, file)));
       if (file !== a.id + ".json") {
         throw Error("Audit filename mismatch");
       }
@@ -24,16 +31,14 @@ export function readAudits(root: string) {
   return rows;
 }
 function update(root: string, key: string, action: string, path: string) {
-  const value: unknown = JSON.parse(readFileSync(path, "utf8"), (_, v: unknown) =>
-    typeof v === "string" ? evidence(v) : v,
-  );
+  const value = readInput(path);
   const dir = join(root, "audits");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // All audits share the same calendar limit. Lock before reading any of them.
   using _lock = claimAuditLedger(dir);
   const records = readAudits(root);
   const current = records.find((a) => a.id === key);
-  let input = object(value);
+  let input = value;
   if (action === "create") {
     const header = object(input);
     const source = object(header.manifest, "branch commit");
@@ -69,22 +74,18 @@ function markdown(a: AuditRecord) {
     `# ${a.date} · ${a.id} · ${report.cost}`,
     report.counts,
     report.outcome,
+    ...a.proposals.flatMap((p) => {
+      const c = p.disposition?.change;
+      return c
+        ? [`${p.id} · ${c.date} · ${c.claim}`, ...c.rechecks.map((r) => `${r.date}: ${r.result}`)]
+        : [];
+    }),
     ...report.groups.flatMap((g) => [
       `## ${g.title}`,
       ...g.rows.flatMap((p) => [
-        `### ${p.id}. ${p.title} (${p.kind} · ${p.area})`,
-        p.summary,
-        p.why,
+        `### ${p.id}. ${p.title} (${p.category})`,
         p.subtitle,
-        `Raised by ${p.raised}. ${p.check}: ${p.citations.join("; ")}`,
-        `Challenge: ${p.challenger}`,
-        `Retires ${p.retirement.reviews} reviews and ${p.retirement.votes} votes`,
-        ...(p.disposition?.change
-          ? [
-              p.disposition.change.claim,
-              ...p.disposition.change.rechecks.map((r) => `${r.date}: ${r.result}`),
-            ]
-          : []),
+        ...p.details,
       ]),
     ]),
   ]
