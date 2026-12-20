@@ -1,3 +1,4 @@
+import { watchResults } from "./store.ts";
 import { join } from "node:path";
 import { existsSync, watch } from "node:fs";
 
@@ -23,8 +24,8 @@ function subscribe(
 
 // All tabs share one set of watchers. Keep no subscriptions while the viewer is idle.
 export function eventChannel(
-  web: string,
-  runs: string,
+  web: string | undefined,
+  root: string,
   readVersion: () => string | undefined,
   heartbeatMs = 25_000,
 ) {
@@ -53,20 +54,22 @@ export function eventChannel(
     }
   }
   function start() {
-    stop.push(
-      subscribe(
-        web,
-        false,
-        (file) => file === "build.json",
-        () => {
-          const buildId = readVersion();
-          if (buildId) {
-            send(frame("version", { buildId }));
-          }
-        },
-      ),
-    );
-    const questions = join(runs, "../questions");
+    if (web) {
+      stop.push(
+        subscribe(
+          web,
+          false,
+          (file) => file === "build.json",
+          () => {
+            const buildId = readVersion();
+            if (buildId) {
+              send(frame("version", { buildId }));
+            }
+          },
+        ),
+      );
+    }
+    const questions = join(root, "questions");
     if (existsSync(questions)) {
       stop.push(
         subscribe(
@@ -77,15 +80,8 @@ export function eventChannel(
         ),
       );
     }
-    if (existsSync(runs)) {
-      stop.push(
-        subscribe(
-          runs,
-          true,
-          (file) => /(^|\/)(run|(?:trials|grades)\/[^/]+)\.json$/.test(file),
-          () => send(frame("runs", {})),
-        ),
-      );
+    for (const kind of ["runs", "jobs"] as const) {
+      stop.push(watchResults(root, kind, () => send(frame(kind, {}))));
     }
     const timer = setInterval(() => send(encoder.encode(": heartbeat\n\n")), heartbeatMs);
     stop.push(() => clearInterval(timer));

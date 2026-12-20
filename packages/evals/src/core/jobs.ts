@@ -1,0 +1,129 @@
+import type { SessionTreeMetrics, Id } from "./types.ts";
+
+export type JobEnd = "completed" | "failed" | "quota_exhausted";
+type CellWork = { case: Id; variant: Id; startedAt: number };
+type VoteWork = { case: Id; judge: Id; startedAt: number };
+type Progress<T> = { planned: number; done: number; running: Array<T> };
+export type Job = {
+  jobId: string;
+  kind: "run" | "grade";
+  pid: number;
+  startedAt: number;
+  heartbeatAt: number;
+  endedAt: number | null;
+  state: "running" | JobEnd | "stale";
+  questions: Array<Id>;
+  suite: Id | null;
+  runIds: Array<Id>;
+  panel: Id | null;
+  budgetUsd: number | null;
+  spentUsd: number;
+  estimatedUsd: number | null;
+  phase: "reviewing" | "grading";
+  cells: Progress<CellWork>;
+  votes: Progress<VoteWork>;
+  lastEvent: string;
+};
+export function newJob(kind: Job["kind"], jobId: string, pid: number, now: number): Job {
+  return {
+    kind,
+    jobId,
+    pid,
+    startedAt: now,
+    heartbeatAt: now,
+    endedAt: null,
+    state: "running",
+    questions: [],
+    suite: null,
+    runIds: [],
+    panel: null,
+    budgetUsd: null,
+    spentUsd: 0,
+    estimatedUsd: null,
+    phase: kind === "run" ? "reviewing" : "grading",
+    cells: { planned: 0, done: 0, running: [] },
+    votes: { planned: 0, done: 0, running: [] },
+    lastEvent: "Planning",
+  };
+}
+export type JobPlan = Partial<
+  Pick<Job, "suite" | "questions" | "panel" | "budgetUsd" | "estimatedUsd">
+> & { runId?: Id; cells?: number; votes?: number };
+export type Work = CellWork | VoteWork;
+type Change =
+  | { plan: JobPlan }
+  | { work: Work; result?: JobEnd; metrics?: SessionTreeMetrics }
+  | { end: JobEnd };
+export function progress(job: Job, now: number, change?: Change): Job {
+  const next = { ...job, heartbeatAt: now };
+  if (!change) {
+    return next;
+  }
+  if ("plan" in change) {
+    const { runId, cells, votes, ...info } = change.plan;
+    return {
+      ...next,
+      ...info,
+      runIds: runId ? [...new Set([...job.runIds, runId])] : job.runIds,
+      cells: { ...job.cells, planned: cells ?? job.cells.planned },
+      votes: { ...job.votes, planned: votes ?? job.votes.planned },
+    };
+  }
+  if ("end" in change) {
+    return {
+      ...next,
+      state: change.end,
+      endedAt: now,
+      cells: { ...job.cells, running: [] },
+      votes: { ...job.votes, running: [] },
+      lastEvent:
+        change.end === "completed" && job.lastEvent !== "Planning"
+          ? job.lastEvent
+          : `${change.end}: ${job.lastEvent}`,
+    };
+  }
+  const { work, result, metrics } = change;
+  function update<T extends Work>(p: Progress<T>, item: T) {
+    // Concurrent repetitions can have identical IDs and timestamps. Match the original work object.
+    return {
+      ...p,
+      done: p.done + Number(result === "completed"),
+      running: result ? p.running.filter((w) => w !== item) : [...p.running, item],
+    };
+  }
+  if ("variant" in work) {
+    next.phase = "reviewing";
+    next.panel = null;
+    next.cells = update(job.cells, work);
+  } else {
+    next.phase = "grading";
+    next.votes = update(job.votes, work);
+  }
+  if (metrics) {
+    next.spentUsd += metrics.estimatedCost + metrics.reportedCost;
+  }
+  next.lastEvent = `${"judge" in work ? work.judge : work.variant} ${result ?? "started"} ${work.case}`;
+  return next;
+}
+export const staleAfterMs = 60_000;
+export function jobHistory(jobs: ReadonlyArray<Job>, now: number, alive: (pid: number) => boolean) {
+  const running: Array<Job> = [],
+    recent: Array<Job> = [];
+  for (const job of jobs) {
+    if (job.state !== "running") {
+      recent.push(job);
+    } else if (now - job.heartbeatAt > staleAfterMs && !alive(job.pid)) {
+      recent.push({
+        ...job,
+        state: "stale",
+        cells: { ...job.cells, running: [] },
+        votes: { ...job.votes, running: [] },
+      });
+    } else {
+      running.push(job);
+    }
+  }
+  running.sort((a, b) => b.startedAt - a.startedAt);
+  recent.sort((a, b) => (b.endedAt ?? b.heartbeatAt) - (a.endedAt ?? a.heartbeatAt));
+  return { running, recent: recent.slice(0, 10) };
+}

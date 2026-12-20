@@ -4,7 +4,7 @@ import { readFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startEvalServer } from "../src/adapters/server.ts";
-import { store } from "../src/adapters/store.ts";
+import { startJob, listJobs, store } from "../src/adapters/store.ts";
 import { createEvalApi } from "../src/core/web-api.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
@@ -354,5 +354,71 @@ test("event streams send heartbeat comments and release disconnected subscribers
     expect(channel.size()).toBe(0);
   } finally {
     await server.stop(true);
+  }
+});
+
+test("new run and job directories notify an already connected viewer", async () => {
+  const officeDir = fixture(),
+    root = join(officeDir, "evals");
+  const server = startEvalServer({ officeDir, port: 0 });
+  const get = (name: string) =>
+    fetch(new URL("/api/" + name, server.url), { signal: AbortSignal.timeout(3000) });
+  try {
+    const stream = await get("events");
+    const reader = stream.body!.getReader();
+    const next = async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await next()).toContain("event: version");
+    expect(await (await get("jobs")).json()).toEqual({ running: [], recent: [] });
+    seed(officeDir, "first", "suite");
+    expect(await next()).toContain("event: runs");
+    const job = startJob(root, "run");
+    try {
+      expect(await next()).toContain("event: jobs");
+      expect(await (await get("jobs")).json()).toMatchObject({
+        running: [{ kind: "run", state: "running" }],
+        recent: [],
+      });
+    } finally {
+      job.end("completed");
+    }
+    expect(await next()).toContain("event: jobs");
+    expect(await (await get("jobs")).json()).toMatchObject({
+      running: [],
+      recent: [{ state: "completed" }],
+    });
+    await reader.cancel();
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("a crashed job is stale only after the grace period; reading doesn't finalize it", async () => {
+  const root = fixture();
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "--config=/dev/null",
+      "-e",
+      `import {startJob} from ${JSON.stringify(join(import.meta.dir, "../src/adapters/store.ts"))};startJob(${JSON.stringify(root)},"grade");console.log("ready")`,
+    ],
+    { cwd: root, stdout: "pipe" },
+  );
+  try {
+    await child.stdout.getReader().read();
+    const [job] = listJobs(root).running;
+    expect(job.pid).toBe(child.pid);
+    expect(listJobs(root, job.heartbeatAt + 61_000).running).toHaveLength(1);
+    child.kill("SIGKILL");
+    await child.exited;
+    expect(listJobs(root, job.heartbeatAt + 60_001).recent).toMatchObject([
+      { state: "stale", endedAt: null },
+    ]);
+    expect(listJobs(root, job.heartbeatAt + 60_000).running).toEqual([job]);
+  } finally {
+    if (child.exitCode === null) {
+      child.kill();
+    }
+    await child.exited;
   }
 });

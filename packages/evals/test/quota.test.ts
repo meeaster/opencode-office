@@ -1,18 +1,10 @@
 import { expect, test, afterEach } from "bun:test";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quotaSignal } from "../src/adapters/opencode.ts";
 import { providerLimits } from "../src/core/quota.ts";
-import { store, loadRuns } from "../src/adapters/store.ts";
+import { listJobs, listRuns, store, loadRuns } from "../src/adapters/store.ts";
 import { planMatrix } from "../src/core/matrix.ts";
 import { id, parseTrial, parseGrade } from "../src/core/parse.ts";
 import { aggregateRun, formatMarkdownReport } from "../src/core/report.ts";
@@ -189,7 +181,7 @@ if(model.startsWith("limited/") && mode==="retry"){
     writeFileSync(log, "");
     return result;
   }
-  return { root, cli, calls, fake, runId: () => id(readdirSync(join(root, "runs"))[0]) };
+  return { root, cli, calls, fake, runId: () => id(listRuns(root)[0]) };
 }
 
 async function reports(
@@ -247,6 +239,13 @@ test("judge stderr quota marks a whole bundle without scores; same seed replaces
   const args = ["grade", run, "--panel", "p"];
   const result = f.cli(...args);
   expect(result.code).toBe(3);
+  expect(listJobs(f.root).recent[0]).toMatchObject({
+    kind: "grade",
+    runIds: [run],
+    panel: "p",
+    state: "quota_exhausted",
+    votes: { planned: 6, done: 2, running: [] },
+  });
   expect(result.err).toContain("provider limited, model limited/judge; skipped 6 votes");
   expect(f.calls()).toEqual(["limited/judge", "independent/judge", "independent/judge"]);
   const grades = s.grades();
@@ -270,4 +269,77 @@ test("judge stderr quota marks a whole bundle without scores; same seed replaces
   expect(s.grades()).toHaveLength(6);
   expect(s.grades().flatMap((g) => g.scores)).toHaveLength(12);
   expect(f.cli(...args).out).toContain("Recorded 0 grades");
+});
+
+test("a pending judge is visible until the response arrives and malformed grades finish failed", async () => {
+  const f = fixture();
+  f.fake("ok");
+  expect(f.cli("run", "demo", "--variants", "c", "--case", "one").code).toBe(0);
+  const run = f.runId();
+  const started = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const gate = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch() {
+      started.resolve();
+      await release.promise;
+      return new Response("ok");
+    },
+  });
+  const office = join(f.root, ".."),
+    bin = join(office, "fake");
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env bun
+ await Bun.stdin.text();
+ await fetch("${gate.url}");
+ console.log(JSON.stringify({type:"text",sessionID:"ses_bad",part:{text:"private malformed response"}}));`,
+  );
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "--config=/dev/null",
+      join(import.meta.dir, "../src/cli.ts"),
+      "grade",
+      run,
+      "--panel",
+      "p",
+    ],
+    {
+      cwd: office,
+      env: {
+        HOME: office,
+        OFFICE_DIR: office,
+        OFFICE_EVALS_OPENCODE_BIN: bin,
+        PATH: process.env.PATH,
+      },
+      stderr: "pipe",
+    },
+  );
+  try {
+    await Promise.race([started.promise, child.exited]);
+    expect(listJobs(f.root).running).toMatchObject([
+      {
+        kind: "grade",
+        phase: "grading",
+        state: "running",
+        panel: "p",
+        runIds: [run],
+        suite: "demo",
+        votes: { planned: 3, done: 0, running: [{ case: "one", judge: "first" }] },
+      },
+    ]);
+    release.resolve();
+    expect(await child.exited).toBe(1);
+    const jobs = listJobs(f.root);
+    expect(jobs.running).toHaveLength(0);
+    expect(jobs.recent[0]).toMatchObject({ state: "failed", votes: { running: [], done: 0 } });
+    expect(JSON.stringify(jobs)).not.toContain("private malformed");
+  } finally {
+    release.resolve();
+    await gate.stop(true);
+    await child.exited;
+  }
 });

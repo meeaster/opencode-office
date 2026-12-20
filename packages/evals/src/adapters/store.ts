@@ -1,9 +1,14 @@
+import { staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
+import type { Job, JobEnd, JobPlan } from "../core/jobs.ts";
 import { pricingContext } from "./pricing.ts";
 import { priceLegacyTrial } from "../core/metrics.ts";
 import { gradeKey } from "../core/blind.ts";
 import {
   yaml,
   unique,
+  text,
+  list,
+  object,
   parsePanel,
   id,
   parseSpec,
@@ -12,6 +17,7 @@ import {
   parseGrade,
 } from "../core/parse.ts";
 import {
+  watch,
   existsSync,
   statSync,
   mkdirSync,
@@ -21,9 +27,17 @@ import {
   writeFileSync,
   rmSync,
 } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, relative, sep } from "node:path";
 import { trialKey } from "../core/matrix.ts";
-import type { Id, RunSpec, Trial, Check, GradeRecord } from "../core/types.ts";
+import type {
+  Json,
+  Id,
+  RunSpec,
+  Trial,
+  Check,
+  GradeRecord,
+  SessionTreeMetrics,
+} from "../core/types.ts";
 export function files(folder: string, ext: string) {
   return existsSync(folder)
     ? readdirSync(folder, { withFileTypes: true })
@@ -158,4 +172,194 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, suite?: Id) {
       },
     ];
   });
+}
+
+function jobDir(root: string) {
+  return join(root, "runs", ".jobs");
+}
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+  }
+}
+function nonnegative(value: unknown) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw Error("Invalid job number");
+  }
+  return value;
+}
+function nullable(value: unknown) {
+  return value === null ? null : nonnegative(value);
+}
+function parseProgress<T>(value: unknown, read: (item: Record<string, Json>) => T) {
+  const data = object(value);
+  return {
+    planned: nonnegative(data.planned),
+    done: nonnegative(data.done),
+    running: list(data.running, (v) => read(object(v))),
+  };
+}
+function parseJob(value: unknown): Job {
+  const j = object(value);
+  const { kind, phase, state } = j;
+  if (
+    (kind !== "run" && kind !== "grade") ||
+    (phase !== "reviewing" && phase !== "grading") ||
+    (state !== "running" &&
+      state !== "completed" &&
+      state !== "quota_exhausted" &&
+      state !== "failed") ||
+    typeof j.pid !== "number" ||
+    !Number.isSafeInteger(j.pid) ||
+    j.pid <= 0
+  ) {
+    throw Error("Invalid job");
+  }
+  return {
+    jobId: id(j.jobId),
+    kind,
+    pid: j.pid,
+    state,
+    phase,
+    startedAt: nonnegative(j.startedAt),
+    endedAt: nullable(j.endedAt),
+    heartbeatAt: nonnegative(j.heartbeatAt),
+    questions: list(j.questions, id),
+    runIds: list(j.runIds, id),
+    suite: j.suite === null ? null : id(j.suite),
+    panel: j.panel === null ? null : id(j.panel),
+    budgetUsd: nullable(j.budgetUsd),
+    estimatedUsd: nullable(j.estimatedUsd),
+    spentUsd: nonnegative(j.spentUsd),
+    lastEvent: text(j.lastEvent, "last event"),
+    cells: parseProgress(j.cells, (v) => ({
+      case: id(v.case),
+      variant: id(v.variant),
+      startedAt: nonnegative(v.startedAt),
+    })),
+    votes: parseProgress(j.votes, (v) => ({
+      case: id(v.case),
+      judge: id(v.judge),
+      startedAt: nonnegative(v.startedAt),
+    })),
+  };
+}
+export function listJobs(root: string, now = Date.now()) {
+  const dir = jobDir(root);
+  const jobs = files(dir, ".json").map((name): Job => {
+    const value = parseJob(JSON.parse(readFileSync(join(dir, name), "utf8")));
+    if (value.jobId + ".json" !== name) {
+      throw Error("Invalid job file");
+    }
+    return value;
+  });
+  return jobHistory(jobs, now, alive);
+}
+export function startJob(root: string, kind: Job["kind"]) {
+  let current = newJob(kind, crypto.randomUUID(), process.pid, Date.now());
+  const path = join(jobDir(root), current.jobId + ".json");
+  function publish(change?: Parameters<typeof progress>[2]) {
+    current = progress(current, Date.now(), change);
+    atomic(path, JSON.stringify(current));
+  }
+  publish();
+  const timer = setInterval(() => publish(), 10_000);
+  return {
+    plan: (plan: JobPlan) => publish({ plan }),
+    start(item: { case: Id; variant: Id } | { case: Id; judge: Id }) {
+      const work = { ...item, startedAt: Date.now() };
+      publish({ work });
+      return (result: JobEnd, metrics?: SessionTreeMetrics) => publish({ work, result, metrics });
+    },
+    end(end: JobEnd) {
+      clearInterval(timer);
+      publish({ end });
+    },
+  };
+}
+export type JobWriter = ReturnType<typeof startJob>;
+
+// Follow the nearest existing ancestor until the first writer creates the directory.
+// Invalidate on attachment too: atomic publication may already have finished.
+export function watchResults(root: string, kind: "jobs" | "runs", notify: () => void) {
+  const target = kind === "jobs" ? jobDir(root) : join(root, "runs");
+  let watcher: ReturnType<typeof watch> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  function scheduleExpiry() {
+    if (kind !== "jobs") {
+      return;
+    }
+    clearTimeout(expiry);
+    const now = Date.now();
+    let active: Array<Job>;
+    try {
+      active = listJobs(root, now).running;
+    } catch {
+      // The API reports unreadable history. Keep the stream alive for the next repair.
+      return;
+    }
+    if (active.length) {
+      const delay = Math.max(
+        1000,
+        Math.min(...active.map((j) => j.heartbeatAt + staleAfterMs + 1 - now)),
+      );
+      expiry = setTimeout(() => {
+        notify();
+        scheduleExpiry();
+      }, delay);
+    }
+  }
+  function changed() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      notify();
+      scheduleExpiry();
+    }, 80);
+  }
+  function attach() {
+    let dir = target;
+    while (!existsSync(dir)) {
+      dir = dirname(dir);
+    }
+    const ready = dir === target;
+    const child = join(dir, relative(dir, target).split(sep)[0]);
+    watcher = watch(dir, { recursive: ready && kind === "runs" }, (_, file) => {
+      if (!ready) {
+        if (existsSync(child)) {
+          watcher?.close();
+          attach();
+          if (existsSync(target)) {
+            changed();
+          }
+        }
+        return;
+      }
+      if (
+        !file ||
+        (kind === "jobs"
+          ? file.endsWith(".json")
+          : /^(?:[^/]+\/)?(?:run|(?:trials|grades)\/[^/]+)\.json$/.test(file))
+      ) {
+        changed();
+      }
+    });
+    if (!ready && existsSync(child)) {
+      watcher.close();
+      attach();
+      if (existsSync(target)) {
+        changed();
+      }
+    }
+  }
+  attach();
+  scheduleExpiry();
+  return () => {
+    watcher?.close();
+    clearTimeout(timer);
+    clearTimeout(expiry);
+  };
 }

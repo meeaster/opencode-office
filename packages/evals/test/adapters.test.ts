@@ -8,12 +8,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
-import { store } from "../src/adapters/store.ts";
+import { listRuns, store } from "../src/adapters/store.ts";
 import { pinCase, workspace } from "../src/adapters/workspace.ts";
 import { runChecks } from "../src/adapters/checks.ts";
 import { metrics } from "../src/adapters/session-db.ts";
@@ -221,7 +220,7 @@ fi
   ).toHaveLength(2);
   expect(existsSync(join(root, "runs"))).toBe(false);
   expect(cli("run", "demo", "--variants", "plain")).toContain("completed");
-  const [run] = readdirSync(join(root, "runs"));
+  const [run] = listRuns(root);
   expect(cli("run", "--resume", run)).toContain("0 pending");
   const db = new Database(join(home, "data/opencode/opencode.db"), { create: true });
   db.run("CREATE TABLE credential(integration_id,active,time_created,value)");
@@ -271,7 +270,7 @@ fi`,
   }
   const first = cli("run", "sample", "--variants", "p", "--concurrency", "2");
   expect(first.exitCode).toBe(1);
-  const [run] = readdirSync(join(root, "runs"));
+  const [run] = listRuns(root);
   const s = store(root, id(run));
   const [failed, slow] = s.trials();
   expect(failed.outcome).toMatchObject({ status: "failed", exitCode: 0 });

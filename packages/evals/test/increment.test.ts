@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { planIncrement, spendingLimit } from "../src/core/increment.ts";
@@ -9,7 +9,7 @@ import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { trialKey, nextReps, pendingCells } from "../src/core/matrix.ts";
 import type { RunSnapshot } from "../src/core/audit.ts";
 import type { Trial } from "../src/core/types.ts";
-import { store, listRuns } from "../src/adapters/store.ts";
+import { listJobs, store, listRuns } from "../src/adapters/store.ts";
 
 const raw = `---
 id: which
@@ -241,7 +241,19 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       result.stdout.toString().indexOf("Run "),
     );
     expect(readFileSync(log, "utf8")).toBe("paid/b\npaid/a\npaid/j\n");
-    const created = store(root, id(readdirSync(join(root, "runs")).find((v) => v !== "prior")));
+    const created = store(root, id(listRuns(root).find((v) => v !== "prior")));
+    expect(listJobs(root).recent).toMatchObject([
+      {
+        kind: "run",
+        state: "completed",
+        budgetUsd: 0.34,
+        estimatedUsd: 0.34,
+        spentUsd: 0.03,
+        questions: ["which"],
+        cells: { planned: 2, done: 2 },
+        votes: { planned: 1, done: 1 },
+      },
+    ]);
     expect(created.grades()[0].scores).toHaveLength(2);
     expect(
       cli("run", "--resume", listRuns(root).find((v) => v !== "prior") ?? "").stdout.toString(),

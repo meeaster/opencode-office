@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startEvalServer } from "../src/adapters/server.ts";
-import { store } from "../src/adapters/store.ts";
+import { listRuns, store } from "../src/adapters/store.ts";
 import { verdict } from "../src/adapters/judges.ts";
 import { answerKeyVersion, buildBlindBundles } from "../src/core/blind.ts";
 import {
@@ -410,7 +410,7 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
       cli("run", "demo", "--question", "missing", "--variants", "a", "--dry-run").exitCode,
     ).toBe(1);
     expect(cli("run", "demo", "--question", "q", "--variants", "a,b").exitCode).toBe(0);
-    const runId = id(readdirSync(join(root, "runs"))[0]);
+    const runId = id(listRuns(root)[0]);
     const storage = store(root, runId);
     expect(storage.spec().question).toBe(id("q"));
     expect(cli("grade", runId, "--panel", "p").exitCode).toBe(0);

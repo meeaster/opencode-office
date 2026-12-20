@@ -1,3 +1,4 @@
+import type { jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
 import type { QuestionDetail } from "./questions.ts";
 import { summary } from "./questions.ts";
@@ -8,6 +9,7 @@ import { aggregateRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
+  jobs?: () => ReturnType<typeof jobHistory>;
   questions?: (target?: Id) => Array<QuestionDetail>;
   version?: () => string | undefined;
   events?: () => Response;
@@ -62,6 +64,9 @@ function filter(params: URLSearchParams, key: string) {
 }
 
 function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
+  if (path === "/api/jobs") {
+    return json(deps.jobs?.() ?? { running: [], recent: [] });
+  }
   if (path === "/api/questions") {
     return json((deps.questions?.() ?? []).map(summary));
   }

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import { extname, join, relative, sep } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
 import type { EvalApiDeps } from "../core/web-api.ts";
-import { listRuns, loadRuns } from "./store.ts";
+import { listJobs, listRuns, loadRuns } from "./store.ts";
 import { eventChannel } from "./events.ts";
 import { object } from "../core/parse.ts";
 
@@ -13,6 +13,7 @@ function dependencies(officeDir: string): EvalApiDeps {
   const cache: QuestionCache = new Map();
   const profiles = join(root, "models");
   return {
+    jobs: () => listJobs(root),
     questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),
     loadRun: (runId) => loadRuns(root, [runId])[0],
@@ -175,8 +176,8 @@ export function startEvalServer({
       return undefined;
     };
     deps.version = version;
-    deps.events = eventChannel(root, join(officeDir, "evals/runs"), version).connect;
   }
+  deps.events = eventChannel(root, join(officeDir, "evals"), () => deps.version?.()).connect;
   const handler = createEvalApi(deps, prefix);
   return Bun.serve({
     hostname: host,

@@ -16,8 +16,8 @@ import type { RunSpec, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
 import { audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
 import { startEvalServer } from "./adapters/server.ts";
-import { listRuns, loadRuns, store } from "./adapters/store.ts";
-import type { Store } from "./adapters/store.ts";
+import { startJob, listRuns, loadRuns, store } from "./adapters/store.ts";
+import type { JobWriter, Store } from "./adapters/store.ts";
 import { pinCase, workspace } from "./adapters/workspace.ts";
 import { capture, invoke, validateEnvironment } from "./adapters/opencode.ts";
 import { runChecks } from "./adapters/checks.ts";
@@ -27,6 +27,7 @@ function print(line: string) {
   process.stdout.write(line + "\n");
 }
 const limits = providerLimits();
+let job: JobWriter | undefined;
 const help = `office-eval validate <suite> [--variants v1,v2] [--panel name]
 office-eval run --question id[,id...] --budget USD [--dry-run]
 office-eval questions [id] [--format md|json]
@@ -109,6 +110,16 @@ async function run(
   if (!options.resume) {
     storage.create({ ...spec, cases, variants, cells });
   }
+  job?.plan(
+    meter
+      ? { runId, suite: spec.suite }
+      : {
+          runId,
+          suite: spec.suite,
+          questions: spec.questions ?? (spec.question ? [spec.question] : []),
+          cells: cells.length,
+        },
+  );
   print(`Run ${runId}: ${cells.length} pending`);
   const suite = suiteDir(spec.suite);
   const queue = cells.values();
@@ -124,6 +135,7 @@ async function run(
         continue;
       }
       meter?.limit.before(meter.prices.get(cell.variantId) ?? 0);
+      const finish = job?.start({ case: c.id, variant: variant.id });
       const start = performance.now();
       let outcome: TrialOutcome;
       let checks: Array<Check> = [];
@@ -157,6 +169,10 @@ async function run(
         };
       }
       storage.saveTrial({ ...cell, outcome }, checks);
+      finish?.(
+        outcome.status === "timed_out" ? "failed" : outcome.status,
+        outcome.status === "completed" ? outcome.metrics : undefined,
+      );
       print(`${key}: ${outcome.status}`);
       if (outcome.status === "completed") {
         meter?.limit.record(outcome.metrics);
@@ -168,11 +184,24 @@ async function run(
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(concurrency, cells.length) }, worker));
+  const results = await Promise.allSettled(
+    Array.from({ length: Math.min(concurrency, cells.length) }, worker),
+  );
+  for (const r of results) {
+    if (r.status === "rejected") {
+      throw r.reason;
+    }
+  }
 }
 async function runIncrement(names: string, budget: number, dry: boolean) {
   const ids = unique(names.split(",").map(id), (v) => v);
+  job?.plan({ questions: ids, budgetUsd: budget });
   const { plan, suites } = increment(root, ids, budget);
+  job?.plan({
+    estimatedUsd: plan.estUsd,
+    cells: plan.cells,
+    votes: plan.groups.reduce((n, g) => n + g.judges.length, 0),
+  });
   print(JSON.stringify(plan, null, 2));
   if (plan.estUsd === null) {
     throw Error("Insufficient price history to budget a complete comparison.");
@@ -229,11 +258,21 @@ async function runIncrement(names: string, budget: number, dry: boolean) {
       return;
     }
     for (const { value, reference, charges } of panels) {
-      const count = await grade(office, storage, value, reference, 1, timeout, limits, {
-        limit,
-        prices: new Map(charges.map((j) => [j.judge, j.usd])),
-        variants: new Set(charges[0].variants),
-      });
+      const count = await grade(
+        office,
+        storage,
+        value,
+        reference,
+        1,
+        timeout,
+        limits,
+        {
+          limit,
+          prices: new Map(charges.map((j) => [j.judge, j.usd])),
+          variants: new Set(charges[0].variants),
+        },
+        job,
+      );
       print(`Recorded ${count} grades for ${value.id}`);
       if (limits.stops.size) {
         return;
@@ -316,6 +355,9 @@ async function main() {
     if (!allowed[command].split(" ").includes(flag)) {
       throw Error(`Unexpected --${flag} for ${command}`);
     }
+  }
+  if ((command === "run" || command === "grade") && !o["dry-run"]) {
+    job = startJob(root, command);
   }
   if (command === "serve") {
     const port = o.port ?? process.env.OFFICE_EVALS_PORT;
@@ -410,8 +452,16 @@ async function main() {
       );
       return;
     }
+    const storage = store(root, id(target));
+    const spec = storage.spec();
+    job?.plan({
+      runId: id(target),
+      panel: p.value.id,
+      suite: spec.suite,
+      questions: spec.questions ?? (spec.question ? [spec.question] : []),
+    });
     print(
-      `Recorded ${await grade(office, store(root, id(target)), p.value, p.reference, seed, timeout, limits)} grades`,
+      `Recorded ${await grade(office, storage, p.value, p.reference, seed, timeout, limits, undefined, job)} grades`,
     );
     return;
   }
@@ -479,4 +529,5 @@ try {
     );
     process.exitCode = 3;
   }
+  job?.end(limits.stops.size ? "quota_exhausted" : process.exitCode ? "failed" : "completed");
 }

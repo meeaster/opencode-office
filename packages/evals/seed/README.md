@@ -301,3 +301,21 @@ from the union of their judges, counting shared judges once.
 The planner counts only eligible judges when checking completed comparisons.
 It skips questions whose selected judges cannot provide a neutral vote for
 every required arm and budgets the full panel for new blind bundles.
+
+## Live jobs
+
+`GET /api/jobs` returns all running jobs and the ten most recent finished or
+stale jobs. Each `run` or `grade` execution creates one job; dry runs are
+read-only. Resuming creates a new job counting only pending work. A budgeted
+run keeps one job across its runs and grading phases. A cell is one subject
+trial; a vote in job progress is one judge request for a case, which can
+score several candidates. Only successful work increments `done`. Spending
+includes recorded API charges and subscription API equivalents; missing
+usage cannot be counted. Budget and estimate are null outside budgeted runs.
+
+The CLI publishes progress atomically at each transition and every ten seconds
+while active. A job ends as `completed`, `failed` or `quota_exhausted`.
+If a process disappears without finalizing, the reader shows `stale` after
+60 seconds without a heartbeat. History stays on disk. Subscribe to
+`/api/events` and refetch `/api/jobs` on `jobs` events or `/api/runs` on
+`runs` events. Both streams work before the first run.
