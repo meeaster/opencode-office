@@ -1,5 +1,6 @@
 mod api;
 mod jobs;
+mod models;
 mod table;
 use table::{Header, Table, short_model};
 mod questions;
@@ -30,6 +31,8 @@ struct State {
     info: bool,
     gaps: bool,
     criteria: bool,
+    group: Option<usize>,
+    metric: [usize; 2],
     jobs: Option<jobs::Jobs>,
     jobs_error: Option<String>,
     jobs_busy: bool,
@@ -88,6 +91,7 @@ impl State {
             self.info = false;
             self.gaps = false;
             self.criteria = false;
+            self.group = None;
             self.recent = false;
             self.panel = route
                 .split_once("?panel=")
@@ -228,6 +232,11 @@ fn title(name: &str) -> String {
 }
 fn panel_name(name: &str) -> String {
     match name {
+        "deepseek-max-calibration" => "DeepSeek · Max".into(),
+        "go-calibration" => "Go Cal".into(),
+        "judge-effort" => "Judge effort".into(),
+        "3family" => "3 families".into(),
+        "4family" => "4 families".into(),
         "google-calibration" => "Google Cal".into(),
         "astra-opus-v2" => "Astra + Opus v2".into(),
         "astra-opus" => "Astra + Opus".into(),
@@ -280,7 +289,13 @@ fn scores(mut page: El, run: &Run, results: &Results, selected: &str, w: f32, da
                                 .child(
                                     label(
                                         name,
-                                        if w < 340. { 12. } else { 14. },
+                                        if w < 340. {
+                                            12.
+                                        } else if group.len() == 3 {
+                                            13.
+                                        } else {
+                                            14.
+                                        },
                                         550.,
                                         if on { ink } else { c.text_base },
                                     )
@@ -314,9 +329,13 @@ fn scores(mut page: El, run: &Run, results: &Results, selected: &str, w: f32, da
                         .strip_prefix(&format!("{}-", short_model(model).to_lowercase()))
                 })
                 .unwrap_or(&v.name);
+            let name = name
+                .strip_prefix("high-")
+                .filter(|_| v.model.as_ref().is_some_and(|m| m.ends_with(" · high")))
+                .unwrap_or(name);
             let skill = if name == "no-skill" { "—" } else { name };
             let short = match &v.model {
-                Some(model) => format!("{} · {skill}", short_model(model)),
+                Some(model) => format!("{} · {skill}", table::compact(model)),
                 None => v.name.replace("no-skill", "—"),
             };
             let full = match &v.model {
@@ -367,7 +386,7 @@ fn judges(page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
     }
     let mut grid = Table::new(
         w,
-        106.,
+        126.,
         "Judge",
         vec![
             Header::new("Mean", "Mean score across runs"),
@@ -378,7 +397,7 @@ fn judges(page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
     );
     for judge in &audit.judges {
         grid.named(
-            short_model(&judge.display_name),
+            &table::compact(&judge.display_name),
             judge.display_name.clone(),
             vec![
                 decimal(judge.mean_score),
@@ -399,8 +418,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let w = width - if width < 370. { 20. } else { 36. };
     let mut bar = row().w_full().center_y();
     let section = s.route.split('/').next().unwrap_or("");
-    if matches!(section, "question" | "run" | "job") {
-        let target = if section == "run" {
+    if matches!(section, "question" | "run" | "job" | "model") {
+        let target = if section == "model" {
+            if s.route.starts_with("model/judge/") {
+                "models/judge"
+            } else {
+                "models"
+            }
+        } else if section == "run" {
             "runs"
         } else {
             "questions"
@@ -420,10 +445,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         for (name, path, width) in [
             ("Questions", "questions", 93.),
+            ("Models", "models", 76.),
             ("Runs", "runs", 60.),
-            ("Judges", "judges", 72.),
         ] {
-            let active = section == path || (section.is_empty() && path == "questions");
+            let active = section == path
+                || (section == "judges" && path == "models")
+                || (section.is_empty() && path == "questions");
             bar = bar.child(
                 col()
                     .w(width)
@@ -537,7 +564,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         page = match &s.data {
             Some(Page::Home(questions)) => questions::home(page, questions, dark),
             Some(Page::Question(answer)) => questions::detail(page, answer, w, dark, s),
-            Some(Page::Judges(audit)) => judges(page, audit, w, dark),
+            Some(Page::Models(index, audit)) => {
+                models::grid(page, index, audit.as_ref(), s, w, dark)
+            }
+            Some(Page::Profile(p)) => models::profile(page, p, w, dark),
             Some(Page::Runs(runs)) => {
                 if runs.is_empty() {
                     page = page.child(label("No runs yet", 16., 500., c.text_base).pt(24.));
@@ -636,6 +666,8 @@ pub fn start() {
         info: false,
         gaps: false,
         criteria: false,
+        group: None,
+        metric: [0, 0],
         jobs: None,
         jobs_error: None,
         jobs_busy: false,

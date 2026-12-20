@@ -39,6 +39,7 @@ struct Progress {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Work {
+    display_name: Option<String>,
     case: String,
     judge: Option<String>,
     variant: Option<String>,
@@ -74,6 +75,14 @@ impl Job {
     }
 
     fn target(&self) -> String {
+        if let Some(display) = self
+            .progress()
+            .running
+            .first()
+            .and_then(|v| v.display_name.as_ref())
+        {
+            return display.clone();
+        }
         let suite = self.suite.as_deref().unwrap_or_default();
         let id = if self.phase == "grading" {
             self.votes
@@ -234,9 +243,16 @@ impl Job {
                                         .grow(1.)
                                         .shrink()
                                         .child(
-                                            label(name(who), 15., 550., c.text_strong)
-                                                .w_full()
-                                                .wrap_anywhere(),
+                                            label(
+                                                work.display_name
+                                                    .clone()
+                                                    .unwrap_or_else(|| name(who)),
+                                                15.,
+                                                550.,
+                                                c.text_strong,
+                                            )
+                                            .w_full()
+                                            .wrap_anywhere(),
                                         )
                                         .child(
                                             label(&work.case, 13., 450., c.text_base)

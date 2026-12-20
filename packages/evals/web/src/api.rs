@@ -25,6 +25,7 @@ struct Report {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Variant {
+    display_name: Option<String>,
     variant: String,
     checks: usize,
     passed: usize,
@@ -35,17 +36,11 @@ struct Variant {
 
 #[derive(Deserialize)]
 struct Cost {
-    #[serde(default, rename = "byModel")]
-    models: Vec<CostModel>,
     usd: Option<f64>,
     billing: String,
     partial: bool,
 }
 
-#[derive(Deserialize)]
-struct CostModel {
-    model: String,
-}
 impl Cost {
     fn display(&self) -> String {
         let Some(usd) = self.usd else {
@@ -124,7 +119,6 @@ struct Vote {
 
 #[derive(Deserialize)]
 pub struct Audit {
-    models: Vec<Model>,
     pub judges: Vec<Calibration>,
 }
 #[derive(Deserialize)]
@@ -161,7 +155,7 @@ pub fn short<'a>(suite: &str, id: &'a str) -> &'a str {
 }
 
 impl Report {
-    fn results(self, run: &Run, models: &[Model]) -> Results {
+    fn results(self, run: &Run) -> Results {
         let variants: Vec<_> = run
             .variants
             .iter()
@@ -172,11 +166,7 @@ impl Report {
             .iter()
             .zip(&variants)
             .map(|(id, v)| Column {
-                model: v
-                    .and_then(|v| v.costs.as_ref())
-                    .and_then(|costs| costs.subject.models.first())
-                    .and_then(|m| models.iter().find(|item| item.model == m.model))
-                    .map(|m| m.display_name.clone()),
+                model: v.and_then(|v| v.display_name.clone()),
                 costs: None,
                 name: short(&run.suite, id).to_string(),
                 checks: v
@@ -272,6 +262,9 @@ pub(super) async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
 
 #[derive(Deserialize)]
 pub struct Summary {
+    pub decisions: Vec<crate::models::Verdict>,
+    #[serde(rename = "referenceStatus")]
+    pub reference_status: Option<String>,
     pub confidence: Confidence,
     pub leaning: Option<String>,
     #[serde(skip)]
@@ -361,6 +354,11 @@ pub struct Model {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
+    pub paired: Vec<crate::models::Paired>,
+    pub role: String,
+    pub decisions: Vec<crate::models::Verdict>,
+    #[serde(rename = "referenceStatus")]
+    pub reference_status: Option<String>,
     pub confidence: Confidence,
     pub leaning: Option<String>,
     pub next_increment: Option<Increment>,
@@ -412,7 +410,8 @@ pub enum Page {
     Question(Answer),
     Runs(Vec<Run>),
     Run(Run, Results),
-    Judges(Audit),
+    Models(crate::models::Index, Option<Audit>),
+    Profile(crate::models::Profile),
 }
 
 async fn answer(id: &str) -> Result<Answer, String> {
@@ -422,6 +421,19 @@ async fn answer(id: &str) -> Result<Answer, String> {
 
 pub async fn load(route: &str) -> Result<Page, String> {
     match route.split_once('/') {
+        Some(("model", tail)) => {
+            let (role, id) = tail.split_once('/').ok_or("Unknown profile")?;
+            if !matches!(role, "reviewer" | "judge")
+                || id.is_empty()
+                || id.contains('/')
+                || matches!(id, "." | "..")
+            {
+                return Err("Unknown profile".into());
+            }
+            get(&format!("./api/models/{id}?role={role}"))
+                .await
+                .map(Page::Profile)
+        }
         Some(("question", id)) => answer(id).await.map(Page::Question),
         Some(("run", id)) => {
             let runs: Vec<Run> = get("./api/runs").await?;
@@ -431,21 +443,30 @@ pub async fn load(route: &str) -> Result<Page, String> {
                 .ok_or("Run no longer available.")?;
             let id = js_sys::encode_uri_component(id);
             let report: Report = get(&format!("./api/runs/{id}")).await?;
-            let models = get::<Audit>("./api/audit")
-                .await
-                .map(|a| a.models)
-                .unwrap_or_default();
-            let results = report.results(&run, &models);
+            let results = report.results(&run);
             Ok(Page::Run(run, results))
         }
         _ => match route {
             "runs" => get("./api/runs").await.map(Page::Runs),
-            "judges" => get("./api/audit").await.map(Page::Judges),
+            "models" | "models/judge" | "judges" => {
+                let role = if route == "models" {
+                    "reviewer"
+                } else {
+                    "judge"
+                };
+                let index = get(&format!("./api/models?role={role}")).await?;
+                let audit = if route == "models" {
+                    None
+                } else {
+                    Some(get("./api/audit").await?)
+                };
+                Ok(Page::Models(index, audit))
+            }
             _ => {
                 let mut items: Vec<Summary> = get("./api/questions").await?;
                 // Summary headlines can contain model keys without their display names.
                 for item in &mut items {
-                    if item.status == "insufficient" {
+                    if item.status == "insufficient" && item.decisions.is_empty() {
                         item.detail = answer(&item.id).await.ok();
                     }
                 }

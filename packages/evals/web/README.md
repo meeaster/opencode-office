@@ -5,7 +5,20 @@ contains no evaluation data. **Questions** groups decisions by area. Tap a
 question to see the answer, pre-registered criteria, comparisons, missing
 evidence and the runs that contributed. Evidence links request the question’s
 first selected panel and indicate when it is unavailable. **Runs** lists all
-runs, newest first. **Judges** shows calibration across runs.
+runs, newest first.
+
+**Models** compares efforts within a role. Select **Reviewer** or **Judge**,
+then choose a measure. Tap a model × effort cell for its profile and the
+questions and runs behind it. The all-run calibration table is under
+**Models → Judge**. In compact labels, L, M and H stand for low, medium
+and high effort.
+
+Effort questions show one verdict per model. Tap a row to see paired
+values at each effort, or **Decision rule** to inspect the thresholds.
+Pending means there is too little evidence to choose. Provisional
+results include early leanings and comparisons using a draft reference key.
+Confidence applies to the comparison. Profiles show observed values, including
+reviews or votes that have no matching result at the other effort.
 
 **Running** appears above the questions while evaluations are active.
 Tap a job for progress, elapsed times, spend against budget and the latest

@@ -1,6 +1,6 @@
 use crate::{
     State, button,
-    table::{Header, Table, short_model},
+    table::{Header, Table, compact},
 };
 use crate::{
     api::{Answer, Summary},
@@ -55,7 +55,7 @@ pub fn cost_label<'a>(values: impl Iterator<Item = &'a str>) -> &'static str {
     }
 }
 
-fn price(value: Option<f64>, partial: bool) -> String {
+pub(super) fn price(value: Option<f64>, partial: bool) -> String {
     let mut result = match value {
         Some(v) if (0.001..1.).contains(&v) => format!("${v:.3}"),
         _ => money(value),
@@ -193,6 +193,10 @@ fn outlook(mut page: El, a: &Answer, dark: bool, info: bool) -> El {
         let caveat = "How stable the answer is with more of the same evidence — not proof the cases are representative.";
         page = page.child(label(caveat, 13., 450., c.text_base).w_full().wrap().pt(6.));
     }
+    next_step(page, a, dark)
+}
+fn next_step(mut page: El, a: &Answer, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
     if let Some(step) = &a.next_increment {
         let reviews = if step.cells == 1 { "review" } else { "reviews" };
         let caption = match (step.cells, step.est_usd) {
@@ -232,7 +236,11 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
         for q in items {
             let mut meta = row().w_full().center_y().gap(8.).child(
                 label(
-                    confidence(q.leaning.as_deref(), q.confidence.value),
+                    if q.decisions.is_empty() {
+                        confidence(q.leaning.as_deref(), q.confidence.value)
+                    } else {
+                        crate::models::summary(&q.decisions)
+                    },
                     14.,
                     600.,
                     c.text_strong,
@@ -273,10 +281,18 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
                         )
                         .child(
                             label(
-                                q.detail.as_ref().map_or_else(
-                                    || gap_text(&q.headline),
-                                    |a| friendly(&q.headline, a),
-                                ),
+                                if !q.decisions.is_empty() {
+                                    if q.reference_status.as_deref() == Some("draft") {
+                                        "Judge · Draft".into()
+                                    } else {
+                                        "Effort by model".into()
+                                    }
+                                } else {
+                                    q.detail.as_ref().map_or_else(
+                                        || gap_text(&q.headline),
+                                        |a| friendly(&q.headline, a),
+                                    )
+                                },
                                 14.,
                                 450.,
                                 c.text_base,
@@ -320,10 +336,7 @@ fn comparison(page: El, a: &Answer, w: f32, dark: bool) -> El {
                 .collect::<Vec<_>>()
                 .join(", ");
             let (short, full) = if by == "model" {
-                (
-                    short_model(&a.display_name).to_string(),
-                    a.display_name.clone(),
-                )
+                (compact(&a.display_name), a.display_name.clone())
             } else {
                 let skill = if a.display_name == "none" {
                     "—"
@@ -331,7 +344,7 @@ fn comparison(page: El, a: &Answer, w: f32, dark: bool) -> El {
                     &a.display_name
                 };
                 let short = if a.models.len() == 1 {
-                    format!("{} · {skill}", short_model(&names))
+                    format!("{} · {skill}", compact(&names))
                 } else {
                     skill.to_string()
                 };
@@ -433,83 +446,90 @@ pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El
             .pt(16.)
             .pb(12.),
     );
-    if a.status != "insufficient" {
-        page = page.child(row().child(status(&a.status, dark, None)));
-    }
-    if let Some(answer) = a
-        .conclusion
-        .as_ref()
-        .or_else(|| (a.status != "insufficient").then_some(&a.headline))
-    {
-        page = page.child(body(&friendly(answer, a)).pt(6.));
-    }
-    page = page.child(body(&a.question.decision));
-    page = outlook(page, a, dark, state.info);
-    if !a.criteria.is_empty() {
-        let expand = a.criteria.len() > 1 || state.criteria;
-        if a.criteria.len() == 1 {
-            page = page.child(
-                button("Criterion")
-                    .w_full()
-                    .on_press(|s: &mut State| s.criteria = !s.criteria)
-                    .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .gap(8.)
-                            .child(label("Criterion", 15., 550., c.text_strong).grow(1.))
-                            .child(status(&a.criteria[0].result, dark, None))
-                            .child(label(
-                                if expand { "−" } else { "+" },
-                                19.,
-                                500.,
-                                c.text_base,
-                            )),
-                    ),
-            );
-        } else {
-            page = page.child(heading("Criteria", dark));
+    if !a.decisions.is_empty() {
+        page = crate::models::decisions(page, a, w, dark, state);
+        if a.next_increment.as_ref().is_some_and(|step| step.cells > 0) {
+            page = next_step(page, a, dark);
         }
-        if expand {
-            for criterion in &a.criteria {
-                let mut copy = col().w_full().py(12.).gap(6.).child(
-                    label(&criterion.text, 15., 550., c.text_strong)
+    } else {
+        if a.status != "insufficient" {
+            page = page.child(row().child(status(&a.status, dark, None)));
+        }
+        if let Some(answer) = a
+            .conclusion
+            .as_ref()
+            .or_else(|| (a.status != "insufficient").then_some(&a.headline))
+        {
+            page = page.child(body(&friendly(answer, a)).pt(6.));
+        }
+        page = page.child(body(&a.question.decision));
+        page = outlook(page, a, dark, state.info);
+        if !a.criteria.is_empty() {
+            let expand = a.criteria.len() > 1 || state.criteria;
+            if a.criteria.len() == 1 {
+                page = page.child(
+                    button("Criterion")
                         .w_full()
-                        .wrap(),
+                        .on_press(|s: &mut State| s.criteria = !s.criteria)
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(8.)
+                                .child(label("Criterion", 15., 550., c.text_strong).grow(1.))
+                                .child(status(&a.criteria[0].result, dark, None))
+                                .child(label(
+                                    if expand { "−" } else { "+" },
+                                    19.,
+                                    500.,
+                                    c.text_base,
+                                )),
+                        ),
                 );
-                if a.criteria.len() > 1 {
-                    let mut verdict = row().w_full().center_y().gap(10.).child(status(
-                        &criterion.result,
-                        dark,
-                        criterion.leaning.as_deref(),
-                    ));
-                    if let Some(rating) = &criterion.confidence {
-                        verdict = verdict.child(label(
-                            format!("{:.0}/100", rating.value),
-                            13.5,
-                            550.,
-                            c.text_base,
-                        ));
-                    }
-                    copy = copy.child(verdict);
-                }
-                if let Some(detail) = criterion
-                    .detail
-                    .as_deref()
-                    .filter(|t| !t.is_empty() && *t != "Not recorded for all required arms.")
-                {
-                    copy = copy.child(
-                        label(friendly(detail, a), 13.5, 450., c.text_base)
+            } else {
+                page = page.child(heading("Criteria", dark));
+            }
+            if expand {
+                for criterion in &a.criteria {
+                    let mut copy = col().w_full().py(12.).gap(6.).child(
+                        label(&criterion.text, 15., 550., c.text_strong)
                             .w_full()
-                            .wrap_anywhere(),
+                            .wrap(),
                     );
+                    if a.criteria.len() > 1 {
+                        let mut verdict = row().w_full().center_y().gap(10.).child(status(
+                            &criterion.result,
+                            dark,
+                            criterion.leaning.as_deref(),
+                        ));
+                        if let Some(rating) = &criterion.confidence {
+                            verdict = verdict.child(label(
+                                format!("{:.0}/100", rating.value),
+                                13.5,
+                                550.,
+                                c.text_base,
+                            ));
+                        }
+                        copy = copy.child(verdict);
+                    }
+                    if let Some(detail) = criterion
+                        .detail
+                        .as_deref()
+                        .filter(|t| !t.is_empty() && *t != "Not recorded for all required arms.")
+                    {
+                        copy = copy.child(
+                            label(friendly(detail, a), 13.5, 450., c.text_base)
+                                .w_full()
+                                .wrap_anywhere(),
+                        );
+                    }
+                    page = page.child(rule(dark)).child(copy);
                 }
-                page = page.child(rule(dark)).child(copy);
             }
         }
-    }
-    if !a.arms.is_empty() {
-        page = comparison(page, a, w, dark);
+        if !a.arms.is_empty() {
+            page = comparison(page, a, w, dark);
+        }
     }
     if !a.gaps.is_empty() {
         let total: Option<f64> = a.gaps.iter().map(|g| g.est_usd).sum();

@@ -120,19 +120,26 @@ impl Table {
         } else {
             row().h(height).w_full().center_y().child(text)
         };
-        let mut line = row().w(self.content).h(height).center_y();
-        for (i, (value, &width)) in values.into_iter().zip(&self.widths).enumerate() {
-            let ink = if highlights.as_ref().is_some_and(|flags| flags[i]) {
+        self.custom(left, height, |i, width| {
+            let ink = if highlights
+                .as_ref()
+                .is_some_and(|flags| flags.get(i) == Some(&true))
+            {
                 c.success.fg.mix(c.text_strong, 0.22)
             } else {
                 c.text_strong
             };
-            line = line.child(
-                label(value, 14., weight, ink)
-                    .w(width)
-                    .align(Align::Center)
-                    .truncate_fade(),
-            );
+            label(values.get(i).map_or("—", String::as_str), 14., weight, ink)
+                .w(width)
+                .align(Align::Center)
+                .truncate_fade()
+        });
+    }
+
+    pub fn custom(&mut self, left: El, height: f32, cell: impl Fn(usize, f32) -> El) {
+        let mut line = row().w(self.content).h(height).center_y();
+        for (i, &width) in self.widths.iter().enumerate() {
+            line = line.child(cell(i, width));
         }
         self.fixed.push_child(left).push_child(rule(self.dark));
         self.body.push_child(line).push_child(rule(self.dark));
@@ -154,4 +161,19 @@ impl Table {
 
 pub fn short_model(name: &str) -> &str {
     name.split_whitespace().next().unwrap_or(name)
+}
+
+pub fn compact(name: &str) -> String {
+    let Some((base, effort)) = name.rsplit_once(" · ") else {
+        return name.to_owned();
+    };
+    let level = match effort {
+        "medium" => "M",
+        "high" => "H",
+        "low" => "L",
+        "max" => "Max",
+        "unspecified" => "?",
+        other => other,
+    };
+    format!("{} · {level}", short_model(base))
 }
