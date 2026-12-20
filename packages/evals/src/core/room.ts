@@ -189,22 +189,37 @@ export class ReserveStop extends Error {
     return Error.isError(error) && error.name === "ReserveStop";
   }
 }
-export function admission(room: Room) {
+export type Projection = { item: Workload; settledAt: number | null };
+export function admission(room: Room, prior: ReadonlyArray<Projection> = []) {
   const projected = new Map<string, number>();
+  function usage(item: Workload, w: NonNullable<Room["providers"][number]["windows"]>[number]) {
+    const rate = w.fits.find((f) => f.model === item.model && f.role === item.role)?.percentPerUnit;
+    return rate === null || rate === undefined ? 1 : rate * item.count;
+  }
+  for (const p of room.providers) {
+    for (const w of p.windows ?? []) {
+      const active = prior.filter(
+        (r) =>
+          r.item.model.startsWith(p.provider + "/") &&
+          (r.settledAt === null || r.settledAt >= w.observedAt),
+      );
+      projected.set(
+        p.provider + "/" + w.window,
+        active.reduce((n, r) => n + usage(r.item, w), w.usedPercent),
+      );
+    }
+  }
   return (work: Array<Workload>, commit = true, now = room.asOf) => {
     const next = new Map(projected);
     for (const item of work) {
-      const { model, role, count } = item;
+      const { model } = item;
       const windows = room.providers.find((p) => model.startsWith(p.provider + "/"))?.windows ?? [];
       for (const w of windows) {
         if (w.rule === "quota") {
           continue;
         }
         const key = w.provider + "/" + w.window;
-        const rate = w.fits.find((f) => f.model === model && f.role === role)?.percentPerUnit;
-        const used =
-          (next.get(key) ?? w.usedPercent) +
-          (rate === null || rate === undefined ? 1 : rate * count);
+        const used = (next.get(key) ?? w.usedPercent) + usage(item, w);
         const forecast = allowance(w, now, used - w.usedPercent, room.limit);
         if (used > forecast.ceilingPercent) {
           return `${w.rule}: ${model} ${w.window}: ${w.usedPercent}% used, projected ${used.toFixed(2)}% exceeds ${forecast.ceilingPercent.toFixed(2)}%, nextStepAt=${forecast.nextStepAt}, nextFitsAt=${forecast.nextFitsAt}`;

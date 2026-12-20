@@ -1,3 +1,4 @@
+import { judgeUsage } from "../src/adapters/session-db.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -21,7 +22,12 @@ test("losing the stream keeps billed usage even before database projection", asy
  const data={sessionID:"ses_billed",cost:0.17,tokens:{input:42,output:5,reasoning:1,cache:{read:0,write:0}}};
  writer.enqueue("data: bad-json\\n\\n");
  emit("session.retry.scheduled",{sessionID:data.sessionID,error:{status:429}});
- emit("session.usage.updated",data);emit("session.step.ended",data);writer.close();
+ const early={...data,cost:0.02,tokens:{...data.tokens,input:4}};
+ const db=new (require("bun:sqlite").Database)(process.env.HOME+"/opencode.db");
+ db.exec("PRAGMA journal_mode=WAL;CREATE TABLE session_v2(id,parent_id);CREATE TABLE session_message(id,session_id,type,data);CREATE TABLE session_part(message_id,type,data);INSERT INTO session_v2 VALUES('ses_billed',NULL)");
+ db.run("INSERT INTO session_message VALUES('m','ses_billed','assistant',?)",[JSON.stringify(early)]);
+ db.run("INSERT INTO session_part VALUES('m','tool',?)",[JSON.stringify({name:"read",state:{status:"completed"}})]);
+ emit("session.usage.updated",data);emit("session.step.ended",early);writer.close();
  return Response.json({});
  }});
  console.log("server listening on "+server.url);`,
@@ -41,9 +47,27 @@ test("losing the stream keeps billed usage even before database projection", asy
     expect(signals).toEqual(["rate"]);
     expect(result).toMatchObject({
       status: "interrupted",
-      metrics: { reportedCost: 0.17, partial: true, tokens: { input: 42, output: 5 } },
+      metrics: {
+        toolCalls: 1,
+        reportedCost: 0.17,
+        partial: true,
+        tokens: { input: 42, output: 5 },
+      },
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("step usage adds without double-counting cumulative updates", () => {
+  const stream = judgeUsage("s", { providerID: "fixture", id: "m" });
+  const tokens = { input: 11, output: 1, reasoning: 0, cache: { read: 0, write: 0 } };
+  stream.update("session.step.ended", tokens, 0.1, "first");
+  stream.update("session.step.ended", tokens, 0.1, "first");
+  stream.update("session.usage.updated", tokens, 0.1);
+  stream.update("session.step.ended", tokens, 0.1);
+  expect(stream.snapshot("running", 2).metrics).toMatchObject({
+    tokens: { input: 22 },
+    reportedCost: 0.2,
+  });
 });

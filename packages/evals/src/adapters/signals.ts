@@ -177,7 +177,19 @@ export function captureWindows(
               .split("\n")
               .map((line) => parseWindow({ ...object(JSON.parse(line)), provider }))
           : [];
+    const prior = savedSignals(join(office, "evals"));
     for (const row of rows) {
+      if (
+        prior.some(
+          (p) =>
+            p.provider === row.provider &&
+            p.window === row.window &&
+            p.observedAt >= row.observedAt,
+        )
+      ) {
+        continue;
+      }
+      prior.push(row);
       atomic(
         join(office, "evals/runs/.signals", row.provider + "-" + row.window + ".json"),
         JSON.stringify(row),

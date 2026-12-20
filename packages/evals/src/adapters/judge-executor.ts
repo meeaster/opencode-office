@@ -1,3 +1,4 @@
+import { captureWindows } from "./signals.ts";
 import { protect, redact, safeOutput } from "./redaction.ts";
 import { supervised } from "./process.ts";
 import { temporaryRoot } from "./lifecycle.ts";
@@ -10,7 +11,7 @@ import type { Judge, Json } from "../core/types.ts";
 import { object, text } from "../core/parse.ts";
 import { judgeEnvironment, quotaSignal } from "./opencode.ts";
 import { monitor } from "./machine.ts";
-import { snapshot, liveJudge } from "./session-db.ts";
+import { snapshot, judgeUsage } from "./session-db.ts";
 import type { Snapshot } from "./session-db.ts";
 
 type Event = { type: string; data: Record<string, Json> };
@@ -147,7 +148,9 @@ async function open(
           if (typeof event.type !== "string" || !event.type.startsWith("session.")) {
             continue;
           }
-          if (!event.data || typeof event.data !== "object" || Array.isArray(event.data)) continue;
+          if (!event.data || typeof event.data !== "object" || Array.isArray(event.data)) {
+            continue;
+          }
           const data = event.data;
           if (typeof data.sessionID === "string") {
             listeners.get(data.sessionID)?.({ type: event.type, data });
@@ -186,7 +189,7 @@ async function open(
         if (!signal.aborted) {
           throw error;
         }
-        const metrics = liveJudge("", model, null, null, "failed", 0).metrics;
+        const metrics = judgeUsage("", model).snapshot("failed", 0).metrics;
         return {
           status: deadline.aborted ? ("timed_out" as const) : ("interrupted" as const),
           wallMs: Date.now() - started,
@@ -203,22 +206,13 @@ async function open(
         steps = 0,
         message = "",
         resetsAt: number | undefined,
-        rateReported = false,
-        tokens: Json = null,
-        cost: Json = null;
+        rateReported = false;
+      const stream = judgeUsage(sid, model);
       function publish(status: End | "running") {
         const state = status === "interrupted" ? "failed" : status;
-        const live = liveJudge(sid, model, tokens, cost, state, steps);
         const db =
           status === "running" ? undefined : snapshot(join(home, "opencode.db"), sid, state, steps);
-        const row = db?.sessions[0];
-        // A crash can leave the WAL behind the last streamed usage event.
-        const data =
-          db &&
-          row &&
-          (!db.metrics.partial || !tokens || Object.values(db.metrics.tokens).some((n) => n > 0))
-            ? db
-            : live;
+        const data = stream.snapshot(state, steps, db);
         if (status !== "completed" && status !== "running") {
           data.metrics.partial = true;
           if (!data.metrics.partialReasons.includes("Interrupted request")) {
@@ -226,7 +220,6 @@ async function open(
           }
         }
         const session = data.sessions[0];
-        session.metrics = data.metrics;
         if (status === "interrupted") {
           session.statusReason = "interrupted";
         }
@@ -261,8 +254,16 @@ async function open(
           case "session.usage.updated":
           case "session.step.ended":
             if (data.tokens) {
-              tokens = data.tokens;
-              cost = data.cost ?? 0;
+              try {
+                stream.update(
+                  type,
+                  data.tokens,
+                  data.cost ?? 0,
+                  typeof data.assistantMessageID === "string" ? data.assistantMessageID : undefined,
+                );
+              } catch {
+                break;
+              }
               publish("running");
             }
             break;
@@ -315,6 +316,7 @@ async function open(
       }
       listeners.delete(sid);
       const metrics = publish(status);
+      captureWindows(office, provider, home, join(home, "opencode.db"), sid);
       const common = { sessionId: sid, wallMs: Date.now() - started, metrics };
       if (status === "completed") {
         return { ...common, status, output };

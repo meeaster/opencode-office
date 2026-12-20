@@ -118,7 +118,7 @@ async function run(
       model: variant.model,
       usd: prices.get(key) ?? null,
       start: async () => {
-        await tracker?.start(variant.model, "review", 1);
+        using _reservation = await tracker?.start(variant.model, "review", 1);
         if (limits.stops.size || lifetime?.signal.aborted) {
           return;
         }
@@ -394,7 +394,9 @@ async function execute(
               job,
               tracker,
             );
-            if (recorded === false) judgeFailures++;
+            if (recorded === false) {
+              judgeFailures++;
+            }
             if (recorded) {
               print(`Recorded 1 grades for ${value.id}`);
             }
@@ -974,7 +976,7 @@ let reserveReason: string | undefined;
 try {
   await main();
   if (judgeFailures) {
-    diagnostic(`${judgeFailures} judge requests failed; partial results retained.\\n`);
+    diagnostic(`${judgeFailures} judge requests failed; partial results retained.\n`);
     process.exitCode = 1;
   }
 } catch (error) {

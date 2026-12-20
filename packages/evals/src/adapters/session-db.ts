@@ -258,19 +258,68 @@ export function isolatedRoot(path: string) {
   }
 }
 
-export function liveJudge(
+// The event stream reports both whole-session totals and individual steps.
+// Keep the projections separate: adding them would bill each step twice.
+type JudgeModel = { providerID: string; id: string; variant?: string };
+export function judgeUsage(sid: string, model: JudgeModel) {
+  let cumulative: UsageRow | undefined;
+  const steps = new Map<string, UsageRow>();
+  return {
+    update(
+      type: "session.usage.updated" | "session.step.ended",
+      tokens: Json,
+      cost: Json,
+      messageId?: string,
+    ) {
+      const row = usage(sid, JSON.stringify({ model, tokens, cost }), 0, 0);
+      if (type === "session.usage.updated") {
+        cumulative = row;
+      } else {
+        steps.set(messageId ?? String(steps.size), row);
+      }
+    },
+    snapshot(status: string, count: number, db?: Snapshot) {
+      const data =
+        db ?? liveJudge(sid, model, [...steps.values()].at(-1) ?? cumulative, status, count);
+      const { pricing, subscriptions } = sampledPricing();
+      const candidates = [data.metrics];
+      if (steps.size) {
+        candidates.push(summarizeSessionTree([...steps.values()], pricing, subscriptions));
+      }
+      if (cumulative) {
+        candidates.push(summarizeSessionTree([cumulative], pricing, subscriptions));
+      }
+      const total = (m: Snapshot["metrics"]) => Object.values(m.tokens).reduce((a, b) => a + b, 0);
+      const latest = candidates.reduce((a, b) => {
+        if (total(a) !== total(b)) {
+          return total(a) > total(b) ? a : b;
+        }
+        if (a.partial !== b.partial) {
+          return a.partial ? b : a;
+        }
+        return a.reportedCost >= b.reportedCost ? a : b;
+      });
+      const { toolCalls, errors, subagents } = data.metrics;
+      data.metrics = { ...latest, toolCalls, errors, subagents };
+      data.sessions[0].metrics = data.metrics;
+      return data;
+    },
+  };
+}
+function liveJudge(
   sid: string,
-  model: { providerID: string; id: string; variant?: string },
-  tokens: Json,
-  cost: Json,
+  model: JudgeModel,
+  latest: UsageRow | undefined,
   status: string,
   steps: number,
 ): Snapshot {
   const { pricing, subscriptions } = sampledPricing();
-  const row = usage(sid, JSON.stringify({ model, tokens, cost }), 0, 0);
+  const row = latest ?? usage(sid, JSON.stringify({ model }), 0, 0);
   const metrics = summarizeSessionTree([row], pricing, subscriptions);
   const used =
-    tokens && !metrics.partial ? Object.values(metrics.tokens).reduce((a, b) => a + b, 0) : null;
+    row.tokens && !metrics.partial
+      ? Object.values(metrics.tokens).reduce((a, b) => a + b, 0)
+      : null;
   const limit = pricing[model.providerID + "/" + model.id]?.context ?? null;
   const percent = used !== null && limit ? Math.round((100 * used) / limit) : null;
   return {

@@ -61,8 +61,9 @@ test("Go selects only allowance counters; Claude selects latest native window pe
         usedPercent: 10,
       },
     ]);
+    captureWindows(office, "claude-agent", office, path, "other");
     captureWindows(office, "claude-agent", office, path, "eval");
-    expect(savedSignals(join(office, "evals"))).toEqual(windows);
+    expect(savedSignals(join(office, "evals"))).toEqual(claudeWindows(path, "other"));
   } finally {
     rmSync(office, { recursive: true, force: true });
   }
@@ -200,4 +201,12 @@ test("Configured Go has no reserve on any window, including just after reset", (
       process.env.OFFICE_EVALS_RESERVE_OPENCODE_GO = previous;
     }
   }
+});
+
+test("refresh retains in-flight and not-yet-observed settlements per window", () => {
+  const item = { model: "openai/m", role: "vote" as const, count: 1 };
+  const room = headroom([window(69, 50)], [], [item], 51, 70);
+  expect(admission(room, [{ item, settledAt: null }])([item])).toContain("5h");
+  expect(admission(room, [{ item, settledAt: 51 }])([item])).toContain("5h");
+  expect(admission(room, [{ item, settledAt: 49 }])([item])).toBeNull();
 });

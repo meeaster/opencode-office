@@ -24,7 +24,7 @@ test("real server isolates concurrent tool-free judges, attributes usage and dra
     async fetch(request) {
       const raw = await request.text();
       const packet = JSON.parse(raw);
-      if (packet.tools?.length) {
+      if (Object.keys(packet.tools ?? {}).length) {
         return new Response("tools exposed", { status: 400 });
       }
       const names = raw.match(/marker-[a-z]+/g) ?? [];
@@ -110,6 +110,9 @@ test("real server isolates concurrent tool-free judges, attributes usage and dra
       expect(roots()).toHaveLength(1);
       const db = new Database(join(roots()[0][1], "opencode.db"), { readonly: true });
       try {
+        expect(
+          db.query("select count(*) as calls from session_part where type='tool'").get(),
+        ).toEqual({ calls: 0 });
         expect(db.query("select distinct title from session_v2").all()).toEqual([
           { title: "Judge" },
         ]);

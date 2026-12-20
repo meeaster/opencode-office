@@ -5,7 +5,7 @@ import { pricingContext } from "./pricing.ts";
 import { fits, sampler } from "./machine.ts";
 import { listJobs, atomic, files, listRuns, loadRuns } from "./store.ts";
 import { reservePolicy, headroom, admission, ReserveStop } from "../core/room.ts";
-import type { Sample, Workload, WindowReading } from "../core/room.ts";
+import type { Projection, Sample, Workload, WindowReading } from "../core/room.ts";
 import type { RunSnapshot } from "../core/audit.ts";
 import { list, object, positive, text } from "../core/parse.ts";
 
@@ -108,7 +108,7 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
   let reading: ReturnType<typeof readGo> | undefined;
   const { subscriptions } = pricingContext();
   const room = headroom(before, samples, models, startedAt, undefined, subscriptions);
-  const guards = new Map<string, ReturnType<typeof admission>>();
+  const projections: Array<Projection> = [];
   return {
     room,
     async start(model: string, role: Workload["role"], count: number) {
@@ -138,14 +138,12 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
         ...updated,
       ];
       const item = { model, role, count };
-      const key = JSON.stringify(
-        current.filter((w) => w.provider === provider).map((w) => [w.window, w.observedAt]),
+      const now = Date.now();
+      const guard = admission(
+        headroom(current, samples, models, now, undefined, subscriptions),
+        projections,
       );
-      const guard =
-        guards.get(key) ??
-        admission(headroom(current, samples, models, Date.now(), undefined, subscriptions));
-      guards.set(key, guard);
-      const stop = guard([item], true, Date.now());
+      const stop = guard([item]);
       if (stop) {
         throw new ReserveStop(stop);
       }
@@ -153,8 +151,15 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
       if (existing) {
         existing.count += count;
       } else {
-        work.push(item);
+        work.push({ ...item });
       }
+      const projection: Projection = { item, settledAt: null };
+      projections.push(projection);
+      return {
+        [Symbol.dispose]() {
+          projection.settledAt = Date.now();
+        },
+      };
     },
     async finish(complete: boolean) {
       if (!jobId) {

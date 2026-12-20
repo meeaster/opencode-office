@@ -123,7 +123,11 @@ export async function grade(
   const pair = "pairPrompt" in request;
   const { judge, unblind } = plan;
 
-  await room?.start(judge.model, "vote", pair ? 1 : request.bundle.candidates.length);
+  using _reservation = await room?.start(
+    judge.model,
+    "vote",
+    pair ? 1 : request.bundle.candidates.length,
+  );
   if (limits.stops.size) {
     return;
   }
