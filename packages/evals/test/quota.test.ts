@@ -1,3 +1,4 @@
+import { serveFixture } from "./judge-server.fixture.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { expect, test, afterEach } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -141,6 +142,7 @@ judges:
     writeFileSync(
       bin,
       `#!/usr/bin/env bun
+${serveFixture}
 import {appendFileSync} from "node:fs";
 const model=process.argv[process.argv.indexOf("--model")+1],mode=${JSON.stringify(mode)};
 const prompt=await Bun.stdin.text();
@@ -306,6 +308,7 @@ test("a pending judge is visible until the response arrives and malformed grades
   writeFileSync(
     bin,
     `#!/usr/bin/env bun
+${serveFixture}
  await Bun.stdin.text();
  await fetch("${gate.url}");
  console.log(JSON.stringify({type:"text",sessionID:"ses_bad",part:{text:"private malformed response"}}));`,

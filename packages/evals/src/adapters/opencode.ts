@@ -432,10 +432,34 @@ export function quotaSignal(source: "stdout" | "stderr", line: string) {
   }
 }
 
+export function judgeEnvironment(
+  home: string,
+  office: string,
+  model: string,
+  command: string,
+  cwd: string,
+) {
+  return isolated(
+    home,
+    office,
+    {
+      kind: "minimal",
+      judge: true,
+      skills: [],
+      instructions: [],
+      mcps: [],
+      projectConfig: "disable",
+    },
+    model,
+    command,
+    cwd,
+    60,
+  );
+}
 export async function invoke(
   office: string,
   cwd: string,
-  v: Variant & { environment: Environment & { judge?: true } },
+  v: Variant,
   prompt: string,
   seconds: number,
   onQuota?: (model: string) => void,
@@ -456,7 +480,7 @@ export async function invoke(
       "--format",
       "json",
       "--archived",
-      ...(e.judge ? ["--title", "Judge"] : []),
+
       "--model",
       v.model,
       ...(v.agent ? ["--agent", v.agent] : []),

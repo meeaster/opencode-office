@@ -1,3 +1,4 @@
+import type { Json } from "../core/types.ts";
 import type { Footprint } from "./machine.ts";
 import { Database } from "bun:sqlite";
 import { list, object } from "../core/parse.ts";
@@ -234,6 +235,8 @@ function readSnapshot(
 }
 export type Snapshot = NonNullable<ReturnType<typeof snapshot>> & {
   footprint?: Footprint;
+  firstTokenAt?: number | null;
+  serverId?: string;
 };
 export function metrics(path: string, session: string, rates?: Pricing) {
   return snapshot(path, session, "completed", 0, rates)?.metrics ?? summarizeSessionTree([], {});
@@ -253,4 +256,51 @@ export function isolatedRoot(path: string) {
   } catch {
     return undefined;
   }
+}
+
+export function liveJudge(
+  sid: string,
+  model: { providerID: string; id: string; variant?: string },
+  tokens: Json,
+  cost: Json,
+  status: string,
+  steps: number,
+): Snapshot {
+  const { pricing, subscriptions } = sampledPricing();
+  const row = usage(sid, JSON.stringify({ model, tokens, cost }), 0, 0);
+  const metrics = summarizeSessionTree([row], pricing, subscriptions);
+  const used =
+    tokens && !metrics.partial ? Object.values(metrics.tokens).reduce((a, b) => a + b, 0) : null;
+  const limit = pricing[model.providerID + "/" + model.id]?.context ?? null;
+  const percent = used !== null && limit ? Math.round((100 * used) / limit) : null;
+  return {
+    metrics,
+    sessions: [
+      {
+        startedAt: null,
+        endedAt: null,
+        sessionId: sid,
+        parentId: null,
+        rootId: sid,
+        status,
+        model: row.model ?? null,
+        steps,
+        metrics,
+        context: {
+          model: row.model ?? null,
+          used,
+          limit,
+          percent,
+          reason: percent === null ? "Usage or model limit unavailable" : null,
+        },
+        currentTool: null,
+        tools: [],
+        toolReason: "Tools disabled",
+        statusReason: null,
+        modelReason: null,
+        children: [],
+        subagents: { total: 0, running: 0 },
+      },
+    ],
+  };
 }

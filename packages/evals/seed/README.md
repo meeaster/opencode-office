@@ -704,3 +704,23 @@ Ordinary and pairwise judges use a fixed session title and deny all tools
 in their isolated OpenCode configuration. Reviews keep their configured tools.
 The judge-no-tools-v1 process revision is part of the prompt hash. Historical
 votes retain their original hashes and still count toward completed draws.
+
+### Shared judge execution
+
+The runner opens one private loopback OpenCode server per job, model
+(including effort) and agent, on first use. Each vote has its own session.
+The server must authenticate and open its event stream before receiving
+a prompt. Judges share a trust boundary, so this transport is restricted
+to tool-free judging. Reviews still use separate CLI runs and DB polling.
+
+Judge progress uses session events. The runner reconciles usage with the
+session database before removing the temporary home. A lost server leaves
+interrupted attempts with partial usage. The session API uses failed with
+statusReason interrupted. No interrupted output counts as a vote.
+
+Session rows and detail include nullable firstTokenAt (Unix milliseconds
+when the first token event was observed) and serverId. Count a shared
+server footprint only once per serverId. Its CPU, RSS and disk readings
+cover the entire process tree; tokens and cost remain per session. Once
+a model has shared-server measurements, its fit uses those instead of
+legacy process footprints. Confidence counts distinct measured servers.

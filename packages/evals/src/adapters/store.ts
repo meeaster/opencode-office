@@ -130,7 +130,12 @@ export function store(root: string, run: Id) {
     attempts: () =>
       records("attempts", (value) => {
         const row = object(value);
-        if (row.status !== "invalid" && row.status !== "failed" && row.status !== "timed_out") {
+        if (
+          row.status !== "interrupted" &&
+          row.status !== "invalid" &&
+          row.status !== "failed" &&
+          row.status !== "timed_out"
+        ) {
           throw Error("Invalid judge attempt");
         }
         return { ...parseGradePlan(row), status: row.status };
@@ -273,6 +278,8 @@ function parseSession(value: unknown): Job["sessions"][number] {
     c = object(s.context),
     a = object(s.subagents);
   return {
+    serverId: str(s.serverId),
+    firstTokenAt: nullable(s.firstTokenAt),
     footprint:
       s.footprint !== null
         ? {
@@ -503,6 +510,8 @@ export function startJob(root: string, kind: Job["kind"]) {
               ...s,
               startedAt: s.parentId ? s.startedAt : work.startedAt,
               endedAt: s.parentId ? s.endedAt : s.status === "running" ? null : observedAt,
+              serverId: data.serverId ?? null,
+              firstTokenAt: data.firstTokenAt ?? null,
               footprint: s.parentId ? null : (data.footprint ?? null),
               case: item.case,
               role: s.parentId ? "subagent" : "judge" in item ? "judge" : "review",

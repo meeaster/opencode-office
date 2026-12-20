@@ -1,3 +1,4 @@
+import { serveFixture } from "./judge-server.fixture.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
@@ -324,6 +325,7 @@ test.each([false, true])(
       writeFileSync(
         bin,
         `#!/usr/bin/env bun
+${serveFixture}
 import {Database} from "bun:sqlite";
 import {appendFileSync} from "node:fs";
 const prompt=await Bun.stdin.text(),model=process.argv[process.argv.indexOf("--model")+1];
@@ -503,17 +505,23 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       });
       expect(created.pairs()).toHaveLength(1);
       expect(listJobs(root).recent[0]).toMatchObject({ spentUsd: 0.01, state: "failed" });
+      // A completed judge must settle measured spend even when its estimate was low.
+      writeFileSync(bin, valid.replace("cost:0.01,", "cost:1.1,"));
+      expect(cli(...compare, "--seed", "10").exitCode).toBe(4);
+      expect(listJobs(root).recent[0]).toMatchObject({ spentUsd: 1.1, state: "budget_stopped" });
+      expect(created.pairs()).toHaveLength(2);
       writeFileSync(join(root, "questions/which.md"), raw.replace("minCases: 2", "minCases: 3"));
       writeFileSync(
         bin,
         `#!/usr/bin/env bun
+${serveFixture}
 import {appendFileSync} from "node:fs";
 appendFileSync(${JSON.stringify(log)},"stop\\n");
 console.error("HTTP 429");`,
       );
       expect(cli("run", "--question", "which", "--budget", "2").exitCode).toBe(3);
       expect(readFileSync(log, "utf8")).toBe(
-        "paid/b\npaid/a\npaid/j\npaid/j\npaid/j\npaid/j\nstop\n",
+        "paid/b\npaid/a\npaid/j\npaid/j\npaid/j\npaid/j\npaid/j\nstop\n",
       );
     } finally {
       rmSync(office, { recursive: true, force: true });

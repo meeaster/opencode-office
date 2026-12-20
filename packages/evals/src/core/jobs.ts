@@ -31,6 +31,8 @@ type VoteWork = Identity & { case: Id; judge: Id; startedAt: number };
 type Progress<T> = { planned: number; done: number; running: Array<T> };
 export type JobSession = Omit<Snapshot["sessions"][number], "tools"> & {
   footprint: Footprint | null;
+  serverId: string | null;
+  firstTokenAt: number | null;
   tools: Snapshot["sessions"][number]["tools"] | null;
   case: Id;
   role: string;

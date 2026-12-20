@@ -114,12 +114,15 @@ export function fits(s: Sample, jobs: Array<Job>) {
       v.status === "completed" &&
       v.footprint?.peakRssBytes &&
       (v.role === "judge" || v.role === "review")
-        ? [{ kind: v.role, model: v.model, f: v.footprint }]
+        ? [{ kind: v.role, model: v.model, f: v.footprint, server: v.serverId }]
         : [],
     ),
   );
   return [...Map.groupBy(samples, (v) => JSON.stringify([v.kind, v.model])).values()].map(
-    (rows) => {
+    (history) => {
+      const shared = history.filter((v) => v.server);
+      const rows = shared.length ? shared : history;
+      const samples = shared.length ? new Set(shared.map((v) => v.server)).size : rows.length;
       const { kind, model } = rows[0],
         provider = providerOf(model);
       const max = (key: keyof Footprint) => Math.max(...rows.map((v) => v.f[key]));
@@ -148,8 +151,8 @@ export function fits(s: Sample, jobs: Array<Job>) {
       return {
         kind,
         model,
-        samples: rows.length,
-        confidence: rows.length >= 5 ? "ok" : "low",
+        samples,
+        confidence: samples >= 5 ? "ok" : "low",
         footprint,
         providerLimit: limit,
         parallel: s.pressure.length ? 0 : kind === "judge" ? limit : parallel,

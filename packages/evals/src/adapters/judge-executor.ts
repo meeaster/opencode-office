@@ -1,0 +1,368 @@
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { judgeKey } from "../core/votes.ts";
+import { providerOf } from "../core/quota.ts";
+import type { Judge, Json } from "../core/types.ts";
+import { object, text } from "../core/parse.ts";
+import { judgeEnvironment, quotaSignal } from "./opencode.ts";
+import { monitor } from "./machine.ts";
+import { snapshot, liveJudge } from "./session-db.ts";
+import type { Snapshot } from "./session-db.ts";
+
+type Event = { type: string; data: Record<string, Json> };
+type End = "completed" | "failed" | "interrupted" | "timed_out" | "quota_exhausted";
+type Request = {
+  judge: Judge;
+  prompt: string;
+  seconds: number;
+  observe?: (data: Snapshot) => void;
+};
+type Signals = {
+  cancel?: () => void;
+  quota: (model: string) => void;
+  rate: (model: string) => void;
+};
+
+async function open(
+  office: string,
+  judge: Judge,
+  signals: Signals,
+  stop: AbortSignal,
+  command: string,
+) {
+  const root = mkdtempSync("/tmp/opencode/eval-server-"),
+    home = join(root, "home"),
+    cwd = join(root, "work");
+  const serverId = crypto.randomUUID();
+  const lifetime = new AbortController();
+  const ready = Promise.withResolvers<void>();
+  const listeners = new Map<string, (e: Event) => void>();
+  const footprint = { peakRssBytes: 0, cpuSeconds: 0, diskBytes: 0 };
+  let terminate: (() => void) | undefined,
+    release: (() => void) | undefined,
+    exited = Promise.resolve();
+  function lost() {
+    if (lifetime.signal.aborted) {
+      return;
+    }
+    lifetime.abort();
+    terminate?.();
+    ready.resolve();
+    for (const notify of listeners.values()) {
+      notify({ type: "lost", data: {} });
+    }
+  }
+  async function close() {
+    stop.removeEventListener("abort", lost);
+    lost();
+    await exited;
+    release?.();
+    rmSync(root, { recursive: true, force: true });
+  }
+  try {
+    mkdirSync(cwd);
+    mkdirSync(home);
+    const env = await judgeEnvironment(home, office, judge.model, command, cwd);
+    stop.throwIfAborted();
+    const password = crypto.randomUUID();
+    const headers = {
+      Authorization: "Basic " + Buffer.from("opencode:" + password).toString("base64"),
+      "Content-Type": "application/json",
+      "x-opencode-directory": cwd,
+    };
+    const child = spawn(command, ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
+      env: { ...env, OPENCODE_SERVER_PASSWORD: password },
+      cwd,
+      detached: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const address = Promise.withResolvers<string>();
+    exited = new Promise<void>((resolve) => {
+      const finish = () => {
+        address.resolve("");
+        lost();
+        resolve();
+      };
+      child.once("error", finish);
+      child.once("exit", finish);
+    });
+    terminate = () => {
+      if (child.pid && child.exitCode === null && !child.signalCode) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      }
+    };
+    stop.addEventListener("abort", lost, { once: true });
+    if (child.pid) {
+      release = monitor(child.pid, [root], footprint);
+    }
+    const startup = setTimeout(lost, 15_000);
+    const lines = createInterface({ input: child.stdout });
+    lines.on("line", (line) => {
+      const url = /listening on (http:\/\/127\.0\.0\.1:\d+)\/?\s*$/.exec(line)?.[1];
+      if (url) {
+        address.resolve(url + "/api");
+      }
+    });
+    const base = await address.promise;
+    async function api(path: string, body?: unknown, signal = lifetime.signal) {
+      const response = await fetch(base + path, {
+        headers,
+        signal,
+        redirect: "error",
+        method: body ? "POST" : "GET",
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (!response.ok) {
+        throw Error("Judge API: HTTP " + response.status);
+      }
+      return response;
+    }
+    async function consume() {
+      const stream = await api("/event");
+      if (!stream.body) {
+        throw Error("Missing judge event stream");
+      }
+      let pending = "";
+      for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) {
+        const lines = (pending + chunk).split("\n");
+        pending = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.startsWith("data:")) {
+            continue;
+          }
+          const event = object(JSON.parse(line.slice(5)));
+          if (event.type === "server.connected") {
+            ready.resolve();
+            continue;
+          }
+          if (typeof event.type !== "string" || !event.type.startsWith("session.")) {
+            continue;
+          }
+          const data = object(event.data);
+          if (typeof data.sessionID === "string") {
+            listeners.get(data.sessionID)?.({ type: event.type, data });
+          }
+        }
+      }
+    }
+    void consume().then(lost, lost);
+    await ready.promise;
+    clearTimeout(startup);
+    if (lifetime.signal.aborted) {
+      throw Error("Judge server failed its startup check");
+    }
+    const provider = providerOf(judge.model);
+    const [id, variant] = judge.model.slice(provider.length + 1).split("#");
+    const model = { providerID: provider, id, variant };
+    async function run({ prompt, seconds, observe }: Request) {
+      const started = Date.now(),
+        deadline = AbortSignal.timeout(seconds * 1000);
+      const signal = AbortSignal.any([deadline, lifetime.signal]);
+      let created;
+      try {
+        created = object(
+          await (
+            await api("/session", { title: "Judge", model, agent: judge.agent }, signal)
+          ).json(),
+        );
+      } catch (error) {
+        if (!signal.aborted) {
+          throw error;
+        }
+        const metrics = liveJudge("", model, null, null, "failed", 0).metrics;
+        return {
+          status: deadline.aborted ? ("timed_out" as const) : ("interrupted" as const),
+          wallMs: Date.now() - started,
+          metrics,
+          sessionId: undefined,
+        };
+      }
+      const sid = text(object(created.data).id, "session");
+      const path = "/session/" + encodeURIComponent(sid);
+      const ended = Promise.withResolvers<End>();
+      let lastDelta = 0,
+        output = "",
+        firstTokenAt: number | null = null,
+        steps = 0,
+        message = "",
+        tokens: Json = null,
+        cost: Json = null;
+      function publish(status: End | "running") {
+        const state = status === "interrupted" ? "failed" : status;
+        const live = liveJudge(sid, model, tokens, cost, state, steps);
+        const db =
+          status === "running" ? undefined : snapshot(join(home, "opencode.db"), sid, state, steps);
+        const row = db?.sessions[0];
+        // A crash can leave the WAL behind the last streamed usage event.
+        const data =
+          db &&
+          row &&
+          (!db.metrics.partial || !tokens || Object.values(db.metrics.tokens).some((n) => n > 0))
+            ? db
+            : live;
+        if (status !== "completed" && status !== "running") {
+          data.metrics.partial = true;
+          if (!data.metrics.partialReasons.includes("Interrupted request")) {
+            data.metrics.partialReasons.push("Interrupted request");
+          }
+        }
+        const session = data.sessions[0];
+        session.metrics = data.metrics;
+        if (status === "interrupted") {
+          session.statusReason = "interrupted";
+        }
+        observe?.({ ...data, firstTokenAt, serverId, footprint });
+        return data.metrics;
+      }
+      function receive({ type, data }: Event) {
+        switch (type) {
+          case "lost":
+          case "session.execution.interrupted":
+            ended.resolve("interrupted");
+            break;
+          case "session.step.started":
+            steps++;
+            publish("running");
+            break;
+          case "session.step.first-token":
+          case "session.text.delta":
+          case "session.reasoning.delta":
+            if (firstTokenAt === null || Date.now() - lastDelta >= 2000) {
+              lastDelta = Date.now();
+              firstTokenAt ??= lastDelta;
+              publish("running");
+            }
+            break;
+          case "session.text.ended":
+            if (typeof data.text === "string") {
+              output += data.text;
+            }
+            break;
+          case "session.usage.updated":
+          case "session.step.ended":
+            if (data.tokens) {
+              tokens = data.tokens;
+              cost = data.cost ?? 0;
+              publish("running");
+            }
+            break;
+          case "session.execution.succeeded":
+            ended.resolve("completed");
+            break;
+          case "session.retry.scheduled":
+          case "session.execution.failed":
+          case "session.step.failed": {
+            const reason = quotaSignal(
+              "stdout",
+              JSON.stringify({ type: "error", error: data.error }),
+            );
+            if (reason) {
+              if (!message && /429|rate.limit/i.test(reason + JSON.stringify(data.error))) {
+                signals.rate(judge.model);
+              }
+              message = reason;
+              signals.quota(judge.model);
+              ended.resolve("quota_exhausted");
+            } else if (type === "session.execution.failed") {
+              ended.resolve("failed");
+            }
+            break;
+          }
+        }
+      }
+      const abort = () => ended.resolve(deadline.aborted ? "timed_out" : "interrupted");
+      listeners.set(sid, receive);
+      signal.addEventListener("abort", abort, { once: true });
+      let status: End;
+      try {
+        publish("running");
+        await (await api(path + "/prompt", { text: prompt, delivery: "steer" }, signal)).text();
+        status = await ended.promise;
+      } catch {
+        status = deadline.aborted ? "timed_out" : "interrupted";
+      } finally {
+        listeners.delete(sid);
+        signal.removeEventListener("abort", abort);
+      }
+      if (
+        (status === "timed_out" || status === "quota_exhausted" || status === "interrupted") &&
+        !lifetime.signal.aborted
+      ) {
+        await api(path + "/interrupt", {}, AbortSignal.timeout(2000))
+          .then((r) => r.text())
+          .catch(lost);
+      }
+      const metrics = publish(status);
+      const common = { sessionId: sid, wallMs: Date.now() - started, metrics };
+      if (status === "completed") {
+        return { ...common, status, output };
+      }
+      if (status === "quota_exhausted") {
+        return { ...common, status, model: judge.model, provider, message };
+      }
+      return { ...common, status };
+    }
+    return { run, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+export function judgeExecutor(
+  office: string,
+  signals: Signals,
+  command = process.env.OFFICE_EVALS_OPENCODE_BIN || "opencode",
+) {
+  const servers = new Map<string, ReturnType<typeof open>>();
+  const stop = new AbortController();
+  const cancel = () => {
+    signals.cancel?.();
+    stop.abort();
+  };
+  const active = new Set<Promise<unknown>>();
+  return {
+    get cancelled() {
+      return stop.signal.aborted;
+    },
+    async run(request: Request) {
+      stop.signal.throwIfAborted();
+      const key = judgeKey(request.judge);
+      let server = servers.get(key);
+      if (!server) {
+        if (!servers.size) {
+          process.on("SIGINT", cancel);
+          process.on("SIGTERM", cancel);
+        }
+        mkdirSync("/tmp/opencode", { recursive: true, mode: 0o700 });
+        server = open(office, request.judge, signals, stop.signal, command);
+        servers.set(key, server);
+      }
+      const task = server.then((instance) => instance.run(request));
+      active.add(task);
+      try {
+        return await task;
+      } finally {
+        active.delete(task);
+      }
+    },
+    async [Symbol.asyncDispose]() {
+      stop.abort();
+      try {
+        await Promise.allSettled(active);
+        await Promise.all(
+          [...servers.values()].map(async (s) => (await s.catch(() => undefined))?.close()),
+        );
+      } finally {
+        process.off("SIGINT", cancel);
+        process.off("SIGTERM", cancel);
+      }
+    },
+  };
+}

@@ -30,6 +30,7 @@ import type { JobWriter, Store } from "./adapters/store.ts";
 import { pinCase, workspace } from "./adapters/workspace.ts";
 import { capture, invoke, validateEnvironment } from "./adapters/opencode.ts";
 import { runChecks } from "./adapters/checks.ts";
+import { judgeExecutor } from "./adapters/judge-executor.ts";
 import { grade, pendingGrades } from "./adapters/judges.ts";
 
 function print(line: string) {
@@ -37,6 +38,7 @@ function print(line: string) {
 }
 const limits = providerLimits();
 let job: JobWriter | undefined;
+let cancelled = false;
 const help = `office-eval validate <eval> [--variants v1,v2] [--panel name]
 office-eval run [eval] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--budget USD] [--dry-run]
@@ -271,11 +273,18 @@ async function execute(
       }),
     ),
   };
+  await using executor = judgeExecutor(office, {
+    quota: limits.block,
+    rate: (model) => dispatch.halve(model),
+    cancel: () => {
+      cancelled = true;
+    },
+  });
   const dispatch = dispatcher(limit, {
     limits: config,
     pressure: () => job?.pressure() ?? [],
     event: (b) => job?.backoff(b),
-    stopped: () => limits.stops.size > 0,
+    stopped: () => limits.stops.size > 0 || executor.cancelled,
   });
 
   if (dry) {
@@ -347,13 +356,12 @@ async function execute(
           usd: request.usd,
           start: async () => {
             const recorded = await grade(
-              office,
+              executor,
               storage,
               request,
               spec.timeout,
               limits,
               limit,
-              dispatch.halve,
               job,
               tracker,
             );
@@ -926,15 +934,21 @@ try {
     process.exitCode ||= 1;
   }
   job?.end(
-    limits.stops.size
-      ? "quota_stopped"
-      : process.exitCode === 5
-        ? "reserve_stopped"
-        : process.exitCode === 4
-          ? "budget_stopped"
-          : process.exitCode
-            ? "failed"
-            : "completed",
-    limits.stops.size ? "quota: " + [...limits.stops.keys()].join(", ") : reserveReason,
+    cancelled
+      ? "cancelled"
+      : limits.stops.size
+        ? "quota_stopped"
+        : process.exitCode === 5
+          ? "reserve_stopped"
+          : process.exitCode === 4
+            ? "budget_stopped"
+            : process.exitCode
+              ? "failed"
+              : "completed",
+    cancelled
+      ? "signal"
+      : limits.stops.size
+        ? "quota: " + [...limits.stops.keys()].join(", ")
+        : reserveReason,
   );
 }

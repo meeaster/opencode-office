@@ -661,10 +661,11 @@ test("session detail distinguishes a captured tool-less judge from pre-capture h
     expect(await detail()).toMatchObject({ role: "judge", tools: [], metrics: { toolCalls: 0 } });
     const final = snapshot(path, "ses_j", "completed", 1, {})!;
     const footprint = { peakRssBytes: 1_000_000, diskBytes: 250_000, cpuSeconds: 1.5 };
-    finish.observe({ ...final, footprint });
+    const shared = { serverId: "one-server", firstTokenAt: Date.now() };
+    finish.observe({ ...final, footprint, ...shared });
     finish("completed", final.metrics);
     job.end("cancelled");
-    expect(await detail()).toMatchObject({ status: "completed", tools: [], footprint });
+    expect(await detail()).toMatchObject({ status: "completed", tools: [], footprint, ...shared });
     expect(listJobs(root).recent[0]).toMatchObject({
       state: "cancelled",
       machinePeaks: { samples: 2 },

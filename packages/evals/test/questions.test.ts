@@ -1,3 +1,4 @@
+import { serveFixture } from "./judge-server.fixture.ts";
 import { decide, decisionHistory } from "../src/adapters/decisions.ts";
 import { audit } from "../src/core/audit.ts";
 import { modelName } from "../src/core/model-name.ts";
@@ -384,6 +385,7 @@ test("CLI, prefixed API and SSE share questions; bootstrap trials and new blind 
   writeFileSync(
     bin,
     `#!/usr/bin/env bun
+${serveFixture}
 const prompt=await Bun.stdin.text();
 let text="review";
 if(prompt.startsWith("Evaluate")){

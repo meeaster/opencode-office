@@ -1,3 +1,4 @@
+import { serveFixture } from "./judge-server.fixture.ts";
 import { expect, test, afterEach } from "bun:test";
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
@@ -169,7 +170,7 @@ test("CLI validates, dry runs, isolates providers, resumes, grades and promotes"
   const preload = join(office, "go.js");
   write(
     preload,
-    `globalThis.fetch=async()=>Response.json({usage:Object.fromEntries(["rolling","weekly","monthly"].map(key=>[key,{percent:10,resetsAt:new Date(Date.now()+60000).toISOString()}]))});`,
+    `const original=globalThis.fetch;globalThis.fetch=async(url,...args)=>String(url).startsWith("http://127.0.0.1:")?original(url,...args):Response.json({usage:Object.fromEntries(["rolling","weekly","monthly"].map(key=>[key,{percent:10,resetsAt:new Date(Date.now()+60000).toISOString()}]))});`,
   );
   function cli(...args: Array<string>) {
     return execFileSync(
@@ -209,6 +210,7 @@ test("CLI validates, dry runs, isolates providers, resumes, grades and promotes"
     bin,
     `#!/bin/sh
 set -eu
+if [ "$1" = serve ]; then exec bun "${join(office, "serve.ts")}" serve; fi
 case "$*" in *--standalone*) ;; *) exit 5;; esac
 test -z "\${OPENCODE_CONFIG_CONTENT:-}"
 test "$OPENCODE_DISABLE_PROJECT_CONFIG" = 1
@@ -236,6 +238,7 @@ fi
 `,
   );
   chmodSync(bin, 0o700);
+  write(join(office, "serve.ts"), serveFixture.replace("process.argv[1]", JSON.stringify(bin)));
   expect(cli("validate", "demo", "--variants", "plain", "--panel", "jury")).toContain("Valid");
   expect(
     JSON.parse(cli("run", "demo", "--variants", "plain", "--dry-run", "--reps", "2")),
