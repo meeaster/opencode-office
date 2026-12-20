@@ -1,4 +1,15 @@
-import { InputError, id, object, text, list, unique, positive, parseAxes, yaml } from "./parse.ts";
+import {
+  changeKind,
+  InputError,
+  id,
+  object,
+  text,
+  list,
+  unique,
+  positive,
+  parseAxes,
+  yaml,
+} from "./parse.ts";
 import type { Id } from "./types.ts";
 
 const measures = [
@@ -99,7 +110,7 @@ export function parseQuestion(raw: string) {
       value,
       "id title area purpose decision selector compare measures settle budget conclusion",
     );
-    const s = object(q.selector, "suite cases variants panel size");
+    const s = object(q.selector, "suite cases variants panel size changeKind");
     const range = s.size === undefined ? undefined : object(s.size, "min max");
     const size = range && {
       min: range.min === undefined ? 1 : positive(range.min, "min lines"),
@@ -125,7 +136,14 @@ export function parseQuestion(raw: string) {
       area: id(q.area),
       purpose: choice(q.purpose, ["choose", "guard", "calibrate", "learn"]),
       decision: text(q.decision, "decision"),
-      selector: { suite: id(s.suite), cases, variants, panel, size },
+      selector: {
+        suite: id(s.suite),
+        cases,
+        variants,
+        panel,
+        size,
+        changeKind: changeKind(s.changeKind),
+      },
       compare: { by: id(c.by), baseline: c.baseline === undefined ? undefined : id(c.baseline) },
       measures: items(
         q.measures,

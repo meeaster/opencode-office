@@ -266,7 +266,13 @@ test("arms combine matching runs without trial-key collisions, respect cases, ax
 test("size ranges are inclusive and apply to matching legacy snapshots only", () => {
   const r = run();
   const cases = spec.cases.map((c) => ({ ...c, size: c.id === "bug" ? 100 : 101 }));
-  const selector = { ...parseQuestion(raw).selector, size: { min: 100, max: 100 } };
+  const selector = {
+    suite: "demo",
+    cases: "all",
+    variants: ["a", "b"],
+    panel: "p",
+    size: { min: 100, max: 100 },
+  };
   const q = parseQuestion(documentFor([compare], { selector }));
   expect(summary(evaluateQuestion(q, [r], { ...catalog, cases })).evidence.trials).toBe(2);
   expect(summary(evaluateQuestion(q, [r], catalog)).evidence.trials).toBe(0);
@@ -737,4 +743,33 @@ test("legacy votes inherit only the pinned key; provenance is neutral but accept
   const matching = evaluateQuestion(q, [{ ...prior, grades: [...prior.grades, updated] }], current);
   expect(matching.arms[0].falseAlarmsPerClean).toBe(2);
   expect(matching.arms[0].judgeCostPerTrial).toBeCloseTo(0.02);
+});
+
+const kindSlice = (changeKind: string) =>
+  parseQuestion(
+    documentFor([threshold], {
+      selector: { suite: "demo", cases: "all", variants: ["a", "b"], panel: "p", changeKind },
+    }),
+  );
+
+test("changeKind selects matching clean controls for alarm rates and preserves explicit snapshot kinds", () => {
+  const r = run();
+  const cases = spec.cases.map((c) =>
+    parseCase({ ...c, changeKind: c.id === "clean" ? "tests" : "production" }),
+  );
+  const current = { ...catalog, cases };
+  const testSlice = evaluateQuestion(kindSlice("tests"), [r], current);
+  expect(testSlice.arms[0]).toMatchObject({ n: 1, falseAlarmsPerClean: 2 });
+  expect(
+    evaluateQuestion(kindSlice("production"), [r], current).arms[0].falseAlarmsPerClean,
+  ).toBeNull();
+  expect(evaluateQuestion(kindSlice("docs"), [r], current).arms).toHaveLength(0);
+  const docs = cases.map((c) => ({ ...c, changeKind: "docs" as const }));
+  expect(
+    evaluateQuestion(kindSlice("docs"), [{ ...r, spec: { ...spec, cases: docs } }], current).arms[0]
+      .n,
+  ).toBe(2);
+  expect(evaluateQuestion(kindSlice("tests"), [r], catalog).arms).toHaveLength(0);
+  expect(() => kindSlice("unknown")).toThrow();
+  expect(() => parseCase({ id: "x", prompt: "p", changeKind: "other" })).toThrow();
 });

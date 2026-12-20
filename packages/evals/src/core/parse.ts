@@ -222,8 +222,17 @@ export function findings(s: Record<string, Json>, expect?: Expectation): Finding
   }
   return { defects, falseAlarms, acceptable };
 }
+export function changeKind(value: unknown): Case["changeKind"] {
+  if (value === undefined || value === "production" || value === "tests" || value === "docs") {
+    return value;
+  }
+  return fail("Expected production, tests or docs");
+}
 export function parseCase(value: unknown): Case {
-  const c = object(value, "id prompt source workspace packets checks rubric expect size");
+  const c = object(
+    value,
+    "id prompt source workspace packets checks rubric expect size changeKind",
+  );
   const rubric = c.rubric === undefined ? undefined : object(c.rubric, "criteria notes");
   const criteria = rubric && list(rubric.criteria, (v) => text(v, "criterion"));
   if (criteria && !criteria.length) {
@@ -231,6 +240,7 @@ export function parseCase(value: unknown): Case {
   }
   return {
     id: id(c.id),
+    changeKind: changeKind(c.changeKind),
     size: c.size === undefined ? undefined : positive(c.size, "lines changed"),
     expect: c.expect === undefined ? undefined : expectation(c.expect),
     prompt: text(c.prompt, "prompt"),

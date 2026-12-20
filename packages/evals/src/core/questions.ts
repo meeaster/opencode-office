@@ -28,15 +28,23 @@ export function matches(q: Question, v: Variant) {
       );
 }
 export function includesCase(q: Question, task: Case) {
-  const { size, cases } = q.selector;
+  const { size, cases, changeKind } = q.selector;
   return (
+    (!changeKind || task.changeKind === changeKind) &&
     (cases === "all" || cases.includes(task.id)) &&
     (!size || (task.size !== undefined && task.size >= size.min && task.size <= size.max))
   );
 }
 export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
   const match = cases.find((c) => c.id === task.id && c.prompt === task.prompt);
-  return match ? { ...task, expect: match.expect, size: task.size ?? match.size } : task;
+  return match
+    ? {
+        ...task,
+        expect: match.expect,
+        changeKind: task.changeKind ?? match.changeKind,
+        size: task.size ?? match.size,
+      }
+    : task;
 }
 export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
   const rows: Array<Row> = [];
@@ -386,7 +394,7 @@ export function evaluateQuestion(
     required.has("judge_cost_per_trial") ||
     required.has("total_cost");
   const cases = new Set(
-    q.selector.cases === "all" || q.selector.size
+    q.selector.cases === "all" || q.selector.size || q.selector.changeKind
       ? [
           ...catalog.cases.flatMap((c) => (includesCase(q, c) ? [c.id] : [])),
           ...rows.map((r) => r.task.id),

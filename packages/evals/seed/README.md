@@ -191,6 +191,11 @@ conclusion: null
 `office-eval questions [id] [--format json]` reads all matching completed
 trials, including untagged runs. `run SUITE --variants ... --question ID`
 validates and tags the requested matrix. For automatic selection and grading, see Budgeted increments below.
+Set case `changeKind` to `production` for changes touching shipped code,
+`tests` for test-only changes, or `docs` for documentation-only changes.
+Optional `selector.changeKind` restricts evidence to that kind, including
+false-alarm rates. A missing kind can be filled from the same case ID and
+prompt. Unknown kinds are excluded from a filtered question.
 Set case `size` to additions plus deletions. Optional `selector.size: {min: 1,
 max: 200}` includes both endpoints and excludes cases without sizes.
 Use a case list or `all`, one panel ID or a list, and variant IDs or

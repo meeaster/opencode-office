@@ -24,6 +24,7 @@ export type Findings = { acceptable?: Array<Id> } & (
   | { defects: Array<{ id: Id; found: boolean }>; falseAlarms: Array<FalseAlarm> }
 );
 export type Case = {
+  changeKind?: "production" | "tests" | "docs";
   size?: number;
   expect?: Expectation;
   id: Id;
