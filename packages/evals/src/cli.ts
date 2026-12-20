@@ -22,7 +22,7 @@ import { audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
 import { startEvalServer } from "./adapters/server.ts";
 import { forecast, wallTime } from "./core/timing.ts";
 import type { TimedItem } from "./core/timing.ts";
-import { startJob, listRuns, loadRuns, store } from "./adapters/store.ts";
+import { loadAuditRuns, startJob, listRuns, loadRuns, store } from "./adapters/store.ts";
 import type { JobWriter, Store } from "./adapters/store.ts";
 import { pinCase, workspace } from "./adapters/workspace.ts";
 import { capture, invoke, validateEnvironment } from "./adapters/opencode.ts";
@@ -517,7 +517,7 @@ async function main() {
     const filter = o.eval === undefined ? undefined : id(o.eval);
     const runs =
       o.runs === undefined ? listRuns(root) : unique(o.runs.split(",").map(id), (v) => v);
-    const summary = audit(loadRuns(root, runs, filter));
+    const summary = audit(loadAuditRuns(root, runs, filter));
     print(format === "md" ? formatAuditMarkdown(summary) : formatAuditJson(summary));
     return;
   }

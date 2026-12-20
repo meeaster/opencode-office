@@ -25,6 +25,8 @@ import {
   parseGrade,
 } from "../core/parse.ts";
 import {
+  realpathSync,
+  statSync,
   watch,
   existsSync,
   mkdirSync,
@@ -204,6 +206,29 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, evalId?: Id) {
   });
 }
 
+// Read only canonical review artifacts for the audit; never expose their content.
+export function loadAuditRuns(root: string, ids: ReadonlyArray<Id>, evalId?: Id) {
+  return loadRuns(root, ids, evalId).map((run) => {
+    const base = realpathSync(root);
+    const characters = new Map<string, number>();
+    for (const t of run.trials) {
+      const key = trialKey(t),
+        file = "artifacts/" + key + ".output";
+      if (t.outcome.status !== "completed" || t.outcome.outputPath !== file) {
+        continue;
+      }
+      const path = join(base, "runs", run.runId, file);
+      try {
+        if (realpathSync(path) === path && statSync(path).isFile()) {
+          characters.set(key, Array.from(readFileSync(path, "utf8")).length);
+        }
+      } catch {
+        continue;
+      }
+    }
+    return { ...run, characters };
+  });
+}
 function jobDir(root: string) {
   return join(root, "runs", ".jobs");
 }

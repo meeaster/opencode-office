@@ -1,3 +1,4 @@
+import { tendencies } from "./tendencies.ts";
 import type { GradePlan } from "./types.ts";
 import type { PairRecord } from "./pairs.ts";
 import { gradeKey } from "./blind.ts";
@@ -11,6 +12,7 @@ import type { Vote } from "./votes.ts";
 import type { Check, Panel, GradeRecord, Id, RunSpec, Trial } from "./types.ts";
 
 export type RunSnapshot = {
+  readonly characters?: ReadonlyMap<string, number>;
   readonly runId: Id;
   readonly spec: RunSpec;
   readonly trials: ReadonlyArray<Trial>;
@@ -60,7 +62,7 @@ export function consensusDelta(score: number, peers: Array<number>) {
   const peerMean = mean(peers);
   return peerMean === null ? null : score - peerMean;
 }
-function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
+function cells({ characters, runId, spec, trials, checks, grades }: RunSnapshot) {
   const variants = new Map(spec.variants.map((v) => [v.id, v.model]));
   const results = Map.groupBy(checks, (c) => c.trialKey);
   const votes = trialVotes(grades);
@@ -81,6 +83,7 @@ function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
       runId,
       eval: spec.eval,
       trial,
+      characters: characters?.get(key),
       key,
       model,
       task,
@@ -279,6 +282,11 @@ export function audit(runs: ReadonlyArray<RunSnapshot>) {
       counts.set(g.judge.model, n);
     }
   }
+  const judgeTendencies = tendencies(
+    new Map(rows.map((r) => [r.runId + "/" + r.key, r])),
+    runs.flatMap((r) => r.pairs ?? []).filter((v) => v.status === "completed"),
+    family,
+  );
   const observed = Map.groupBy(observations(rows), (r) => r.judge);
   const judges = [...new Set([...observed.keys(), ...counts.keys()])].map((model) => {
     const items = observed.get(model) ?? [];
@@ -287,6 +295,7 @@ export function audit(runs: ReadonlyArray<RunSnapshot>) {
     return {
       requests,
       invalid,
+      tendencies: judgeTendencies(model),
       invalidRate: requests ? invalid / requests : null,
       model,
       displayName: modelName(model),
@@ -357,6 +366,10 @@ export function formatAuditMarkdown({
     ...judges.map(
       (j) =>
         `- ${j.model}: ${j.votes} votes (${j.confidence}), invalid ${j.invalid}/${j.requests} (${pct(j.invalidRate)}), ${money(j.cost, j.costPerVote)} per vote, mean ${num(j.meanScore)}, leniency Δ ${num(j.leniencyDelta)}, peer MAE ${num(j.meanPeerMae)}, repeat drift ${num(j.selfConsistencyDrift)} (n=${j.repeatedCells}), family Δ ${j.familyBias.delta === null ? j.familyBias.status : num(j.familyBias.delta)} (${j.familyBias.sameVotes}/${j.familyBias.crossVotes} same/cross)`,
+    ),
+    ...judges.map(
+      ({ model, tendencies: t }) =>
+        `- ${model}: score/length r ${num(t.scoreLength.r)} (n=${t.scoreLength.n}), longer ${t.longer.yes}/${t.longer.n}, equal defects ${t.sameDefects.longer.yes}/${t.sameDefects.longer.n}, abstained ${t.abstention.yes}/${t.votes}, agrees with majority ${t.majority.yes}/${t.majority.n}`,
     ),
     ...judges.flatMap((j) =>
       j.peers

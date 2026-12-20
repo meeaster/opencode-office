@@ -9,7 +9,7 @@ import { trialKey } from "../src/core/matrix.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { id, parseCase, parseVariant } from "../src/core/parse.ts";
 import type { Trial, GradeRecord, Check } from "../src/core/types.ts";
-import { listRuns, store } from "../src/adapters/store.ts";
+import { loadAuditRuns, listRuns, store } from "../src/adapters/store.ts";
 
 const a = "anthropic/claude-a",
   b = "openai/gpt-b";
@@ -296,7 +296,73 @@ test("CLI discovers runs, intersects filters, validates input and leaves reports
       expect(cli(office, ...args).code).toBe(1);
     }
     expect(existsSync(join(root, "reports"))).toBe(false);
+    const file = store(root, runs[0].runId);
+    const t = runs[0].trials[0];
+    if (t.outcome.status !== "completed") {
+      throw Error("Expected completed trial");
+    }
+    const outputPath = file.artifact(trialKey(t), "output", "A🌲");
+    file.saveTrial({ ...t, outcome: { ...t.outcome, outputPath } }, []);
+    expect(loadAuditRuns(root, [runs[0].runId])[0].characters.get(trialKey(t))).toBe(2);
   } finally {
     rmSync(office, { recursive: true, force: true });
   }
+});
+
+test("judge tendencies unblind reversed sides, separate key versions and require a peer majority", () => {
+  const r = snapshot("pair", 1);
+  const [left, right] = r.trials.map((t) => r.runId + "/" + trialKey(t));
+  const g = grade(a, r.trials, [7, 10]);
+  if (g.status !== "completed") {
+    throw Error("Expected fixture scores");
+  }
+  const scores = g.scores.map((s) => ({ ...s, defects: [], falseAlarms: [] }));
+  const pair = (model: string, reverse: boolean, preference: "A" | "B" | "none", draw = 1) => ({
+    ...g,
+    draw,
+    judge: { model, id: id("judge") },
+    createdAt: 1,
+    wallMs: 1,
+    metrics: summarizeSessionTree([], {}),
+    sessionId: "s",
+    voteId: crypto.randomUUID(),
+    unblind: reverse ? { A: right, B: left } : { A: left, B: right },
+    result: {
+      preference,
+      reasons: "private",
+      whatsDifferent: "private",
+      differences: [],
+      falseAlarmIndexes: [],
+    },
+  });
+  const run = {
+    ...r,
+    characters: new Map(r.trials.map((t, i) => [trialKey(t), i + 1])),
+    grades: [{ ...g, scores }],
+    pairs: [
+      pair(a, false, "B"),
+      pair(b, true, "A"),
+      pair("other/m", false, "B"),
+      pair(a, true, "none", 2),
+      pair(b, false, "B", 2),
+      pair("other/m", false, "A", 2),
+    ],
+  };
+  const report = audit([run]).judges.find((j) => j.model === a)?.tendencies;
+  expect(report).toMatchObject({
+    scoreLength: { n: 2, r: 1 },
+    longer: { yes: 1, n: 1 },
+    ownFamily: { yes: 0, n: 1 },
+    abstention: { yes: 1, n: 2 },
+    sameDefects: { votes: 2 },
+    majority: { yes: 1, n: 1 },
+    agreement: [
+      { model: b, yes: 1, n: 2 },
+      { model: "other/m", yes: 1, n: 2 },
+    ],
+  });
+  expect(
+    audit([{ ...run, grades: [{ ...g, scores, answerKeyVersion: "stale" }] }]).judges[0].tendencies
+      .unknownDefects,
+  ).toBe(2);
 });

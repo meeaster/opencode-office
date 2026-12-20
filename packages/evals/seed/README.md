@@ -618,3 +618,22 @@ completed or error; an unavailable name, status or timestamp is null.
 No inputs, outputs, error messages or metadata are included. An empty list
 means no tools; null means the snapshot predates tool capture. GET /api/jobs
 omits the lists. Refresh detail on SSE jobs; final lists persist.
+
+### Judge tendencies
+GET /api/audit and `audit --format json` add `judges[].tendencies` per model
+and effort. Rates are {yes,n,rate} with null rate for n=0. `scoreLength`
+is {n,r}: Pearson correlation of review characters (Unicode code points)
+and the judge's mean ordinary score per trial. Missing artifacts are excluded.
+`votes` counts valid pair responses. `longer`, `moreAnnotated` and `ownFamily`
+count decisive preferences where arms differ in length, number of differences
+attributed by that judge, or provider family respectively. Annotations are
+not independent counts of all findings. `sameDefects` and `unequalDefects`
+split by identical found IDs versus different hit counts; `moreDefects`
+measures preference for higher recall. Require unanimous available ordinary
+defect annotations at the pair's answer-key version. Missing or conflicting
+annotations count as `unknownDefects`; equal counts with different IDs as
+`differentSets`. `abstention` counts none. `agreement[]` names the peer
+model and counts exact matches including none. `majority` requires at least
+two other judges and a strict majority. Match on both run-qualified trials,
+draw, answer key and process reference; unblind each vote before comparing.
+Descriptive only: these measures never change question verdicts.
