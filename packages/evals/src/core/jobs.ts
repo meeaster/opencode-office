@@ -1,3 +1,4 @@
+import type { Snapshot } from "../adapters/session-db.ts";
 import type { SessionTreeMetrics, Id } from "./types.ts";
 
 export type WorkEnd = "completed" | "failed" | "quota_exhausted";
@@ -6,7 +7,13 @@ type Identity = { model: string; displayName: string };
 type CellWork = Identity & { case: Id; variant: Id; startedAt: number };
 type VoteWork = Identity & { case: Id; judge: Id; startedAt: number };
 type Progress<T> = { planned: number; done: number; running: Array<T> };
+export type JobSession = Snapshot["sessions"][number] & {
+  case: Id;
+  role: string;
+  observedAt: number;
+};
 export type Job = {
+  sessions: Array<JobSession>;
   jobId: string;
   kind: "run" | "grade";
   pid: number;
@@ -29,6 +36,7 @@ export type Job = {
 export function newJob(kind: Job["kind"], jobId: string, pid: number, now: number): Job {
   return {
     kind,
+    sessions: [],
     jobId,
     pid,
     startedAt: now,

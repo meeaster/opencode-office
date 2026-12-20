@@ -146,6 +146,7 @@ export async function grade(
         prompt,
         timeout,
         limits.block,
+        finish?.observe,
       );
       if (result.status === "quota_exhausted") {
         if (pair) {

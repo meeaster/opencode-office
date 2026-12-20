@@ -107,7 +107,15 @@ async function run(
       try {
         const w = workspace(office, definitionDir, runId, "cell", c);
         try {
-          const result = await invoke(office, w.dir, variant, c.prompt, timeout, limits.block);
+          const result = await invoke(
+            office,
+            w.dir,
+            variant,
+            c.prompt,
+            timeout,
+            limits.block,
+            finish?.observe,
+          );
           usage = result.metrics;
           outcome = capture(result, (body) => storage.artifact(key, "output", body));
           if (outcome.status === "completed") {

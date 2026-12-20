@@ -1,3 +1,5 @@
+import { Database } from "bun:sqlite";
+import { snapshot } from "../src/adapters/session-db.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { eventChannel } from "../src/adapters/events.ts";
 import { afterEach, expect, test } from "bun:test";
@@ -484,6 +486,65 @@ test("eval details link default panel, answer key, setup coverage and history", 
     });
     expect((await get("/unknown")).status).toBe(404);
   } finally {
+    await server.stop(true);
+  }
+});
+
+test("WAL snapshots isolate live tools, post-compaction context and retained child usage", async () => {
+  const officeDir = fixture(),
+    root = join(officeDir, "evals"),
+    path = join(officeDir, "wal.db");
+  expect(snapshot(path, "ses_a", "running", 1)).toBeUndefined();
+  const db = new Database(path);
+  const server = startEvalServer({ officeDir, port: 0 }),
+    job = startJob(root, "run");
+  try {
+    db.exec(`PRAGMA journal_mode=WAL;
+ CREATE TABLE session_v2(id,parent_id,time_busy,time_idle,revert);
+ CREATE TABLE session_message(id,session_id,type,data,seq);
+ CREATE TABLE session_part(message_id,type,data);
+ INSERT INTO session_v2 VALUES('ses_a',NULL,1,NULL,NULL),('ses_b','ses_a',2,NULL,NULL);
+ INSERT INTO session_message VALUES('a','ses_a','assistant','{"cost":1}',1),('b','ses_a','compaction','{"status":"completed"}',2);
+ INSERT INTO session_part VALUES('c','tool','{"state":{"status":"running"},"tool":"read","input":"private"}');`);
+    const row = JSON.stringify({
+      model: { providerID: "p", id: "m", variant: "high" },
+      tokens: { input: 10, output: 4, reasoning: 1, cache: { read: 2, write: 3 } },
+      cost: 2,
+    });
+    db.run(
+      "INSERT INTO session_message VALUES('c','ses_a','assistant',?,3),('d','ses_b','assistant',?,1)",
+      [row, row],
+    );
+    db.exec("BEGIN IMMEDIATE;DELETE FROM session_part");
+    const live = snapshot(path, "ses_a", "running", 2, { "p/m": { context: 80 } })!;
+    expect(live.metrics.reportedCost).toBe(5);
+    const finish = job.start({ case: id("one"), variant: id("v"), model: "p/m#high" });
+    finish.observe(live);
+    const get = async () =>
+      await (await fetch(new URL("/api/jobs/" + job.jobId + "/sessions/ses_a", server.url))).json();
+    expect(await get()).toMatchObject({
+      context: { percent: 25 },
+      steps: 2,
+      currentTool: "read",
+      metrics: { toolCalls: 0, reportedCost: 3 },
+      subagents: { running: 1, total: 1 },
+      children: [{ model: "p/m#high", metrics: { reportedCost: 2 } }],
+    });
+    expect(JSON.stringify(listJobs(root))).not.toContain("private");
+    db.exec(
+      `COMMIT;UPDATE session_v2 SET time_idle=5;INSERT INTO session_message VALUES('e','ses_a','compaction','{"status":"completed"}',4)`,
+    );
+    finish.observe(snapshot(path, "ses_a", "completed", 2, {})!);
+    finish("completed", live.metrics);
+    job.end("completed");
+    expect(await get()).toMatchObject({
+      status: "completed",
+      context: { percent: null },
+      subagents: { running: 0 },
+    });
+  } finally {
+    job.end("completed");
+    db.close();
     await server.stop(true);
   }
 });

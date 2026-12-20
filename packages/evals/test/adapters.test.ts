@@ -139,7 +139,7 @@ test("SQLite reads descendants and counts tools without multiplying message toke
     `INSERT INTO session_message SELECT id,id,'assistant','{"tokens":{"input":10,"output":2,"reasoning":0,"cache":{"read":0,"write":0}},"cost":1}' FROM session_v2`,
   );
   db.run(
-    `INSERT INTO session_part VALUES ('c','tool','{}'),('c','tool','{"state":{"status":"error"}}')`,
+    `INSERT INTO session_part VALUES ('c','tool','{"state":{"status":"completed"}}'),('c','tool','{"state":{"status":"error"}}')`,
   );
   db.close();
   expect(metrics(path, "a", {})).toMatchObject({

@@ -1,3 +1,4 @@
+import type { Snapshot } from "./session-db.ts";
 import { installHook, captureWindows } from "./signals.ts";
 import { providerOf } from "../core/quota.ts";
 import { object } from "../core/parse.ts";
@@ -16,7 +17,7 @@ import { homedir } from "node:os";
 import type { Environment, Json, Variant, TrialOutcome } from "../core/types.ts";
 import { execute } from "./process.ts";
 import { hostDb, claudeModelsKey } from "./pricing.ts";
-import { metrics } from "./session-db.ts";
+import { isolatedRoot, snapshot, metrics } from "./session-db.ts";
 
 const config = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode");
 
@@ -432,8 +433,10 @@ export async function invoke(
   prompt: string,
   seconds: number,
   onQuota?: (model: string) => void,
+  observe?: (data: Snapshot) => void,
 ) {
   const e = v.environment;
+  let timer: ReturnType<typeof setInterval> | undefined;
   const home = e.kind === "minimal" ? mkdtempSync("/tmp/opencode/eval-home-") : undefined;
   try {
     const command = home ? process.env.OFFICE_EVALS_OPENCODE_BIN || "opencode" : "opencode";
@@ -455,7 +458,60 @@ export async function invoke(
     let message: string | undefined;
     let pending = "",
       diagnostics = "";
+    let sessionId: string | undefined, last: Snapshot | undefined;
+    const steps = new Set<string>();
+    const name = v.model.split("/").slice(1).join("/").split("#")[0];
+    const configLimit = customModel(provider, name).providers?.[provider]?.models[name]?.limit;
+    const custom = configLimit ? configLimit.context : undefined;
+    function sample(status: string) {
+      if (!sessionId && home) {
+        sessionId = isolatedRoot(env.OPENCODE_DB || "");
+      }
+      if (!sessionId) {
+        return;
+      }
+      const data = snapshot(
+        env.OPENCODE_DB || hostDb,
+        sessionId,
+        status,
+        steps.size,
+        undefined,
+        custom,
+      );
+      if (data) {
+        last = data;
+        observe?.(data);
+      } else if (last && status !== "running") {
+        last.metrics.partial = true;
+        last.metrics.partialReasons.push("Final snapshot unavailable");
+        for (const s of last.sessions) {
+          if (s.sessionId === sessionId) {
+            s.status = status;
+            s.metrics.partial = true;
+            s.metrics.partialReasons.push("Final snapshot unavailable");
+          }
+        }
+        observe?.(last);
+      }
+    }
+    if (observe && home) {
+      timer = setInterval(() => sample("running"), 2000);
+    }
     function detect(source: "stdout" | "stderr", line: string) {
+      if (source === "stdout") {
+        try {
+          const event = object(JSON.parse(line));
+          if (typeof event.sessionID === "string") {
+            sessionId ??= event.sessionID;
+          }
+          if (event.type === "step_finish") {
+            const part = object(event.part ?? {});
+            steps.add(typeof part.messageID === "string" ? part.messageID : String(steps.size));
+          }
+        } catch {
+          /* Truncated events are handled by the final parser. */
+        }
+      }
       if (!message) {
         message = quotaSignal(source, line);
         if (message) {
@@ -477,8 +533,7 @@ export async function invoke(
     if (pending) {
       detect("stdout", pending);
     }
-    let sessionId: string | undefined,
-      error = "",
+    let error = "",
       output = "";
     for (const line of result.stdout.split("\n")) {
       if (!line.trim()) {
@@ -503,9 +558,21 @@ export async function invoke(
         error = "Invalid OpenCode JSON stream";
       }
     }
+    if (home && !sessionId) {
+      sessionId = isolatedRoot(env.OPENCODE_DB || "");
+    }
     captureWindows(office, provider, home, env.OPENCODE_DB || hostDb, sessionId);
     const { wallMs, exitCode } = result;
-    const usage = metrics(env.OPENCODE_DB || hostDb, sessionId ?? "");
+    sample(
+      message
+        ? "quota_exhausted"
+        : result.timedOut
+          ? "timed_out"
+          : exitCode !== 0 || error
+            ? "failed"
+            : "completed",
+    );
+    const usage = last?.metrics ?? metrics(env.OPENCODE_DB || hostDb, sessionId ?? "");
     const partial = {
       sessionId,
       metrics: {
@@ -548,6 +615,7 @@ export async function invoke(
       metrics: usage,
     };
   } finally {
+    clearInterval(timer);
     if (home) {
       rmSync(home, { recursive: true, force: true });
     }

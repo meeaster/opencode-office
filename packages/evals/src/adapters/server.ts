@@ -6,7 +6,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
 import type { EvalApiDeps } from "../core/web-api.ts";
-import { listJobs, listRuns, loadRuns } from "./store.ts";
+import { jobSessions, listJobs, listRuns, loadRuns } from "./store.ts";
 import { eventChannel } from "./events.ts";
 import { object } from "../core/parse.ts";
 
@@ -16,6 +16,7 @@ function dependencies(officeDir: string): EvalApiDeps {
   return {
     evals: (key) => evalCatalog(root, key),
     room: () => roomReport(root),
+    sessions: (key) => jobSessions(root, key),
     jobs: () => listJobs(root),
     questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),

@@ -45,7 +45,9 @@ function catalog(encoded: string, claude?: string) {
       continue;
     }
     for (const item of s.models) {
-      const { id, cost } = object(item);
+      const { id, cost, limit } = object(item);
+      const context = rate(object(limit ?? {}).context);
+      pricing[`${provider}/${id}`] = { context };
       if (!Array.isArray(cost) || !cost.length) {
         continue;
       }
@@ -61,16 +63,19 @@ function catalog(encoded: string, claude?: string) {
             : [];
         })
         .sort((a, b) => a.above - b.above);
-      pricing[`${provider}/${id}`] = { ...prices(base), tiers };
+      pricing[`${provider}/${id}`] = { ...prices(base), tiers, context };
     }
   }
   const aliases = claude ? object(JSON.parse(claude)).models : [];
   if (Array.isArray(aliases)) {
     for (const alias of aliases) {
-      const { id, resolvedModel } = object(alias);
+      const { id, resolvedModel, contextWindow } = object(alias);
       const found = pricing[`anthropic/${resolvedModel ?? id}`];
-      if (found) {
-        pricing[`claude-agent/${id}`] = found;
+      if (found || contextWindow) {
+        pricing[`claude-agent/${id}`] = {
+          ...found,
+          context: rate(contextWindow) ?? found?.context,
+        };
       }
     }
   }

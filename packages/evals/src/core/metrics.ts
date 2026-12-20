@@ -10,7 +10,10 @@ export type UsageRow = {
   model?: string;
 };
 type Rate = Partial<Tokens>;
-export type Pricing = Record<string, Rate & { tiers?: Array<{ above: number; rates: Rate }> }>;
+export type Pricing = Record<
+  string,
+  Rate & { context?: number; tiers?: Array<{ above: number; rates: Rate }> }
+>;
 export type BillingConfig = ReadonlySet<string>;
 const subscriptions = new Set(["claude-agent", "google-ai-plan", "opencode-go"]);
 export function billingMode(model: string, extra: BillingConfig = new Set()) {

@@ -1,3 +1,4 @@
+import type { Snapshot } from "./session-db.ts";
 import type { GradePlan } from "../core/types.ts";
 import { pairKey, parsePair } from "../core/pairs.ts";
 import type { PairRecord } from "../core/pairs.ts";
@@ -11,6 +12,7 @@ import {
   text,
   list,
   object,
+  parseMetrics,
   parsePanel,
   id,
   parseSpec,
@@ -211,6 +213,41 @@ function parseProgress<T>(value: unknown, read: (item: Record<string, Json>) => 
 function workIdentity(v: Record<string, Json>) {
   return modelIdentity(text(v.model, "model"));
 }
+const str = (v: unknown) => (v === null ? null : text(v, "session field"));
+function parseSession(value: unknown): Job["sessions"][number] {
+  const s = object(value),
+    c = object(s.context),
+    a = object(s.subagents);
+  return {
+    sessionId: text(s.sessionId, "session"),
+    parentId: str(s.parentId),
+    rootId: text(s.rootId, "root"),
+    case: id(s.case),
+    role: text(s.role, "role"),
+    model: str(s.model),
+    observedAt: nonnegative(s.observedAt),
+    steps: nonnegative(s.steps),
+    status: str(s.status),
+    statusReason: str(s.statusReason),
+    modelReason: str(s.modelReason),
+    currentTool: str(s.currentTool),
+    toolReason: str(s.toolReason),
+    metrics: parseMetrics(s.metrics),
+    children: list(s.children, (v) => text(v, "child")),
+    subagents: { total: nonnegative(a.total), running: nullable(a.running) },
+    context: {
+      model: str(c.model),
+      used: nullable(c.used),
+      limit: nullable(c.limit),
+      percent: nullable(c.percent),
+      reason: str(c.reason),
+    },
+  };
+}
+export function jobSessions(root: string, key: Id) {
+  const path = join(jobDir(root), key + ".json");
+  return existsSync(path) ? parseJob(JSON.parse(readFileSync(path, "utf8"))).sessions : [];
+}
 function parseJob(value: unknown): Job {
   const j = object(value);
   const { kind, phase, state } = j;
@@ -231,6 +268,7 @@ function parseJob(value: unknown): Job {
   }
   return {
     jobId: id(j.jobId),
+    sessions: list(j.sessions, parseSession),
     kind,
     pid: j.pid,
     state,
@@ -286,7 +324,26 @@ export function startJob(root: string, kind: Job["kind"]) {
     start(item: { model: string; case: Id } & ({ variant: Id } | { judge: Id })) {
       const work = { ...item, ...modelIdentity(item.model), startedAt: Date.now() };
       publish({ work });
-      return (result: WorkEnd, metrics?: SessionTreeMetrics) => publish({ work, result, metrics });
+      return Object.assign(
+        (result: WorkEnd, metrics?: SessionTreeMetrics) => publish({ work, result, metrics }),
+        {
+          observe(this: void, data: Snapshot) {
+            const observedAt = Date.now();
+            const sessions = data.sessions.map((s) => ({
+              ...s,
+              case: item.case,
+              role: s.parentId ? "subagent" : "judge" in item ? "judge" : "review",
+              model: s.model ?? (s.parentId ? null : item.model),
+              observedAt,
+            }));
+            current.sessions = [
+              ...current.sessions.filter((s) => s.rootId !== sessions[0].rootId),
+              ...sessions,
+            ];
+            publish();
+          },
+        },
+      );
     },
     end(end: JobEnd, reason?: string) {
       clearInterval(timer);

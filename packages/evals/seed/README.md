@@ -557,3 +557,16 @@ An eval lives in `definitions/<id>/` with `cases/`, `checks/`, optional
 run history. Questions select an eval with `selector.eval`.
 
 Interrupted trials and quota grades retain partial usage. Failed and invalid judge attempts live in runs/<id>/attempts/ and do not count as votes.
+
+### Job sessions
+GET /api/jobs includes sessions[] per job. Each row has sessionId, rootId,
+parentId, role (review/judge/subagent), case, model (including effort), status,
+steps, observedAt (epoch ms), context:{model,used,limit,percent,reason},
+currentTool, toolReason, modelReason, statusReason, subagents:{running,total},
+children (direct IDs), metrics:{tokens:{input,output,reasoning,cacheRead,cacheWrite},
+toolCalls,reportedCost,estimatedCost,byModel,partial,partialReasons,errors,subagents}.
+GET /api/jobs/:id/sessions/:sid expands children to rows. Metrics are local;
+sum once across rows. spentUsd settles at request end. Polling is about 2s;
+SSE jobs invalidates the list and details. Final snapshots persist. Unknown
+readings are null. Busy/idle timestamps and running tool parts are projections;
+short transitions can be missed. Root steps count streamed completions.

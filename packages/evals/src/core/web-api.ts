@@ -1,7 +1,7 @@
 import type { Room } from "./room.ts";
 import { modelGrid } from "./profiles.ts";
 import { modelIdentity } from "./model-name.ts";
-import type { jobHistory } from "./jobs.ts";
+import type { JobSession, jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
 import type { QuestionDetail } from "./questions.ts";
 import { summary } from "./questions.ts";
@@ -15,6 +15,7 @@ export interface EvalApiDeps {
   evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
   decide?: (key: Id, value: unknown) => object;
   room?: () => Promise<Room>;
+  sessions?: (key: Id) => Array<JobSession>;
   jobs?: () => ReturnType<typeof jobHistory>;
   questions?: (target?: Id) => Array<QuestionDetail>;
   version?: () => string | undefined;
@@ -69,6 +70,14 @@ function filter(params: URLSearchParams, key: string) {
 }
 
 function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
+  const detail = /^\/api\/jobs\/([^/]+)\/sessions\/([^/]+)$/.exec(path);
+  if (detail) {
+    const all = deps.sessions?.(id(detail[1])) ?? [],
+      s = all.find((v) => v.sessionId === detail[2]);
+    return s
+      ? json({ ...s, children: all.filter((v) => v.parentId === s.sessionId) })
+      : error("Session not found", 404);
+  }
   if (path === "/api/jobs") {
     return json(deps.jobs?.() ?? { running: [], recent: [] });
   }
