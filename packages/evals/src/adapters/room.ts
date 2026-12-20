@@ -62,16 +62,31 @@ function known(runs: ReadonlyArray<RunSnapshot>, samples: Array<Sample>) {
   }
   return [...models.values()];
 }
-async function snapshot(root: string) {
-  return [...(await readGo()), ...savedSignals(root)];
+export function cachedUsage(read = readGo, now = Date.now) {
+  let cache: { expires: number; reading: ReturnType<typeof readGo> } | undefined;
+  return () => {
+    const at = now();
+    if (!cache || at >= cache.expires) cache = { expires: at + 60_000, reading: read() };
+    return cache.reading;
+  };
+}
+async function snapshot(root: string, usage = readGo) {
+  return [...(await usage()), ...savedSignals(root)];
 }
 const machineSample = sampler();
-export async function roomReport(root: string, runs = loadRuns(root, listRuns(root))) {
+export async function roomReport(
+  root: string,
+  runs = loadRuns(root, listRuns(root)),
+  usage = readGo,
+) {
   const samples = history(root);
-  const room = headroom(await snapshot(root), samples, known(runs, samples), Date.now());
+  const room = headroom(await snapshot(root, usage), samples, known(runs, samples), Date.now());
+  return { ...room, machine: machineReport(root) };
+}
+export function machineReport(root: string) {
   const s = machineSample(),
     jobs = listJobs(root);
-  return { ...room, machine: { ...s, fits: fits(s, [...jobs.running, ...jobs.recent]) } };
+  return { ...s, fits: fits(s, [...jobs.running, ...jobs.recent]) };
 }
 export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, jobId?: string) {
   const samples = history(root),

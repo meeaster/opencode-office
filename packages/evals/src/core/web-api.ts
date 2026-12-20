@@ -15,6 +15,7 @@ import type { Id } from "./types.ts";
 export interface EvalApiDeps {
   evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
   decide?: (key: Id, value: unknown) => object;
+  machine?: () => object;
   room?: () => Promise<Room>;
   sessions?: (key: Id) => Array<JobSession>;
   jobs?: () => ReturnType<typeof jobHistory>;
@@ -89,6 +90,7 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
         })
       : error("Session not found", 404);
   }
+  if (path === "/api/machine" && deps.machine) return json(deps.machine());
   if (path === "/api/jobs") {
     const { running, recent } = deps.jobs?.() ?? { running: [], recent: [] };
     const summaryRows = (jobs: typeof running) =>
@@ -225,6 +227,9 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "") {
       const url = new URL(request.url);
       const origin = request.headers.get("origin");
       if (
+        [...request.headers.keys()].some((name) =>
+          /^(?:forwarded$|x-forwarded-|tailscale-|via$|x-real-ip$)/i.test(name),
+        ) ||
         !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
         (origin !== null && origin !== url.origin) ||
         request.headers.get("content-type")?.split(";")[0] !== "application/json"

@@ -1,5 +1,5 @@
 import { evalCatalog } from "./catalog.ts";
-import { roomReport } from "./room.ts";
+import { cachedUsage, machineReport, roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
 import { questionDetails, recordDecision } from "./questions.ts";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -12,10 +12,12 @@ import { object } from "../core/parse.ts";
 
 function dependencies(officeDir: string): EvalApiDeps {
   const root = join(officeDir, "evals");
+  const usage = cachedUsage();
   const cache: QuestionCache = new Map();
   return {
     evals: (key) => evalCatalog(root, key),
-    room: () => roomReport(root),
+    room: () => roomReport(root, undefined, usage),
+    machine: () => machineReport(root),
     sessions: (key) => jobSessions(root, key),
     jobs: () => listJobs(root),
     questions: (target) => questionDetails(root, target, cache),
@@ -145,6 +147,8 @@ export function startEvalServer({
   webDir?: string;
   officeDir: string;
 }) {
+  if (host === "localhost") host = "127.0.0.1";
+  if (host !== "127.0.0.1" && host !== "::1") throw Error("Expected a loopback host");
   const prefix = normalizeBasePath(basePath);
   const deps = dependencies(officeDir);
   const root = webDir ? realpathSync(webDir) : undefined;
@@ -169,9 +173,7 @@ export function startEvalServer({
     deps.version = version;
   }
   deps.events = eventChannel(root, join(officeDir, "evals"), () => deps.version?.()).connect;
-  if (["127.0.0.1", "localhost", "::1"].includes(host)) {
-    deps.decide = (key, value) => recordDecision(join(officeDir, "evals"), key, value);
-  }
+  deps.decide = (key, value) => recordDecision(join(officeDir, "evals"), key, value);
   const handler = createEvalApi(deps, prefix);
   return Bun.serve({
     hostname: host,

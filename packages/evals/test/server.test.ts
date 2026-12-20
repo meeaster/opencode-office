@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { cachedUsage } from "../src/adapters/room.ts";
 import { snapshot } from "../src/adapters/session-db.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { eventChannel } from "../src/adapters/events.ts";
@@ -684,6 +685,65 @@ test("session detail distinguishes a captured tool-less judge from pre-capture h
   } finally {
     job.end("completed");
     db.close();
+    await server.stop(true);
+  }
+});
+
+test("private reports bind only to loopback; proxy headers disable decision writes even with local Host", async () => {
+  const officeDir = fixture();
+  for (const host of ["0.0.0.0", "::", "192.0.2.1", "example.org"])
+    expect(() => startEvalServer({ officeDir, host, port: 0 })).toThrow("loopback");
+  let writes = 0;
+  const api = createEvalApi({
+    listRuns: fail,
+    loadRun: fail,
+    loadAllRuns: fail,
+    decide: () => ({ writes: ++writes }),
+  });
+  const post = (extra: Record<string, string>) =>
+    api(
+      new Request("http://localhost/api/questions/demo/decisions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...extra },
+        body: "{}",
+      }),
+    );
+  for (const name of [
+    "Forwarded",
+    "X-Forwarded-Host",
+    "X-Forwarded-For",
+    "X-Forwarded-Proto",
+    "Tailscale-User-Login",
+    "Via",
+  ])
+    expect((await post({ [name]: "localhost" })).status).toBe(403);
+  expect((await post({})).status).toBe(201);
+  expect(writes).toBe(1);
+});
+test("machine samples need no provider access; room viewers share one Go reading per minute", async () => {
+  let now = 0,
+    calls = 0;
+  const usage = cachedUsage(
+    async () => {
+      calls++;
+      return [];
+    },
+    () => now,
+  );
+  await Promise.all([usage(), usage()]);
+  now = 59999;
+  await usage();
+  expect(calls).toBe(1);
+  now++;
+  await usage();
+  expect(calls).toBe(2);
+  const server = startEvalServer({ officeDir: fixture(), port: 0 });
+  try {
+    expect(await (await fetch(new URL("/api/machine", server.url))).json()).toMatchObject({
+      cores: expect.any(Number),
+      fits: [],
+    });
+  } finally {
     await server.stop(true);
   }
 });
