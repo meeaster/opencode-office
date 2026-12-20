@@ -1,4 +1,5 @@
 mod api;
+mod jobs;
 mod table;
 use table::{Header, Table, short_model};
 mod questions;
@@ -10,7 +11,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_name = watchEvalBuild)]
-    fn watch_build(notify: JsValue, refresh: JsValue);
+    fn watch_build(notify: JsValue, refresh: JsValue, jobs: JsValue);
     #[wasm_bindgen(js_name = evalNavigate)]
     fn navigate(route: &str, back: bool);
 }
@@ -29,6 +30,12 @@ struct State {
     info: bool,
     gaps: bool,
     criteria: bool,
+    jobs: Option<jobs::Jobs>,
+    jobs_error: Option<String>,
+    jobs_busy: bool,
+    jobs_pending: bool,
+    recent: bool,
+    clock: u64,
 }
 
 impl State {
@@ -38,6 +45,36 @@ impl State {
         } else {
             Some(value.to_owned())
         };
+    }
+    fn refresh_jobs(&mut self) {
+        if !matches!(self.route.as_str(), "" | "questions" | "runs")
+            && !self.route.starts_with("job/")
+        {
+            return;
+        }
+        if self.jobs_busy {
+            self.jobs_pending = true;
+            return;
+        }
+        self.jobs_busy = true;
+        let handle = self.handle.clone();
+        js_sys::futures::spawn_local(async move {
+            let result = api::get("./api/jobs").await;
+            handle.update(move |s, tx| {
+                tx.instant();
+                s.jobs_busy = false;
+                match result {
+                    Ok(jobs) => {
+                        s.jobs = Some(jobs);
+                        s.jobs_error = None;
+                    }
+                    Err(message) => s.jobs_error = Some(message),
+                }
+                if std::mem::take(&mut s.jobs_pending) {
+                    s.refresh_jobs();
+                }
+            });
+        });
     }
     fn refresh(&mut self) {
         let hash = web_sys::window()
@@ -51,6 +88,7 @@ impl State {
             self.info = false;
             self.gaps = false;
             self.criteria = false;
+            self.recent = false;
             self.panel = route
                 .split_once("?panel=")
                 .map(|(_, panel)| panel.to_owned())
@@ -60,9 +98,13 @@ impl State {
             self.pending_refresh = true;
             return;
         }
-        self.busy = true;
         self.error = None;
         self.sequence += 1;
+        self.refresh_jobs();
+        self.busy = !route.starts_with("job/");
+        if !self.busy {
+            return;
+        }
         let sequence = self.sequence;
         let handle = self.handle.clone();
         js_sys::futures::spawn_local(async move {
@@ -357,7 +399,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let w = width - if width < 370. { 20. } else { 36. };
     let mut bar = row().w_full().center_y();
     let section = s.route.split('/').next().unwrap_or("");
-    if matches!(section, "question" | "run") {
+    if matches!(section, "question" | "run" | "job") {
         let target = if section == "run" {
             "runs"
         } else {
@@ -475,52 +517,70 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .py(12.),
         );
     }
-    page = match &s.data {
-        Some(Page::Home(questions)) => questions::home(page, questions, dark),
-        Some(Page::Question(answer)) => questions::detail(page, answer, w, dark, s),
-        Some(Page::Judges(audit)) => judges(page, audit, w, dark),
-        Some(Page::Runs(runs)) => {
-            if runs.is_empty() {
-                page = page.child(label("No runs yet", 16., 500., c.text_base).pt(24.));
+    if let Some(id) = s.route.strip_prefix("job/") {
+        if let Some(message) = &s.jobs_error {
+            page = page.child(label(message, 14., 450., c.warning.fg).pt(10.));
+        }
+        if let Some(jobs) = &s.jobs {
+            page = jobs.detail(page, id, w, dark);
+        } else if s.jobs_busy {
+            page = page.child(label("Loading…", 15., 500., c.text_base).pt(22.));
+        }
+    } else {
+        if let Some(jobs) = &s.jobs {
+            match s.route.as_str() {
+                "" | "questions" => page = jobs.home(page, dark),
+                "runs" => page = jobs.recent(page, s.recent, dark),
+                _ => {}
             }
-            for run in runs {
+        }
+        page = match &s.data {
+            Some(Page::Home(questions)) => questions::home(page, questions, dark),
+            Some(Page::Question(answer)) => questions::detail(page, answer, w, dark, s),
+            Some(Page::Judges(audit)) => judges(page, audit, w, dark),
+            Some(Page::Runs(runs)) => {
+                if runs.is_empty() {
+                    page = page.child(label("No runs yet", 16., 500., c.text_base).pt(24.));
+                }
+                for run in runs {
+                    page = page
+                        .child(run_link(&run.run_id, Some(run), None, dark))
+                        .child(rule(dark));
+                }
+                page
+            }
+            Some(Page::Run(run, results)) => {
                 page = page
-                    .child(run_link(&run.run_id, Some(run), None, dark))
-                    .child(rule(dark));
+                    .child(
+                        label(
+                            title(&run.suite.replace('-', " ")),
+                            22.,
+                            650.,
+                            c.text_strong,
+                        )
+                        .pt(15.),
+                    )
+                    .child(
+                        label(
+                            format!(
+                                "{} · {}/{} trials",
+                                run_date(&run.run_id).unwrap_or_else(|| run.run_id.clone()),
+                                run.completed_trials,
+                                run.total_trials
+                            ),
+                            14.,
+                            450.,
+                            c.text_base,
+                        )
+                        .pt(4.)
+                        .pb(8.),
+                    );
+                scores(page, run, results, &s.panel, w, dark)
             }
-            page
-        }
-        Some(Page::Run(run, results)) => {
-            page = page
-                .child(
-                    label(
-                        title(&run.suite.replace('-', " ")),
-                        22.,
-                        650.,
-                        c.text_strong,
-                    )
-                    .pt(15.),
-                )
-                .child(
-                    label(
-                        format!(
-                            "{} · {}/{} trials",
-                            run_date(&run.run_id).unwrap_or_else(|| run.run_id.clone()),
-                            run.completed_trials,
-                            run.total_trials
-                        ),
-                        14.,
-                        450.,
-                        c.text_base,
-                    )
-                    .pt(4.)
-                    .pb(8.),
-                );
-            scores(page, run, results, &s.panel, w, dark)
-        }
-        None if s.busy => page.child(label("Loading…", 15., 500., c.text_base).pt(22.)),
-        None => page,
-    };
+            None if s.busy => page.child(label("Loading…", 15., 500., c.text_base).pt(22.)),
+            None => page,
+        };
+    }
     col()
         .w_full()
         .h_full()
@@ -547,6 +607,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     let app = App::new(AppSpec {
+        poll: Some(|s: &mut State, _, tx| {
+            if !s.jobs.as_ref().is_some_and(|j| j.ticking(&s.route)) {
+                return false;
+            }
+            let now = js_sys::Date::now() as u64;
+            tx.wake_after(std::time::Duration::from_millis(1000 - now % 1000));
+            let second = now / 1000;
+            std::mem::replace(&mut s.clock, second) != second
+        }),
         fonts: oc::FONTS,
         families: oc::FAMILIES,
         ..AppSpec::new("Office evaluations", (390., 800.), || unreachable!(), view)
@@ -567,10 +636,17 @@ pub fn start() {
         info: false,
         gaps: false,
         criteria: false,
+        jobs: None,
+        jobs_error: None,
+        jobs_busy: false,
+        jobs_pending: false,
+        recent: false,
+        clock: 0,
     })
     .on_ready(move |_| {
         let updates = handle.clone();
         let runs = handle.clone();
+        let jobs = handle.clone();
         let refresh = Closure::<dyn FnMut()>::new(move || {
             runs.update(|s, tx| {
                 tx.instant();
@@ -585,6 +661,8 @@ pub fn start() {
                 });
             }),
             refresh.into_js_value(),
+            Closure::<dyn FnMut()>::new(move || jobs.update(|s, _| s.refresh_jobs()))
+                .into_js_value(),
         );
         handle.update(|s, tx| {
             tx.instant();

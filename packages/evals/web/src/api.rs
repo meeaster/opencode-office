@@ -251,7 +251,7 @@ impl Report {
     }
 }
 
-async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
+pub(super) async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
     let network = || "Cannot reach the eval server.".to_owned();
     let request = web_sys::window().ok_or_else(network)?.fetch_with_str(url);
     let response = JsFuture::from(request)

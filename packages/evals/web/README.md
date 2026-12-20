@@ -7,6 +7,12 @@ evidence and the runs that contributed. Evidence links request the question’s
 first selected panel and indicate when it is unavailable. **Runs** lists all
 runs, newest first. **Judges** shows calibration across runs.
 
+**Running** appears above the questions while evaluations are active.
+Tap a job for progress, elapsed times, spend against budget and the latest
+event. The same view shows the outcome and links to questions and runs.
+**Runs → Recent jobs** reopens finished jobs while the server lists them.
+A stale job has stopped reporting and its process is gone.
+
 Confidence is the weakest criterion’s score out of 100. The bars show its
 history, oldest first. Both screens show the question direction supplied
 by the API alongside the overall score. The home page fetches details for
@@ -68,8 +74,11 @@ The viewer listens to `./api/events` (Server-Sent Events). A `version` event
 arrives on connection and after publication. **Update available** offers
 **Reload** without interrupting the current view. Returning to a visible tab
 also checks `./api/version` once. Both endpoints bypass caches. The server
-sends a heartbeat comment every 25 seconds. When their directories exist at
-connection time, `questions` and `runs` events refresh the visible page.
+sends a heartbeat comment every 25 seconds. Changes to runs and questions
+refresh the visible page. The question watcher needs the questions directory
+at connection time. Run and job watchers also detect newly created directories.
+On Home, Runs and job pages, a `jobs` event refreshes `./api/jobs`.
+Elapsed times advance locally while a running job is open.
 Reconnecting also requests fresh data. The last disconnect releases the
 shared watchers and timer.
 

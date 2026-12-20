@@ -32,7 +32,7 @@ fn status(value: &str, dark: bool, leaning: Option<&str>) -> El {
         .child(label(caption, 12.5, 600., ink))
 }
 
-fn money(amount: Option<f64>) -> String {
+pub(super) fn money(amount: Option<f64>) -> String {
     match amount {
         Some(v) if v > 0. && v < 0.005 => "<$0.01".into(),
         Some(v) => format!("${v:.2}"),

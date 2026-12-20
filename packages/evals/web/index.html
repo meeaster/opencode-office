@@ -21,7 +21,7 @@ let edge;
 addEventListener("touchstart", event => {
   const touch = event.touches[0];
   edge = event.touches.length === 1 && touch.clientX < 10 &&
-    history.state?.evalLink && /^#(question|run)\//.test(location.hash)
+    history.state?.evalLink && /^#(question|run|job)\//.test(location.hash)
     ? {x: touch.clientX, y: touch.clientY, hash: location.hash} : null;
 }, {capture: true, passive: true});
 addEventListener("touchcancel", () => edge = null, true);
@@ -33,7 +33,7 @@ addEventListener("touchend", event => {
   const dx = touch.clientX - start.x;
   if (dx > 72 && dx > 2 * Math.abs(touch.clientY - start.y)) history.back();
 }, true);
-globalThis.watchEvalBuild = (notify, refresh) => {
+globalThis.watchEvalBuild = (notify, refresh, jobs) => {
   addEventListener("hashchange", refresh);
   const events = new EventSource("./api/events");
   let notified = false;
@@ -44,6 +44,7 @@ globalThis.watchEvalBuild = (notify, refresh) => {
     notify();
   }
   events.addEventListener("version", event => version(JSON.parse(event.data)));
+  events.addEventListener("jobs", jobs);
   events.addEventListener("runs", refresh);
   events.addEventListener("questions", refresh);
   let reconnecting = false;
