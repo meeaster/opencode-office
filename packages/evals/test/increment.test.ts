@@ -1,3 +1,4 @@
+import { exhaustedProviders } from "../src/core/quota.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { expect, test } from "bun:test";
@@ -534,7 +535,7 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
 ${serveFixture}
 import {appendFileSync} from "node:fs";
 appendFileSync(${JSON.stringify(log)},"stop\\n");
-console.error("HTTP 429");`,
+console.error("HTTP 402");`,
       );
       expect(cli("run", "--question", "which", "--budget", "2").exitCode).toBe(3);
       expect(readFileSync(log, "utf8")).toBe(
@@ -632,7 +633,7 @@ test("planning counts eligible neutral judges only and avoids unjudgeable paired
   expect(plan.estUsd).toBe(0.38);
 });
 
-test("budget planning holds a quota-exhausted provider across panels until a later success", () => {
+test("budget planning holds a quota-exhausted provider across panels despite later success until release or reset", () => {
   const peer = { id: id("peer"), model: "other/reviewer" };
   const mixed = {
     ...input,
@@ -660,7 +661,11 @@ test("budget planning holds a quota-exhausted provider across panels until a lat
       2,
     );
   expect(plan(1).groups[0].judges.map((j) => j.judge)).toEqual([id("j")]);
-  expect(plan(3).groups[0].judges.map((j) => j.judge)).toEqual([id("peer"), id("j")]);
+  expect(plan(3).groups[0].judges.map((j) => j.judge)).toEqual([id("j")]);
+  const runs = [{ ...snapshot, grades: [{ ...stop, resetsAt: 50 }] }];
+  expect(exhaustedProviders(runs, new Map(), 49).has("other")).toBe(true);
+  expect(exhaustedProviders(runs, new Map(), 50).has("other")).toBe(false);
+  expect(exhaustedProviders(runs, new Map([["other", 3]]), 4).has("other")).toBe(false);
   const neutral = {
     ...mixed,
     questions: [parseQuestion(raw.replace("id: which", "id: which\njudgePolicy: cross-family"))],

@@ -19,18 +19,25 @@ test("losing the stream keeps billed usage even before database projection", asy
  if(path==="/api/event")return new Response(new ReadableStream({start(c){writer=c;emit("server.connected",{});}}),{headers:{"content-type":"text/event-stream"}});
  if(path==="/api/session")return Response.json({data:{id:"ses_billed"}});
  const data={sessionID:"ses_billed",cost:0.17,tokens:{input:42,output:5,reasoning:1,cache:{read:0,write:0}}};
+ emit("session.retry.scheduled",{sessionID:data.sessionID,error:{status:429}});
  emit("session.usage.updated",data);emit("session.step.ended",data);writer.close();
  return Response.json({});
  }});
  console.log("server listening on "+server.url);`,
       { mode: 0o700 },
     );
-    await using executor = judgeExecutor(dir, { rate: () => {}, quota: () => {} }, command);
+    const signals: Array<string> = [];
+    await using executor = judgeExecutor(
+      dir,
+      { rate: () => signals.push("rate"), quota: () => signals.push("quota") },
+      command,
+    );
     const result = await executor.run({
       judge: { id: id("local"), model: "fixture/demo" },
       prompt: "local",
       seconds: 2,
     });
+    expect(signals).toEqual(["rate"]);
     expect(result).toMatchObject({
       status: "interrupted",
       metrics: { reportedCost: 0.17, partial: true, tokens: { input: 42, output: 5 } },

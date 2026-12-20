@@ -376,6 +376,8 @@ async function isolated(
 // Keep raw provider responses (which can include request details) out of saved quota messages.
 export function quotaSignal(source: "stdout" | "stderr", line: string) {
   let text = line;
+  let rate = false;
+  let resetsAt: number | undefined;
   if (source === "stdout") {
     try {
       const event = object(JSON.parse(line));
@@ -385,6 +387,16 @@ export function quotaSignal(source: "stdout" | "stderr", line: string) {
       const error = fields(event.error);
       const data = fields(error.data);
       const response = fields(error.response);
+      const reset = error.resetsAt ?? data.resetsAt;
+      const ms =
+        typeof reset === "number"
+          ? reset < 1e12
+            ? reset * 1000
+            : reset
+          : typeof reset === "string"
+            ? Date.parse(reset)
+            : 0;
+      if (Number.isSafeInteger(ms) && ms > Date.now()) resetsAt = ms;
       for (const code of [
         error.status,
         error.statusCode,
@@ -392,17 +404,17 @@ export function quotaSignal(source: "stdout" | "stderr", line: string) {
         data.status,
         response.status,
       ]) {
-        if (code === 402 || code === 429 || code === "402" || code === "429") {
-          return `HTTP ${code}`;
-        }
+        if (code === 402 || code === "402")
+          return { kind: "quota" as const, message: "HTTP 402", resetsAt };
+        if (code === 429 || code === "429") rate = true;
       }
       if (
         typeof error.type === "string" &&
-        /^provider\.(quota|rate-limit|(?:free|go|budget|model-budget|chatgpt|chatgpt-workspace)-limit)$/.test(
+        /^provider\.(quota|(?:free|go|budget|model-budget|chatgpt|chatgpt-workspace)-limit)$/.test(
           error.type,
         )
       ) {
-        return error.type;
+        return { kind: "quota" as const, message: error.type, resetsAt };
       }
       text = [
         event.error,
@@ -425,16 +437,25 @@ export function quotaSignal(source: "stdout" | "stderr", line: string) {
     /(?:^|\b(?:HTTP(?:\/[\d.]+)?|status(?:\s*code)?|error|code)["']?\s*[:=]?\s*)(402|429)\b/im.exec(
       text,
     );
-  if (status) {
-    return `HTTP ${status[1]}`;
-  }
+  const normalized = text.replaceAll(/[-_]/g, " ");
   if (
-    /\b(?:quota(?:\s*(?:exceeded|exhausted))?|rate\s*limit(?:ed|ing|error)?|(?:usage|subscription|spend|budget)\s*limit|resource\s*exhausted|insufficient\s+credits?|credit balance is too low|too many requests|payment required)\b/i.test(
-      text.replaceAll(/[-_]/g, " "),
+    status?.[1] === "402" ||
+    /\b(?:quota (?:exceeded|exhausted)|exceeded (?:your )?(?:current )?quota|insufficient quota|(?:usage|subscription|spend|budget) limit|insufficient credits?|credit balance is too low|payment required)\b/i.test(
+      normalized,
     )
   ) {
-    return "Provider quota or rate limit";
+    return {
+      kind: "quota" as const,
+      message: status?.[1] === "402" ? "HTTP 402" : "Provider quota exhausted",
+      resetsAt,
+    };
   }
+  if (
+    rate ||
+    status?.[1] === "429" ||
+    /\b(?:rate\s*limit(?:ed|ing|error)?|too many requests|resource exhausted)\b/i.test(normalized)
+  )
+    return { kind: "rate" as const };
 }
 
 export function judgeEnvironment(
@@ -495,7 +516,7 @@ export async function invoke(
       ...(home ? ["--standalone"] : []),
     ];
     const provider = providerOf(v.model);
-    let message: string | undefined;
+    let message: string | undefined, resetsAt: number | undefined;
     let pending = "",
       diagnostics = "";
     let sessionId: string | undefined, last: Snapshot | undefined;
@@ -541,13 +562,10 @@ export async function invoke(
     if (observe && home) {
       timer = setInterval(() => sample("running"), 2000);
     }
-    let backedOff = false;
     function detect(source: "stdout" | "stderr", line: string) {
-      let firstRetry = false;
       if (source === "stdout") {
         try {
           const event = object(JSON.parse(line));
-          firstRetry = event.type === "retry" && event.attempt === 1;
           if (typeof event.sessionID === "string") {
             sessionId ??= event.sessionID;
           }
@@ -560,19 +578,11 @@ export async function invoke(
         }
       }
       if (!message) {
-        message = quotaSignal(source, line);
-        if (message) {
-          if (
-            /429|rate-limit/.test(message) ||
-            (/rate[-_ ]?limit|too many requests/i.test(line) && !line.includes("quota"))
-          ) {
-            onRate?.(v.model);
-            if (!backedOff && firstRetry && !/quota|exhausted/i.test(line) && onRate) {
-              backedOff = true;
-              message = undefined;
-              return false;
-            }
-          }
+        const event = quotaSignal(source, line);
+        if (event?.kind === "rate") onRate?.(v.model);
+        if (event?.kind === "quota") {
+          message = event.message;
+          resetsAt = event.resetsAt;
           onQuota?.(v.model);
         }
       }
@@ -657,6 +667,7 @@ export async function invoke(
         model: v.model,
         wallMs,
         message,
+        resetsAt,
       };
     }
     if (result.timedOut) {

@@ -1,3 +1,4 @@
+import { releaseQuota, quotaReleases } from "./adapters/store.ts";
 import { redact, safeOutput } from "./adapters/redaction.ts";
 import { jobLifetime, sweepOrphans } from "./adapters/lifecycle.ts";
 import { reviewLimit, providerLimit } from "./adapters/machine.ts";
@@ -60,6 +61,7 @@ office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
 office-eval questions [id] [--format md|json]
 office-eval decide <question> --group model --setting personal|work --choice high|medium --note text
 office-eval room
+office-eval release-quota <provider> (owner only)
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
 Live run and grade require --budget USD. Preview with --dry-run.
 Exit 5: reserve_stopped. Subscription reserve protected.
@@ -508,6 +510,7 @@ async function main() {
       o.resume !== undefined
         ? "resume case variants budget concurrency timeout dry-run"
         : "question variants reps case judges budget concurrency timeout dry-run",
+    "release-quota": "",
     grade: o.pairwise
       ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run"
       : "panel judges case variants budget process-ref seed dry-run",
@@ -517,6 +520,7 @@ async function main() {
   };
   if (
     !(
+      command === "release-quota" ||
       command === "room" ||
       command === "decide" ||
       command === "questions" ||
@@ -555,6 +559,10 @@ async function main() {
     lifetime = jobLifetime();
     sweepOrphans();
     job = startJob(root, command);
+  }
+  if (command === "release-quota") {
+    print(JSON.stringify(releaseQuota(root, id(target))));
+    return;
   }
   if (command === "room") {
     print(JSON.stringify(await roomReport(root), null, 2));
@@ -669,6 +677,7 @@ async function main() {
     {
       caseId,
       variants: selected,
+      releases: quotaReleases(root),
       judges,
       reps,
     },

@@ -36,7 +36,13 @@ type Bundle = {
 };
 const round = (value: number) => Math.round(value * 1e8) / 1e8;
 
-export type Filters = { caseId?: Id; variants?: Array<Id>; judges?: Array<string>; reps?: number };
+export type Filters = {
+  releases?: ReadonlyMap<string, number>;
+  caseId?: Id;
+  variants?: Array<Id>;
+  judges?: Array<string>;
+  reps?: number;
+};
 export function planner(
   history: ReadonlyArray<RunSnapshot>,
   pricing: Pricing,
@@ -49,7 +55,7 @@ export function planner(
     throw Error("Expected a positive USD budget");
   }
   const factor = guardFactor(history);
-  const blocked = exhaustedProviders(history);
+  const blocked = exhaustedProviders(history, filters.releases);
   const check = room ? admission(room) : undefined;
   const stops = new Set<string>();
   function available(model: string) {
@@ -75,7 +81,7 @@ export function planner(
   const reviewer = (v: Variant) =>
     available(v.model) && (!filters.variants || filters.variants.includes(v.id));
   const judge = (j: { model: string }) =>
-    available(j.model) && (!filters.judges || filters.judges.includes(j.model));
+    (!filters.judges || filters.judges.includes(j.model)) && available(j.model);
   const task = (key: Id) => !filters.caseId || filters.caseId === key;
   const cap = budget ?? Infinity;
   let total: number | null = 0;
@@ -449,8 +455,9 @@ export function planIncrement(
   history: ReadonlyArray<RunSnapshot>,
   pricing: Pricing,
   budget: number,
+  releases?: ReadonlyMap<string, number>,
 ) {
-  return questionPlan(inputs, planner(history, pricing, budget));
+  return questionPlan(inputs, planner(history, pricing, budget, { releases }));
 }
 export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
   const { cap: budget } = work;

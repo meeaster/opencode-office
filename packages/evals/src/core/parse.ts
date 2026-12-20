@@ -378,6 +378,11 @@ function interrupted(o: Record<string, Json>) {
     metrics: o.metrics === undefined ? undefined : parseMetrics(o.metrics),
   };
 }
+export function quotaTime(value: unknown) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    fail("Invalid quota timestamp");
+  return value;
+}
 export function quota(o: Record<string, Json>): QuotaExhausted {
   const provider = text(o.provider, "provider");
   const model = text(o.model, "model");
@@ -395,6 +400,7 @@ export function quota(o: Record<string, Json>): QuotaExhausted {
     model,
     wallMs: number(o.wallMs),
     message: text(o.message, "quota message"),
+    resetsAt: o.resetsAt === undefined ? undefined : quotaTime(o.resetsAt),
   };
 }
 function parseTokens(value: unknown) {

@@ -89,6 +89,7 @@ export type SessionTreeMetrics = {
 type Interrupted = { metrics?: SessionTreeMetrics; sessionId?: string };
 export type QuotaExhausted = Interrupted & {
   status: "quota_exhausted";
+  resetsAt?: number;
   provider: string;
   model: string;
   wallMs: number;

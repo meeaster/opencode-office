@@ -9,7 +9,7 @@ import { InputError, parseCase, parseVariant, parsePanel } from "../core/parse.t
 import type { Id } from "../core/types.ts";
 import { parseQuestion } from "../core/question-schema.ts";
 import { evaluateQuestion, matches } from "../core/questions.ts";
-import { listRuns, loadRuns, definitions, files } from "./store.ts";
+import { quotaReleases, listRuns, loadRuns, definitions, files } from "./store.ts";
 
 export function evalCases(root: string, evalId: Id) {
   const dir = join(root, "definitions", evalId);
@@ -107,6 +107,7 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
         runs,
         pricing,
         budget,
+        quotaReleases(root),
       );
       const { previous, records } = decisionHistory(root, q.id);
       const latest = new Map(

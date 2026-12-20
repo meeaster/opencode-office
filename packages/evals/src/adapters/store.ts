@@ -13,6 +13,7 @@ import { status, staleAfterMs, jobHistory, newJob, progress } from "../core/jobs
 import type { Job, JobEnd, JobPlan, WorkEnd } from "../core/jobs.ts";
 import { gradeKey } from "../core/blind.ts";
 import {
+  quotaTime,
   positive,
   yaml,
   unique,
@@ -163,13 +164,9 @@ export function store(root: string, run: Id) {
       );
     },
     saveGrade(g: GradeRecord) {
-      // Replace the quota marker atomically when the owner resumes the same vote.
+      // A late sibling must never overwrite a hold or superseded evidence.
       const key = new Bun.CryptoHasher("sha256").update(gradeKey(g)).digest("hex");
-      const path = join(dir, "grades", key + ".json");
-      const repeat =
-        existsSync(path) &&
-        parseGrade(JSON.parse(readFileSync(path, "utf8"))).status !== "quota_exhausted";
-      save("grades/" + key + (repeat ? "-" + crypto.randomUUID() : ""), {
+      save("grades/" + key + "-" + crypto.randomUUID(), {
         ...g,
         createdAt: g.createdAt === undefined ? Date.now() : g.createdAt,
       });
@@ -177,11 +174,7 @@ export function store(root: string, run: Id) {
     pairs: () => records("pairs", parsePair),
     savePair(record: PairRecord) {
       const key = pairKey(record);
-      const path = join(dir, "pairs", key + ".json");
-      const repeat =
-        existsSync(path) &&
-        parsePair(JSON.parse(readFileSync(path, "utf8"))).status === "completed";
-      save("pairs/" + key + (repeat ? "-" + crypto.randomUUID() : ""), parsePair(record));
+      save("pairs/" + key + "-" + crypto.randomUUID(), parsePair(record));
     },
     grades: () => records("grades", parseGrade),
     artifact(key: string, kind: "output" | "diff", body: string) {
@@ -640,4 +633,22 @@ export function watchResults(
     clearTimeout(timer);
     clearTimeout(expiry);
   };
+}
+
+export function quotaReleases(root: string) {
+  const folder = join(root, "runs/.quota-releases");
+  return new Map(
+    files(folder, ".json").map(
+      (file) =>
+        [
+          id(file.slice(0, -5)),
+          quotaTime(JSON.parse(readFileSync(join(folder, file), "utf8"))),
+        ] as const,
+    ),
+  );
+}
+export function releaseQuota(root: string, provider: Id) {
+  const at = Date.now();
+  atomic(join(root, "runs/.quota-releases", provider + ".json"), JSON.stringify(at));
+  return { provider, at };
 }

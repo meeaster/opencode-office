@@ -196,6 +196,8 @@ async function open(
         firstTokenAt: number | null = null,
         steps = 0,
         message = "",
+        resetsAt: number | undefined,
+        rateReported = false,
         tokens: Json = null,
         cost: Json = null;
       function publish(status: End | "running") {
@@ -232,6 +234,7 @@ async function open(
             ended.resolve("interrupted");
             break;
           case "session.step.started":
+            rateReported = false;
             steps++;
             publish("running");
             break;
@@ -267,11 +270,13 @@ async function open(
               "stdout",
               JSON.stringify({ type: "error", error: data.error }),
             );
-            if (reason) {
-              if (!message && /429|rate.limit/i.test(reason + JSON.stringify(data.error))) {
-                signals.rate(judge.model);
-              }
-              message = reason;
+            if (reason?.kind === "rate" && !rateReported) {
+              rateReported = true;
+              signals.rate(judge.model);
+            }
+            if (reason?.kind === "quota") {
+              message = reason.message;
+              resetsAt = reason.resetsAt;
               signals.quota(judge.model);
               ended.resolve("quota_exhausted");
             } else if (type === "session.execution.failed") {
@@ -309,7 +314,7 @@ async function open(
         return { ...common, status, output };
       }
       if (status === "quota_exhausted") {
-        return { ...common, status, model: judge.model, provider, message };
+        return { ...common, status, model: judge.model, provider, message, resetsAt };
       }
       return { ...common, status };
     }

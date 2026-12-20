@@ -26,7 +26,13 @@ test("OpenCode terminal errors and scheduled retries carry quota signals; normal
     nextRetryAt: 456,
     error: { type: "provider.rate-limit", message: "Slow down", status: 429, retryAfterMs: 2000 },
   };
-  expect(quotaSignal("stdout", JSON.stringify(retry))).toBe("HTTP 429");
+  expect(quotaSignal("stdout", JSON.stringify(retry))).toEqual({ kind: "rate" });
+  expect(
+    quotaSignal(
+      "stdout",
+      JSON.stringify({ ...retry, error: { status: 429, type: "provider.quota" } }),
+    ),
+  ).toMatchObject({ kind: "quota" });
   for (const error of [
     { type: "provider.quota", message: "Balance depleted" },
     { type: "provider.rate-limit", message: "Slow down" },
@@ -156,7 +162,7 @@ const prompt=await Bun.stdin.text();
 appendFileSync(${JSON.stringify(log)},model+"\\n");
 if(model.startsWith("limited/") && mode==="retry"){
   process.stdout.write('{"type":"retry","sessionID":"ses_example","attempt":2,"error":{"type":"provider.');
-  setTimeout(()=>console.log('rate-limit","status":429,"message":"private detail"}}'),5);
+  setTimeout(()=>console.log('quota","status":402,"message":"private detail"}}'),5);
   setTimeout(()=>appendFileSync(${JSON.stringify(log)},"RETRIED\\n"),1200);
 }else if(model.startsWith("limited/") && mode==="stderr"){
   const {Database}=await import("bun:sqlite");
@@ -183,8 +189,7 @@ if(model.startsWith("limited/") && mode==="retry"){
         "--config=/dev/null",
         join(import.meta.dir, "../src/cli.ts"),
         ...args,
-        "--budget",
-        "1",
+        ...(args[0] === "release-quota" ? [] : ["--budget", "1"]),
       ],
       {
         cwd: office,
@@ -296,6 +301,8 @@ test("judge stderr quota marks a whole bundle without scores; explicit grading s
   expect(s.grades()).toHaveLength(3);
   expect(s.grades().flatMap((g) => g.scores)).toHaveLength(4);
   expect(f.cli(...args).err).toContain("quota_exhausted");
+  expect(f.cli("release-quota", "limited").code).toBe(0);
+  expect(JSON.parse(f.cli(...args, "--dry-run").out)).toHaveLength(4);
 });
 
 test("a pending judge is visible until the response arrives and malformed grades finish failed", async () => {
