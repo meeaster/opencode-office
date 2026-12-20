@@ -1,4 +1,4 @@
-use crate::{api, jobs, quality, session};
+use crate::{api, jobs, session};
 use serde_json::{from_value, json};
 
 #[test]
@@ -18,32 +18,13 @@ fn unknown_job_and_phase_do_not_hide_other_jobs() {
     assert!(jobs.ticking());
 }
 #[test]
-fn new_status_is_distinct_from_insufficient_evidence() {
-    let summaries: Vec<api::Summary> = from_value(json!([{
-        "id":"trial","area":"testing","title":"Example","headline":"Result","status":"new_status",
-        "evidence":{"runs":0,"trials":0},"decisions":[],"leaning":"later","gaps":{"count":0,"billing":"sponsored"},
-        "confidence":{"value":0,"limitedBy":{"criterionId":"one","factor":"other"}}
-    }]))
+fn report_state_is_supplied_by_the_server() {
+    let summary: api::Summary = from_value(json!({
+        "id":"trial","area":"testing","title":"Example","headline":"Result","role":"reviewer",
+        "state":"Too early · leaning high","confidence":{"value":19}
+    }))
     .unwrap();
-    assert_eq!(summaries[0].status, api::Status::Unknown);
-    assert_eq!(summaries[0].gaps.billing, api::Billing::Unknown);
-}
-
-#[test]
-fn preference_and_owner_choice_are_independent() {
-    let side = json!({"share":0.5,"interval95":[0.1,0.9],"differences":{"meaningful":1,"critical":0},"seriousFalseAlarms":0});
-    let _: quality::Quality = from_value(json!({"winner":null,"groups":[{
-        "id":"group","armKey":"x","againstKey":"y","arm":side,"against":side,"none":0,"total":2,
-        "rating":{"result":"insufficient","confidence":{"value":12}},
-        "pairs":[{"caseId":"case","left":"x1","right":"y1","complete":false,"votes":[{
-            "judge":{"model":"provider/model#high"},"unblind":{"A":"y1","B":"x1"},
-            "preferred":"arm","whatsDifferent":"One finding","reasons":"Supported"
-        }]}]
-    }]}))
-    .unwrap();
-    let _: quality::Decision = from_value(json!({"version":2,"group":"overall",
-        "ownerDecision":{"setting":"work","choice":"y","at":"2026-01-01T00:00:00Z","note":"Lower cost"}
-    })).unwrap();
+    assert_eq!(summary.state, "Too early · leaning high");
 }
 
 #[test]

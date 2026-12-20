@@ -1,39 +1,12 @@
-use crate::api::{Billing, Factor, Leaning, Reference, Status};
 use crate::{
-    State, button,
-    table::{Header, Table, compact},
-};
-use crate::{
-    api::{Answer, Summary},
-    decimal, label, link, rule, run_link, title,
+    State,
+    api::{Answer, Billing, Role, Summary},
+    button, label, link, rule, run_link, title,
 };
 use rune::{El, col, el, row};
 use rune_theme_opencode as oc;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-
-pub(super) fn status(value: Status, dark: bool, leaning: Option<Leaning>) -> El {
-    let c = &oc::kit(dark).c;
-    let (caption, tone) = match value {
-        Status::Met => ("Met", c.success.fg),
-        Status::NotMet => ("Not met", c.danger.fg),
-        Status::Answered => ("Answered", c.info.fg),
-        Status::Mixed => ("Mixed", c.info.fg),
-        Status::Insufficient => ("Insufficient", c.warning.fg),
-        Status::Unknown => ("Unknown", c.text_base),
-    };
-    let caption = match (value, direction(leaning)) {
-        (Status::Insufficient, Some(d)) => format!("{caption} · leaning {d}"),
-        _ => caption.to_string(),
-    };
-    let ink = tone.mix(c.text_strong, if dark { 0.22 } else { 0.43 });
-    el().px(8.)
-        .h(24.)
-        .radius(6.)
-        .center()
-        .fill(c.bg_base.mix(tone, if dark { 0.14 } else { 0.09 }))
-        .child(label(caption, 12.5, 600., ink))
-}
 
 pub(super) fn money(amount: Option<f64>) -> String {
     match amount {
@@ -69,537 +42,282 @@ pub(super) fn price(value: Option<f64>, partial: bool) -> String {
     result
 }
 
-fn direction(value: Option<Leaning>) -> Option<&'static str> {
-    match value {
-        Some(Leaning::TowardMet) => Some("yes"),
-        Some(Leaning::TowardNotMet) => Some("no"),
-        _ => None,
-    }
+pub(super) fn heading(name: &str, dark: bool) -> El {
+    label(name, 17., 620., oc::kit(dark).c.text_strong)
+        .pt(19.)
+        .pb(8.)
+        .w_full()
+        .wrap()
 }
-
-fn confidence(leaning: Option<Leaning>, score: f64) -> String {
-    let caption = match leaning {
-        Some(Leaning::TowardMet) => "Leaning yes",
-        Some(Leaning::TowardNotMet) => "Leaning no",
-        Some(Leaning::Mixed) => "Mixed signals",
-        _ if score == 0. => "No data yet",
-        _ => "Confidence",
-    };
-    format!("{caption} · {score:.0}/100")
+pub(super) fn prose(text: &str, dark: bool) -> El {
+    label(text, 14., 450., oc::kit(dark).c.text_base)
+        .w_full()
+        .wrap_anywhere()
+        .py(4.)
 }
-
-fn history(a: &Answer, dark: bool) -> El {
+pub(super) fn arrow(dark: bool) -> El {
+    rune::icon(&oc::icons::CHEVRON_RIGHT, 16.).color(oc::kit(dark).c.text_base)
+}
+fn ink(dark: bool) -> rune::Color {
     let c = &oc::kit(dark).c;
-    let points = &a.confidence.history;
-    let mut chart = row().h(26.).label("Confidence history");
-    let width = (98. / points.len().max(1) as f32).min(7.);
-    for (i, p) in points.iter().enumerate() {
-        let h = 2. + 24. * (p.confidence.clamp(0., 100.) as f32 / 100.);
-        let ink = if i + 1 == points.len() {
-            c.info.fg
-        } else {
-            c.info.fg.mix(c.bg_base, 0.32)
-        };
-        chart = chart.child(
-            col()
-                .w(width)
-                .pt(26. - h)
-                .child(el().w((width - 1.).max(1.)).h(h).radius(1.).fill(ink)),
-        );
-    }
-    chart
+    c.success.fg.mix(c.text_strong, 0.38)
 }
-
-fn outlook(mut page: El, a: &Answer, dark: bool, info: bool) -> El {
+pub(super) fn score(name: &str, value: f64, dark: bool) -> El {
     let c = &oc::kit(dark).c;
-    let limit = &a.confidence.limited_by;
-    page = page.child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.)
-            .child(
-                label(
-                    confidence(a.leaning, a.confidence.value),
-                    16.,
-                    600.,
-                    c.text_strong,
-                )
-                .grow(1.)
-                .shrink()
-                .wrap(),
-            )
-            .child(history(a, dark))
-            .child(
-                button("About confidence")
-                    .expanded(info)
-                    .w(44.)
-                    .child(
-                        el().w(19.)
-                            .h(19.)
-                            .radius(10.)
-                            .fill(c.layer_01)
-                            .center()
-                            .child(label("i", 14., 650., c.text_base)),
-                    )
-                    .on_press(|s: &mut State| s.info = !s.info),
-            )
-            .pt(10.),
-    );
-    if info {
-        if let Some(item) = a.criteria.iter().find(|item| item.id == limit.criterion_id) {
-            let why = if limit.factor == Factor::Unknown {
-                "unknown factor"
-            } else if limit.factor == Factor::Coverage {
-                "not enough cases or repeats yet"
-            } else if item.confidence.as_ref().is_some_and(|r| r.reason.is_some()) {
-                "not enough evidence to measure stability"
-            } else {
-                "results vary between draws"
-            };
-            page = page.child(
-                label(
-                    format!("Limited by: {} ({why})", item.text.trim_end_matches('.')),
-                    14.,
-                    450.,
-                    c.text_base,
-                )
+    row()
+        .center_y()
+        .w_full()
+        .gap(7.)
+        .child(label(name, 14., 600., ink(dark)).grow(1.).shrink().wrap())
+        .child(
+            row().w(44.).h(6.).fill(c.border_weak).radius(3.).child(
+                el().w((value as f32) * 0.44)
+                    .h(6.)
+                    .radius(3.)
+                    .fill(ink(dark)),
+            ),
+        )
+        .child(label(format!("{value:.0}/100"), 13., 600., ink(dark)))
+}
+pub fn entry(page: El, q: &Summary, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    page.child(
+        link(&q.title, format!("question/{}", q.id)).py(14.).child(
+            row()
+                .center_y()
+                .gap(6.)
                 .w_full()
-                .wrap()
-                .pt(6.),
-            );
-        }
-        let caveat = "How stable the answer is with more of the same evidence — not proof the cases are representative.";
-        page = page.child(label(caveat, 13., 450., c.text_base).w_full().wrap().pt(6.));
-    }
-    next_step(page, a, dark)
-}
-fn next_step(mut page: El, a: &Answer, dark: bool) -> El {
-    let c = &oc::kit(dark).c;
-    if let Some(step) = &a.next_increment {
-        let reviews = if step.cells == 1 { "review" } else { "reviews" };
-        let caption = match (step.cells, step.est_usd) {
-            (0, _) => "Next step · No reviews planned".into(),
-            (n, Some(v)) => format!("Next step ≈ {} · {n} {reviews}", money(Some(v))),
-            (n, None) => format!("Next step · {n} {reviews} · Cost unknown"),
-        };
-        page = page.child(
-            label(caption, 16., 600., c.text_strong)
-                .w_full()
-                .wrap()
-                .pt(14.),
-        );
-    }
-    page
+                .child(
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .gap(5.)
+                        .child(label(&q.title, 17., 600., c.text_strong).w_full().wrap())
+                        .child(score(&q.state, q.confidence.value, dark))
+                        .child(label(&q.headline, 13.5, 450., c.text_base).w_full().wrap()),
+                )
+                .child(arrow(dark)),
+        ),
+    )
+    .child(rule(dark))
 }
 pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
-    let c = &oc::kit(dark).c;
-    if questions.is_empty() {
-        return page.child(label("No questions yet", 18., 550., c.text_strong).pt(28.));
-    }
     let mut groups = BTreeMap::new();
-    for q in questions {
+    for q in questions.iter().filter(|q| q.role != Role::Judge) {
         groups.entry(&q.area).or_insert_with(Vec::new).push(q);
     }
+    if groups.is_empty() {
+        page = page.child(heading("No reviewer questions yet", dark));
+    }
     for (area, items) in groups {
-        page = page.child(
-            label(
-                title(&area.replace(['-', '_'], " ")),
-                23.,
-                650.,
-                c.text_strong,
-            )
-            .pt(22.)
-            .pb(4.),
-        );
-        for q in items {
-            let mut meta = row().w_full().center_y().gap(8.).child(
+        page = page
+            .child(
                 label(
-                    if q.decisions.is_empty() {
-                        confidence(q.leaning, q.confidence.value)
-                    } else {
-                        crate::models::summary(&q.decisions)
-                    },
-                    14.,
-                    600.,
-                    c.text_strong,
+                    title(&area.replace(['-', '_'], " ")),
+                    23.,
+                    650.,
+                    oc::kit(dark).c.text_strong,
                 )
-                .grow(1.)
-                .shrink()
-                .wrap(),
-            );
-            if q.gaps.count > 0 && q.gaps.est_usd != Some(0.) {
-                let cost = q.gaps.est_usd.map_or_else(
-                    || "Gap —".to_string(),
-                    |v| format!("Gap ≈ {}", money(Some(v))),
-                );
-                meta = meta.child(label(cost, 13., 500., c.text_base));
-            }
-            if q.status != Status::Insufficient {
-                meta = meta.child(status(q.status, dark, None));
-            }
-            page = page
-                .child(
-                    link(&q.title, format!("question/{}", q.id))
-                        .py(16.)
-                        .gap(6.)
-                        .child(
-                            row()
-                                .w_full()
-                                .center_y()
-                                .gap(8.)
-                                .child(
-                                    label(&q.title, 17., 600., c.text_strong)
-                                        .grow(1.)
-                                        .shrink()
-                                        .wrap(),
-                                )
-                                .child(
-                                    rune::icon(&oc::icons::CHEVRON_RIGHT, 19.).color(c.text_base),
-                                ),
-                        )
-                        .child(
-                            label(
-                                if !q.decisions.is_empty() {
-                                    if q.reference_status == Some(Reference::Draft) {
-                                        "Judge · Draft".into()
-                                    } else {
-                                        "Effort by model".into()
-                                    }
-                                } else if q.status == Status::Insufficient
-                                    && q.headline.chars().count() > 100
-                                {
-                                    format!(
-                                        "{} trials · {} runs",
-                                        q.evidence.trials, q.evidence.runs
-                                    )
-                                } else {
-                                    q.headline.clone()
-                                },
-                                14.,
-                                450.,
-                                c.text_base,
-                            )
-                            .w_full()
-                            .wrap()
-                            .max_lines(2),
-                        )
-                        .child(meta.pt(2.)),
-                )
-                .child(rule(dark));
+                .pt(20.)
+                .pb(6.),
+            )
+            .child(prose("Answers and confidence out of 100", dark))
+            .child(rule(dark));
+        for q in items {
+            page = entry(page, q, dark);
         }
     }
-    let mode = cost_label(
-        questions
-            .iter()
-            .filter(|q| q.gaps.est_usd.is_some_and(|v| v > 0.))
-            .map(|q| q.gaps.billing),
-    );
-    if mode != "Billing unknown" {
-        page = page.child(label(format!("≈ {mode}"), 12.5, 450., c.text_base).pt(10.));
+    if questions.iter().any(|q| q.role == Role::Judge) {
+        page = page.child(crate::evals::entry(
+            "Models / Judges",
+            "models/judge".into(),
+            "Compare judge effort",
+            "",
+            dark,
+        ));
     }
     page
 }
-
-pub(super) fn heading(name: &str, dark: bool) -> El {
-    label(name, 18., 620., oc::kit(dark).c.text_strong)
-        .pt(24.)
-        .pb(9.)
+pub(super) fn cost(cost: Option<f64>, partial: bool, ms: Option<f64>) -> String {
+    let seconds = ms.map_or_else(|| "—".into(), |v| format!("{:.0}s", v / 1000.));
+    format!(
+        "{}{} · {seconds}",
+        money(cost),
+        if partial && cost.is_some() { "*" } else { "" }
+    )
 }
-
-fn comparison(state: &State, page: El, a: &Answer, w: f32, dark: bool) -> El {
-    let arms = &a.arms;
-    let by = a.question.compare.by.as_str();
-    let headers = arms
-        .iter()
-        .map(|a| {
-            let names = a
-                .models
-                .iter()
-                .map(|m| m.display_name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let (short, full) = if by == "model" {
-                (compact(&a.display_name), a.display_name.clone())
-            } else {
-                let skill = if a.display_name == "none" {
-                    "—"
-                } else {
-                    &a.display_name
-                };
-                let short = if a.models.len() == 1 {
-                    format!("{} · {skill}", compact(&names))
-                } else {
-                    skill.to_string()
-                };
-                (short, format!("{} · {names}", a.display_name))
-            };
-            Header::new(short, full)
-        })
-        .collect();
-    let mut grid = Table::new(state, w, 108., &title(by), headers, dark);
-    grid.line(
-        "Trials",
-        arms.iter().map(|a| a.n.to_string()).collect(),
-        false,
-    );
-    grid.scores(
-        "Score",
-        None,
-        &arms.iter().map(|a| a.score).collect::<Vec<_>>(),
-    );
-    grid.line(
-        "Bugs caught",
-        arms.iter()
-            .map(|a| {
-                a.defect_recall
-                    .map_or_else(|| "—".into(), |v| format!("{:.0}%", 100. * v))
-            })
-            .collect(),
-        false,
-    );
-    grid.named(
-        "False alarms",
-        "False alarms per clean case".into(),
-        arms.iter()
-            .map(|a| decimal(a.false_alarms_per_clean))
-            .collect(),
-    );
-    grid.line(
-        "Per review",
-        arms.iter()
-            .map(|a| {
-                price(
-                    a.cost_per_trial
-                        .zip(a.judge_cost_per_trial)
-                        .map(|(s, j)| s + j),
-                    a.partial || a.judge_partial,
-                )
-            })
-            .collect(),
-        true,
-    );
-    grid.line(
-        "Subject",
-        arms.iter()
-            .map(|a| price(a.cost_per_trial, a.partial))
-            .collect(),
-        false,
-    );
-    grid.line(
-        "Judges",
-        arms.iter()
-            .map(|a| price(a.judge_cost_per_trial, a.judge_partial))
-            .collect(),
-        false,
-    );
-    let mode = cost_label(
-        arms.iter()
-            .flat_map(|a| [a.billing, a.judge_billing])
-            .chain(
-                a.gaps
-                    .iter()
-                    .filter(|g| g.est_usd.is_some_and(|v| v > 0.))
-                    .map(|g| g.billing),
-            ),
-    );
-    let partial = if arms.iter().any(|a| a.partial || a.judge_partial) {
-        " · * Partial"
-    } else {
-        ""
-    };
-    page.child(heading("Comparison", dark))
-        .child(grid.view("comparison"))
-        .child(
-            label(
-                format!("{mode}{partial}"),
-                12.5,
-                450.,
-                oc::kit(dark).c.text_base,
-            )
-            .pt(8.),
-        )
+#[derive(Deserialize)]
+pub struct Comparison {
+    pub decision: Decision,
+    pub candidate: Effort,
+    pub base: Effort,
 }
-pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El {
+#[derive(Deserialize)]
+pub struct Decision {
+    pub group: String,
+    state: Option<String>,
+    confidence: f64,
+}
+#[derive(Deserialize)]
+pub struct Effort {
+    pub effort: String,
+    pub observed: crate::quality::Measures,
+}
+pub(super) fn toggle(text: &str, open: bool, dark: bool) -> El {
     let c = &oc::kit(dark).c;
-    let body = |s: &str| label(s, 15., 450., c.text_base).w_full().wrap();
-    page = page.child(
-        label(&a.question.title, 23., 650., c.text_strong)
+    button(text).expanded(open).w_full().child(
+        row()
+            .center_y()
             .w_full()
-            .wrap()
-            .pt(16.)
-            .pb(12.),
-    );
-    page = crate::quality::owner(page, a, state, dark);
-    if let Some(quality) = &a.quality {
-        page = quality.view(page, a, state, w, dark);
-        page = outlook(page, a, dark, state.info);
-        if a.decisions.is_empty() && !a.arms.is_empty() {
-            page = comparison(state, page, a, w, dark);
+            .gap(6.)
+            .child(
+                label(text, 14., 560., c.text_strong)
+                    .grow(1.)
+                    .shrink()
+                    .wrap(),
+            )
+            .child(label(if open { "−" } else { "+" }, 18., 500., c.text_base)),
+    )
+}
+pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State) -> El {
+    let c = &oc::kit(dark).c;
+    let judge = a.question.compare.by == "judge";
+    let best = a.question.compare.by == "model";
+    page = page
+        .child(
+            label(&a.question.title, 22., 650., c.text_strong)
+                .w_full()
+                .wrap()
+                .pt(18.)
+                .pb(10.),
+        )
+        .child(label(&a.state, 20., 620., ink(dark)).w_full().wrap().pb(6.))
+        .child(score("Confidence", a.confidence.value, dark))
+        .child(prose(&a.headline, dark));
+    if let Some(q) = &a.quality {
+        page = q.rows(page, a, dark);
+    } else if judge {
+        for g in &a.comparisons {
+            let title = format!(
+                "{} · {} vs {}",
+                g.decision.group, g.candidate.effort, g.base.effort
+            );
+            page = page
+                .child(rule(dark))
+                .child(
+                    label(title, 15., 600., c.text_strong)
+                        .pt(12.)
+                        .w_full()
+                        .wrap(),
+                )
+                .child(score(
+                    g.decision.state.as_deref().unwrap_or_default(),
+                    g.decision.confidence,
+                    dark,
+                ));
+            for e in [&g.candidate, &g.base]
+                .into_iter()
+                .filter(|e| e.observed.recorded())
+            {
+                page = page.child(prose(
+                    &format!("{} · {}", e.effort, e.observed.price()),
+                    dark,
+                ));
+            }
+        }
+    } else {
+        for criterion in &a.criteria {
+            page = page
+                .child(
+                    label(&criterion.text, 15., 560., c.text_strong)
+                        .w_full()
+                        .wrap()
+                        .pt(10.),
+                )
+                .child(prose(
+                    criterion.detail.as_deref().unwrap_or("Unscored"),
+                    dark,
+                ));
         }
     }
-    if !a.decisions.is_empty() {
-        page = page.child(heading(
-            if a.quality.is_some() {
-                "Paired measures"
-            } else {
-                "Quality"
-            },
+    if best || a.quality.is_none() && !judge {
+        page = page.child(rule(dark));
+        for arm in &a.arms {
+            let name = match arm.models.as_slice() {
+                [m] => &m.display_name,
+                _ => &arm.display_name,
+            };
+            page = page.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.)
+                    .pt(8.)
+                    .child(
+                        label(name, 14., 500., c.text_strong)
+                            .grow(1.)
+                            .shrink()
+                            .wrap(),
+                    )
+                    .child(label(
+                        cost(arm.cost_per_trial, arm.partial, arm.wall_ms_per_trial),
+                        14.,
+                        600.,
+                        c.text_strong,
+                    )),
+            );
+        }
+    }
+    let billing = if let Some(q) = &a.quality {
+        q.billing()
+    } else if judge {
+        cost_label(
+            a.comparisons
+                .iter()
+                .flat_map(|g| [g.candidate.observed.billing, g.base.observed.billing]),
+        )
+    } else {
+        cost_label(a.arms.iter().map(|arm| arm.billing))
+    };
+    if judge && billing == "Billing unknown" {
+        page = page.child(prose("Price and time per vote unavailable.", dark));
+    } else {
+        page = page.child(prose(
+            &format!(
+                "Per {} · {billing} · * partial price",
+                if judge { "vote" } else { "review" }
+            ),
             dark,
         ));
-        page = crate::models::decisions(page, a, w, dark, state);
-        if a.quality.is_none() && a.next_increment.as_ref().is_some_and(|step| step.cells > 0) {
-            page = next_step(page, a, dark);
-        }
-    } else if a.quality.is_none() {
-        page = page.child(heading("Quality", dark));
-        if a.status != Status::Insufficient {
-            page = page.child(row().child(status(a.status, dark, None)));
-        }
-        if let Some(answer) = a
-            .conclusion
-            .as_ref()
-            .or_else(|| (a.status != Status::Insufficient).then_some(&a.headline))
-        {
-            page = page.child(body(answer).pt(6.));
-        }
-
-        page = outlook(page, a, dark, state.info);
-        if !a.criteria.is_empty() {
-            let expand = a.criteria.len() > 1 || state.criteria;
-            if a.criteria.len() == 1 {
-                page = page.child(
-                    button("Criterion")
-                        .expanded(expand)
-                        .w_full()
-                        .on_press(|s: &mut State| s.criteria = !s.criteria)
-                        .child(
-                            row()
-                                .w_full()
-                                .center_y()
-                                .gap(8.)
-                                .child(label("Criterion", 15., 550., c.text_strong).grow(1.))
-                                .child(status(a.criteria[0].result, dark, None))
-                                .child(label(
-                                    if expand { "−" } else { "+" },
-                                    19.,
-                                    500.,
-                                    c.text_base,
-                                )),
-                        ),
-                );
-            } else {
-                page = page.child(heading("Criteria", dark));
-            }
-            if expand {
-                for criterion in &a.criteria {
-                    let mut copy = col().w_full().py(12.).gap(6.).child(
-                        label(&criterion.text, 15., 550., c.text_strong)
-                            .w_full()
-                            .wrap(),
-                    );
-                    if a.criteria.len() > 1 {
-                        let mut verdict = row().w_full().center_y().gap(10.).child(status(
-                            criterion.result,
-                            dark,
-                            criterion.leaning,
-                        ));
-                        if let Some(rating) = &criterion.confidence {
-                            verdict = verdict.child(label(
-                                format!("{:.0}/100", rating.value),
-                                13.5,
-                                550.,
-                                c.text_base,
-                            ));
-                        }
-                        copy = copy.child(verdict);
-                    }
-                    if let Some(detail) = criterion
-                        .detail
-                        .as_deref()
-                        .filter(|t| !t.is_empty() && *t != "Not recorded for all required arms.")
-                    {
-                        copy = copy.child(
-                            label(detail, 13.5, 450., c.text_base)
-                                .w_full()
-                                .wrap_anywhere(),
-                        );
-                    }
-                    page = page.child(rule(dark)).child(copy);
-                }
-            }
-        }
-        if !a.arms.is_empty() {
-            page = comparison(state, page, a, w, dark);
-        }
     }
-    if !a.gaps.is_empty() {
-        let total: Option<f64> = a.gaps.iter().map(|g| g.est_usd).sum();
-        let cost = match total {
-            Some(v) if v > 0. => format!("≈ {}", money(total)),
-            None => "—".to_string(),
-            _ => String::new(),
-        };
-        page = page.child(
-            button("What’s missing")
-                .expanded(state.gaps)
-                .w_full()
-                .on_press(|s: &mut State| s.gaps = !s.gaps)
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(10.)
-                        .child(
-                            label(
-                                format!(
-                                    "{} {}",
-                                    a.gaps.len(),
-                                    if a.gaps.len() == 1 { "gap" } else { "gaps" }
-                                ),
-                                16.,
-                                600.,
-                                c.text_strong,
-                            )
-                            .grow(1.),
-                        )
-                        .child(label(cost, 14., 550., c.text_base))
-                        .child(label(
-                            if state.gaps { "−" } else { "+" },
-                            19.,
-                            500.,
-                            c.text_base,
-                        )),
-                ),
-        );
-        if state.gaps {
-            for gap in &a.gaps {
-                page = page.child(rule(dark)).child(
-                    row()
-                        .w_full()
-                        .py(11.)
-                        .gap(12.)
-                        .child(
-                            label(&gap.text, 14., 450., c.text_strong)
-                                .grow(1.)
-                                .shrink()
-                                .wrap(),
-                        )
-                        .child(label(
-                            if gap.est_usd == Some(0.) {
-                                String::new()
-                            } else {
-                                money(gap.est_usd)
-                            },
-                            14.,
-                            550.,
-                            c.text_strong,
-                        )),
-                );
-            }
-        }
+    if a.quality.is_none() {
+        page = crate::quality::paths(page, &format!("report/{}", a.question.id), false, dark);
     }
-    evidence(page, a, None, dark)
+    if let Some(m) = &a.missing {
+        page = page
+            .child(heading("What’s missing", dark))
+            .child(prose(m, dark));
+    }
+    page = page.child(rule(dark)).child(
+        toggle("What counts as a win?", s.criteria, dark)
+            .on_press(|s: &mut State| s.criteria = !s.criteria),
+    );
+    if s.criteria {
+        page = page.child(prose(&a.question.decision, dark));
+    }
+    page = page.child(rule(dark)).child(
+        toggle("How confidence works", s.info, dark).on_press(|s: &mut State| s.info = !s.info),
+    );
+    if s.info {
+        page=page.child(prose("The score measures how often the result holds when resampling these cases. Missing evidence caps it. The lowest score sets overall confidence. Cases may not represent other work.",dark));
+    }
+    page = page.child(rule(dark)).child(
+        toggle("Cases and source runs", s.gaps, dark).on_press(|s: &mut State| s.gaps = !s.gaps),
+    );
+    if s.gaps {
+        page = evidence(page, a, None, dark);
+    }
+    page
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

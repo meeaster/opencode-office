@@ -1,43 +1,37 @@
 # Office evaluations viewer
 
 This mobile Rune client reads the same origin as `office-eval serve`. The bundle
-contains no evaluation data. **Questions** groups decisions by area. Tap a
-question to see the answer, pre-registered criteria, comparisons, missing
-evidence and the runs that contributed. Evidence links request the question’s
-first selected panel. Tap an evidence case to see the contributing reviews,
-vote counts and recorded answer-key versions.
+contains no evaluation data. **Questions** groups reviewer reports by area. Read each answer, confidence
+and summary together. Tap a report for model comparisons and measured prices.
+**Cases and source runs** links to the underlying reviews and answer keys.
 
 **Evals** lists the definitions. Open an eval for its process and cases, then
 tap a step or case to inspect the task, checks and grading. **Coverage** shows
 completed repetitions per case and setup (model, effort and skill). Tap a
-setup header for its full name. **Questions** links to the decisions this
-eval informs. **History** lists runs, newest first.
+setup header for its full name. **Questions** links to reports using this eval. **History** lists runs, newest first.
 
 A run opened from History uses the eval's default judge panel. The **Judges**
 selector also offers **All judges**. If the requested panel is unavailable,
 the viewer indicates that it is showing all judges.
 
-**Models** compares efforts within a role. Select **Reviewer** or **Judge**,
+**Models** compares efforts within a role. Select **Reviewers** or **Judges**,
 then choose a measure. Tap a model × effort cell for its profile and the
 questions and runs behind it. The all-run calibration table is under
-**Models → Judge**. An invalid-rate chip marks judge efforts with invalid
+**Models → Judges → All-run audit**. An invalid-rate chip marks judge efforts with invalid
 requests across all runs. Tap the effort for the counts. In compact labels, L, M and H stand for low, medium
 and high effort.
 
-**Owner decisions** shows the current personal and work choices separately
-from the automatic quality result. Record decisions locally. Tap **Rules &
-history** for the current rule, earlier verdicts and dated decision notes.
-For blind comparisons, each side shows preference share, its 95% range,
-meaningful and critical differences and serious false alarms. No-preference
-votes count in the denominator. Tap the pair count and a case to see each
-judge’s preference, A/B mapping, differences and reasons.
+**Too early** means the
+evidence requirement is unmet. A blind comparison leans toward a side if
+it currently clears both the preference and false-alarm bars. A narrow
+vote lead can still be **no lean**. A final **No** means the challenger
+failed its test. A best model must beat every rival.
 
-Effort questions show one verdict per model. Tap a row to see paired
-values at each effort, or **Rules & history** to inspect the thresholds.
-Pending means there is too little evidence to choose. Provisional
-results include early leanings and comparisons using a draft reference key.
-Confidence applies to the comparison. Profiles show observed values, including
-reviews or votes that have no matching result at the other effort.
+Tap a matchup for the vote split, then **How each judge voted** or
+**The numbers**. Open a judge to inspect votes by case, differences and
+full reasons. Judge effort lives under **Models → Judges**. For ordinary
+grades, use **How each judge scored** and **The numbers**.
+Tap a review pair and a judge to open **What’s different** and **Full reason**.
 
 **Running** appears across the viewer while evaluations are active.
 Tap a job for progress, elapsed times, spend against budget and the latest
@@ -78,16 +72,10 @@ Daily adds an allowance at each reset-relative day boundary. Flat uses a fixed
 ceiling; none uses provider quota.
 Reading, next step and reset times use local month/day and time. A missing reading is shown separately.
 
-Confidence is the weakest criterion’s score out of 100. The bars show its
-history, oldest first. Both screens show the question direction supplied
-by the API alongside the overall score. The home page uses question summaries.
-**Next step** previews the estimated cost including grading and the number
-of reviews. It does not start a run.
+Confidence is the lowest criterion score out of 100. Tap **How confidence
+works** or **What counts as a win?** for the explanation and thresholds.
+Swipe across table values to reveal columns. Row labels stay pinned.
 
-Drag across the values to reveal more columns. The first column stays
-fixed. Tap an arm, judge, case or metric header for its full name or
-definition. Tap **i** for confidence limits, **Criterion** for a single
-rule, or the gap count for the missing evidence and individual costs.
 A dash in a skill header means no skill. Coverage uses defined cases × tested setups as its denominator. A repeated combination counts once. The API supplies coverage, spend, run scores and answer-key versions.
 
 The URL fragment identifies the page and selected judge panel. Use browser Back or the **Back** button
@@ -97,7 +85,8 @@ without reloading WASM. Changing panels requests a fresh run report.
 A failed refresh keeps the previous results visible.
 
 Costs for subscription usage are API-equivalent estimates. Per-review
-costs combine subject and judge costs only when both are recorded. An
+costs cover the reviewer alone. Matchups show paired averages; profiles
+use all observed reviews. An
 asterisk marks partial estimates. Bugs caught is the percentage of known
 defects found; false alarms are counted per clean case. A dash means the
 measure was not recorded.

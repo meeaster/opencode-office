@@ -110,8 +110,8 @@ impl State {
             self.info = false;
             self.gaps = false;
             self.criteria = false;
-            self.disclosure = Default::default();
             self.group = None;
+            self.disclosure = Default::default();
             self.recent = false;
             self.machine = false;
             self.choosing = false;
@@ -404,9 +404,22 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let section = s.route.split('/').next().unwrap_or("");
     if matches!(
         section,
-        "question" | "run" | "job" | "model" | "eval" | "case" | "evidence" | "session" | "room"
+        "audit"
+            | "question"
+            | "report"
+            | "matchup"
+            | "run"
+            | "job"
+            | "model"
+            | "eval"
+            | "case"
+            | "evidence"
+            | "session"
+            | "room"
     ) {
-        let target = if section == "room" {
+        let target = if section == "audit" {
+            "models/judge"
+        } else if section == "room" {
             "models"
         } else if section == "model" {
             if s.route.starts_with("model/judge/") {
@@ -566,15 +579,24 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         page = match &s.data {
             Some(Page::Machine(_)) => page,
+            Some(Page::JudgeAudit(audit)) => judges(
+                s,
+                page.child(questions::heading("All-run audit", dark)),
+                audit,
+                w,
+                dark,
+            ),
             Some(Page::Room(room)) => room::view(page, room, s.machine, w, dark),
             Some(Page::Session(job, detail)) => detail.view(page, job, w, dark),
             Some(Page::Home(questions)) => questions::home(page, questions, dark),
             Some(Page::Evidence(answer, case, definition)) => {
                 questions::evidence(page, answer, Some((case, definition)), dark)
             }
-            Some(Page::Question(answer)) => questions::detail(page, answer, w, dark, s),
-            Some(Page::Models(index, audit)) => {
-                models::grid(page, index, audit.as_ref(), s, w, dark)
+            Some(Page::Question(answer)) => questions::detail(page, answer, dark, s),
+            Some(Page::Matchup(answer, id)) => quality::evidence(page, answer, id, s, w, dark),
+            Some(Page::Report(answer, id)) => quality::ordinary(page, answer, id, s, w, dark),
+            Some(Page::Models(index, audit, questions)) => {
+                models::grid(page, index, questions, audit.as_ref(), s, w, dark)
             }
             Some(Page::Profile(p, audit)) => models::profile(s, page, p, audit.as_ref(), w, dark),
             Some(Page::Evals(items)) => {

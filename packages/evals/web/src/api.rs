@@ -241,38 +241,17 @@ async fn request<T: DeserializeOwned>(url: &str) -> Result<Option<T>, String> {
 
 #[derive(Deserialize)]
 pub struct Summary {
-    pub decisions: Vec<crate::models::Verdict>,
-    #[serde(rename = "referenceStatus")]
-    pub reference_status: Option<Reference>,
+    pub role: Role,
     pub confidence: Confidence,
-    pub leaning: Option<Leaning>,
-    pub evidence: Counts,
+    pub state: String,
     pub id: String,
     pub area: String,
     pub title: String,
-    pub status: Status,
     pub headline: String,
-    pub gaps: GapSummary,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Counts {
-    pub runs: usize,
-    pub trials: usize,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GapSummary {
-    pub count: usize,
-    pub est_usd: Option<f64>,
-    pub billing: Billing,
 }
 
 #[derive(Deserialize)]
 pub struct Question {
-    #[serde(rename = "ruleVersion")]
-    pub rule_version: usize,
     pub id: String,
     pub title: String,
     pub decision: String,
@@ -308,94 +287,45 @@ pub struct Compare {
 #[serde(rename_all = "camelCase")]
 pub struct Confidence {
     pub value: f64,
-    pub limited_by: Limit,
-    #[serde(default)]
-    pub history: Vec<Point>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Limit {
-    pub criterion_id: String,
-    pub factor: Factor,
-}
-#[derive(Deserialize)]
-pub struct Point {
-    pub confidence: f64,
-}
-#[derive(Deserialize)]
-pub struct Rating {
-    pub value: f64,
-    pub reason: Option<String>,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Increment {
-    pub cells: usize,
-    pub est_usd: Option<f64>,
-}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
-    pub model: String,
     pub display_name: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
     pub quality: Option<crate::quality::Quality>,
-    pub owner_decisions: Vec<crate::quality::Decision>,
-    pub decision_history: Vec<crate::quality::Decision>,
-    pub rule_history: Vec<crate::quality::Previous>,
     pub evidence: Vec<crate::questions::Evidence>,
-    pub paired: Vec<crate::models::Paired>,
-    pub role: Role,
-    pub decisions: Vec<crate::models::Verdict>,
-    #[serde(rename = "referenceStatus")]
-    pub reference_status: Option<Reference>,
+    pub by_judge: Option<Vec<crate::quality::Scorer>>,
+    pub comparisons: Vec<crate::questions::Comparison>,
     pub confidence: Confidence,
-    pub leaning: Option<Leaning>,
-    pub next_increment: Option<Increment>,
+    pub state: String,
+    pub missing: Option<String>,
     pub question: Question,
-    pub status: Status,
     pub headline: String,
-    pub conclusion: Option<String>,
     pub criteria: Vec<Criterion>,
     pub arms: Vec<Arm>,
-    pub gaps: Vec<Gap>,
     pub runs: Vec<String>,
 }
 #[derive(Deserialize)]
 pub struct Criterion {
-    pub id: String,
-    pub confidence: Option<Rating>,
-    pub leaning: Option<Leaning>,
     pub text: String,
-    pub result: Status,
     pub detail: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Arm {
-    pub key: String,
     pub display_name: String,
+    pub measures: Option<crate::quality::Measures>,
+    pub important_false_alarms_per_clean: Option<f64>,
     pub models: Vec<Model>,
-    pub n: usize,
-    pub score: Option<f64>,
-    pub defect_recall: Option<f64>,
-    pub false_alarms_per_clean: Option<f64>,
     pub cost_per_trial: Option<f64>,
-    pub judge_cost_per_trial: Option<f64>,
+    pub wall_ms_per_trial: Option<f64>,
     pub billing: Billing,
-    pub judge_billing: Billing,
     pub partial: bool,
-    pub judge_partial: bool,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Gap {
-    pub text: String,
-    pub est_usd: Option<f64>,
-    pub billing: Billing,
 }
 
 pub enum Page {
@@ -403,12 +333,15 @@ pub enum Page {
     Session(String, crate::session::Detail),
     Home(Vec<Summary>),
     Question(Answer),
+    JudgeAudit(Audit),
+    Report(Answer, String),
+    Matchup(Answer, String),
     Evidence(Answer, String, crate::evals::Definition),
     Evals(Vec<crate::evals::Summary>),
     Machine(crate::machine::Machine),
     Eval(crate::evals::Definition),
     Run(Run, Results),
-    Models(crate::models::Index, Option<Audit>),
+    Models(crate::models::Index, Option<Audit>, Vec<Summary>),
     Profile(crate::models::Profile, Option<Audit>),
 }
 
@@ -465,6 +398,14 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
             .await?;
             Ok(Page::Evidence(answer, case.into(), definition))
         }
+        Some(("report", path)) => {
+            let (id, section) = path.split_once('/').ok_or("Unknown report")?;
+            Ok(Page::Report(answer(id).await?, section.into()))
+        }
+        Some(("matchup", path)) => {
+            let (id, group) = path.split_once('/').ok_or("Unknown matchup")?;
+            Ok(Page::Matchup(answer(id).await?, group.into()))
+        }
         Some(("question", id)) => answer(id).await.map(Page::Question),
         Some(("run", id)) => {
             let url = format!("./api/runs/{}", js_sys::encode_uri_component(id));
@@ -478,6 +419,7 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
             }
         }
         _ => match route {
+            "audit" => get("./api/audit").await.map(Page::JudgeAudit),
             "room" => get("./api/room").await.map(Page::Room),
             "evals" => get("./api/evals").await.map(Page::Evals),
             "models" | "models/judge" => {
@@ -487,39 +429,16 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
                     "judge"
                 };
                 let index = get(&format!("./api/models?role={role}")).await?;
-                Ok(Page::Models(index, judge_audit(role).await?))
+                let questions = if role == "judge" {
+                    get("./api/questions").await?
+                } else {
+                    Vec::new()
+                };
+                Ok(Page::Models(index, judge_audit(role).await?, questions))
             }
             _ => get("./api/questions").await.map(Page::Home),
         },
     }
-}
-#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
-#[serde(rename_all = "snake_case")]
-pub enum Status {
-    Met,
-    NotMet,
-    Answered,
-    Mixed,
-    Insufficient,
-    #[serde(other)]
-    Unknown,
-}
-#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
-#[serde(rename_all = "snake_case")]
-pub enum Leaning {
-    TowardMet,
-    TowardNotMet,
-    Mixed,
-    #[serde(other)]
-    Unknown,
-}
-#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
-#[serde(rename_all = "snake_case")]
-pub enum Factor {
-    Stability,
-    Coverage,
-    #[serde(other)]
-    Unknown,
 }
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]

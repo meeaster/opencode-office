@@ -1,7 +1,7 @@
 use crate::api::{Billing, Reference, Role};
 use crate::{
     State,
-    api::{Answer, Audit, Calibration},
+    api::{Audit, Calibration, Summary},
     button, decimal, label, link, navigate,
     questions::{cost_label, price},
     rule, run_link,
@@ -76,58 +76,6 @@ struct Evidence {
     votes: Vec<String>,
     confidence: Option<f64>,
     runs: Vec<String>,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Paired {
-    criterion_id: String,
-    base: Measures,
-    candidate: Measures,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Verdict {
-    pub criterion_id: String,
-    pub group: String,
-    base_effort: String,
-    candidate_effort: String,
-    chosen: Option<String>,
-    provisional: bool,
-    reason_code: ReasonCode,
-    reason: Reason,
-    confidence: Option<f64>,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Reason {
-    mae_delta: Option<f64>,
-    classification_delta: Option<f64>,
-    drift_ratio: Option<f64>,
-}
-impl Verdict {
-    fn explanation(&self, pair: Option<&Paired>, judge: bool) -> String {
-        let r = &self.reason;
-        match self.reason_code {
-            ReasonCode::Preference => Some("Judge preference".into()),
-            ReasonCode::PreferenceCoverage => Some("Partial preference coverage".into()),
-            ReasonCode::Coverage => pair.map(|p| {
-                let unit = if judge { "votes" } else { "reviews" };
-                if p.base.n == 0 {
-                    format!("No paired {unit} yet")
-                } else {
-                    format!("{} paired {unit}", p.base.n)
-                }
-            }),
-            ReasonCode::Repeats => Some("Needs repeat votes".into()),
-            ReasonCode::Classification => r
-                .classification_delta
-                .map(|v| format!("{:+.1} pp accuracy", 100. * v)),
-            ReasonCode::Mae => r.mae_delta.map(|v| format!("{v:+.2} MAE")),
-            ReasonCode::Drift => r.drift_ratio.map(|v| format!("{v:.2}× repeat drift")),
-            _ => None,
-        }
-        .unwrap_or_else(|| "Needs more evidence".into())
-    }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -208,7 +156,7 @@ fn effort_order(e: &str) -> usize {
         .unwrap_or(10)
 }
 fn role(judge: bool) -> &'static str {
-    if judge { "Judge" } else { "Reviewer" }
+    if judge { "Judges" } else { "Reviewers" }
 }
 
 fn invalid<'a>(audit: Option<&'a Audit>, cell: &Cell) -> Option<&'a Calibration> {
@@ -240,6 +188,7 @@ fn invalid_chip(j: &Calibration, dark: bool) -> El {
 pub fn grid(
     mut page: El,
     index: &Index,
+    questions: &[Summary],
     audit: Option<&Audit>,
     s: &State,
     w: f32,
@@ -302,6 +251,9 @@ pub fn grid(
                 ),
         )
         .child(switch);
+    for q in questions.iter().filter(|q| q.role == Role::Judge) {
+        page = crate::questions::entry(page, q, dark);
+    }
     let mut scopes = BTreeMap::new();
     for r in &index.rows {
         scopes
@@ -474,9 +426,14 @@ pub fn grid(
             )
             .child(label(mode, 12.5, 450., c.text_base).pt(4.));
     }
-    if let Some(audit) = audit {
-        page = page.child(label("All-run audit", 18., 600., c.text_strong).pt(24.));
-        page = crate::judges(s, page, audit, w, dark);
+    if audit.is_some() {
+        page = page.child(crate::evals::entry(
+            "All-run audit",
+            "audit".into(),
+            "Compare judges across all runs",
+            "",
+            dark,
+        ));
     }
     page
 }
@@ -649,157 +606,4 @@ pub fn profile(
         page = page.child(rule(dark)).child(run_link(id, None, dark));
     }
     page
-}
-
-pub fn summary(groups: &[Verdict]) -> String {
-    let pending = groups.iter().filter(|g| g.chosen.is_none()).count();
-    let draft = groups
-        .iter()
-        .filter(|g| g.provisional && g.chosen.is_some())
-        .count();
-    [
-        (groups.len() - pending - draft, "settled"),
-        (draft, "provisional"),
-        (pending, "pending"),
-    ]
-    .into_iter()
-    .filter(|(n, _)| *n > 0)
-    .map(|(n, t)| format!("{n} {t}"))
-    .collect::<Vec<_>>()
-    .join(" · ")
-}
-
-pub fn decisions(mut page: El, a: &Answer, w: f32, dark: bool, s: &State) -> El {
-    let c = &oc::kit(dark).c;
-    let judge = a.role == Role::Judge;
-    let mode = if a.reference_status == Some(Reference::Draft) {
-        " · Draft"
-    } else {
-        ""
-    };
-    page = page.child(
-        label(
-            format!("{}{mode} · {}", role(judge), summary(&a.decisions)),
-            14.,
-            500.,
-            c.text_base,
-        )
-        .pt(4.)
-        .pb(14.),
-    );
-    for (idx, g) in a.decisions.iter().enumerate() {
-        let pair = a.paired.iter().find(|p| p.criterion_id == g.criterion_id);
-        let efforts = format!("{} / {}", g.base_effort, g.candidate_effort);
-        let open = s.group == Some(idx);
-        let pending = g.chosen.is_none();
-        let caption = if pending {
-            "Pending".into()
-        } else if g.provisional {
-            format!("Favors {}", g.chosen.as_deref().unwrap_or_default())
-        } else {
-            format!("Winner: {}", g.chosen.as_deref().unwrap_or_default())
-        };
-        let ink = if pending || g.provisional {
-            c.warning.fg
-        } else {
-            c.success.fg
-        };
-        page = page.child(rule(dark)).child(
-            col()
-                .w_full()
-                .role("button")
-                .expanded(open)
-                .focusable(true)
-                .label(format!(
-                    "{} · {efforts}: {caption}. {}",
-                    g.group,
-                    g.explanation(pair, judge)
-                ))
-                .on_press(move |s: &mut State| s.group = if open { None } else { Some(idx) })
-                .py(14.)
-                .gap(6.)
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(6.)
-                        .child(
-                            label(format!("{} · {efforts}", g.group), 15., 600., c.text_strong)
-                                .grow(1.)
-                                .shrink()
-                                .wrap(),
-                        )
-                        .child(
-                            el().px(7.)
-                                .h(24.)
-                                .center()
-                                .radius(5.)
-                                .fill(c.bg_base.mix(ink, 0.12))
-                                .child(label(caption, 12.5, 600., ink.mix(c.text_strong, 0.38))),
-                        ),
-                )
-                .child(
-                    row()
-                        .w_full()
-                        .gap(6.)
-                        .center_y()
-                        .child(
-                            label(g.explanation(pair, judge), 13.5, 450., c.text_base)
-                                .grow(1.)
-                                .shrink()
-                                .wrap(),
-                        )
-                        .child(label(rating(g.confidence), 13., 550., c.text_base))
-                        .child(label(if open { "−" } else { "+" }, 17., 500., c.text_base)),
-                ),
-        );
-        if let Some(p) = pair.filter(|_| open) {
-            if p.base.n == 0 && p.candidate.n == 0 {
-                let route = if judge { "models/judge" } else { "models" };
-                page = page.child(
-                    link("View observed results", route.into()).child(
-                        row()
-                            .w_full()
-                            .h(44.)
-                            .center_y()
-                            .child(
-                                label("View observed results", 14., 550., c.text_strong).grow(1.),
-                            )
-                            .child(rune::icon(&oc::icons::CHEVRON_RIGHT, 18.).color(c.text_base)),
-                    ),
-                );
-                continue;
-            }
-            page = measures_table(
-                s,
-                page,
-                "Paired",
-                &[
-                    (&g.base_effort, &p.base),
-                    (&g.candidate_effort, &p.candidate),
-                ],
-                judge,
-                w,
-                dark,
-            );
-        }
-    }
-    page = page.child(rule(dark));
-    page
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum ReasonCode {
-    Preference,
-    #[serde(rename = "preference coverage")]
-    PreferenceCoverage,
-    Coverage,
-    Repeats,
-    Classification,
-    Mae,
-    Drift,
-    Evidence,
-    #[serde(other)]
-    Unknown,
 }
