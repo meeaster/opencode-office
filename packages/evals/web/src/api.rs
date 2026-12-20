@@ -35,11 +35,17 @@ struct Variant {
 
 #[derive(Deserialize)]
 struct Cost {
+    #[serde(default, rename = "byModel")]
+    models: Vec<CostModel>,
     usd: Option<f64>,
     billing: String,
     partial: bool,
 }
 
+#[derive(Deserialize)]
+struct CostModel {
+    model: String,
+}
 impl Cost {
     fn display(&self) -> String {
         let Some(usd) = self.usd else {
@@ -118,6 +124,7 @@ struct Vote {
 
 #[derive(Deserialize)]
 pub struct Audit {
+    models: Vec<Model>,
     pub judges: Vec<Calibration>,
 }
 #[derive(Deserialize)]
@@ -130,6 +137,7 @@ pub struct Calibration {
 }
 
 pub struct Column {
+    pub model: Option<String>,
     pub name: String,
     pub checks: String,
     pub time: String,
@@ -153,7 +161,7 @@ pub fn short<'a>(suite: &str, id: &'a str) -> &'a str {
 }
 
 impl Report {
-    fn results(self, run: &Run) -> Results {
+    fn results(self, run: &Run, models: &[Model]) -> Results {
         let variants: Vec<_> = run
             .variants
             .iter()
@@ -164,15 +172,19 @@ impl Report {
             .iter()
             .zip(&variants)
             .map(|(id, v)| Column {
+                model: v
+                    .and_then(|v| v.costs.as_ref())
+                    .and_then(|costs| costs.subject.models.first())
+                    .and_then(|m| models.iter().find(|item| item.model == m.model))
+                    .map(|m| m.display_name.clone()),
                 costs: None,
                 name: short(&run.suite, id).to_string(),
-                checks: v.filter(|v| v.checks > 0).map_or_else(
-                    || "No checks".into(),
-                    |v| format!("{}/{} checks", v.passed, v.checks),
-                ),
+                checks: v
+                    .filter(|v| v.checks > 0)
+                    .map_or_else(|| "—".into(), |v| format!("{}/{}", v.passed, v.checks)),
                 time: v
                     .and_then(|v| v.wall_ms.as_ref())
-                    .map_or_else(|| "—".into(), |s| format!("{:.1}s avg", s.mean / 1000.)),
+                    .map_or_else(|| "—".into(), |s| format!("{:.1}s", s.mean / 1000.)),
             })
             .collect();
 
@@ -419,7 +431,11 @@ pub async fn load(route: &str) -> Result<Page, String> {
                 .ok_or("Run no longer available.")?;
             let id = js_sys::encode_uri_component(id);
             let report: Report = get(&format!("./api/runs/{id}")).await?;
-            let results = report.results(&run);
+            let models = get::<Audit>("./api/audit")
+                .await
+                .map(|a| a.models)
+                .unwrap_or_default();
+            let results = report.results(&run, &models);
             Ok(Page::Run(run, results))
         }
         _ => match route {

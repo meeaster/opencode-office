@@ -1,4 +1,6 @@
 mod api;
+mod table;
+use table::{Header, Table, short_model};
 mod questions;
 use api::{Page, Results, Run};
 use rune::{App, AppHandle, AppSpec, Color, Cx, El, ScrollSpec, TextStyle, col, el, row, text};
@@ -23,9 +25,20 @@ struct State {
     panel: String,
     update_available: bool,
     pending_refresh: bool,
+    detail: Option<String>,
+    info: bool,
+    gaps: bool,
+    criteria: bool,
 }
 
 impl State {
+    fn show_detail(&mut self, value: &str) {
+        self.detail = if self.detail.as_deref() == Some(value) {
+            None
+        } else {
+            Some(value.to_owned())
+        };
+    }
     fn refresh(&mut self) {
         let hash = web_sys::window()
             .and_then(|w| w.location().hash().ok())
@@ -34,6 +47,10 @@ impl State {
         if route != self.route {
             self.route = route.clone();
             self.data = None;
+            self.detail = None;
+            self.info = false;
+            self.gaps = false;
+            self.criteria = false;
             self.panel = route
                 .split_once("?panel=")
                 .map(|(_, panel)| panel.to_owned())
@@ -124,7 +141,16 @@ fn run_link(id: &str, run: Option<&Run>, panel: Option<&str>, dark: bool) -> El 
                         .shrink()
                         .gap(3.)
                         .child(label(caption, 16., 550., c.text_strong).w_full().wrap())
-                        .child(label(id, 13., 450., c.text_base)),
+                        .child(if run.is_some() {
+                            label(
+                                run_date(id).unwrap_or_else(|| id.into()),
+                                13.,
+                                450.,
+                                c.text_base,
+                            )
+                        } else {
+                            el()
+                        }),
                 )
                 .child(rune::icon(&oc::icons::CHEVRON_RIGHT, 20.).color(c.text_base)),
         )
@@ -133,11 +159,6 @@ fn run_link(id: &str, run: Option<&Run>, panel: Option<&str>, dark: bool) -> El 
 fn label(s: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
     text(s.into())
         .font(TextStyle::new(size, weight).lh((size * 1.35).round()))
-        .color(color)
-}
-fn number(value: String, color: Color) -> El {
-    text(value)
-        .font(TextStyle::new(14., 500.).mono().lh(20.))
         .color(color)
 }
 fn decimal(value: Option<f64>) -> String {
@@ -174,7 +195,7 @@ fn panel_name(name: &str) -> String {
 fn scores(mut page: El, run: &Run, results: &Results, selected: &str, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     let ink = c.text_strong;
-    let accent = c.success.fg.mix(ink, 0.18);
+
     let panel = results
         .panels
         .iter()
@@ -239,187 +260,95 @@ fn scores(mut page: El, run: &Run, results: &Results, selected: &str, w: f32, da
         page = page.child(label("No panel scores yet", 14., 450., c.text_base).py(12.));
     }
 
-    let best = |values: &[Option<f64>]| values.iter().flatten().copied().reduce(f64::max);
-    let top = panel.and_then(|p| best(&p.means));
-    for (chunk, columns) in results.columns.chunks(3).enumerate() {
-        let offset = chunk * 3;
-        let width = w / columns.len() as f32;
-        let mut cards = row().w_full().py(16.);
-        for (i, v) in columns.iter().enumerate() {
-            let mean = panel.and_then(|p| p.means[offset + i]);
-            cards = cards.child(
-                col()
-                    .w(width)
-                    .center()
-                    .gap(2.)
-                    .child(
-                        label(&v.name, 14., 550., ink)
-                            .wrap()
-                            .w(width - 6.)
-                            .align(rune::Align::Center),
-                    )
-                    .child(label(
-                        decimal(mean),
-                        29.,
-                        650.,
-                        if mean.is_some() && mean == top {
-                            accent
-                        } else {
-                            ink
-                        },
-                    ))
-                    .child(label(&v.checks, 13., 450., c.text_base))
-                    .child(label(&v.time, 13., 450., c.text_base)),
-            );
-        }
-        page = page.child(cards);
-        let mode = questions::cost_label(columns.iter().map(|v| v.billing()));
-        page = page.child(label(format!("USD · {mode}"), 14., 600., ink).pt(6.).pb(8.));
-        let prices: Vec<_> = columns.iter().map(|v| v.prices(panel)).collect();
-        let cw = ((w - 68.) / columns.len() as f32).floor();
-        let mut names = row().w_full().child(el().w(68.));
-        for v in columns {
-            names = names.child(
-                label(&v.name, 12., 550., c.text_base)
-                    .w(cw)
-                    .align(rune::Align::Center)
-                    .wrap(),
-            );
-        }
-        page = page.child(names);
-        for (idx, name) in ["Subject", "Judges", "Total"].iter().enumerate() {
-            let weight = if idx == 2 { 600. } else { 450. };
-            let mut line = row()
-                .w_full()
-                .center_y()
-                .py(2.)
-                .child(label(*name, 13., weight, ink).w(68.));
-            for values in &prices {
-                line = line.child(
-                    label(&values[idx], if cw < 80. { 11. } else { 13. }, weight, ink)
-                        .w(cw)
-                        .align(rune::Align::Center)
-                        .wrap(),
-                );
-            }
-            page = page.child(line);
-        }
-        page = page.child(
-            label(
-                "— Not recorded    * Partial estimate",
-                12.,
-                450.,
-                c.text_base,
-            )
-            .pb(8.),
-        );
-        let Some(panel) = panel else { continue };
-        let cell = (w * 0.56 / columns.len() as f32).floor();
-        let mut header = row()
-            .w_full()
-            .center_y()
-            .pt(14.)
-            .pb(7.)
-            .child(label("Case scores", 16., 600., ink).grow(1.));
-        for v in columns {
-            header = header.child(
-                el().w(cell).center().child(
-                    label(&v.name, 12., 500., c.text_base)
-                        .w(cell - 2.)
-                        .wrap()
-                        .align(rune::Align::Center),
-                ),
-            );
-        }
-        page = page
-            .child(el().w_full().h(1.).fill(c.border_weak))
-            .child(header);
-        for (case, values) in run.cases.iter().zip(&panel.cells) {
-            let mut r = row().w_full().py(3.).center_y().child(
-                label(case, if w < 340. { 12. } else { 14. }, 450., ink)
-                    .grow(1.)
-                    .shrink()
-                    .wrap(),
-            );
-            let highest = best(values);
-            for &score in &values[offset..offset + columns.len()] {
-                let winner = score.is_some() && score == highest;
-                r = r.child(
-                    el().w(cell).center().child(
-                        el().w(cell - 4.)
-                            .h(31.)
-                            .radius(5.)
-                            .center()
-                            .fill(if winner {
-                                c.bg_base.mix(accent, 0.13)
-                            } else {
-                                c.layer_01
-                            })
-                            .child(number(
-                                score.map_or_else(|| "—".into(), |x| format!("{x:.1}")),
-                                if winner { accent } else { ink },
-                            )),
-                    ),
-                );
-            }
-            page = page.child(r);
+    let headers = results
+        .columns
+        .iter()
+        .map(|v| {
+            let name = v
+                .model
+                .as_ref()
+                .and_then(|model| {
+                    v.name
+                        .strip_prefix(&format!("{}-", short_model(model).to_lowercase()))
+                })
+                .unwrap_or(&v.name);
+            let skill = if name == "no-skill" { "—" } else { name };
+            let short = match &v.model {
+                Some(model) => format!("{} · {skill}", short_model(model)),
+                None => v.name.replace("no-skill", "—"),
+            };
+            let full = match &v.model {
+                Some(model) => format!("{model} · {}", name.replace('-', " ")),
+                None => v.name.replace('-', " "),
+            };
+            Header::new(short, full)
+        })
+        .collect();
+    let mut grid = Table::new(w, 108., "Variant", headers, dark);
+    let columns = &results.columns;
+    if let Some(p) = panel {
+        grid.scores("Score", None, &p.means);
+    }
+    grid.line(
+        "Checks",
+        columns.iter().map(|v| v.checks.clone()).collect(),
+        false,
+    );
+    grid.line(
+        "Avg time",
+        columns.iter().map(|v| v.time.clone()).collect(),
+        false,
+    );
+    let prices: Vec<_> = columns.iter().map(|v| v.prices(panel)).collect();
+    for (i, name) in ["Subject", "Judges", "Total"].iter().enumerate() {
+        grid.line(name, prices.iter().map(|p| p[i].clone()).collect(), i == 2);
+    }
+    if let Some(p) = panel {
+        for (case, values) in run.cases.iter().zip(&p.cells) {
+            grid.scores(case, Some(case.clone()), values);
         }
     }
-    page
+    let mode = questions::cost_label(columns.iter().map(|v| v.billing()));
+    let note = if prices.iter().flatten().any(|s| s.contains('*')) {
+        " · * Partial"
+    } else {
+        ""
+    };
+    page.child(grid.view("run-table"))
+        .child(label(format!("{mode}{note}"), 12.5, 450., c.text_base).pt(9.))
 }
 
-fn judges(mut page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
+fn judges(page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
-    let cell = (w * 0.185).floor();
-    let mut header = row()
-        .w_full()
-        .center_y()
-        .pt(18.)
-        .pb(8.)
-        .child(label("Judges", 16., 600., c.text_strong).grow(1.));
-    for name in ["Mean", "Δ", "MAE"] {
-        header = header.child(
-            el().w(cell)
-                .center()
-                .child(label(name, 12., 500., c.text_base)),
-        );
-    }
-    page = page.child(header);
     if audit.judges.is_empty() {
         return page.child(label("No votes yet", 14., 450., c.text_base));
     }
+    let mut grid = Table::new(
+        w,
+        106.,
+        "Judge",
+        vec![
+            Header::new("Mean", "Mean score across runs"),
+            Header::new("Δ", "Leniency compared with peers"),
+            Header::new("MAE", "Mean absolute error versus peers"),
+        ],
+        dark,
+    );
     for judge in &audit.judges {
-        let mut r = row().w_full().py(7.).center_y().child(
-            label(&judge.display_name, 14., 450., c.text_strong)
-                .grow(1.)
-                .shrink()
-                .wrap(),
+        grid.named(
+            short_model(&judge.display_name),
+            judge.display_name.clone(),
+            vec![
+                decimal(judge.mean_score),
+                judge
+                    .leniency_delta
+                    .map_or_else(|| "—".into(), |v| format!("{v:+.2}")),
+                decimal(judge.mean_peer_mae),
+            ],
         );
-        let delta = judge
-            .leniency_delta
-            .map_or_else(|| "—".into(), |v| format!("{v:+.2}"));
-        for value in [
-            decimal(judge.mean_score),
-            delta,
-            decimal(judge.mean_peer_mae),
-        ] {
-            r = r.child(el().w(cell).center().child(number(value, c.text_strong)));
-        }
-        page = page.child(el().w_full().h(1.).fill(c.border_weak)).child(r);
     }
-    page.child(
-        label(
-            "Across all runs · Δ leniency vs peers\nMAE = mean absolute error",
-            13.,
-            450.,
-            c.text_base,
-        )
-        .w_full()
-        .wrap()
-        .pt(10.),
-    )
+    page.child(grid.view("judge-table"))
 }
-
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let c = &oc::kit(dark).c;
@@ -511,6 +440,27 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
         );
     }
+    if let Some(detail) = &s.detail {
+        header = header
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .child(
+                        label(detail, 14., 550., c.text_strong)
+                            .grow(1.)
+                            .shrink()
+                            .wrap_anywhere(),
+                    )
+                    .child(
+                        button("Close details")
+                            .w(44.)
+                            .child(label("×", 21., 500., c.text_base))
+                            .on_press(|s: &mut State| s.detail = None),
+                    ),
+            )
+            .child(rule(dark));
+    }
     let mut page = col().w_full().pb(24.);
     if let Some(err) = &s.error {
         page = page.child(
@@ -527,7 +477,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     page = match &s.data {
         Some(Page::Home(questions)) => questions::home(page, questions, dark),
-        Some(Page::Question(answer)) => questions::detail(page, answer, w, dark),
+        Some(Page::Question(answer)) => questions::detail(page, answer, w, dark, s),
         Some(Page::Judges(audit)) => judges(page, audit, w, dark),
         Some(Page::Runs(runs)) => {
             if runs.is_empty() {
@@ -551,14 +501,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     )
                     .pt(15.),
                 )
-                .child(label(&run.run_id, 13., 450., c.text_base))
                 .child(
                     label(
                         format!(
-                            "{}/{} trials · {} variants",
+                            "{} · {}/{} trials",
+                            run_date(&run.run_id).unwrap_or_else(|| run.run_id.clone()),
                             run.completed_trials,
-                            run.total_trials,
-                            run.variants.len()
+                            run.total_trials
                         ),
                         14.,
                         450.,
@@ -614,6 +563,10 @@ pub fn start() {
         panel: String::new(),
         update_available: false,
         pending_refresh: false,
+        detail: None,
+        info: false,
+        gaps: false,
+        criteria: false,
     })
     .on_ready(move |_| {
         let updates = handle.clone();

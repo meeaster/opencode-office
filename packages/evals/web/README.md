@@ -14,8 +14,15 @@ insufficient questions to resolve model names in headlines.
 **Next step** previews the estimated cost including grading and the number
 of reviews. It does not start a run.
 
+Drag across the values to reveal more columns. The first column stays
+fixed. Tap an arm, judge, case or metric header for its full name or
+definition. Tap **i** for confidence limits, **Criterion** for a single
+rule, or the gap count for the missing evidence and individual costs.
+A dash in a skill header means no skill.
+
 The URL fragment identifies the page. Use browser Back or the **Back** button
-to retrace a question and its evidence. **Refresh** updates the current page
+to retrace a question and its evidence. On linked detail screens, a swipe
+right from the left gutter also goes back. **Refresh** updates the current page
 without reloading WASM. Changing panels uses the grades already loaded.
 A failed refresh keeps the previous results visible.
 
@@ -74,7 +81,9 @@ shared watchers and timer.
   `./api/runs`, `./api/runs/<id>` and `./api/audit` return JSON on their screens.
 - Change panels and compare scores with the selected run report. Each case
   averages all panel votes across repetitions. Green marks the highest means,
-  including ties. Missing values appear as dashes. The judge table uses
+  including ties. In a six-variant run, drag across the values at 375px.
+  Check that the scores move with their headers and the labels stay fixed.
+  Missing values appear as dashes. The judge table uses
   `meanScore`, `leniencyDelta` and `meanPeerMae` across all runs.
 - Refresh and switch runs. Each action should fetch fresh data without a
   second WASM request. Disconnect the server to check retry behavior.

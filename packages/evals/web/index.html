@@ -16,6 +16,23 @@ globalThis.evalNavigate = (route, back) => {
     dispatchEvent(new Event("hashchange"));
   }
 };
+// Reserve only the outer gutter for Back. Table drags start inside the page.
+let edge;
+addEventListener("touchstart", event => {
+  const touch = event.touches[0];
+  edge = event.touches.length === 1 && touch.clientX < 10 &&
+    history.state?.evalLink && /^#(question|run)\//.test(location.hash)
+    ? {x: touch.clientX, y: touch.clientY, hash: location.hash} : null;
+}, {capture: true, passive: true});
+addEventListener("touchcancel", () => edge = null, true);
+addEventListener("touchend", event => {
+  const start = edge;
+  edge = null;
+  if (!start || start.hash !== location.hash) return;
+  const touch = event.changedTouches[0];
+  const dx = touch.clientX - start.x;
+  if (dx > 72 && dx > 2 * Math.abs(touch.clientY - start.y)) history.back();
+}, true);
 globalThis.watchEvalBuild = (notify, refresh) => {
   addEventListener("hashchange", refresh);
   const events = new EventSource("./api/events");

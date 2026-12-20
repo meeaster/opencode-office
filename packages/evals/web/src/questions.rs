@@ -1,26 +1,23 @@
 use crate::{
-    api::{Answer, Arm, Summary},
+    State, button,
+    table::{Header, Table, short_model},
+};
+use crate::{
+    api::{Answer, Summary},
     decimal, label, link, rule, run_link, title,
 };
-use rune::{Align, El, col, el, row};
+use rune::{El, col, el, row};
 use rune_theme_opencode as oc;
 use std::collections::BTreeMap;
 
-fn status(value: &str, dark: bool, criterion: bool, leaning: Option<&str>) -> El {
+fn status(value: &str, dark: bool, leaning: Option<&str>) -> El {
     let c = &oc::kit(dark).c;
     let (caption, tone) = match value {
         "met" => ("Met", c.success.fg),
         "not_met" => ("Not met", c.danger.fg),
         "answered" => ("Answered", c.info.fg),
         "mixed" => ("Mixed", c.info.fg),
-        _ => (
-            if criterion {
-                "Not enough data"
-            } else {
-                "Insufficient"
-            },
-            c.warning.fg,
-        ),
+        _ => ("Insufficient", c.warning.fg),
     };
     let caption = match (value, direction(leaning)) {
         ("insufficient", Some(d)) => format!("{caption} · leaning {d}"),
@@ -137,7 +134,7 @@ fn history(a: &Answer, dark: bool) -> El {
     chart
 }
 
-fn outlook(mut page: El, a: &Answer, dark: bool) -> El {
+fn outlook(mut page: El, a: &Answer, dark: bool, info: bool) -> El {
     let c = &oc::kit(dark).c;
     let limit = &a.confidence.limited_by;
     page = page.child(
@@ -157,29 +154,45 @@ fn outlook(mut page: El, a: &Answer, dark: bool) -> El {
                 .wrap(),
             )
             .child(history(a, dark))
+            .child(
+                button("About confidence")
+                    .w(44.)
+                    .child(
+                        el().w(19.)
+                            .h(19.)
+                            .radius(10.)
+                            .fill(c.layer_01)
+                            .center()
+                            .child(label("i", 14., 650., c.text_base)),
+                    )
+                    .on_press(|s: &mut State| s.info = !s.info),
+            )
             .pt(10.),
     );
-    if let Some(item) = a.criteria.iter().find(|item| item.id == limit.criterion_id) {
-        let why = if limit.factor == "coverage" {
-            "not enough cases or repeats yet"
-        } else if item.confidence.as_ref().is_some_and(|r| r.reason.is_some()) {
-            "not enough evidence to measure stability"
-        } else {
-            "results vary between draws"
-        };
-        page = page.child(
-            label(
-                format!("Limited by: {} ({why})", item.text.trim_end_matches('.')),
-                14.,
-                450.,
-                c.text_base,
-            )
-            .w_full()
-            .wrap()
-            .pt(6.),
-        );
+    if info {
+        if let Some(item) = a.criteria.iter().find(|item| item.id == limit.criterion_id) {
+            let why = if limit.factor == "coverage" {
+                "not enough cases or repeats yet"
+            } else if item.confidence.as_ref().is_some_and(|r| r.reason.is_some()) {
+                "not enough evidence to measure stability"
+            } else {
+                "results vary between draws"
+            };
+            page = page.child(
+                label(
+                    format!("Limited by: {} ({why})", item.text.trim_end_matches('.')),
+                    14.,
+                    450.,
+                    c.text_base,
+                )
+                .w_full()
+                .wrap()
+                .pt(6.),
+            );
+        }
+        let caveat = "How stable the answer is with more of the same evidence — not proof the cases are representative.";
+        page = page.child(label(caveat, 13., 450., c.text_base).w_full().wrap().pt(6.));
     }
-    page=page.child(label("How stable the answer is with more of the same evidence — not proof the cases are representative.",13.,450.,c.text_base).w_full().wrap().pt(6.));
     if let Some(step) = &a.next_increment {
         let reviews = if step.cells == 1 { "review" } else { "reviews" };
         let caption = match (step.cells, step.est_usd) {
@@ -193,18 +206,6 @@ fn outlook(mut page: El, a: &Answer, dark: bool) -> El {
                 .wrap()
                 .pt(14.),
         );
-        if step.cells > 0 && step.est_usd.is_some() {
-            let mode = cost_label(
-                a.arms
-                    .iter()
-                    .flat_map(|a| [a.billing.as_str(), a.judge_billing.as_str()]),
-            );
-            page = page.child(
-                label(format!("{mode} · Includes grading"), 13., 450., c.text_base)
-                    .w_full()
-                    .wrap(),
-            );
-        }
     }
     page
 }
@@ -229,23 +230,26 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
             .pb(4.),
         );
         for q in items {
-            let mut meta = row()
-                .w_full()
-                .center_y()
-                .gap(10.)
-                .child(status(&q.status, dark, false, None));
+            let mut meta = row().w_full().center_y().gap(8.).child(
+                label(
+                    confidence(q.leaning.as_deref(), q.confidence.value),
+                    14.,
+                    600.,
+                    c.text_strong,
+                )
+                .grow(1.)
+                .shrink()
+                .wrap(),
+            );
             if q.gaps.count > 0 && q.gaps.est_usd != Some(0.) {
                 let cost = q.gaps.est_usd.map_or_else(
-                    || "Gap cost unknown".to_string(),
-                    |v| {
-                        format!(
-                            "Gap ~{} · {}",
-                            money(Some(v)),
-                            cost_label(std::iter::once(q.gaps.billing.as_str()))
-                        )
-                    },
+                    || "Gap —".to_string(),
+                    |v| format!("Gap ≈ {}", money(Some(v))),
                 );
-                meta = meta.child(label(cost, 13., 450., c.text_base).grow(1.).shrink().wrap());
+                meta = meta.child(label(cost, 13., 500., c.text_base));
+            }
+            if q.status != "insufficient" {
+                meta = meta.child(status(&q.status, dark, None));
             }
             page = page
                 .child(
@@ -280,20 +284,19 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
                             .w_full()
                             .wrap(),
                         )
-                        .child(
-                            label(
-                                confidence(q.leaning.as_deref(), q.confidence.value),
-                                14.,
-                                600.,
-                                c.text_strong,
-                            )
-                            .w_full()
-                            .wrap(),
-                        )
                         .child(meta.pt(2.)),
                 )
                 .child(rule(dark));
         }
+    }
+    let mode = cost_label(
+        questions
+            .iter()
+            .filter(|q| q.gaps.est_usd.is_some_and(|v| v > 0.))
+            .map(|q| q.gaps.billing.as_str()),
+    );
+    if mode != "Billing unknown" {
+        page = page.child(label(format!("≈ {mode}"), 12.5, 450., c.text_base).pt(10.));
     }
     page
 }
@@ -304,217 +307,273 @@ fn heading(name: &str, dark: bool) -> El {
         .pb(9.)
 }
 
-fn comparison(mut page: El, arms: &[Arm], by: &str, w: f32, dark: bool) -> El {
-    let c = &oc::kit(dark).c;
-    page = page.child(heading("Comparison", dark));
-    for group in arms.chunks(if by == "model" { 2 } else { 3 }) {
-        let cw = ((w - 115.) / group.len() as f32).floor();
-        let line = |name: &str, values: Vec<String>, bold: bool| {
-            let weight = if bold { 600. } else { 450. };
-            let mut r = row()
-                .w_full()
-                .py(5.)
-                .center_y()
-                .child(label(name, 13., weight, c.text_base).grow(1.));
-            for value in values {
-                r = r.child(
-                    label(value, 14., weight, c.text_strong)
-                        .w(cw)
-                        .align(Align::End)
-                        .wrap_anywhere(),
-                );
-            }
-            r
-        };
-        page = page
-            .child(line(
-                &title(by),
-                group.iter().map(|a| a.display_name.clone()).collect(),
-                true,
-            ))
-            .child(rule(dark));
-        for (name, value) in [
-            ("Trials", (|a: &Arm| a.n.to_string()) as fn(&Arm) -> String),
-            ("Score", |a| decimal(a.score)),
-            ("Bugs caught", |a| {
+fn comparison(page: El, a: &Answer, w: f32, dark: bool) -> El {
+    let arms = &a.arms;
+    let by = a.question.compare.by.as_str();
+    let headers = arms
+        .iter()
+        .map(|a| {
+            let names = a
+                .models
+                .iter()
+                .map(|m| m.display_name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let (short, full) = if by == "model" {
+                (
+                    short_model(&a.display_name).to_string(),
+                    a.display_name.clone(),
+                )
+            } else {
+                let skill = if a.display_name == "none" {
+                    "—"
+                } else {
+                    &a.display_name
+                };
+                let short = if a.models.len() == 1 {
+                    format!("{} · {skill}", short_model(&names))
+                } else {
+                    skill.to_string()
+                };
+                (short, format!("{} · {names}", a.display_name))
+            };
+            Header::new(short, full)
+        })
+        .collect();
+    let mut grid = Table::new(w, 108., &title(by), headers, dark);
+    grid.line(
+        "Trials",
+        arms.iter().map(|a| a.n.to_string()).collect(),
+        false,
+    );
+    grid.scores(
+        "Score",
+        None,
+        &arms.iter().map(|a| a.score).collect::<Vec<_>>(),
+    );
+    grid.line(
+        "Bugs caught",
+        arms.iter()
+            .map(|a| {
                 a.defect_recall
                     .map_or_else(|| "—".into(), |v| format!("{:.0}%", 100. * v))
-            }),
-            ("False alarms¹", |a| decimal(a.false_alarms_per_clean)),
-        ] {
-            page = page.child(line(name, group.iter().map(value).collect(), false));
-        }
-        page = page
-            .child(rule(dark))
-            .child(line(
-                "Per review",
-                group
-                    .iter()
-                    .map(|a| {
-                        price(
-                            a.cost_per_trial
-                                .zip(a.judge_cost_per_trial)
-                                .map(|(s, j)| s + j),
-                            a.partial || a.judge_partial,
-                        )
-                    })
-                    .collect(),
-                true,
-            ))
-            .child(line(
-                "Subject",
-                group
-                    .iter()
-                    .map(|a| price(a.cost_per_trial, a.partial))
-                    .collect(),
-                false,
-            ))
-            .child(line(
-                "Judges",
-                group
-                    .iter()
-                    .map(|a| price(a.judge_cost_per_trial, a.judge_partial))
-                    .collect(),
-                false,
-            ));
-    }
+            })
+            .collect(),
+        false,
+    );
+    grid.named(
+        "False alarms",
+        "False alarms per clean case".into(),
+        arms.iter()
+            .map(|a| decimal(a.false_alarms_per_clean))
+            .collect(),
+    );
+    grid.line(
+        "Per review",
+        arms.iter()
+            .map(|a| {
+                price(
+                    a.cost_per_trial
+                        .zip(a.judge_cost_per_trial)
+                        .map(|(s, j)| s + j),
+                    a.partial || a.judge_partial,
+                )
+            })
+            .collect(),
+        true,
+    );
+    grid.line(
+        "Subject",
+        arms.iter()
+            .map(|a| price(a.cost_per_trial, a.partial))
+            .collect(),
+        false,
+    );
+    grid.line(
+        "Judges",
+        arms.iter()
+            .map(|a| price(a.judge_cost_per_trial, a.judge_partial))
+            .collect(),
+        false,
+    );
     let mode = cost_label(
         arms.iter()
-            .flat_map(|a| [a.billing.as_str(), a.judge_billing.as_str()]),
+            .flat_map(|a| [a.billing.as_str(), a.judge_billing.as_str()])
+            .chain(
+                a.gaps
+                    .iter()
+                    .filter(|g| g.est_usd.is_some_and(|v| v > 0.))
+                    .map(|g| g.billing.as_str()),
+            ),
     );
     let partial = if arms.iter().any(|a| a.partial || a.judge_partial) {
-        " · * Partial estimate"
+        " · * Partial"
     } else {
         ""
     };
-    page.child(label("¹ Per clean case · — Not recorded", 12.5, 450., c.text_base).pt(6.))
+    page.child(heading("Comparison", dark))
+        .child(grid.view("comparison"))
         .child(
-            label(format!("{mode} USD{partial}"), 12.5, 450., c.text_base)
-                .w_full()
-                .wrap()
-                .pt(2.),
+            label(
+                format!("{mode}{partial}"),
+                12.5,
+                450.,
+                oc::kit(dark).c.text_base,
+            )
+            .pt(8.),
         )
 }
-
-pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool) -> El {
+pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El {
     let c = &oc::kit(dark).c;
     let body = |s: &str| label(s, 15., 450., c.text_base).w_full().wrap();
-    page = page
-        .child(
-            label(&a.question.title, 23., 650., c.text_strong)
-                .w_full()
-                .wrap()
-                .pt(16.)
-                .pb(12.),
-        )
-        .child(row().w_full().child(status(&a.status, dark, false, None)));
-    if let Some(conclusion) = a
-        .conclusion
-        .as_deref()
-        .filter(|s| !s.is_empty() && *s != a.headline)
-    {
-        page = page.child(
-            label(conclusion, 17., 550., c.text_strong)
-                .w_full()
-                .wrap()
-                .pt(10.),
-        );
+    page = page.child(
+        label(&a.question.title, 23., 650., c.text_strong)
+            .w_full()
+            .wrap()
+            .pt(16.)
+            .pb(12.),
+    );
+    if a.status != "insufficient" {
+        page = page.child(row().child(status(&a.status, dark, None)));
     }
-    page = page
-        .child(
-            label(friendly(&a.headline, a), 16., 500., c.text_strong)
-                .w_full()
-                .wrap()
-                .pt(9.),
-        )
-        .child(body(&format!("Decision: {}", a.question.decision)).pt(6.));
-    page = outlook(page, a, dark);
+    if let Some(answer) = a
+        .conclusion
+        .as_ref()
+        .or_else(|| (a.status != "insufficient").then_some(&a.headline))
+    {
+        page = page.child(body(&friendly(answer, a)).pt(6.));
+    }
+    page = page.child(body(&a.question.decision));
+    page = outlook(page, a, dark, state.info);
     if !a.criteria.is_empty() {
-        page = page.child(heading("Criteria", dark));
-        for criterion in &a.criteria {
-            let mut copy = col().w_full().py(12.).gap(6.).child(
-                label(&criterion.text, 15., 550., c.text_strong)
+        let expand = a.criteria.len() > 1 || state.criteria;
+        if a.criteria.len() == 1 {
+            page = page.child(
+                button("Criterion")
                     .w_full()
-                    .wrap(),
+                    .on_press(|s: &mut State| s.criteria = !s.criteria)
+                    .child(
+                        row()
+                            .w_full()
+                            .center_y()
+                            .gap(8.)
+                            .child(label("Criterion", 15., 550., c.text_strong).grow(1.))
+                            .child(status(&a.criteria[0].result, dark, None))
+                            .child(label(
+                                if expand { "−" } else { "+" },
+                                19.,
+                                500.,
+                                c.text_base,
+                            )),
+                    ),
             );
-            let mut verdict = row().w_full().center_y().gap(10.).child(status(
-                &criterion.result,
-                dark,
-                true,
-                criterion.leaning.as_deref(),
-            ));
-            if let Some(rating) = &criterion.confidence {
-                verdict = verdict.child(label(
-                    format!("{:.0}/100", rating.value),
-                    13.5,
-                    550.,
-                    c.text_base,
-                ));
-            }
-            copy = copy.child(verdict);
-            if let Some(detail) = criterion
-                .detail
-                .as_deref()
-                .filter(|t| !t.is_empty() && *t != "Not recorded for all required arms.")
-            {
-                copy = copy.child(
-                    label(friendly(detail, a), 13.5, 450., c.text_base)
+        } else {
+            page = page.child(heading("Criteria", dark));
+        }
+        if expand {
+            for criterion in &a.criteria {
+                let mut copy = col().w_full().py(12.).gap(6.).child(
+                    label(&criterion.text, 15., 550., c.text_strong)
                         .w_full()
-                        .wrap_anywhere(),
+                        .wrap(),
                 );
+                if a.criteria.len() > 1 {
+                    let mut verdict = row().w_full().center_y().gap(10.).child(status(
+                        &criterion.result,
+                        dark,
+                        criterion.leaning.as_deref(),
+                    ));
+                    if let Some(rating) = &criterion.confidence {
+                        verdict = verdict.child(label(
+                            format!("{:.0}/100", rating.value),
+                            13.5,
+                            550.,
+                            c.text_base,
+                        ));
+                    }
+                    copy = copy.child(verdict);
+                }
+                if let Some(detail) = criterion
+                    .detail
+                    .as_deref()
+                    .filter(|t| !t.is_empty() && *t != "Not recorded for all required arms.")
+                {
+                    copy = copy.child(
+                        label(friendly(detail, a), 13.5, 450., c.text_base)
+                            .w_full()
+                            .wrap_anywhere(),
+                    );
+                }
+                page = page.child(rule(dark)).child(copy);
             }
-            page = page.child(rule(dark)).child(copy);
         }
     }
     if !a.arms.is_empty() {
-        page = comparison(page, &a.arms, &a.question.compare.by, w, dark);
+        page = comparison(page, a, w, dark);
     }
     if !a.gaps.is_empty() {
-        page = page.child(heading("What’s missing", dark));
-        for gap in &a.gaps {
-            page = page.child(rule(dark)).child(
-                row()
-                    .w_full()
-                    .py(11.)
-                    .gap(12.)
-                    .child(
-                        label(friendly(&gap.text, a), 14., 450., c.text_strong)
-                            .grow(1.)
-                            .shrink()
-                            .wrap(),
-                    )
-                    .child(label(
-                        if gap.est_usd == Some(0.) {
-                            String::new()
-                        } else {
-                            money(gap.est_usd)
-                        },
-                        14.,
-                        550.,
-                        c.text_strong,
-                    )),
-            );
-        }
         let total: Option<f64> = a.gaps.iter().map(|g| g.est_usd).sum();
-        if total != Some(0.) {
-            let mode = cost_label(
-                a.gaps
-                    .iter()
-                    .filter(|g| g.est_usd != Some(0.))
-                    .map(|g| g.billing.as_str()),
-            );
-            page = page.child(rule(dark)).child(
-                row()
-                    .w_full()
-                    .pt(10.)
-                    .child(label(format!("Total · {mode}"), 13., 550., c.text_strong).grow(1.))
-                    .child(label(
-                        total.map_or_else(|| "Unknown".into(), |v| money(Some(v))),
-                        14.,
-                        600.,
-                        c.text_strong,
-                    )),
-            );
+        let cost = match total {
+            Some(v) if v > 0. => format!("≈ {}", money(total)),
+            None => "—".to_string(),
+            _ => String::new(),
+        };
+        page = page.child(
+            button("What’s missing")
+                .w_full()
+                .on_press(|s: &mut State| s.gaps = !s.gaps)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(10.)
+                        .child(
+                            label(
+                                format!(
+                                    "{} {}",
+                                    a.gaps.len(),
+                                    if a.gaps.len() == 1 { "gap" } else { "gaps" }
+                                ),
+                                16.,
+                                600.,
+                                c.text_strong,
+                            )
+                            .grow(1.),
+                        )
+                        .child(label(cost, 14., 550., c.text_base))
+                        .child(label(
+                            if state.gaps { "−" } else { "+" },
+                            19.,
+                            500.,
+                            c.text_base,
+                        )),
+                ),
+        );
+        if state.gaps {
+            for gap in &a.gaps {
+                page = page.child(rule(dark)).child(
+                    row()
+                        .w_full()
+                        .py(11.)
+                        .gap(12.)
+                        .child(
+                            label(friendly(&gap.text, a), 14., 450., c.text_strong)
+                                .grow(1.)
+                                .shrink()
+                                .wrap(),
+                        )
+                        .child(label(
+                            if gap.est_usd == Some(0.) {
+                                String::new()
+                            } else {
+                                money(gap.est_usd)
+                            },
+                            14.,
+                            550.,
+                            c.text_strong,
+                        )),
+                );
+            }
         }
     }
     page = page.child(heading("Evidence", dark));
