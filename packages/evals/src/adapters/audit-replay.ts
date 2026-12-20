@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { questionVotes } from "../core/audit.ts";
-import type { AuditRecord } from "../core/audit-record.ts";
+import { auditEvidenceUnderLock } from "./evidence.ts";
 import { retirementPolicy, unavailable } from "../core/audit-gate.ts";
 import { sha256, caseRevision } from "../core/identity.ts";
 import { planner } from "../core/increment.ts";
@@ -76,26 +76,13 @@ function estimate(root: string, retired: Set<string>) {
   return missing.size ? null : work.total;
 }
 
-export function replayAudit(root: string, a: AuditRecord) {
-  const current = new Map(eligibility(root).map((v) => [v.question, v]));
-  const retired = new Set<string>();
-  for (const entry of a.manifest.questions) {
-    const live = current.get(entry.question);
-    for (const kind of ["ordinary", "pairs"] as const) {
-      const eligible = new Set(live?.[kind]);
-      for (const vote of entry[kind]) {
-        if (!eligible.has(vote)) {
-          retired.add(vote);
-        }
-      }
-    }
-  }
-  // No authenticated retirement can exist yet, so no other change can own a loss.
-  if (retired.size) {
-    const usd = estimate(root, retired);
+export function guardAudit(root: string) {
+  const { report, votes } = auditEvidenceUnderLock(root);
+  if (report.warning) {
+    const usd = votes.size ? estimate(root, votes) : null;
     const cost = usd === null ? "unavailable" : `$${usd.toFixed(2)}`;
     throw new InputError(
-      `${unavailable} ${retired.size} votes lost eligibility. Regrade estimate: ${cost} (cap $${retirementPolicy.maxUsd}).`,
+      `${unavailable} ${report.warning}. Regrade estimate: ${cost} (cap $${retirementPolicy.maxUsd}).`,
     );
   }
 }

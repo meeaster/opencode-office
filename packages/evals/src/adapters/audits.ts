@@ -1,9 +1,9 @@
 import { judgeBaseline } from "./reference-report.ts";
-import { snapshotAudit, replayAudit } from "./audit-replay.ts";
-import { mkdirSync, readFileSync } from "node:fs";
+import { snapshotAudit, guardAudit } from "./audit-replay.ts";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomic, files } from "./store.ts";
-import { claimAuditLedger } from "./approval.ts";
+import { evidenceLock, observeRulesUnderLock, evidenceCheck } from "./evidence.ts";
 import { id, InputError, object } from "../core/parse.ts";
 import { auditReport, auditSummary, editAudit, parseAudit } from "../core/audit-record.ts";
 import type { AuditRecord } from "../core/audit-record.ts";
@@ -33,9 +33,18 @@ export function readAudits(root: string) {
 function update(root: string, key: string, action: string, path: string) {
   const value = readInput(path);
   const dir = join(root, "audits");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+
   // All audits share the same calendar limit. Lock before reading any of them.
-  using _lock = claimAuditLedger(dir);
+  using _lock = evidenceLock(root);
+  if (
+    action === "finish" ||
+    action === "backfill" ||
+    (action === "decide" && object(value.disposition).status === "applied")
+  ) {
+    guardAudit(root);
+  } else {
+    observeRulesUnderLock(root);
+  }
   const records = readAudits(root);
   const current = records.find((a) => a.id === key);
   let input = value;
@@ -58,15 +67,9 @@ function update(root: string, key: string, action: string, path: string) {
   if (next.id !== key) {
     throw new InputError("Audit ID mismatch");
   }
-  if (
-    action === "finish" ||
-    action === "backfill" ||
-    (action === "decide" && object(object(input).disposition).status === "applied")
-  ) {
-    replayAudit(root, next);
-  }
+  const warning = action === "create" ? evidenceCheck(root).warning : undefined;
   atomic(join(dir, next.id + ".json"), JSON.stringify(next, null, 2) + "\n");
-  return next;
+  return { a: next, warning };
 }
 function markdown(a: AuditRecord) {
   const report = auditReport(a);
@@ -120,13 +123,13 @@ export function auditCommand(
     throw new InputError("Audit writes require --input FILE; show takes no input");
   }
   const auditId = id(key);
-  const a = input
+  const { a, warning } = input
     ? update(root, auditId, action, input)
-    : readAudits(root).find((row) => row.id === auditId);
+    : { a: readAudits(root).find((row) => row.id === auditId), warning: undefined };
   if (!a) {
     throw new InputError("Audit not found");
   }
   return format === "json"
-    ? JSON.stringify({ ...a, status: auditSummary(a).status }, null, 2)
-    : markdown(a);
+    ? JSON.stringify({ ...a, status: auditSummary(a).status, warning }, null, 2)
+    : [warning, markdown(a)].filter(Boolean).join("\n\n");
 }

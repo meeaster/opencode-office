@@ -189,6 +189,43 @@ non-tied families at p ≤ .05, no observed regression in other objective or
 invalid rates, and all required controls. Three holdout families cannot
 meet this threshold even on a sweep (p = .125). Keep the baseline.
 
+## Evidence checks
+
+`office-eval evidence-check [--format json|md]` reads the library without
+writing. Exit 1 means an error or discrepancy. The report separates completed
+reviews, ordinary score votes, grade requests (`grades`) and pair votes.
+Counts are distinct per kind, so one review can count for several questions.
+A grade with multiple scores is counted once, preferring eligible scores,
+then the first classified exclusion. Failed requests, tool use and superseded
+draws do not require a retirement. Historical question and roster membership
+cannot always be reconstructed before initialisation, so `unknown` records
+are reported separately and never acknowledged as proven retirements.
+
+The private `audits/evidence/` directory contains content-addressed question
+and panel rules in `rules/` and ordered UTC observations in `observations/`.
+The question `*.history.json` reports lack contemporaneous panel rosters.
+Run and grade execution record the rules before dispatch. Audit writes,
+report promotion and quota release also record new versions. Reference
+passes are independent. `evidence-check --record-rules` records the current
+version explicitly. Until then a changed version is itself a warning.
+Recording a version preserves the previous rules for detecting losses.
+
+For a pre-existing library, back it up and inspect the read-only counts
+before `office-eval evidence-check --acknowledge-legacy`. This one-time
+initialisation writes `legacy.json` even when no records are retired.
+Repeating it reports the original acknowledgement and checks today's
+discrepancies. Each exclusion binds a record, question, reason and digest
+of the relevant definition. The same record excluded for a different
+reason or by a different digest needs separate authorisation. Acknowledgement
+does not change any question answer or restore votes.
+
+Checks reconstruct candidate reviews and votes from run records and rules.
+They compare those candidates with current eligibility per question.
+A superseding vote occupies the same review or pair, judge and draw.
+For a selector or roster change, earlier versions apply only to records
+already present at the transition. Reverting a definition restores eligibility
+on the next check. Record reverted rules if the version warning remains.
+
 ## Audit records
 
 `office-eval audit` computes current judge statistics. `office-eval audits list`
@@ -196,7 +233,7 @@ and `office-eval audits show ID` report investigations. Use `--format json`
 for data or `--format md` for the report. Each write takes `--input FILE`
 (private JSON). Dates are YYYY-MM-DD. A complete record lives in
 `audits/ID.json` (0600), updated by atomic rename under a library-wide lock.
-Only this ledger changes. Counts, status and the change log are derived.
+The manifest is descriptive context only. Counts, status and the change log are derived.
 
 - `audits create ID`: `{id,date,scope,manifest,participants,baseline}`.
   Provide `{branch,commit}` for the manifest. The module captures each
@@ -236,9 +273,9 @@ Only this ledger changes. Counts, status and the change log are derived.
   proposal ID. Results: `held`, `didn't hold`, `reverted`. A failed check
   may be followed by a revert. The record retains both entries.
 
-Application, backfill and finish compare current eligibility to the
-frozen IDs per question. A lost vote blocks the write, even if another
-vote replaces it or another question still counts it. A planner dry run
+Creation reports any evidence warning. Unacknowledged losses block
+applied decisions, backfills and finish across every audit, including
+audits opened after the edit. A planner dry run
 prices affected judge requests when possible; a changed task can require
 new reviews and leave the estimate unknown. The CLI accepts no gate or
 cost assertion. Evidence retirement is unavailable until a paired runner
@@ -246,6 +283,7 @@ can issue a private, passing holdout record tied to the audit, proposal,
 both configuration digests and a preregistered threshold. Backfills
 cannot retire evidence. The future policy allows at most one batch per
 UTC month and at most $3 in regrades.
+
 GET `/api/audits` returns summaries, `/api/audits/ID` groups proposals
 by disposition, `/api/changes` lists applied changes newest first, and
 `/api/judge-baseline` shows aggregate counts and costs from the most

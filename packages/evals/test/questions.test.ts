@@ -1086,14 +1086,16 @@ test("a case prompt change blocks zero-retirement decisions, backfills and finis
     const alter = () =>
       writeFileSync(file, JSON.stringify({ ...spec.cases[1], prompt: "different" }));
     alter();
-    expect(() => apply("decide", change)).toThrow("2 votes lost eligibility");
+    expect(() => apply("decide", change)).toThrow("2 votes and 2 reviews no longer count");
     expect(() => apply("backfill", { ...change, date: "2026-01-31" })).toThrow(
-      "2 votes lost eligibility",
+      "2 votes and 2 reviews no longer count",
     );
     writeFileSync(file, original);
     apply("decide", change);
     alter();
-    expect(() => send("finish", { outcome: "Done" })).toThrow("2 votes lost eligibility");
+    expect(() => send("finish", { outcome: "Done" })).toThrow(
+      "2 votes and 2 reviews no longer count",
+    );
     expect(readAudits(root)[0].outcome).toBeNull();
   } finally {
     rmSync(root, { recursive: true, force: true });

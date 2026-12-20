@@ -1,3 +1,4 @@
+import { recordRules, evidenceCheck } from "./adapters/evidence.ts";
 import { auditCommand } from "./adapters/audits.ts";
 import { processReference } from "./adapters/paths.ts";
 import { loadReferences, referenceRequests, referenceSplit } from "./adapters/references.ts";
@@ -74,6 +75,7 @@ office-eval audits create|propose|decide|backfill|finish|recheck ID --input FILE
 office-eval reference <eval> [--pass ID] [--split dev|holdout|all] --panel name [--budget USD] (--dry-run | --plan ID)\noffice-eval reference-report <eval> [--split dev|holdout|all] --result RUN
 office-eval questions [id] [--format md|json]
 office-eval room
+office-eval evidence-check [--record-rules | --acknowledge-legacy] [--format json|md]
 office-eval release-quota <provider> (owner only)
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
 Live run, grade and reference require --budget USD and --plan ID. Preview with --dry-run.\nExit 6: absent or changed plan. Stop and compare a fresh preview with the authorized work.
@@ -447,6 +449,9 @@ async function execute(
   if (action.pilot && items.length) {
     claimReferencePass(action.pilot.folder, action.pilot.pass, planId, planned[0].runId);
   }
+  if (!action.pilot) {
+    recordRules(root);
+  }
   const limit = spendingLimit(budget);
   sweepOrphans();
   job = startJob(root, action.kind);
@@ -663,6 +668,8 @@ async function main() {
       format: { type: "string" },
       input: { type: "string" },
       promote: { type: "boolean" },
+      "record-rules": { type: "boolean" },
+      "acknowledge-legacy": { type: "boolean" },
     },
   });
   if (o.help) {
@@ -684,6 +691,7 @@ async function main() {
     report: "panel format promote",
     audit: "eval runs format",
     audits: "input format",
+    "evidence-check": "format record-rules acknowledge-legacy",
     reference: "pass panel split budget dry-run plan",
     "reference-report": "split result",
     serve: "host port base-path web-dir",
@@ -694,6 +702,7 @@ async function main() {
       command === "room" ||
       command === "reference-report" ||
       command === "audits" ||
+      command === "evidence-check" ||
       command === "reference" ||
       command === "questions" ||
       command === "serve" ||
@@ -708,6 +717,7 @@ async function main() {
       ? o.resume !== undefined && target !== undefined
       : command !== "questions" &&
         (command === "room" ||
+        command === "evidence-check" ||
         command === "serve" ||
         command === "audit" ||
         (command === "grade" && o.pairwise)
@@ -755,6 +765,7 @@ async function main() {
       if (answer !== provider) {
         throw Error("Quota release cancelled");
       }
+      recordRules(root);
       print(JSON.stringify(releaseQuota(root, provider)));
     } finally {
       terminal.close();
@@ -783,6 +794,37 @@ async function main() {
   const format = o.format ?? "md";
   if (format !== "md" && format !== "json") {
     throw Error("Expected md or json");
+  }
+  if (command === "evidence-check") {
+    if (o["record-rules"] && o["acknowledge-legacy"]) {
+      throw Error("Choose one evidence write mode");
+    }
+    const report = evidenceCheck(
+      root,
+      o["record-rules"] ? "record" : o["acknowledge-legacy"] ? "legacy" : "read",
+    );
+    print(
+      format === "json"
+        ? JSON.stringify(report, null, 2)
+        : [
+            report.warning || "No unexplained retirement",
+            ...Object.entries(report.counts).map(
+              ([kind, counts]) =>
+                kind +
+                ": " +
+                Object.entries(counts)
+                  .map(([reason, n]) => reason + " " + n)
+                  .join(", "),
+            ),
+            report.legacy
+              ? "Legacy exclusions: " + String(report.legacy.exclusions)
+              : "Legacy exclusions have not been acknowledged",
+          ].join("\n"),
+    );
+    if (report.warning) {
+      process.exitCode = 1;
+    }
+    return;
   }
   if (command === "audits") {
     print(auditCommand(root, target, rest[0], o.input, format));
@@ -820,6 +862,7 @@ async function main() {
     const report = aggregateRun(snapshot, o.panel === undefined ? undefined : id(o.panel));
     const body = format === "md" ? formatMarkdownReport(report) : formatJsonReport(report);
     if (o.promote) {
+      recordRules(root);
       storage.promote(format, body + "\n");
     }
     print(body);

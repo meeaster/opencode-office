@@ -10,6 +10,8 @@ regrades. Follow `eval-run` for each authorized increment.
 
 1. **Freeze one private evidence pack.** Record date, branch and commit for
    the CLI and served report, data snapshot and question/rule versions.
+   Run `office-eval evidence-check` first. Resolve unexplained retirements
+   before applying anything. Never use legacy initialisation to clear a warning.
    Capture `office-eval audit --format json`, `office-eval questions --format json`
    and `office-eval questions ID --format json` for each question. Reconcile
    `eligible` with the union of `evidence[].voteIds` and
@@ -90,7 +92,7 @@ paths and restricted answers out of these files: the site reports the ledger.
    `{commits,data,claim}`). Use `[]` for no commits or null for no data
    change. The CLI stamps UTC dates. Only for historical reconstruction,
    use `backfill` with `change.date`. The CLI replays eligibility on
-   application and finish. If a vote is lost, restore the original inputs
+   application and finish across all audits. If reviews or votes drop out, restore the original inputs
    and defer the proposal. Never supply a gate, estimate or replacement
    manifest to force an application.
 4. `finish` with `{outcome}` even if nothing changed. Verify

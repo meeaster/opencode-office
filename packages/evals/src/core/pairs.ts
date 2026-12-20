@@ -129,7 +129,7 @@ export function parsePair(value: unknown): PairRecord {
 export function digest(x: unknown) {
   return new Bun.CryptoHasher("sha256").update(JSON.stringify(x)).digest("hex");
 }
-export function link(r: Row) {
+export function link(r: Pick<Row, "run" | "trial">) {
   return `${r.run}/${trialKey(r.trial)}`;
 }
 function change(r: Row) {
