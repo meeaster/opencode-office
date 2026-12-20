@@ -13,6 +13,7 @@ import {
 import type { Id } from "./types.ts";
 
 const measures = [
+  "wall_ms_per_trial",
   "score",
   "defect_recall",
   "false_alarms",
@@ -32,6 +33,14 @@ type Criterion = { id: Id; text: string } & (
       op: "gt" | "lte" | "gte";
       margin: number;
       scope: "overall" | "any_model";
+    }
+  | {
+      kind: "reviewer_effort";
+      arm: Id;
+      against: Id;
+      extraCases: number;
+      scoreGain: number;
+      costRatio: number;
     }
   | { kind: "retain"; arm: Id; against: Id }
   | { kind: "rank"; tiePoints: number }
@@ -76,11 +85,22 @@ function criterion(x: unknown): Criterion {
         op: choice(c.op, ["gte", "lte"]),
         value: amount(c.value),
       };
+    case "reviewer_effort":
     case "retain":
     case "compare": {
       const pair = { ...base, arm: id(c.arm), against: id(c.against) };
       if (pair.arm === pair.against) {
         throw new InputError("Expected distinct arms");
+      }
+      if (c.kind === "reviewer_effort") {
+        object(c, "id text kind arm against extraCases scoreGain costRatio");
+        return {
+          ...pair,
+          kind: c.kind,
+          extraCases: positive(c.extraCases, "extraCases"),
+          scoreGain: amount(c.scoreGain),
+          costRatio: amount(c.costRatio),
+        };
       }
       if (c.kind === "retain") {
         object(c, "id text kind arm against");
@@ -130,6 +150,17 @@ export function parseQuestion(raw: string) {
     if (cases !== "all" && cases.length < minCases) {
       throw new InputError("Too few selected cases for minCases");
     }
+    const criteria = items(settle.criteria, criterion, (v) => v.id);
+    const effort = criteria.filter((v) => v.kind === "reviewer_effort");
+    if (effort.length) {
+      if (effort.length !== criteria.length || c.by !== "variant") {
+        throw new InputError("Reviewer effort requires variant pairs");
+      }
+      unique(
+        effort.flatMap((rule) => [rule.arm, rule.against]),
+        (v) => v,
+      );
+    }
     return {
       id: id(q.id),
       judgePolicy: choice(q.judgePolicy === undefined ? "all" : q.judgePolicy, [
@@ -157,7 +188,7 @@ export function parseQuestion(raw: string) {
       settle: {
         minCases,
         minReps: positive(settle.minReps, "minReps"),
-        criteria: items(settle.criteria, criterion, (v) => v.id),
+        criteria,
       },
       budget:
         q.budget === undefined ? undefined : { maxUsd: amount(object(q.budget, "maxUsd").maxUsd) },

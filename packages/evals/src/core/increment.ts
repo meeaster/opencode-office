@@ -24,7 +24,7 @@ export type SuiteInput = {
   catalog: Catalog;
   details?: ReadonlyMap<Id, QuestionDetail>;
 };
-type Estimate = { usd: number; source: "observed" | "repriced" };
+type Estimate = { usd: number; source: "observed" | "repriced" | "sibling" };
 type PlannedCell = Cell & { model: string; questions: Array<Id>; subject: Estimate };
 type Bundle = {
   suite: Id;
@@ -76,6 +76,15 @@ function estimates(runs: ReadonlyArray<RunSnapshot>, catalog: Catalog, pricing: 
     const known = exact.length ? exact : history.filter((h) => h.v.model === v.model);
     if (known.length) {
       return { usd: round(predict(known, task.size)), source: "observed" };
+    }
+    const sibling = history.filter(
+      (h) =>
+        h.v.model.split("#")[0] === v.model.split("#")[0] &&
+        (h.v.axes?.skill ?? catalog.variants.find((x) => x.id === h.v.id)?.axes?.skill) ===
+          v.axes?.skill,
+    );
+    if (sibling.length) {
+      return { usd: round(predict(sibling, task.size)), source: "sibling" };
     }
     // With no subject samples for a model, price comparable single-session token
     // counts at its base rates. Session totals cannot identify message tiers.
@@ -160,6 +169,7 @@ function opportunities(
       q.measures.some((m) => m.includes("alarm") || m === "defect_recall") ||
       q.settle.criteria.some(
         (c) =>
+          c.kind === "reviewer_effort" ||
           c.kind === "retain" ||
           c.kind === "rank" ||
           c.measure.includes("alarm") ||
@@ -169,7 +179,8 @@ function opportunities(
       return [];
     }
     const rows = select(q, runs, catalog);
-    const saturated = wantsFindings ? saturatedCases(rows) : new Set<Id>();
+    const effort = q.settle.criteria.some((c) => c.kind === "reviewer_effort");
+    const saturated = wantsFindings && !effort ? saturatedCases(rows) : new Set<Id>();
     const usable = rows.filter((r) =>
       panels.every((key) => {
         const panel = catalog.panels.find((p) => p.id === key);
@@ -195,8 +206,9 @@ function opportunities(
       );
       return [{ task, count }];
     });
-    const detail = input.details?.get(q.id) ?? evaluateQuestion(q, runs, catalog);
-    const binding = bindingCases(q, detail);
+    const binding = effort
+      ? "all"
+      : bindingCases(q, input.details?.get(q.id) ?? evaluateQuestion(q, runs, catalog));
     const complete = counts.filter((c) => c.count >= q.settle.minReps).length;
     if (
       complete >= q.settle.minCases &&
@@ -346,16 +358,47 @@ export function planIncrement(
   if (!Number.isFinite(budget) || budget <= 0) {
     throw Error("Expected a positive USD budget");
   }
-  const choices = inputs.map((input) => opportunities(input, history, pricing, budget));
+  const choices = inputs.flatMap((input) => {
+    const ordinary = input.questions.filter(
+      (q) => !q.settle.criteria.some((c) => c.kind === "reviewer_effort"),
+    );
+    const groups = ordinary.length ? [ordinary] : [];
+    for (const q of input.questions) {
+      for (const rule of q.settle.criteria) {
+        if (rule.kind === "reviewer_effort") {
+          groups.push([
+            {
+              ...q,
+              selector: { ...q.selector, variants: [rule.arm, rule.against] },
+              settle: { ...q.settle, criteria: [rule] },
+            },
+          ]);
+        }
+      }
+    }
+    return groups.map((questions) =>
+      opportunities({ ...input, questions }, history, pricing, budget),
+    );
+  });
   const options = choices.flatMap((c) => c.options);
   const groups: Array<Bundle> = [];
   let total = 0;
   const used = new Map<Id, number>();
   const progress = new Map<string, number>();
+  const groupKey = (b: Bundle) =>
+    JSON.stringify([b.suite, b.caseId, b.cells.map((c) => c.variantId)]);
   while (options.length) {
     const eligible = options.filter(
       ({ bundle: b, depth, targets }) =>
-        depth === (progress.get(`${b.suite}/${b.caseId}`) ?? 0) &&
+        depth === (progress.get(groupKey(b)) ?? 0) &&
+        !groups.some(
+          (g) =>
+            g.suite === b.suite &&
+            g.caseId === b.caseId &&
+            g.cells.some((c) =>
+              b.cells.some((v) => v.variantId === c.variantId && v.rep === c.rep),
+            ),
+        ) &&
         round(total + b.estUsd) <= budget &&
         targets.some((a) => a.remaining > 0) &&
         targets.every(
@@ -379,7 +422,7 @@ export function planIncrement(
     const { bundle, depth, targets } = best;
     groups.push(bundle);
     total = round(total + bundle.estUsd);
-    progress.set(`${bundle.suite}/${bundle.caseId}`, depth + 1);
+    progress.set(groupKey(bundle), depth + 1);
     for (const a of targets) {
       used.set(a.q.id, round((used.get(a.q.id) ?? 0) + bundle.estUsd));
       const before = a.counts.find((c) => c.task.id === bundle.caseId)?.count ?? 0;

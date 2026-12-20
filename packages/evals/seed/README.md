@@ -326,3 +326,17 @@ If a process disappears without finalizing, the reader shows `stale` after
 60 seconds without a heartbeat. History stays on disk. Subscribe to
 `/api/events` and refetch `/api/jobs` on `jobs` events or `/api/runs` on
 `runs` events. Both streams work before the first run.
+### Reviewer effort
+
+Use `compare: {by: variant}` with one `reviewer_effort` criterion per model:
+`arm` and `against` name high and medium variants of the same model and skill.
+Set `extraCases`, `scoreGain` and `costRatio`. Pair equal counts within each
+case, preferring shared runs. Require structured grades from available judges.
+A strict judge majority credits a defect. Count a case once if high catches
+any defect that medium never catches in its paired reviews. Either the extra
+case count or the mean score gain must reach its bar. Both guards apply:
+no increase in important false alarms per clean review, and mean subject
+cost within the ratio. Read each criterion separately. `wall_ms_per_trial`
+is elapsed time per review. The budget planner can buy one model pair at
+a time. Prices labeled `sibling` use observed costs for another effort of the
+same model and skill until that arm has history.
