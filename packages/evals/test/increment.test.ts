@@ -292,7 +292,9 @@ test.each([false, true])(
         "paid/j",
         "--dry-run",
       ];
-      expect(JSON.parse(cli(...narrow, "--budget", "0.23").stdout.toString())).toMatchObject({
+      const timePreview = cli(...narrow, "--budget", "0.23");
+      expect(timePreview.stderr.toString()).toContain("basis:");
+      expect(JSON.parse(timePreview.stdout.toString())).toMatchObject({
         cells: 1,
         estUsd: 0.23,
         groups: [

@@ -20,6 +20,8 @@ import type { RunSpec, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
 import { audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
 import { startEvalServer } from "./adapters/server.ts";
+import { forecast, wallTime } from "./core/timing.ts";
+import type { TimedItem } from "./core/timing.ts";
 import { startJob, listRuns, loadRuns, store } from "./adapters/store.ts";
 import type { JobWriter, Store } from "./adapters/store.ts";
 import { pinCase, workspace } from "./adapters/workspace.ts";
@@ -185,6 +187,60 @@ type Batch = {
   >;
   pending?: Array<PendingGrade & { usd: number | null }>;
 };
+const minutes = (s: number) => Number((s / 60).toFixed(1));
+let estimateTime: ReturnType<typeof wallTime>;
+function schedule(batches: Array<Batch>, workers: number) {
+  const items: Array<TimedItem> = [];
+  for (const [index, b] of batches.entries()) {
+    const stage = index * 2;
+    for (const cell of b.spec.cells) {
+      const variant = b.spec.variants.find((v) => v.id === cell.variantId),
+        task = b.spec.cases.find((c) => c.id === cell.caseId);
+      if (!variant || !task) {
+        throw Error("Missing timed cell");
+      }
+      items.push({
+        stage,
+        workers,
+        role: "review",
+        model: variant.model,
+        case: task.id,
+        ...estimateTime({ kind: "review", variant, task }),
+      });
+    }
+    function vote(model: string, caseId: Id, count: number, pair: boolean) {
+      items.push({
+        stage: stage + 1,
+        workers: 1,
+        role: "judge",
+        model,
+        case: caseId,
+        ...estimateTime({ kind: pair ? "pair" : "judge", model, count, caseId }),
+      });
+    }
+    if (b.pending) {
+      for (const r of b.pending) {
+        vote(r.plan.judge.model, r.c.id, Object.keys(r.plan.unblind).length, "pairPrompt" in r);
+      }
+    } else {
+      for (const p of b.panels) {
+        for (const charge of p.charges) {
+          const judge = p.value.judges.find((j) => j.id === charge.judge);
+          if (!judge) {
+            throw Error("Missing timed judge");
+          }
+          vote(
+            judge.model,
+            b.spec.cases[0].id,
+            b.spec.cells.filter((c) => charge.variants.includes(c.variantId)).length,
+            false,
+          );
+        }
+      }
+    }
+  }
+  return items;
+}
 async function execute(
   batches: Array<Batch>,
   budget: number | null,
@@ -192,6 +248,28 @@ async function execute(
   concurrency: number,
 ) {
   const limit = spendingLimit(budget);
+  const items = schedule(batches, budget === null ? concurrency : 1);
+  if (dry) {
+    const { finish } = forecast(items, Date.now(), 0);
+
+    const label = finish
+      ? `≈ ${minutes(finish.p50S)} min (${minutes(finish.p10S)}–${minutes(finish.p90S)})`
+      : items.length
+        ? "Time unavailable"
+        : "≈ 0 min (0–0)";
+    process.stderr.write(
+      label +
+        "\n" +
+        items
+          .map(
+            (i) =>
+              `${i.case} ${i.model} ${i.role}: ${i.finish ? `${i.finish.p50S.toFixed(1)}s (${i.finish.p10S.toFixed(1)}–${i.finish.p90S.toFixed(1)})` : "unknown"}; basis: ${i.basis}`,
+          )
+          .join("\n") +
+        "\n",
+    );
+  }
+  job?.schedule(items);
   job?.plan({
     budgetUsd: budget,
     questions: [...new Set(batches.flatMap((b) => b.spec.questions))],
@@ -497,6 +575,7 @@ async function main() {
   if (command !== "validate") {
     tracker = await trackRoom(root, history, job?.jobId);
   }
+  estimateTime = wallTime(history);
   const work = planner(
     history,
     command === "validate" ? {} : pricingContext().pricing,

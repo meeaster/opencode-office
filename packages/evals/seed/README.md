@@ -570,3 +570,22 @@ sum once across rows. spentUsd settles at request end. Polling is about 2s;
 SSE jobs invalidates the list and details. Final snapshots persist. Unknown
 readings are null. Busy/idle timestamps and running tool parts are projections;
 short transitions can be missed. Root steps count streamed completions.
+
+### Job timing (D15)
+GET /api/jobs adds elapsedS:number, finish:{p10S,p50S,p90S}|null,
+overrun:boolean and basis:string[] to each job. All times are seconds
+from startedAt, including elapsed work. Refresh on SSE jobs. The range
+updates after each request, using the remaining queue, current workers,
+serial judging and the single-worker budget constraint. The final item
+retains its last forecast for comparison. Overrun stays true once a p90
+is exceeded. No history means null. Historical jobs have no forecast.
+Each cells.running[] and votes.running[] item has duration:{p10S,p50S,p90S}|null
+for that request alone, plus basis:string. Dry runs print the total in
+minutes and per-request seconds and basis to stderr; stdout stays JSON.
+
+The estimator uses observed wall time, including matched case, effort,
+model and size fallbacks for reviews. Judges prefer the same case and
+request size before matching bundles or pair history. Relative errors
+from held-out requests of each kind supply the spread; fewer than five
+use a labelled half-to-double default. The job range schedules each
+quantile separately; calibration is measured per request.

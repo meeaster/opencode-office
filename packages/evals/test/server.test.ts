@@ -397,6 +397,29 @@ test("new run and job directories notify an already connected viewer", async () 
     expect(await next()).toContain("event: runs");
     const job = startJob(root, "run");
     try {
+      job.schedule(
+        [10, 20].map((n) => ({
+          case: id("one"),
+          model: "openai/gpt-6.2-sol#high",
+          role: "review",
+          basis: "same-case",
+          finish: { p10S: n / 2, p50S: n, p90S: 2 * n },
+          stage: 0,
+          workers: 1,
+        })),
+      );
+      const complete = job.start({
+        case: id("one"),
+        variant: id("sample"),
+        model: "openai/gpt-6.2-sol#high",
+      });
+      expect(listJobs(root).running[0].cells.running[0]).toMatchObject({
+        basis: "same-case",
+        duration: { p50S: 10 },
+      });
+      expect(listJobs(root).running[0].finish?.p50S).toBeGreaterThanOrEqual(30);
+      complete("failed");
+      expect(listJobs(root).running[0].finish?.p50S).toBeLessThan(25);
       job.start({ case: id("one"), variant: id("sample"), model: "openai/gpt-6.2-sol#high" });
       job.start({ case: id("one"), judge: id("j"), model: "opencode-go/glm-5.4#max" });
       expect(await next()).toContain("event: jobs");
@@ -449,7 +472,9 @@ test("a crashed job is stale only after the grace period; reading doesn't finali
     expect(listJobs(root, job.heartbeatAt + 60_001).recent).toMatchObject([
       { state: "stale", endedAt: null },
     ]);
-    expect(listJobs(root, job.heartbeatAt + 60_000).running).toEqual([job]);
+    expect(listJobs(root, job.heartbeatAt + 60_000).running).toEqual([
+      { ...job, elapsedS: (job.heartbeatAt + 60_000 - job.startedAt) / 1000 },
+    ]);
   } finally {
     if (child.exitCode === null) {
       child.kill();

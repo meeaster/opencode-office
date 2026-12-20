@@ -1,3 +1,5 @@
+import { forecast } from "../core/timing.ts";
+import type { TimedItem } from "../core/timing.ts";
 import type { Snapshot } from "./session-db.ts";
 import type { GradePlan } from "../core/types.ts";
 import { pairKey, parsePair } from "../core/pairs.ts";
@@ -211,7 +213,11 @@ function parseProgress<T>(value: unknown, read: (item: Record<string, Json>) => 
   };
 }
 function workIdentity(v: Record<string, Json>) {
-  return modelIdentity(text(v.model, "model"));
+  return {
+    ...modelIdentity(text(v.model, "model")),
+    duration: range(v.duration),
+    basis: text(v.basis, "basis"),
+  };
 }
 const str = (v: unknown) => (v === null ? null : text(v, "session field"));
 function parseSession(value: unknown): Job["sessions"][number] {
@@ -248,6 +254,13 @@ export function jobSessions(root: string, key: Id) {
   const path = join(jobDir(root), key + ".json");
   return existsSync(path) ? parseJob(JSON.parse(readFileSync(path, "utf8"))).sessions : [];
 }
+function range(value: unknown) {
+  if (value === null) {
+    return null;
+  }
+  const r = object(value);
+  return { p10S: nonnegative(r.p10S), p50S: nonnegative(r.p50S), p90S: nonnegative(r.p90S) };
+}
 function parseJob(value: unknown): Job {
   const j = object(value);
   const { kind, phase, state } = j;
@@ -268,6 +281,10 @@ function parseJob(value: unknown): Job {
   }
   return {
     jobId: id(j.jobId),
+    elapsedS: nonnegative(j.elapsedS),
+    overrun: j.overrun === true,
+    basis: list(j.basis, (v) => text(v, "basis")),
+    finish: range(j.finish),
     sessions: list(j.sessions, parseSession),
     kind,
     pid: j.pid,
@@ -317,15 +334,52 @@ export function startJob(root: string, kind: Job["kind"]) {
     atomic(path, JSON.stringify(current));
   }
   publish();
-  const timer = setInterval(() => publish(), 10_000);
+  let queue: Array<TimedItem> = [];
+  function update() {
+    if (queue.length) {
+      const now = Date.now();
+      Object.assign(current, forecast(queue, now, (now - current.startedAt) / 1000));
+    }
+  }
+  const timer = setInterval(() => publish(), 2000);
   return {
     jobId: current.jobId,
+    schedule(items: Array<TimedItem>) {
+      queue = items;
+      update();
+      publish();
+    },
     plan: (plan: JobPlan) => publish({ plan }),
     start(item: { model: string; case: Id } & ({ variant: Id } | { judge: Id })) {
-      const work = { ...item, ...modelIdentity(item.model), startedAt: Date.now() };
+      const active = queue.find(
+        (i) =>
+          i.startedAt === undefined &&
+          i.model === item.model &&
+          i.case === item.case &&
+          i.role === ("judge" in item ? "judge" : "review"),
+      );
+      const work = {
+        ...item,
+        ...modelIdentity(item.model),
+        startedAt: Date.now(),
+        duration: active?.finish ?? null,
+        basis: active?.basis ?? "no history",
+      };
+      if (active) {
+        active.startedAt = work.startedAt;
+      }
       publish({ work });
       return Object.assign(
-        (result: WorkEnd, metrics?: SessionTreeMetrics) => publish({ work, result, metrics }),
+        (result: WorkEnd, metrics?: SessionTreeMetrics) => {
+          if (active) {
+            queue = queue.filter((i) => i !== active);
+            if (current.finish && (Date.now() - current.startedAt) / 1000 > current.finish.p90S) {
+              current.overrun = true;
+            }
+            update();
+          }
+          publish({ work, result, metrics });
+        },
         {
           observe(this: void, data: Snapshot) {
             const observedAt = Date.now();

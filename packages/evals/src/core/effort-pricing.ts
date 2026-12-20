@@ -103,10 +103,13 @@ function extrapolate(
   };
 }
 
-export function judgePrices(runs: ReadonlyArray<RunSnapshot>) {
+export function judgePrices(runs: ReadonlyArray<RunSnapshot>, measure: "usd" | "seconds" = "usd") {
   const samples = runs.flatMap((r) =>
     r.grades.flatMap((g) => {
-      const { cost } = judgeCosts([g]);
+      const cost =
+        measure === "seconds"
+          ? { usd: (g.wallMs ?? 0) / 1000, partial: false }
+          : judgeCosts([g]).cost;
       if (!cost.usd || cost.partial || !g.scores.length) {
         return [];
       }
@@ -133,8 +136,17 @@ export function judgePrices(runs: ReadonlyArray<RunSnapshot>) {
       const observed = runs
         .flatMap((r) => r.pairs ?? [])
         .flatMap((p) =>
-          p.status === "completed" && p.judge.model === model && !p.metrics.partial
-            ? [{ usd: p.metrics.reportedCost + p.metrics.estimatedCost }]
+          p.status === "completed" &&
+          p.judge.model === model &&
+          (measure === "seconds" || !p.metrics.partial)
+            ? [
+                {
+                  usd:
+                    measure === "seconds"
+                      ? p.wallMs / 1000
+                      : p.metrics.reportedCost + p.metrics.estimatedCost,
+                },
+              ]
             : [],
         )
         .filter((p) => p.usd > 0);
@@ -186,7 +198,11 @@ function predict(samples: Array<{ size?: number; usd: number }>, size?: number) 
   const slope = variance ? Math.max(0, Math.min(y / x, covariance / variance)) : y / (2 * x);
   return y + slope * (size - x);
 }
-export function reviewerPrices(runs: ReadonlyArray<RunSnapshot>, pricing: Pricing = {}) {
+export function reviewerPrices(
+  runs: ReadonlyArray<RunSnapshot>,
+  pricing: Pricing = {},
+  measure: "usd" | "seconds" = "usd",
+) {
   const history = runs.flatMap((run) =>
     run.trials.flatMap((t) => {
       const v = run.spec.variants.find((v) => v.id === t.variantId),
@@ -195,7 +211,8 @@ export function reviewerPrices(runs: ReadonlyArray<RunSnapshot>, pricing: Pricin
         return [];
       }
       const m = t.outcome.metrics;
-      const usd = m.reportedCost + m.estimatedCost;
+      const usd =
+        measure === "seconds" ? t.outcome.wallMs / 1000 : m.reportedCost + m.estimatedCost;
       if (!(usd > 0)) {
         return [];
       }
@@ -291,6 +308,9 @@ export function reviewerPrices(runs: ReadonlyArray<RunSnapshot>, pricing: Pricin
         v,
       );
       return { ...inferred, basis: basis(rows), usd: round(inferred.usd) };
+    }
+    if (measure === "seconds") {
+      return undefined;
     }
     // Session totals cannot identify message tiers or separate subagent rates.
     const samples = comparable(

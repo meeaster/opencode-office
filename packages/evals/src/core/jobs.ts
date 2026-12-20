@@ -1,9 +1,10 @@
+import type { RangeS } from "./timing.ts";
 import type { Snapshot } from "../adapters/session-db.ts";
 import type { SessionTreeMetrics, Id } from "./types.ts";
 
 export type WorkEnd = "completed" | "failed" | "quota_exhausted";
 export type JobEnd = WorkEnd | "budget_stopped" | "reserve_stopped";
-type Identity = { model: string; displayName: string };
+type Identity = { model: string; displayName: string; duration: RangeS | null; basis: string };
 type CellWork = Identity & { case: Id; variant: Id; startedAt: number };
 type VoteWork = Identity & { case: Id; judge: Id; startedAt: number };
 type Progress<T> = { planned: number; done: number; running: Array<T> };
@@ -14,6 +15,10 @@ export type JobSession = Snapshot["sessions"][number] & {
 };
 export type Job = {
   sessions: Array<JobSession>;
+  elapsedS: number;
+  finish: RangeS | null;
+  overrun: boolean;
+  basis: Array<string>;
   jobId: string;
   kind: "run" | "grade";
   pid: number;
@@ -37,6 +42,10 @@ export function newJob(kind: Job["kind"], jobId: string, pid: number, now: numbe
   return {
     kind,
     sessions: [],
+    elapsedS: 0,
+    finish: null,
+    overrun: false,
+    basis: [],
     jobId,
     pid,
     startedAt: now,
@@ -65,7 +74,13 @@ type Change =
   | { work: Work; result?: WorkEnd; metrics?: SessionTreeMetrics }
   | { end: JobEnd; reason?: string };
 export function progress(job: Job, now: number, change?: Change): Job {
-  const next = { ...job, heartbeatAt: now };
+  const elapsedS = Math.max(0, (now - job.startedAt) / 1000);
+  const next = {
+    ...job,
+    heartbeatAt: now,
+    elapsedS,
+    overrun: job.overrun || (!!job.finish && elapsedS > job.finish.p90S),
+  };
   if (!change) {
     return next;
   }
@@ -119,7 +134,13 @@ export const staleAfterMs = 60_000;
 export function jobHistory(jobs: ReadonlyArray<Job>, now: number, alive: (pid: number) => boolean) {
   const running: Array<Job> = [],
     recent: Array<Job> = [];
-  for (const job of jobs) {
+  for (const stored of jobs) {
+    const elapsedS = Math.max(0, ((stored.endedAt ?? now) - stored.startedAt) / 1000);
+    const job = {
+      ...stored,
+      elapsedS,
+      overrun: stored.overrun || (!!stored.finish && elapsedS > stored.finish.p90S),
+    };
     if (job.state !== "running") {
       recent.push(job);
     } else if (now - job.heartbeatAt > staleAfterMs && !alive(job.pid)) {
