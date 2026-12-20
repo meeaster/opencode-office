@@ -2,7 +2,7 @@ import { trackRoom, roomReport } from "./adapters/room.ts";
 import { ReserveStop } from "./core/room.ts";
 let tracker: Awaited<ReturnType<typeof trackRoom>> | undefined;
 let plannedStops: Set<string> | undefined;
-import { comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
+import { originalPairKey, comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
 import { matchups } from "./core/quality.ts";
 import { select } from "./core/questions.ts";
 import { pricingContext } from "./adapters/pricing.ts";
@@ -37,7 +37,7 @@ let job: JobWriter | undefined;
 const help = `office-eval validate <eval> [--variants v1,v2] [--panel name]
 office-eval run [eval] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--budget USD] [--dry-run]
-office-eval grade --pairwise --question id,... [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run]
+office-eval grade --pairwise --question id,... [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
@@ -405,6 +405,7 @@ async function main() {
       "dry-run": { type: "boolean" },
       resume: { type: "string" },
       "process-ref": { type: "string" },
+      "only-keys": { type: "string" },
       "skip-keys": { type: "string" },
       seed: { type: "string" },
       format: { type: "string" },
@@ -425,7 +426,7 @@ async function main() {
         ? "resume case variants budget concurrency timeout dry-run"
         : "question variants reps case judges budget concurrency timeout dry-run",
     grade: o.pairwise
-      ? "pairwise question judges case variants budget seed skip-keys dry-run"
+      ? "pairwise question judges case variants budget seed only-keys skip-keys dry-run"
       : "panel judges case variants budget process-ref seed dry-run",
     report: "panel format promote",
     audit: "eval runs format",
@@ -609,6 +610,11 @@ async function main() {
         .filter((p) => p.status === "completed")
         .map(pairKey),
     );
+    const only = o["only-keys"] === undefined ? undefined : new Set(o["only-keys"].split(","));
+    const permutations = history.flatMap((r) => [
+      ...(r.pairs ?? []),
+      ...(r.attempts ?? []).filter((a) => a.status === "invalid" && a.unblind.A && a.unblind.B),
+    ]);
     const skip = new Set(o["skip-keys"]?.split(",") ?? []);
     const batches: Array<Batch> = [];
     const requests = [];
@@ -631,16 +637,14 @@ async function main() {
               continue;
             }
             const planned = members.filter(work.judge).flatMap((judge) => {
-              const plan = comparisonPlan(
-                pair,
-                judge,
-                value.id,
-                reference,
-                draw,
-                history.flatMap((r) => r.pairs ?? []),
-              );
+              const plan = comparisonPlan(pair, judge, value.id, reference, draw, permutations);
               const key = pairKey(plan);
-              if (skip.delete(key) || seen.has(key)) {
+              if (
+                skip.delete(key) ||
+                seen.has(key) ||
+                seen.has(originalPairKey(pair, plan)) ||
+                (only && !only.has(key))
+              ) {
                 return [];
               }
               seen.add(key);
@@ -661,6 +665,9 @@ async function main() {
             const pending = work.requests(q.selector.eval, planned);
             if (!pending.length) {
               continue;
+            }
+            for (const item of pending) {
+              only?.delete(pairKey(item.plan));
             }
             const spec = store(root, left.run).spec();
             const estUsd = pending.some((p) => p.usd === null)
@@ -690,6 +697,9 @@ async function main() {
           }
         }
       }
+    }
+    if (only?.size) {
+      throw Error("Unmatched requested pair key");
     }
     if (skip.size) {
       throw Error("Unmatched pair request exclusion");

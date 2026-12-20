@@ -374,8 +374,13 @@ Live pair grading needs a budget. `--case` and `--variants` narrow the
 eligible pairs; both variants must be selected. `--seed` selects the draw.
 Identical requests are skipped across questions. `none` counts in the
 denominator. An arm wins only at the registered share with zero unique
-meaningful or critical false alarms attributed to that arm. Judges mark
-unsupported differences by zero-based index in `falseAlarmIndexes`.
+meaningful or critical false alarms attributed to that arm. Pair prompt v2 asks for exactly
+`winner`, `summary` and `differences` (strings like `A minor supported: More tests`).
+The runner converts unsupported findings to zero-based `falseAlarmIndexes`
+and uses the summary for reasons and differences prose. Existing valid
+votes keep their original prompt hashes and blinding. Use `--only-keys`
+with comma-separated dry-run keys to require an exact pending set; any
+unmatched key stops the entire plan before dispatch.
 Counts by level are judge annotations. Resample cases, repetitions and
 judge clusters 1,000 times; `interval95` is the preference share percentile
 interval. Confidence is the smaller of verdict stability and coverage.

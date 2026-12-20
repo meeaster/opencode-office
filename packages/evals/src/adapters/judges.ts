@@ -1,5 +1,5 @@
 import type { trackRoom } from "./room.ts";
-import { pairKey, pairVerdict } from "../core/pairs.ts";
+import { pairKey, parsePairResponse } from "../core/pairs.ts";
 import type { Case, GradePlan } from "../core/types.ts";
 import type { spendingLimit } from "../core/increment.ts";
 import type { Id } from "../core/types.ts";
@@ -194,10 +194,10 @@ export async function grade(
         wallMs: result.wallMs,
         metrics: result.metrics,
       };
-      let response: { result: ReturnType<typeof pairVerdict> } | { scores: Array<Score> };
+      let response: { result: ReturnType<typeof parsePairResponse> } | { scores: Array<Score> };
       try {
         response = pair
-          ? { result: pairVerdict(JSON.parse(judgeJson(result.output))) }
+          ? { result: parsePairResponse(JSON.parse(judgeJson(result.output))) }
           : { scores: verdict(result.output, unblind, c.expect) };
       } catch (error) {
         const validationError = redact(Error.isError(error) ? error.message : String(error));

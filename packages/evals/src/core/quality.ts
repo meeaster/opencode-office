@@ -1,4 +1,4 @@
-import { comparisonPlan, link, matchPairs, pairKey } from "./pairs.ts";
+import { originalPairKey, comparisonPlan, link, matchPairs, pairKey } from "./pairs.ts";
 import type { PairRecord } from "./pairs.ts";
 import { sampler } from "./confidence.ts";
 import { judgeKey } from "./votes.ts";
@@ -56,6 +56,7 @@ function unblind(record: Completed, left: string) {
     record.unblind[label] === left ? ("arm" as const) : ("against" as const);
   return {
     voteId: record.voteId,
+    promptVersion: record.promptVersion,
     judge: record.judge,
     createdAt: record.createdAt,
     draw: record.draw,
@@ -188,14 +189,16 @@ export function qualityEvidence(
         right = link(pair.right);
       const votes = records
         .values()
-        .filter(
-          (record) =>
-            judges.some((j) => judgeKey(j) === judgeKey(record.judge)) &&
-            pairKey(record) ===
-              pairKey(
-                comparisonPlan(pair, record.judge, panel.id, reference, record.draw, [record]),
-              ),
-        )
+        .filter((record) => {
+          if (!judges.some((j) => judgeKey(j) === judgeKey(record.judge))) {
+            return false;
+          }
+          const plan = comparisonPlan(pair, record.judge, panel.id, reference, record.draw, [
+            record,
+          ]);
+          const key = pairKey(record);
+          return key === pairKey(plan) || key === originalPairKey(pair, plan);
+        })
         .map((record) => unblind(record, left))
         .toArray();
       const required = judges.filter((j) => !blocked.has(providerOf(j.model)));

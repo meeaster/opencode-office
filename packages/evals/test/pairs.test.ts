@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import {
+  parsePairResponse,
+  originalPairKey,
   comparisonPlan,
   comparisonPrompt,
   link,
@@ -47,6 +49,7 @@ test("prefer shared runs, pair each repetition once, never cross changes", () =>
 });
 test("pair identity covers run, draw, judge, process and order; prompt contains only blinded evidence", () => {
   const plan = comparisonPlan(pair, judge, id("panel"), "reference", 1);
+  expect(originalPairKey(pair, plan)).not.toBe(pairKey(plan));
   const prompt = comparisonPrompt(pair, plan, (r) => ({
     output: r === pair.left ? "alpha" : "beta",
   }));
@@ -95,5 +98,34 @@ test("pair verdict validates preference, importance and explicit false alarm ref
     { differences: [{ ...output.differences[0], importance: "large" }] },
   ]) {
     expect(() => pairVerdict({ ...output, ...invalid })).toThrow();
+  }
+});
+
+test("flat pair responses normalize unsupported findings and reject malformed fields", () => {
+  const reply = {
+    winner: "A",
+    summary: "B invented a bug.",
+    differences: ["A minor supported: Better test", "B critical unsupported: Data loss"],
+  };
+  expect(parsePairResponse(reply)).toMatchObject({
+    preference: "A",
+    reasons: reply.summary,
+    whatsDifferent: reply.summary,
+    falseAlarmIndexes: [1],
+    differences: [
+      { presentIn: "A", importance: "minor" },
+      { presentIn: "B", importance: "critical" },
+    ],
+  });
+  for (const bad of [
+    { winner: "both" },
+    { summary: "" },
+    { sumary: "extra" },
+    { differences: ["C minor supported: bug"] },
+    { differences: ["A high supported: bug"] },
+    { differences: ["A minor unclear: bug"] },
+    { differences: ["B meaningful unsupported: "] },
+  ]) {
+    expect(() => parsePairResponse({ ...reply, ...bad })).toThrow();
   }
 });
