@@ -310,7 +310,11 @@ function judge(x: unknown, variant = false): Judge {
   if (tokenLike(model) || !/^[\w.-]+\/[^\s#]+(#[^\s#]+)?$/.test(model)) {
     fail("Expected provider/model");
   }
-  return { id: id(j.id), model, agent: j.agent === undefined ? undefined : text(j.agent, "agent") };
+  const agent = j.agent === undefined ? undefined : text(j.agent, "agent");
+  if (agent && tokenLike(agent)) {
+    throw new InputError("Invalid agent");
+  }
+  return { id: id(j.id), model, agent };
 }
 export function parseVariant(x: unknown): Variant {
   const { axes } = object(x);

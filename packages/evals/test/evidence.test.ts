@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { filterText } from "../src/core/redact.ts";
-import { id } from "../src/core/parse.ts";
+import { id, parsePanel } from "../src/core/parse.ts";
 import { protectCredentials, safeJson } from "../src/adapters/redaction.ts";
 
 test("credential formats leave documentation and ordinary Git URLs intact", () => {
@@ -42,4 +42,16 @@ test("typed identity and commands survive an exact credential collision", () => 
     command,
     reason: "[redacted]",
   });
+});
+
+test("short Bearer headers are credentials and token-like judge agents are invalid", () => {
+  expect(filterText("Authorization: Bearer mF_9.B5f-4.1JqM")).toBe("Authorization: [redacted]");
+  expect(filterText("authorization: bearer a")).toBe("authorization: [redacted]");
+  expect(filterText("Bearer authentication_middleware")).toBe("Bearer authentication_middleware");
+  expect(() =>
+    parsePanel({
+      id: "demo",
+      judges: [{ id: "one", model: "local/demo", agent: "ghp_" + "aB9".repeat(12) }],
+    }),
+  ).toThrow("agent");
 });

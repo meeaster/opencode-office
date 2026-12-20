@@ -16,6 +16,7 @@ export function filterText(value: string, known: Iterable<string> = []) {
       /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w ]*PRIVATE KEY-----|$)/g,
       hidden,
     )
+    .replaceAll(/(\bauthorization[ \t]*:[ \t]*)Bearer[ \t]+[\w.~+/=-]+/gi, "$1" + hidden)
     .replaceAll(/\bBearer\s+([\w.+/=-]+)/gi, (match, value: string) =>
       opaque(value) ? hidden : match,
     )
