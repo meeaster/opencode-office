@@ -827,7 +827,7 @@ export function summary(d: QuestionDetail) {
     role: d.role,
     referenceSetId: d.referenceSetId,
     referenceStatus: d.referenceStatus,
-    ruleVersion: d.quality?.version,
+    ruleVersion: d.question.ruleVersion,
     qualityWinner: d.quality?.winner,
     decisions: d.decisions,
     groups: d.groups,

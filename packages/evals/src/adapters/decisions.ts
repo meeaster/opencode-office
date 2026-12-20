@@ -58,6 +58,15 @@ export function decisionHistory(root: string, key: Id) {
   return { previous, records };
 }
 function choices(d: QuestionDetail, group: string) {
+  if (d.question.references) {
+    const item = d.comparisons.find(
+      (c) => c.decision.criterionId === group || c.decision.modelId === group,
+    );
+    if (!item) {
+      throw new InputError("Unknown judge group");
+    }
+    return { group: item.decision.criterionId, allowed: [item.base.effort, item.candidate.effort] };
+  }
   const quality = d.quality;
   if (!quality) {
     throw new InputError("Expected a preference question");
@@ -85,8 +94,8 @@ function choices(d: QuestionDetail, group: string) {
 export function decide(root: string, key: Id, value: unknown, d: QuestionDetail | undefined) {
   const data = object(value, "group setting choice note");
 
-  if (!d?.quality) {
-    throw new InputError("Unknown preference question");
+  if (!d?.question.ruleVersion || (!d.quality && !d.question.references)) {
+    throw new InputError("Expected a comparison question");
   }
   const { group, allowed } = choices(d, text(data.group, "group"));
   const choice = text(data.choice, "choice");
@@ -105,13 +114,13 @@ export function decide(root: string, key: Id, value: unknown, d: QuestionDetail 
     confidence: d.confidence.value,
     arms: d.arms,
     criteria: d.criteria,
-    quality: d.quality.groups.map(({ pairs, ...summary }) => ({
+    quality: d.quality?.groups.map(({ pairs, ...summary }) => ({
       ...summary,
       voteIds: pairs.flatMap((p) => p.votes.map((v) => v.voteId)),
     })),
     reviews: d.evidence,
   };
-  const entry = { version: d.quality.version, group, ownerDecision, evidence };
+  const entry = { version: d.question.ruleVersion, group, ownerDecision, evidence };
   atomic(
     join(root, "questions", `${key}__${crypto.randomUUID()}.decision.json`),
     JSON.stringify(entry),

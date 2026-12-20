@@ -152,6 +152,7 @@ export function effortData(
   const referenceStatus = q.referenceStatus ?? null;
   const evidenceSetId = hash([
     q.id,
+    q.ruleVersion,
     q.quality,
     q.selector,
     q.judgePolicy,
@@ -236,23 +237,21 @@ export function effortData(
           ? ["preference coverage"]
           : []),
       ...(referenceStatus === "draft" ? ["draft"] : []),
-      ...(judge && (a.partial || b.partial) ? ["pricing"] : []),
+
       ...(judge && !missing && direction === "pending" && reason.driftRatio === null
         ? ["repeats"]
         : []),
     ];
     const reasonCode =
-      rule.kind === "judge_effort" && reason.costRatio !== null && reason.costRatio > rule.costRatio
-        ? "cost"
-        : direction === "pending"
-          ? (blockers.find((v) => v !== "draft") ?? "evidence")
-          : rule.kind === "reviewer_effort"
-            ? "preference"
-            : (reason.classificationDelta ?? 0) > 0
-              ? "classification"
-              : (reason.maeDelta ?? 0) <= -rule.maeGain
-                ? "mae"
-                : "drift";
+      direction === "pending"
+        ? (blockers.find((v) => v !== "draft") ?? "evidence")
+        : rule.kind === "reviewer_effort"
+          ? "preference"
+          : (reason.classificationDelta ?? 0) > 0
+            ? "classification"
+            : (reason.maeDelta ?? 0) <= -rule.maeGain
+              ? "mae"
+              : "drift";
     const decision = {
       criterionId: rule.id,
       group: base.displayName.split(" · ")[0],

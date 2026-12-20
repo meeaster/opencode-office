@@ -44,7 +44,8 @@ const spec = parseSpec({
 const catalog = { ...spec, panels: [panel] };
 const base = {
   id: "effort",
-  quality: { version: 2, panel: "p", minShare: 0.7 },
+  ruleVersion: 2,
+  quality: { panel: "p", minShare: 0.7 },
   area: "demo",
   purpose: "choose",
   title: "Effort",
@@ -245,7 +246,6 @@ function calibrationSample() {
           against: "low",
           maeGain: 0.3,
           driftRatio: 0.5,
-          costRatio: 2,
         },
       ],
     },
@@ -280,7 +280,7 @@ test("judge effort compares pinned reviews, excludes self and omits severity tie
   ).toBe(0);
   expect(() => doc({ ...data, measures: ["score"] })).toThrow();
   r.grades[1].metrics = metrics(2.01);
-  expect(evaluateQuestion(question, [r], calibrationCatalog).criteria[0].result).toBe("not_met");
+  expect(evaluateQuestion(question, [r], calibrationCatalog).criteria[0].result).toBe("met");
   Object.assign(r.grades[1], { answerKeyVersion: "stale" });
   const missing = evaluateQuestion(question, [r], calibrationCatalog);
   expect(missing.criteria[0].result).toBe("insufficient");

@@ -143,9 +143,6 @@ export function judgeDecision(rule: Rule, groups: Map<Id, Array<Row>>) {
   const a = judgeMetrics(high),
     b = judgeMetrics(low);
   if (
-    a.costPerVote === null ||
-    b.costPerVote === null ||
-    b.costPerVote <= 0 ||
     a.consensusMae === null ||
     b.consensusMae === null ||
     a.sharedReviews !== high.length ||
@@ -153,7 +150,7 @@ export function judgeDecision(rule: Rule, groups: Map<Id, Array<Row>>) {
   ) {
     return null;
   }
-  const ratio = a.costPerVote / b.costPerVote;
+
   const mae = b.consensusMae - a.consensusMae;
   const repeats = a.repeatedReviews === high.length && b.repeatedReviews === low.length;
   const drift =
@@ -167,10 +164,10 @@ export function judgeDecision(rule: Rule, groups: Map<Id, Array<Row>>) {
       ? null
       : a.classification - b.classification;
   const gain = (change !== null && change > 0) || mae + 1e-10 >= rule.maeGain || drift;
-  const pass = ratio > rule.costRatio ? false : gain ? true : repeats ? false : null;
+  const pass = gain ? true : repeats ? false : null;
   return {
     pass,
-    detail: `Classification Δ ${change?.toFixed(3) ?? "unavailable"}, MAE reduction ${mae.toFixed(3)}, cost ${ratio.toFixed(2)}×. ${repeats ? "Drift measured." : "Drift pending exact repeats."}`,
+    detail: `Classification Δ ${change?.toFixed(3) ?? "unavailable"}, MAE reduction ${mae.toFixed(3)}. ${repeats ? "Drift measured." : "Drift pending exact repeats."}`,
   };
 }
 export function calibrate(
@@ -246,7 +243,7 @@ export function calibrate(
       paired.push(...x, ...y);
       if ((judgeDecision(rule, groups)?.pass ?? null) === null) {
         gaps.push({
-          text: `${rule.id}: need complete pricing, peer scores or exact repeats.`,
+          text: `${rule.id}: need peer scores or exact repeats.`,
           estUsd: null,
           billing: "unknown",
         });

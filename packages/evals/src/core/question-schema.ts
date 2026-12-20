@@ -62,7 +62,6 @@ type Criterion = { id: Id; text: string } & (
       against: Id;
       maeGain: number;
       driftRatio: number;
-      costRatio: number;
     }
   | { kind: "retain"; arm: Id; against: Id }
   | { kind: "preference"; arm: Id; against: Id; model?: string }
@@ -114,13 +113,12 @@ function criterion(x: unknown): Criterion {
         throw new InputError("Expected distinct arms");
       }
       if (c.kind === "judge_effort") {
-        object(c, "id text kind arm against maeGain driftRatio costRatio");
+        object(c, "id text kind arm against maeGain driftRatio");
         return {
           ...pair,
           kind: c.kind,
           maeGain: amount(c.maeGain),
           driftRatio: amount(c.driftRatio),
-          costRatio: amount(c.costRatio),
         };
       }
       if (c.kind === "preference") {
@@ -161,7 +159,7 @@ export function parseQuestion(raw: string) {
   return yaml(parts[1], (value) => {
     const q = object(
       value,
-      "id title area purpose decision selector compare measures settle budget conclusion judgePolicy references referenceStatus quality",
+      "id title area purpose decision selector compare measures settle budget conclusion judgePolicy references referenceStatus quality ruleVersion",
     );
     const s = object(q.selector, "suite cases variants panel size changeKind");
     const range = s.size === undefined ? undefined : object(s.size, "min max");
@@ -187,10 +185,9 @@ export function parseQuestion(raw: string) {
     const pairwise = criteria.filter(
       (v) => v.kind === "preference" || v.kind === "reviewer_effort",
     );
-    const config = q.quality === undefined ? null : object(q.quality, "version panel minShare");
+    const config = q.quality === undefined ? null : object(q.quality, "panel minShare");
     const quality = config
       ? {
-          version: positive(config.version, "rule version"),
           panel: id(config.panel),
           minShare: amount(config.minShare),
         }
@@ -242,6 +239,10 @@ export function parseQuestion(raw: string) {
     }
     return {
       quality,
+      ruleVersion:
+        judge || quality || q.ruleVersion !== undefined
+          ? positive(q.ruleVersion, "rule version")
+          : null,
       id: id(q.id),
       judgePolicy: choice(q.judgePolicy === undefined ? "all" : q.judgePolicy, [
         "all",

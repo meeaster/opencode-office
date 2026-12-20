@@ -287,7 +287,7 @@ export function qualityEvidence(
   };
   const models = [...new Set(groups.flatMap((g) => [g.armKey, g.againstKey]))];
   const winner =
-    q.compare.by === "model"
+    q.compare.by === "model" && groups.every((g) => g.rating.result !== "insufficient")
       ? (models.find((m) =>
           models.every(
             (other) =>
@@ -300,7 +300,7 @@ export function qualityEvidence(
     groups,
     winner,
     overall,
-    version: config.version,
+    version: q.ruleVersion,
     criteria: groups.map((g) => g.rating),
   };
 }

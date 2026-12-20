@@ -103,7 +103,7 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
       const { previous, records } = decisionHistory(root, q.id);
       const latest = new Map(
         records.flatMap(({ group, version, ownerDecision }) =>
-          version === q.quality?.version
+          version === q.ruleVersion
             ? [[group + "/" + ownerDecision.setting, { group, version, ownerDecision }] as const]
             : [],
         ),

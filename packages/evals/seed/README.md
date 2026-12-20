@@ -354,7 +354,7 @@ If a process disappears without finalizing, the reader shows `stale` after
 `runs` events. Both streams work before the first run.
 ### Preference rules
 
-Register `quality: {version: 2, panel: comparisons, minShare: 0.7}` and
+Register `ruleVersion: 2`, `quality: { panel: comparisons, minShare: 0.7}` and
 `settle.minCases` and `settle.minReps` before collecting votes. The comparison
 panel may differ from the independent scoring panel. Use one criterion per
 matchup. A `preference` criterion names `arm` and `against` axis values;
@@ -432,7 +432,7 @@ Judge measures are a closed set:
 
 Each judge has one voice per review after averaging repeats. Confidence
 resamples whole cases, preserving the matched reviews and peer judgments.
-Within `costRatio`, choose higher effort on any classification improvement,
+Choose higher effort on any classification improvement,
 a reduction of at least `maeGain`, or drift at most `driftRatio` times a
 positive baseline. If only drift could settle the decision, require exact
 repeats on both sides. Gap estimates and `grade --dry-run` use the same effort pricing. Optional repeats are excluded from gaps.
@@ -472,7 +472,7 @@ fully priced pair requests (`pair-request`). This is an estimate of a new prompt
 ### Owner decisions and rule history
 
 `office-eval decide code-review-effort --group sol --setting personal --choice high --note "Worth the extra time"` records a value choice with the current evidence.
-For skill choose `new` or `none`; for best model use `--group overall` and
+For judge effort, use the registered judge group and either effort. For skill choose `new` or `none`; for best model use `--group overall` and
 the winning or preferred arm key. Use `work` for the other setting.
 A loopback server accepts the same four fields as JSON at
 `POST /api/questions/:id/decisions`. Writes never change the quality verdict.
