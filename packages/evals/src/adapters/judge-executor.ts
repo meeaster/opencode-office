@@ -134,7 +134,12 @@ async function open(
           if (!line.startsWith("data:")) {
             continue;
           }
-          const event = object(JSON.parse(line.slice(5)));
+          let event;
+          try {
+            event = object(JSON.parse(line.slice(5)));
+          } catch {
+            continue;
+          }
           if (event.type === "server.connected") {
             ready.resolve();
             continue;
@@ -142,7 +147,8 @@ async function open(
           if (typeof event.type !== "string" || !event.type.startsWith("session.")) {
             continue;
           }
-          const data = object(event.data);
+          if (!event.data || typeof event.data !== "object" || Array.isArray(event.data)) continue;
+          const data = event.data;
           if (typeof data.sessionID === "string") {
             listeners.get(data.sessionID)?.({ type: event.type, data });
           }

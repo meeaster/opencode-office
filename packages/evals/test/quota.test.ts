@@ -329,6 +329,12 @@ test("a pending judge is visible until the response arrives and malformed grades
 ${serveFixture}
  await Bun.stdin.text();
  await fetch("${gate.url}");
+ if(process.argv.includes("limited/other")){
+   process.argv.push("ses_good");
+   ${recordUsage}
+   console.log(JSON.stringify({type:"text",sessionID:"ses_good",part:{text:JSON.stringify([{label:"Candidate A",score:8,reason:"ok"}])}}));
+   process.exit(0);
+ }
  console.log(JSON.stringify({type:"text",sessionID:"ses_bad",part:{text:"private malformed response Bearer invalid-sentinel"}}));`,
   );
   const child = Bun.spawn(
@@ -376,7 +382,11 @@ ${serveFixture}
     expect(await child.exited).toBe(1);
     const jobs = listJobs(f.root);
     expect(jobs.running).toHaveLength(0);
-    expect(jobs.recent[0]).toMatchObject({ state: "failed", votes: { running: [], done: 0 } });
+    expect(jobs.recent[0]).toMatchObject({
+      state: "failed",
+      reason: "partial_judge_failure",
+      votes: { running: [], done: 1 },
+    });
     expect(JSON.stringify(jobs)).not.toContain("private malformed");
     const dir = join(f.root, "runs", run, "attempts");
     const attempt = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]), "utf8"));
@@ -387,7 +397,10 @@ ${serveFixture}
       validationError: expect.stringContaining("JSON Parse error"),
     });
     const report = audit(loadRuns(f.root, [run]));
-    expect(report.judges[0]).toMatchObject({ requests: 1, invalid: 1, invalidRate: 1 });
+    expect(
+      report.judges.some((j) => j.requests === 1 && j.invalid === 1 && j.invalidRate === 1),
+    ).toBe(true);
+    expect(store(f.root, run).grades()).toHaveLength(1);
     expect(JSON.stringify(report)).not.toContain("private malformed");
     expect(redact('Bearer example-value {"token":"example-value"}')).not.toContain("example-value");
   } finally {

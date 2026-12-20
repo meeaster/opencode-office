@@ -83,6 +83,15 @@ export function spendingLimit(budget: number, factor = guardFactor([])) {
         );
       }
     },
+    // Failed judges may have lost their last usage event. Keep the whole
+    // reservation charged to admission; the job still reports observed spend.
+    recordFailure(metrics: SessionTreeMetrics, estimate: number | null) {
+      if (!metrics.partial) return this.record(metrics);
+      if (estimate === null || !(estimate > 0)) throw Error("Missing failed judge reservation");
+      spent += Math.max(estimate * factor, metrics.estimatedCost + metrics.reportedCost);
+      if (!Number.isFinite(spent) || spent > budget)
+        throw new BudgetStop("Budget stop: partial judge usage exceeded guarded budget.");
+    },
     record(metrics: SessionTreeMetrics) {
       spent += metrics.estimatedCost + metrics.reportedCost;
       if (!Number.isFinite(spent) || metrics.partial) {

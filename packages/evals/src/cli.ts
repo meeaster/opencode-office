@@ -7,6 +7,7 @@ import { dispatcher } from "./adapters/dispatch.ts";
 import { trackRoom, roomReport } from "./adapters/room.ts";
 import { ReserveStop } from "./core/room.ts";
 let tracker: Awaited<ReturnType<typeof trackRoom>> | undefined;
+let judgeFailures = 0;
 let plannedStops: Set<string> | undefined;
 import { pairVotes, comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
 import { matchups } from "./core/quality.ts";
@@ -393,6 +394,7 @@ async function execute(
               job,
               tracker,
             );
+            if (recorded === false) judgeFailures++;
             if (recorded) {
               print(`Recorded 1 grades for ${value.id}`);
             }
@@ -971,6 +973,10 @@ async function main() {
 let reserveReason: string | undefined;
 try {
   await main();
+  if (judgeFailures) {
+    diagnostic(`${judgeFailures} judge requests failed; partial results retained.\\n`);
+    process.exitCode = 1;
+  }
 } catch (error) {
   diagnostic((error instanceof Error ? error.message : String(error)) + "\n");
   if (ReserveStop.is(error) && Error.isError(error)) {
@@ -1024,6 +1030,6 @@ try {
       ? "signal"
       : limits.stops.size
         ? "quota: " + [...limits.stops.keys()].join(", ")
-        : reserveReason,
+        : (reserveReason ?? (judgeFailures ? "partial_judge_failure" : undefined)),
   );
 }
