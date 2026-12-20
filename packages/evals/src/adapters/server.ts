@@ -1,3 +1,5 @@
+import { readAudits } from "./audits.ts";
+import { judgeBaseline } from "./reference-report.ts";
 import { reportRun } from "./questions.ts";
 import { evidence } from "./redaction.ts";
 import { evalCatalog } from "./catalog.ts";
@@ -19,6 +21,11 @@ function dependencies(officeDir: string): EvalApiDeps {
   const cache: QuestionCache = new Map();
   return {
     filterMetadata: evidence,
+    audits: () => readAudits(root),
+    baseline: () => {
+      const selected = readAudits(root).find((a) => a.baseline)?.baseline;
+      return selected ? judgeBaseline(root, selected) : [];
+    },
     evals: (key) => evalCatalog(root, key),
     room: () => roomReport(root, undefined, usage),
     machine: () => machineReport(root),

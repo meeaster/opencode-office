@@ -622,6 +622,7 @@ export function watchResults(
     | "runs"
     | "room"
     | "questions"
+    | "audits"
     | "definitions"
     | "variants"
     | "panels"

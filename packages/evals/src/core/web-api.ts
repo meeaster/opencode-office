@@ -1,3 +1,5 @@
+import { auditSummary, auditReport, changes } from "./audit-record.ts";
+import type { AuditRecord } from "./audit-record.ts";
 import { filterText } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
@@ -15,6 +17,8 @@ import { aggregateRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
+  audits?: () => Array<AuditRecord>;
+  baseline?: () => Array<object>;
   filterMetadata?: (value: string) => string;
   evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
   machine?: () => object;
@@ -198,6 +202,25 @@ function routes(
         judge: { ...g.judge, ...modelIdentity(g.judge.model) },
       })),
     });
+  }
+  if (path === "/api/audits") {
+    return json((deps.audits?.() ?? []).map(auditSummary));
+  }
+  if (path.startsWith("/api/audits/")) {
+    const key = id(decodeURIComponent(path.slice("/api/audits/".length)));
+    const a = deps.audits?.().find((r) => r.id === key);
+    return a ? json(auditReport(a)) : error("Audit not found", 404);
+  }
+  if (path === "/api/changes") {
+    return json(
+      changes(deps.audits?.() ?? []).map((c) => ({
+        ...c,
+        result: c.recheck?.result ?? "Not checked yet",
+      })),
+    );
+  }
+  if (path === "/api/judge-baseline") {
+    return json(deps.baseline?.() ?? []);
   }
   if (path === "/api/audit") {
     const evalId = filter(params, "eval");

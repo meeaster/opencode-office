@@ -72,7 +72,7 @@ export function eventChannel(
     for (const folder of ["definitions", "variants", "panels", "process-references"] as const) {
       stop.push(watchResults(root, folder, () => send(frame("evals", {}))));
     }
-    for (const kind of ["runs", "jobs", "room", "questions"] as const) {
+    for (const kind of ["runs", "jobs", "room", "questions", "audits"] as const) {
       stop.push(watchResults(root, kind, () => send(frame(kind, {}))));
     }
     const timer = setInterval(() => send(encoder.encode(": heartbeat\n\n")), heartbeatMs);

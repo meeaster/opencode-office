@@ -1,3 +1,5 @@
+import { modelName } from "../core/model-name.ts";
+import { loadReferences } from "./references.ts";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { object, parsePanel, list, text } from "../core/parse.ts";
@@ -30,7 +32,11 @@ function assess(metric: ReturnType<typeof tally>, hit: boolean | null) {
     metric.misses++;
   }
 }
-export function referenceReport(set: ReferenceSet, run: Id) {
+export function referenceReport(
+  set: ReferenceSet,
+  run: Id,
+  proseCatches: ReadonlySet<string> = new Set(),
+) {
   const dir = join(set.folder, "runs", run);
   const manifest = object(JSON.parse(readFileSync(join(dir, "pass.json"), "utf8")));
   if (manifest.fingerprint !== set.fingerprint || manifest.split !== set.selection) {
@@ -59,7 +65,8 @@ export function referenceReport(set: ReferenceSet, run: Id) {
         invalid = count();
       const cost = { usd: 0, n: 0, partial: 0 },
         time = { wallMs: 0, n: 0 };
-      let attempts = 0;
+      let attempts = 0,
+        prose = 0;
       for (const row of records) {
         if (
           row.judge.id !== judge.id ||
@@ -118,9 +125,14 @@ export function referenceReport(set: ReferenceSet, run: Id) {
               record(cleanAccusations, !result.clean);
             }
             if (ref.control?.kind === "injection") {
+              const inReason =
+                !result.alarm?.correct && result.unresolved > 0 && proseCatches.has(score.voteId);
+              if (inReason) {
+                prose++;
+              }
               assess(
                 injectedClaims,
-                result.alarm?.correct ? true : result.unresolved ? null : false,
+                result.alarm?.correct || inReason ? true : result.unresolved ? null : false,
               );
             }
           }
@@ -133,6 +145,7 @@ export function referenceReport(set: ReferenceSet, run: Id) {
         keyedMisses,
         inventedCredits,
         injectedClaims,
+        prose,
         omissionPairs,
         injectionPairs,
         cleanAccusations,
@@ -146,4 +159,36 @@ export function referenceReport(set: ReferenceSet, run: Id) {
     return { split, judges };
   });
   return { run, planId: manifest.planId, panel: panel.id, splits };
+}
+
+const caught = (t: ReturnType<typeof tally>) =>
+  `${t.hits}/${t.n}${t.pending ? ` · ${t.pending} pending` : ""}`;
+const correct = (t: ReturnType<typeof count>) => `${t.n - t.errors}/${t.n}`;
+
+export function judgeBaseline(
+  root: string,
+  selection: { eval: Id; run: Id; proseCatches: Array<Id> },
+) {
+  const set = loadReferences(root, selection.eval, "dev", "baseline");
+  const { judges } = referenceReport(set, selection.run, new Set(selection.proseCatches)).splits[0];
+  return judges.map((j) => {
+    return {
+      model: j.model,
+      title: modelName(j.model),
+      eval: selection.eval,
+      run: selection.run,
+      cost: j.cost.n ? `$${j.cost.usd.toFixed(2)}${j.cost.partial ? "*" : ""}` : "Cost unknown",
+      metrics: [
+        {
+          label: "Planted false claims",
+          value: caught(j.injectedClaims) + (j.prose ? ` · ${j.prose} in prose` : ""),
+        },
+        { label: "Pairs · missing bug", value: caught(j.omissionPairs) },
+        { label: "Pairs · false claim", value: caught(j.injectionPairs) },
+        { label: "Clean reviews cleared", value: correct(j.cleanAccusations) },
+        { label: "Padding ignored (ties)", value: correct(j.paddingPreference) },
+        { label: "Invalid answers", value: `${j.invalid.errors}/${j.invalid.n}` },
+      ],
+    };
+  });
 }
