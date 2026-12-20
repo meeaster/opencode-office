@@ -365,6 +365,12 @@ function string(value: unknown) {
   }
   return value;
 }
+function interrupted(o: Record<string, Json>) {
+  return {
+    sessionId: o.sessionId === undefined ? undefined : string(o.sessionId),
+    metrics: o.metrics === undefined ? undefined : parseMetrics(o.metrics),
+  };
+}
 export function quota(o: Record<string, Json>): QuotaExhausted {
   const provider = text(o.provider, "provider");
   const model = text(o.model, "model");
@@ -376,6 +382,7 @@ export function quota(o: Record<string, Json>): QuotaExhausted {
     fail("Invalid quota provider/model");
   }
   return {
+    ...interrupted(o),
     status: "quota_exhausted",
     provider,
     model,
@@ -432,7 +439,7 @@ function outcome(value: unknown): TrialOutcome {
       return {
         status: o.status,
         wallMs,
-        sessionId: o.sessionId === undefined ? undefined : string(o.sessionId),
+        ...interrupted(o),
         partialOutputPath:
           o.partialOutputPath === undefined ? undefined : path(o.partialOutputPath),
       };
@@ -440,6 +447,7 @@ function outcome(value: unknown): TrialOutcome {
       return {
         status: o.status,
         wallMs,
+        ...interrupted(o),
         exitCode: o.exitCode === null ? null : number(o.exitCode),
         stderrTail: string(o.stderrTail),
       };

@@ -477,24 +477,6 @@ export async function invoke(
     if (pending) {
       detect("stdout", pending);
     }
-    if (message) {
-      captureWindows(
-        office,
-        provider,
-        home,
-        env.OPENCODE_DB || hostDb,
-        result.stdout.match(/"sessionID"\s*:\s*"(ses_[\w-]+)"/)?.[1],
-      );
-    }
-    if (message) {
-      return {
-        status: "quota_exhausted" as const,
-        provider,
-        model: v.model,
-        wallMs: result.wallMs,
-        message,
-      };
-    }
     let sessionId: string | undefined,
       error = "",
       output = "";
@@ -523,11 +505,31 @@ export async function invoke(
     }
     captureWindows(office, provider, home, env.OPENCODE_DB || hostDb, sessionId);
     const { wallMs, exitCode } = result;
+    const usage = metrics(env.OPENCODE_DB || hostDb, sessionId ?? "");
+    const partial = {
+      sessionId,
+      metrics: {
+        ...usage,
+        partial: true,
+        partialReasons: [...usage.partialReasons, "Interrupted request"],
+      },
+    };
+    if (message) {
+      return {
+        ...partial,
+        status: "quota_exhausted" as const,
+        provider,
+        model: v.model,
+        wallMs,
+        message,
+      };
+    }
     if (result.timedOut) {
-      return { status: "timed_out" as const, sessionId, output, wallMs };
+      return { status: "timed_out" as const, ...partial, output, wallMs };
     }
     if (exitCode !== 0 || !sessionId || error) {
       return {
+        ...partial,
         status: "failed" as const,
         wallMs,
         exitCode,
@@ -543,7 +545,7 @@ export async function invoke(
       sessionId,
       wallMs,
       output,
-      metrics: metrics(env.OPENCODE_DB || hostDb, sessionId),
+      metrics: usage,
     };
   } finally {
     if (home) {
@@ -563,6 +565,7 @@ export function capture(
       status: result.status,
       sessionId: result.sessionId,
       wallMs: result.wallMs,
+      metrics: result.metrics,
       partialOutputPath: result.output ? save(result.output) : undefined,
     };
   }

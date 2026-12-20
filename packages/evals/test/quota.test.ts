@@ -148,6 +148,11 @@ if(model.startsWith("limited/") && mode==="retry"){
   setTimeout(()=>console.log('rate-limit","status":429,"message":"private detail"}}'),5);
   setTimeout(()=>appendFileSync(${JSON.stringify(log)},"RETRIED\\n"),1200);
 }else if(model.startsWith("limited/") && mode==="stderr"){
+  const {Database}=await import("bun:sqlite");
+  const db=new Database(process.env.OPENCODE_DB);
+  db.exec("CREATE TABLE session_v2(id,parent_id);CREATE TABLE session_message(id,session_id,type,data);CREATE TABLE session_part(message_id,type,data);INSERT INTO session_v2 VALUES('ses_q',NULL)");
+  db.run("INSERT INTO session_message VALUES(1,'ses_q','assistant',?)",[JSON.stringify({cost:0.12,tokens:{input:19}})]);
+  console.log(JSON.stringify({type:"step_finish",sessionID:"ses_q"}));
   console.error("HTTP 402 private detail");
   process.exitCode=1;
 }else{
@@ -253,6 +258,7 @@ test("judge stderr quota marks a whole bundle without scores; explicit grading s
   expect(grades.find((g) => g.status === "quota_exhausted")).toMatchObject({
     provider: "limited",
     message: "HTTP 402",
+    metrics: { partial: true, reportedCost: 0.12, tokens: { input: 19 } },
     scores: [],
   });
   expect(audit(loadRuns(f.root, [run])).judges).toEqual([]);

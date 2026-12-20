@@ -57,7 +57,7 @@ function average(cost: Cost, n: number) {
 function workflows(trials: ReadonlyArray<Trial>): Array<Share> {
   return trials.map(({ outcome }) => ({
     fraction: 1,
-    metrics: outcome.status === "completed" ? outcome.metrics : undefined,
+    metrics: outcome.metrics,
   }));
 }
 export function subjectCosts(trials: ReadonlyArray<Trial>) {
@@ -68,7 +68,7 @@ export function subjectCosts(trials: ReadonlyArray<Trial>) {
 export function judgeCosts(grades: ReadonlyArray<GradeRecord>) {
   const cost = rollup(
     grades.flatMap((g) =>
-      g.status === "quota_exhausted" ? [] : [{ metrics: g.metrics, fraction: 1 }],
+      g.status === "quota_exhausted" && !g.metrics ? [] : [{ metrics: g.metrics, fraction: 1 }],
     ),
   );
   return {
@@ -98,7 +98,9 @@ export function runCosts(trials: ReadonlyArray<Trial>, grades: ReadonlyArray<Gra
     .map(([panel, records]) => {
       const shares = records.flatMap((g) => {
         if (g.status === "quota_exhausted") {
-          return [];
+          const all = Object.values(g.unblind);
+          const n = all.filter((k) => keys.has(k)).length;
+          return n && g.metrics ? [{ metrics: g.metrics, fraction: n / all.length }] : [];
         }
         const votes = g.scores.filter((s) => keys.has(s.trialKey)).length;
         return votes ? [{ metrics: g.metrics, fraction: votes / g.scores.length }] : [];

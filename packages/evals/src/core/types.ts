@@ -86,7 +86,8 @@ export type SessionTreeMetrics = {
   errors: number;
   partial: boolean;
 };
-export type QuotaExhausted = {
+type Interrupted = { metrics?: SessionTreeMetrics; sessionId?: string };
+export type QuotaExhausted = Interrupted & {
   status: "quota_exhausted";
   provider: string;
   model: string;
@@ -103,8 +104,13 @@ export type TrialOutcome =
       diffPath?: string;
       metrics: SessionTreeMetrics;
     }
-  | { status: "timed_out"; sessionId?: string; wallMs: number; partialOutputPath?: string }
-  | { status: "failed"; wallMs: number; exitCode: number | null; stderrTail: string };
+  | (Interrupted & { status: "timed_out"; wallMs: number; partialOutputPath?: string })
+  | (Interrupted & {
+      status: "failed";
+      wallMs: number;
+      exitCode: number | null;
+      stderrTail: string;
+    });
 export type Trial = Cell & {
   createdAt?: number | null;
   missingReason?: string;

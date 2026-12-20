@@ -1,3 +1,4 @@
+import type { GradePlan } from "../core/types.ts";
 import { pairKey, parsePair } from "../core/pairs.ts";
 import type { PairRecord } from "../core/pairs.ts";
 import { modelIdentity } from "../core/model-name.ts";
@@ -115,6 +116,18 @@ export function store(root: string, run: Id) {
     },
     trials: () => records("trials", parseTrial),
     checks: () => records("checks", parseChecks).flat(),
+    saveAttempt(
+      plan: GradePlan,
+      status: string,
+      wallMs: number,
+      metrics: SessionTreeMetrics,
+      sessionId?: string,
+    ) {
+      atomic(
+        join(dir, "attempts", crypto.randomUUID() + ".json"),
+        JSON.stringify({ ...plan, status, wallMs, metrics, sessionId, createdAt: Date.now() }),
+      );
+    },
     saveGrade(g: GradeRecord) {
       // Replace the quota marker atomically when the owner resumes the same vote.
       const key = new Bun.CryptoHasher("sha256").update(gradeKey(g)).digest("hex");

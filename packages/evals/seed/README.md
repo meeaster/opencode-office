@@ -555,3 +555,5 @@ An eval lives in `definitions/<id>/` with `cases/`, `checks/`, optional
 `defaultJudgePanel` panel ID). GET /api/evals lists definitions; append
 /<id> for cases, process, tested setups, coverage, linked questions and
 run history. Questions select an eval with `selector.eval`.
+
+Interrupted trials and quota grades retain partial usage. Failed and invalid judge attempts live in runs/<id>/attempts/ and do not count as votes.

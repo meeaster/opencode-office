@@ -102,11 +102,13 @@ async function run(
       const finish = job?.start({ case: c.id, model: variant.model, variant: variant.id });
       const start = performance.now();
       let outcome: TrialOutcome;
+      let usage: TrialOutcome["metrics"];
       let checks: Array<Check> = [];
       try {
         const w = workspace(office, definitionDir, runId, "cell", c);
         try {
           const result = await invoke(office, w.dir, variant, c.prompt, timeout, limits.block);
+          usage = result.metrics;
           outcome = capture(result, (body) => storage.artifact(key, "output", body));
           if (outcome.status === "completed") {
             const diff = w.diff();
@@ -128,19 +130,22 @@ async function run(
         outcome = {
           status: "failed",
           exitCode: null,
+          metrics: usage && {
+            ...usage,
+            partial: true,
+            partialReasons: [...usage.partialReasons, "Postprocessing failed"],
+          },
           wallMs: Math.round(performance.now() - start),
           stderrTail: String(error).slice(-4096),
         };
       }
       storage.saveTrial({ ...cell, outcome }, checks);
-      finish?.(
-        outcome.status === "timed_out" ? "failed" : outcome.status,
-        outcome.status === "completed" ? outcome.metrics : undefined,
-      );
+      finish?.(outcome.status === "timed_out" ? "failed" : outcome.status, outcome.metrics);
       print(`${key}: ${outcome.status}`);
-      if (outcome.status === "completed") {
+      if (outcome.metrics) {
         limit.record(outcome.metrics);
-      } else {
+      }
+      if (outcome.status !== "completed") {
         process.exitCode = 1;
         if (limit.capped || limits.stops.size) {
           return;

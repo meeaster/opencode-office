@@ -158,10 +158,14 @@ export async function grade(
         } else {
           store.saveGrade({ ...plan, ...result, scores: [] as const });
         }
-        finish?.("quota_exhausted");
+        finish?.("quota_exhausted", result.metrics);
+        limit.record(result.metrics);
         return count;
       }
       if (result.status !== "completed") {
+        store.saveAttempt(plan, result.status, result.wallMs, result.metrics, result.sessionId);
+        finish?.("failed", result.metrics);
+        limit.record(result.metrics);
         const detail =
           result.status === "failed" ? `(exit ${result.exitCode}, model ${judge.model})` : "";
         throw Error(`Judge ${judge.id}: ${result.status} ${detail}`);
@@ -178,6 +182,7 @@ export async function grade(
         try {
           parsed = pairVerdict(JSON.parse(judgeJson(result.output)));
         } catch {
+          store.saveAttempt(plan, "invalid", result.wallMs, result.metrics, result.sessionId);
           finish?.("failed", result.metrics);
           process.exitCode = 1;
           process.stderr.write(
@@ -205,7 +210,9 @@ export async function grade(
           store.saveGrade({ ...completed, scores: verdict(result.output, unblind, c.expect) });
         }
       } catch (error) {
+        store.saveAttempt(plan, "invalid", result.wallMs, result.metrics, result.sessionId);
         finish?.("failed", result.metrics);
+        limit.record(result.metrics);
         throw error;
       }
       finish?.("completed", result.metrics);
