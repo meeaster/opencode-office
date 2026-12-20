@@ -329,7 +329,7 @@ db.run("create table session_part(message_id,type,data)");
 db.run("insert into session_v2 values ('s',NULL)");
 db.run("insert into session_message values ('m','s','assistant',?)",[JSON.stringify({model:{providerID:"paid",id:"a"},cost:${stop ? 0.25 : 0.01},tokens:{input:1,output:0,reasoning:0,cache:{read:0,write:0}}})]);
 db.close();
-const text=prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
+const text=prompt.startsWith("Compare")?JSON.stringify({preference:"none",differences:[],falseAlarmIndexes:[],reasons:"same",whatsDifferent:"No difference."}):prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
 console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         { mode: 0o700 },
       );
@@ -414,6 +414,42 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         votes: { planned: 1, done: 1 },
       });
       expect(created.grades()).toHaveLength(2);
+      const pairDoc = raw
+        .replace(
+          "compare: {by: skill}",
+          "ruleVersion: 2\nquality: {panel: pair, minShare: 0.7}\ncompare: {by: model}",
+        )
+        .replace("kind: compare", "kind: preference")
+        .replace(", measure: score, op: gt", "");
+      writeFileSync(join(root, "questions/which.md"), pairDoc);
+      const compare = [
+        "grade",
+        "--pairwise",
+        "--question",
+        "which",
+        "--case",
+        "small",
+        "--budget",
+        "1",
+      ];
+      expect(JSON.parse(cli(...compare, "--dry-run").stdout.toString())).toMatchObject({
+        pairs: 1,
+        votes: 1,
+      });
+      expect(cli(...compare).exitCode).toBe(0);
+      expect(created.pairs()).toMatchObject([
+        { status: "completed", result: { preference: "none" } },
+      ]);
+      expect(created.grades()).toHaveLength(2);
+      expect(JSON.parse(cli(...compare, "--dry-run").stdout.toString())).toMatchObject({
+        pairs: 0,
+        votes: 0,
+      });
+      expect(
+        JSON.parse(cli("questions", "which", "--format", "json").stdout.toString()),
+      ).toMatchObject({
+        quality: { groups: [{ total: 1, none: 1, arm: { share: 0 }, against: { share: 0 } }] },
+      });
       writeFileSync(join(root, "questions/which.md"), raw.replace("minCases: 2", "minCases: 3"));
       writeFileSync(
         bin,
@@ -423,7 +459,7 @@ appendFileSync(${JSON.stringify(log)},"stop\\n");
 console.error("HTTP 429");`,
       );
       expect(cli("run", "--question", "which", "--budget", "2").exitCode).toBe(3);
-      expect(readFileSync(log, "utf8")).toBe("paid/b\npaid/a\npaid/j\npaid/j\nstop\n");
+      expect(readFileSync(log, "utf8")).toBe("paid/b\npaid/a\npaid/j\npaid/j\npaid/j\nstop\n");
     } finally {
       rmSync(office, { recursive: true, force: true });
     }
