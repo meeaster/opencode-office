@@ -79,7 +79,13 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
       : error("Session not found", 404);
   }
   if (path === "/api/jobs") {
-    return json(deps.jobs?.() ?? { running: [], recent: [] });
+    const { running, recent } = deps.jobs?.() ?? { running: [], recent: [] };
+    const summaryRows = (jobs: typeof running) =>
+      jobs.map((job) => ({
+        ...job,
+        sessions: job.sessions.map(({ tools, ...summary }) => summary),
+      }));
+    return json({ running: summaryRows(running), recent: summaryRows(recent) });
   }
   if (path === "/api/questions") {
     return json((deps.questions?.() ?? []).map(summary));

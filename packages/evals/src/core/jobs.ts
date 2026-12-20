@@ -8,7 +8,8 @@ type Identity = { model: string; displayName: string; duration: RangeS | null; b
 type CellWork = Identity & { case: Id; variant: Id; startedAt: number };
 type VoteWork = Identity & { case: Id; judge: Id; startedAt: number };
 type Progress<T> = { planned: number; done: number; running: Array<T> };
-export type JobSession = Snapshot["sessions"][number] & {
+export type JobSession = Omit<Snapshot["sessions"][number], "tools"> & {
+  tools: Snapshot["sessions"][number]["tools"] | null;
   case: Id;
   role: string;
   observedAt: number;

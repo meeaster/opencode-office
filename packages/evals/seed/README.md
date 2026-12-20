@@ -607,3 +607,14 @@ The fraction is invalid / (valid + invalid); exclude quota and execution
 failures. Rejected responses never count as votes. Inspect private
 runs/<run>/attempts/*.json for rawResponse and validationError (credential
 patterns redacted); these fields stay out of API payloads and logs.
+
+### Session tool history
+GET /api/jobs/:id/sessions/:sid adds `tools` to the session and its direct
+children. The list is ordered by start time; repeated calls are separate.
+Each entry has `{name,status,startedAt,endedAt,durationMs,error}`. Times are
+epoch milliseconds. Start uses execution start, falling back to creation.
+An unfinished call has null end and duration. Status is pending, running,
+completed or error; an unavailable name, status or timestamp is null.
+No inputs, outputs, error messages or metadata are included. An empty list
+means no tools; null means the snapshot predates tool capture. GET /api/jobs
+omits the lists. Refresh detail on SSE jobs; final lists persist.

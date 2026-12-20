@@ -1,5 +1,6 @@
 import { forecast } from "../core/timing.ts";
 import type { TimedItem } from "../core/timing.ts";
+import { toolEntry } from "./session-db.ts";
 import type { Snapshot } from "./session-db.ts";
 import type { GradePlan } from "../core/types.ts";
 import { pairKey, parsePair } from "../core/pairs.ts";
@@ -256,6 +257,7 @@ function parseSession(value: unknown): Job["sessions"][number] {
     statusReason: str(s.statusReason),
     modelReason: str(s.modelReason),
     currentTool: str(s.currentTool),
+    tools: s.tools === null ? null : list(s.tools, toolEntry),
     toolReason: str(s.toolReason),
     metrics: parseMetrics(s.metrics),
     children: list(s.children, (v) => text(v, "child")),

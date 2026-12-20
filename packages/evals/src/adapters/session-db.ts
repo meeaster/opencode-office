@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { object } from "../core/parse.ts";
+import { list, object } from "../core/parse.ts";
 import { pricingContext } from "./pricing.ts";
 import { summarizeSessionTree } from "../core/metrics.ts";
 import type { Pricing, UsageRow } from "../core/metrics.ts";
@@ -41,10 +41,28 @@ type Row = {
   id: string | null;
   type: string | null;
   data: string | null;
-  toolCalls: number;
-  errors: number;
-  tool: string | null;
+  tools: string;
 };
+export function toolEntry(value: unknown) {
+  const row = object(value);
+  const name = typeof row.name === "string" && /^[\w.:-]{1,128}$/.test(row.name) ? row.name : null;
+  const status =
+    typeof row.status === "string" &&
+    ["pending", "running", "completed", "error"].includes(row.status)
+      ? row.status
+      : null;
+  const startedAt = numeric(row.startedAt) ?? null;
+  const endedAt = numeric(row.endedAt) ?? null;
+  return {
+    name,
+    status,
+    startedAt,
+    endedAt,
+    durationMs:
+      startedAt !== null && endedAt !== null && endedAt >= startedAt ? endedAt - startedAt : null,
+    error: status === "error",
+  };
+}
 function read(path: string, session: string) {
   const db = new Database(path, { readonly: true });
   try {
@@ -57,15 +75,19 @@ function read(path: string, session: string) {
     const state = has("session_v2", "time_busy")
       ? "s.time_busy busy,s.time_idle idle,json_extract(s.revert,'$.messageID') boundary"
       : "NULL busy,NULL idle,NULL boundary";
+    const partOrder = has("session_part", "ordinal") ? "p.ordinal" : "p.rowid";
     const order = has("session_message", "seq") ? "m.seq" : "m.rowid";
     return db
       .query<Row, [string]>(`WITH RECURSIVE tree(id) AS (
  SELECT id FROM session_v2 WHERE id=?
  UNION SELECT s.id FROM session_v2 s JOIN tree ON s.parent_id=tree.id)
  SELECT s.id session,s.parent_id parent,${state},m.id,m.type,m.data,
- (SELECT count(*) FROM session_part p WHERE p.message_id=m.id AND p.type='tool' AND json_extract(p.data,'$.state.status') IN ('completed','error')) toolCalls,
- (SELECT count(*) FROM session_part p WHERE p.message_id=m.id AND p.type='tool' AND json_extract(p.data,'$.state.status')='error') errors,
- (SELECT json_extract(p.data,'$.tool') FROM session_part p WHERE p.message_id=m.id AND p.type='tool' AND json_extract(p.data,'$.state.status')='running' LIMIT 1) tool
+ (SELECT json_group_array(json_object(
+ 'name',json_extract(p.data,'$.name'),
+ 'status',json_extract(p.data,'$.state.status'),
+ 'startedAt',coalesce(json_extract(p.data,'$.time.ran'),json_extract(p.data,'$.time.created')),
+ 'endedAt',json_extract(p.data,'$.time.completed')) ORDER BY ${partOrder})
+ FROM session_part p WHERE p.message_id=m.id AND p.type='tool') tools
  FROM tree JOIN session_v2 s ON s.id=tree.id LEFT JOIN session_message m ON m.session_id=s.id ORDER BY s.id,${order}`)
       .all(session);
   } finally {
@@ -101,8 +123,8 @@ function readSnapshot(
     const active = first.busy === null ? null : first.idle === null || first.busy > first.idle;
     const state = root ? status : active === null ? null : active ? "running" : "idle";
     const items: Array<UsageRow> = [];
+    const tools: Array<ReturnType<typeof toolEntry>> = [];
     let latest: UsageRow | undefined,
-      tool: string | null = null,
       after = !!first.boundary && !records.some((r) => r.id === first.boundary);
     for (const r of records) {
       if (r.boundary && r.id === r.boundary) {
@@ -118,15 +140,21 @@ function readSnapshot(
       if (r.type !== "assistant" || !r.data) {
         continue;
       }
-      const row = usage(sid, r.data, r.toolCalls, r.errors);
+      const calls = list(JSON.parse(r.tools), toolEntry);
+      tools.push(...calls);
+      const row = usage(
+        sid,
+        r.data,
+        calls.filter((c) => c.status === "completed" || c.error).length,
+        calls.filter((c) => c.error).length,
+      );
       items.push(row);
       if (!after && row.tokens) {
         latest = row;
       }
-      if (r.tool && /^[\w.:-]{1,128}$/.test(r.tool)) {
-        tool = r.tool;
-      }
     }
+    tools.sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity));
+    const tool = tools.findLast((t) => t.status === "running")?.name ?? null;
     if (!items.length) {
       items.push({ session: sid, toolCalls: 0, errors: 0 });
     }
@@ -168,6 +196,7 @@ function readSnapshot(
               : "Unknown model limit",
       },
       currentTool,
+      tools,
       toolReason: currentTool ? null : "No running tool projected",
       statusReason: state ? null : "No busy timestamp",
       modelReason: model ? null : "No assistant model",

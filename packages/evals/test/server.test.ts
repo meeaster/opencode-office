@@ -530,7 +530,9 @@ test("WAL snapshots isolate live tools, post-compaction context and retained chi
  CREATE TABLE session_part(message_id,type,data);
  INSERT INTO session_v2 VALUES('ses_a',NULL,1,NULL,NULL),('ses_b','ses_a',2,NULL,NULL);
  INSERT INTO session_message VALUES('a','ses_a','assistant','{"cost":1}',1),('b','ses_a','compaction','{"status":"completed"}',2);
- INSERT INTO session_part VALUES('c','tool','{"state":{"status":"running"},"tool":"read","input":"private"}');`);
+ INSERT INTO session_part VALUES('c','tool','{"state":{"status":"running","input":"private"},"name":"read","time":{"created":15,"ran":20}}'),
+ ('c','tool','{"state":{"status":"error","error":"private"},"name":"grep","time":{"created":5,"completed":11}}'),
+ ('d','tool','{"state":{"status":"completed","content":"private"},"name":"write","time":{"ran":7,"completed":9}}');`);
     const row = JSON.stringify({
       model: { providerID: "p", id: "m", variant: "high" },
       tokens: { input: 10, output: 4, reasoning: 1, cache: { read: 2, write: 3 } },
@@ -563,22 +565,45 @@ test("WAL snapshots isolate live tools, post-compaction context and retained chi
       context: { percent: 25 },
       steps: 2,
       currentTool: "read",
-      metrics: { toolCalls: 0, reportedCost: 3 },
+      tools: [
+        { name: "grep", status: "error", startedAt: 5, endedAt: 11, durationMs: 6, error: true },
+        {
+          name: "read",
+          status: "running",
+          startedAt: 20,
+          endedAt: null,
+          durationMs: null,
+          error: false,
+        },
+      ],
+      metrics: { toolCalls: 1, errors: 1, reportedCost: 3 },
       subagents: { running: 1, total: 1 },
-      children: [{ model: "p/m#high", metrics: { reportedCost: 2 } }],
+      children: [
+        {
+          model: "p/m#high",
+          metrics: { reportedCost: 2 },
+          tools: [{ name: "write", durationMs: 2 }],
+        },
+      ],
     });
     expect(JSON.stringify(listJobs(root))).not.toContain("private");
+    expect(await (await fetch(new URL("/api/jobs", server.url))).text()).not.toContain('"tools":');
     db.exec(
-      `COMMIT;UPDATE session_v2 SET time_idle=5;INSERT INTO session_message VALUES('e','ses_a','compaction','{"status":"completed"}',4)`,
+      `ROLLBACK;UPDATE session_part SET data=json_set(data,'$.time.completed',25,'$.state.status','completed','$.state.content','private') WHERE json_extract(data,'$.name')='read';UPDATE session_v2 SET time_idle=5;INSERT INTO session_message VALUES('e','ses_a','compaction','{"status":"completed"}',4)`,
     );
     const final = snapshot(path, "ses_a", "completed", 2, {})!;
     db.run("UPDATE session_message SET data='{' WHERE id='c'");
     expect(snapshot(path, "ses_a", "running", 2, {})).toBeUndefined();
+    expect(JSON.stringify(final)).not.toContain("private");
     finish.observe(final);
     finish("completed", live.metrics);
     job.end("completed");
     expect(await get()).toMatchObject({
       status: "completed",
+      tools: [
+        { name: "grep", error: true },
+        { name: "read", status: "completed", durationMs: 5, error: false },
+      ],
       context: { percent: null },
       subagents: { running: 0 },
     });
