@@ -61,6 +61,11 @@ impl State {
             format!("{path}?panel={}", self.panel)
         }
     }
+    fn detail_button(&self, value: String) -> El {
+        button(&value)
+            .expanded(self.detail.as_deref() == Some(&value))
+            .on_press(move |s: &mut State| s.show_detail(&value))
+    }
     fn show_detail(&mut self, value: &str) {
         self.detail = if self.detail.as_deref() == Some(value) {
             None
@@ -206,29 +211,18 @@ fn button(name: &str) -> El {
         .h(44.)
         .center()
 }
+fn tab(name: &str, selected: bool) -> El {
+    button(name).role("tab").checked(selected)
+}
 fn title(name: &str) -> String {
-    if name == "deepseek" {
-        return "DeepSeek".into();
-    }
     let mut chars = name.chars();
     match chars.next() {
         Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
         None => String::new(),
     }
 }
-fn panel_name(name: &str) -> String {
-    match name {
-        "deepseek-max-calibration" => "DeepSeek · Max".into(),
-        "go-calibration" => "Go Cal".into(),
-        "panel" => "Primary panel".into(),
-        "judge-effort" => "Judge effort".into(),
-        "3family" => "3 families".into(),
-        "4family" => "4 families".into(),
-        "google-calibration" => "Google Cal".into(),
-        "astra-opus-v2" => "Astra + Opus v2".into(),
-        "astra-opus" => "Astra + Opus".into(),
-        _ => name.split(" + ").map(title).collect::<Vec<_>>().join(" + "),
-    }
+fn id_name(id: &str) -> String {
+    title(&id.replace(['-', '_'], " "))
 }
 fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
@@ -238,7 +232,7 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
     let caption = |id: Option<&str>| {
         id.map_or_else(
             || "All judges".to_owned(),
-            |id| panel_name(api::short(&run.eval, id)),
+            |id| id_name(api::short(&run.eval, id)),
         )
     };
     let title = caption(active);
@@ -338,7 +332,7 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
             Header::new(short, full)
         })
         .collect();
-    let mut grid = Table::new(w, 108., "Setup", headers, dark);
+    let mut grid = Table::new(s, w, 108., "Setup", headers, dark);
     let columns = &results.columns;
     grid.scores("Score", None, &results.means);
     grid.line(
@@ -368,12 +362,13 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
         .child(label(format!("{mode}{note}"), 12.5, 450., c.text_base).pt(9.))
 }
 
-fn judges(page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
+fn judges(s: &State, page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     if audit.judges.is_empty() {
         return page.child(label("No votes yet", 14., 450., c.text_base));
     }
     let mut grid = Table::new(
+        s,
         w,
         126.,
         "Judge",
@@ -437,18 +432,18 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
         );
     } else {
+        let mut tabs = row().role("tablist").label("Sections");
         for (name, path, width) in [
             ("Questions", "questions", 93.),
             ("Evals", "evals", 62.),
             ("Models", "models", 76.),
         ] {
             let active = section == path || (section.is_empty() && path == "questions");
-            bar = bar.child(
+            tabs = tabs.child(
                 col()
                     .w(width)
                     .child(
-                        button(name)
-                            .checked(active)
+                        tab(name, active)
                             .w_full()
                             .on_press(move |_: &mut State| navigate(path, false))
                             .child(label(
@@ -465,14 +460,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     })),
             );
         }
+        bar = bar.child(tabs);
     }
     bar = bar.child(el().grow(1.));
     if s.preview && (w >= 335. || s.route.contains('/')) {
         bar = bar.child(
-            button("Unadmitted local preview")
+            s.detail_button("Unadmitted local preview".into())
                 .w(58.)
-                .child(label("Preview", 12., 520., c.text_base))
-                .on_press(|s: &mut State| s.show_detail("Unadmitted local preview")),
+                .child(label("Preview", 12., 520., c.text_base)),
         );
     }
     bar = bar.child(
@@ -581,7 +576,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             Some(Page::Models(index, audit)) => {
                 models::grid(page, index, audit.as_ref(), s, w, dark)
             }
-            Some(Page::Profile(p, audit)) => models::profile(page, p, audit.as_ref(), w, dark),
+            Some(Page::Profile(p, audit)) => models::profile(s, page, p, audit.as_ref(), w, dark),
             Some(Page::Evals(items)) => {
                 page = evals::list(page, items, w, dark);
                 if let Some(jobs) = &s.jobs {

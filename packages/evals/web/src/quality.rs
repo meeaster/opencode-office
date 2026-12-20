@@ -370,7 +370,7 @@ impl Quality {
                         c.text_base,
                     )),
             );
-            page = page.child(g.table(w, names, dark));
+            page = page.child(g.table(s, w, names, dark));
             let open = s.disclosure.matchup.as_ref() == Some(&g.id);
             if g.pairs.is_empty() {
                 page = page.child(prose("No pairs yet", dark));
@@ -472,8 +472,9 @@ impl Pair {
 }
 
 impl Matchup {
-    fn table(&self, w: f32, names: [&str; 2], dark: bool) -> El {
+    fn table(&self, s: &State, w: f32, names: [&str; 2], dark: bool) -> El {
         let mut table = Table::new(
+            s,
             w,
             111.,
             "",

@@ -49,20 +49,12 @@ pub struct Peaks {
     worktree_used_bytes: u64,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Backoff {
-    pub provider: Option<String>,
+    provider_display_name: Option<String>,
     pub limit: Option<usize>,
     reason: String,
     at: u64,
-}
-pub fn provider(id: &str) -> &str {
-    match id {
-        "opencode-go" => "Go",
-        "claude-agent" => "Claude",
-        "openai" => "ChatGPT",
-        "google-ai-plan" => "Google AI",
-        other => other,
-    }
 }
 fn warning(text: String, dark: bool) -> El {
     let c = &oc::kit(dark).c;
@@ -241,10 +233,10 @@ pub fn job(
     }
     for e in events {
         let at = crate::jobs::elapsed(started, e.at);
-        let action = match &e.provider {
+        let action = match &e.provider_display_name {
             Some(p) => format!(
                 "{} {}after {}",
-                provider(p),
+                p,
                 e.limit.map_or_else(String::new, |n| format!("→ {n} ")),
                 e.reason.replace('_', " ")
             ),

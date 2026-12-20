@@ -115,14 +115,7 @@ struct Question {
     title: String,
 }
 pub fn case_name(id: &str) -> String {
-    match id {
-        "github-zizmor-offline" => "Zizmor offline".into(),
-        "tool-skill-concurrent-refresh" => "Concurrent refresh".into(),
-        "pipeline-equivalence-control" => "Pipeline parity".into(),
-        "secrets-server-boundary" => "Secrets boundary".into(),
-        "upstream-clone-lock" => "Clone lock".into(),
-        _ => crate::title(&id.trim_end_matches("-control").replace('-', " ")),
-    }
+    crate::id_name(id)
 }
 fn arrow(dark: bool) -> El {
     rune::icon(&oc::icons::CHEVRON_RIGHT, 18.).color(oc::kit(dark).c.text_base)
@@ -387,7 +380,7 @@ impl Definition {
                 )
             })
             .collect();
-        let mut table = Table::new(w, 121., "Case", headers, dark);
+        let mut table = Table::new(s, w, 121., "Case", headers, dark);
         for case in &self.cases {
             let path = s.with_panel(format!("case/{}/{}", summary.id, case.id));
             let target = path.clone();
@@ -551,7 +544,7 @@ impl Definition {
                 .pt(5.)
                 .pb(8.),
             );
-        let mut tabs = row().w_full();
+        let mut tabs = row().role("tablist").label("Eval sections").w_full();
         for (section, name, portion) in [
             ("cases", "Cases", 0.20),
             ("coverage", "Coverage", 0.28),
@@ -569,8 +562,7 @@ impl Definition {
                 col()
                     .w(w * portion)
                     .child(
-                        button(name)
-                            .checked(on)
+                        crate::tab(name, on)
                             .w_full()
                             .on_press(move |_: &mut State| navigate(&path, false))
                             .child(label(

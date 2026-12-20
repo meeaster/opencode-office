@@ -307,7 +307,7 @@ pub(super) fn heading(name: &str, dark: bool) -> El {
         .pb(9.)
 }
 
-fn comparison(page: El, a: &Answer, w: f32, dark: bool) -> El {
+fn comparison(state: &State, page: El, a: &Answer, w: f32, dark: bool) -> El {
     let arms = &a.arms;
     let by = a.question.compare.by.as_str();
     let headers = arms
@@ -337,7 +337,7 @@ fn comparison(page: El, a: &Answer, w: f32, dark: bool) -> El {
             Header::new(short, full)
         })
         .collect();
-    let mut grid = Table::new(w, 108., &title(by), headers, dark);
+    let mut grid = Table::new(state, w, 108., &title(by), headers, dark);
     grid.line(
         "Trials",
         arms.iter().map(|a| a.n.to_string()).collect(),
@@ -435,7 +435,7 @@ pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El
         page = quality.view(page, a, state, w, dark);
         page = outlook(page, a, dark, state.info);
         if a.decisions.is_empty() && !a.arms.is_empty() {
-            page = comparison(page, a, w, dark);
+            page = comparison(state, page, a, w, dark);
         }
     }
     if !a.decisions.is_empty() {
@@ -530,7 +530,7 @@ pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El
             }
         }
         if !a.arms.is_empty() {
-            page = comparison(page, a, w, dark);
+            page = comparison(state, page, a, w, dark);
         }
     }
     if !a.gaps.is_empty() {

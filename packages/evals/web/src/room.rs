@@ -9,8 +9,9 @@ pub struct Room {
     pub machine: Option<crate::machine::Machine>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Provider {
-    provider: String,
+    display_name: String,
     reserve: Reserve,
     windows: Option<Vec<Window>>,
     reason: Option<String>,
@@ -63,9 +64,7 @@ pub fn view(mut page: El, room: &Room, machine: bool, w: f32, dark: bool) -> El 
         .fill(c.layer_01);
     for (name, on) in [("Subscriptions", false), ("Machine", true)] {
         let active = on == machine;
-        let mut tab = crate::button(name)
-            .role("tab")
-            .checked(active)
+        let mut tab = crate::tab(name, active)
             .grow(1.)
             .w(0.)
             .radius(7.)
@@ -100,14 +99,7 @@ pub fn view(mut page: El, room: &Room, machine: bool, w: f32, dark: bool) -> El 
     }
     page = page.child(label("Used / ceiling", 13., 480., c.text_base).pt(5.));
     for p in &room.providers {
-        let name = match p.provider.as_str() {
-            "openai" => "ChatGPT",
-            "claude-agent" => "Claude",
-            "opencode-go" => "OpenCode Go",
-            "google-ai-plan" => "Google AI",
-            other => other,
-        };
-        page = page.child(heading(name, dark)).child(rule(dark));
+        page = page.child(heading(&p.display_name, dark)).child(rule(dark));
         let windows = p.windows.as_deref().unwrap_or_default();
         if windows.is_empty() {
             page = page.child(

@@ -1,4 +1,4 @@
-use crate::{State, button, label, rule};
+use crate::{State, label, rule};
 use rune::{Align, El, col, row};
 use rune_theme_opencode as oc;
 
@@ -15,12 +15,9 @@ impl Header {
         }
     }
 
-    fn cell(self, width: f32, dark: bool) -> El {
+    fn cell(self, state: &State, width: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
-        let full = self.full;
-        let cell = button(&full)
-            .w(width)
-            .on_press(move |s: &mut State| s.show_detail(&full));
+        let cell = state.detail_button(self.full).w(width);
         cell.child(
             label(self.short, 13., 600., c.text_strong)
                 .w(width - 6.)
@@ -31,7 +28,8 @@ impl Header {
 }
 
 // The header and every data row share one viewport and one set of widths.
-pub struct Table {
+pub struct Table<'a> {
+    state: &'a State,
     fixed: El,
     body: El,
     widths: Vec<f32>,
@@ -42,8 +40,15 @@ pub struct Table {
     dark: bool,
 }
 
-impl Table {
-    pub fn new(w: f32, pinned: f32, corner: &str, headers: Vec<Header>, dark: bool) -> Self {
+impl<'a> Table<'a> {
+    pub fn new(
+        state: &'a State,
+        w: f32,
+        pinned: f32,
+        corner: &str,
+        headers: Vec<Header>,
+        dark: bool,
+    ) -> Self {
         let viewport = w - pinned;
         let base = (viewport / headers.len().max(1) as f32).max(76.);
         let widths: Vec<_> = headers
@@ -54,7 +59,7 @@ impl Table {
         let content = widths.iter().sum();
         let mut line = row().w(content).h(44.);
         for (h, &width) in headers.into_iter().zip(&widths) {
-            line = line.child(h.cell(width, dark));
+            line = line.child(h.cell(state, width, dark));
         }
         let fixed = col()
             .w(pinned)
@@ -66,6 +71,7 @@ impl Table {
             )))
             .child(rule(dark));
         Self {
+            state,
             fixed,
             body: col().w(content).child(line).child(rule(dark)),
             widths,
@@ -117,10 +123,7 @@ impl Table {
         .truncate_fade();
         let context = detail.as_deref().unwrap_or(name).to_owned();
         let left = if let Some(full) = detail {
-            button(&full)
-                .w_full()
-                .on_press(move |s: &mut State| s.show_detail(&full))
-                .child(text)
+            self.state.detail_button(full).w_full().child(text)
         } else {
             row().h(height).w_full().center_y().child(text)
         };

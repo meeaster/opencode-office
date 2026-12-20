@@ -27,12 +27,7 @@ struct Comparison {
 }
 impl Comparison {
     fn scope(&self) -> String {
-        let scope = self
-            .cells
-            .first()
-            .map_or("", |c| c.scope.as_str())
-            .replace("code-review", "Code review")
-            .replace("judge-effort", "judge effort");
+        let scope = crate::id_name(self.cells.first().map_or("", |c| c.scope.as_str()));
         if self.reference_status == Some(Reference::Draft) {
             format!("{scope} · Draft key")
         } else {
@@ -252,11 +247,17 @@ pub fn grid(
 ) -> El {
     let c = &oc::kit(dark).c;
     let judge = s.route == "models/judge";
-    let mut switch = row().w_full().px(3.).py(3.).radius(9.).fill(c.layer_01);
+    let mut switch = row()
+        .role("tablist")
+        .label("Role")
+        .w_full()
+        .px(3.)
+        .py(3.)
+        .radius(9.)
+        .fill(c.layer_01);
     for j in [false, true] {
         let active = judge == j;
-        let mut tab = button(role(j))
-            .checked(active)
+        let mut tab = crate::tab(role(j), active)
             .w((w - 6.) / 2.)
             .radius(7.)
             .child(label(
@@ -321,15 +322,14 @@ pub fn grid(
                 .w_full()
                 .wrap(),
         );
-        let mut tabs = row().w_full();
+        let mut tabs = row().role("tablist").label("Measure").w_full();
         for (i, &metric) in metrics.iter().enumerate() {
             let on = i == selected;
             tabs = tabs.child(
                 col()
                     .w(w / metrics.len() as f32)
                     .child(
-                        button(metric)
-                            .checked(on)
+                        crate::tab(metric, on)
                             .w_full()
                             .on_press(move |s: &mut State| s.metric[usize::from(judge)] = i)
                             .child(label(
@@ -357,6 +357,7 @@ pub fn grid(
         }
         efforts.sort_by_key(|e| effort_order(e));
         let mut grid = Table::new(
+            s,
             w,
             104.,
             "Model",
@@ -475,7 +476,7 @@ pub fn grid(
     }
     if let Some(audit) = audit {
         page = page.child(label("All-run audit", 18., 600., c.text_strong).pt(24.));
-        page = crate::judges(page, audit, w, dark);
+        page = crate::judges(s, page, audit, w, dark);
     }
     page
 }
@@ -493,6 +494,7 @@ fn billing<'a>(values: impl Iterator<Item = &'a Measures>) -> String {
     }
 }
 fn measures_table(
+    s: &State,
     mut page: El,
     kind: &str,
     columns: &[(&str, &Measures)],
@@ -506,7 +508,7 @@ fn measures_table(
         .iter()
         .map(|(e, _)| Header::new(title(e), format!("{} effort", title(e))))
         .collect();
-    let mut table = Table::new(w, 155., kind, headers, dark);
+    let mut table = Table::new(s, w, 155., kind, headers, dark);
     table.line(
         if judge { "Votes" } else { "Reviews" },
         arms.iter().map(|a| a.n.to_string()).collect(),
@@ -533,7 +535,14 @@ fn measures_table(
     page.child(label(mode, 12.5, 450., c.text_base).pt(6.).pb(12.))
 }
 
-pub fn profile(mut page: El, p: &Profile, audit: Option<&Audit>, w: f32, dark: bool) -> El {
+pub fn profile(
+    s: &State,
+    mut page: El,
+    p: &Profile,
+    audit: Option<&Audit>,
+    w: f32,
+    dark: bool,
+) -> El {
     let c = &oc::kit(dark).c;
     let cell = &p.cell;
     let judge = cell.role == Role::Judge;
@@ -574,7 +583,7 @@ pub fn profile(mut page: El, p: &Profile, audit: Option<&Audit>, w: f32, dark: b
             .iter()
             .map(|c| (c.effort.as_str(), &c.observed))
             .collect();
-        page = measures_table(page, "Observed", &columns, judge, w, dark);
+        page = measures_table(s, page, "Observed", &columns, judge, w, dark);
     }
     page = page.child(
         label("Evidence by question", 18., 620., c.text_strong)
@@ -762,6 +771,7 @@ pub fn decisions(mut page: El, a: &Answer, w: f32, dark: bool, s: &State) -> El 
                 continue;
             }
             page = measures_table(
+                s,
                 page,
                 "Paired",
                 &[

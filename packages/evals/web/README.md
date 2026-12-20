@@ -43,7 +43,7 @@ reviews or votes that have no matching result at the other effort.
 Tap a job for progress, elapsed times, spend against budget and the latest
 event. The same view shows the outcome and links to questions and runs.
 **Evals → Recent jobs** reopens finished jobs while the server lists them.
-The detail includes the reason for stopping. A lost worker appears as failed.
+The detail includes the reason for stopping and the plan ID when recorded. A lost worker appears as failed.
 
 Running and queued sessions come first. Issues stay visible. Tap **Completed**
 to show or hide finished sessions. Its header totals local session costs and

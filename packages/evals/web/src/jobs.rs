@@ -51,6 +51,7 @@ pub struct Jobs {
 #[serde(rename_all = "camelCase")]
 struct Job {
     job_id: String,
+    plan_id: Option<String>,
     sessions: Vec<crate::session::Session>,
     machine_peaks: Option<crate::machine::Peaks>,
     backoffs: Vec<crate::machine::Backoff>,
@@ -80,7 +81,14 @@ struct Job {
 #[serde(rename_all = "camelCase")]
 struct Limits {
     by_kind: Kinds,
-    by_provider: std::collections::BTreeMap<String, Lane>,
+    by_provider: std::collections::BTreeMap<String, ProviderLane>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderLane {
+    display_name: String,
+    #[serde(flatten)]
+    lane: Lane,
 }
 #[derive(Deserialize)]
 struct Kinds {
@@ -114,15 +122,6 @@ pub fn elapsed(start: u64, end: u64) -> String {
         format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
     } else {
         format!("{}:{:02}", secs / 60, secs % 60)
-    }
-}
-
-fn name(id: &str) -> String {
-    match id {
-        "4family" | "3family" | "astra-opus-v2" | "astra-opus" | "google-calibration" => {
-            crate::panel_name(id)
-        }
-        _ => title(&id.replace(['-', '_'], " ")).replace("Deepseek", "DeepSeek"),
     }
 }
 
@@ -244,7 +243,7 @@ impl Job {
                 } else {
                     eval
                 };
-                name(crate::api::short(eval, id))
+                crate::id_name(crate::api::short(eval, id))
             }
             [work] => work.display_name.clone(),
             running => format!("{} running", running.len()),
@@ -345,7 +344,7 @@ impl Job {
         ]
         .into_iter()
         .flatten()
-        .map(name)
+        .map(crate::id_name)
         .collect::<Vec<_>>()
         .join(" · ");
         page = page.child(
@@ -411,8 +410,8 @@ impl Job {
             for (key, lane) in kinds.into_iter().chain(
                 limits
                     .by_provider
-                    .iter()
-                    .map(|(id, l)| (crate::machine::provider(id), l)),
+                    .values()
+                    .map(|p| (p.display_name.as_str(), &p.lane)),
             ) {
                 page = page.child(rule(dark)).child(
                     row()
@@ -535,8 +534,16 @@ impl Job {
                         .pb(18.),
                 );
         }
+        if let Some(plan) = self.plan_id.as_deref().filter(|id| !id.is_empty()) {
+            page = page.child(rule(dark)).child(
+                label(format!("Plan ID · {plan}"), 13., 450., c.text_base)
+                    .w_full()
+                    .wrap_anywhere()
+                    .py(12.),
+            );
+        }
         for id in &self.questions {
-            let caption = name(crate::api::short(self.eval.as_deref().unwrap_or(""), id));
+            let caption = crate::id_name(crate::api::short(self.eval.as_deref().unwrap_or(""), id));
             page = page.child(rule(dark)).child(
                 link(&format!("Question {caption}"), format!("question/{id}")).child(
                     row()
