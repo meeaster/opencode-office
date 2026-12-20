@@ -281,3 +281,10 @@ Judges return matched IDs in `acceptable`. Matches count toward neither recall
 nor false alarms. Keep IDs distinct from known defects. Defects can record
 `relabeledAfter`, `reason`, `evidence`, `evidenceKind` and `confidence`
 (low, medium or high). These fields stay outside blind prompts.
+
+Set top-level `judgePolicy: cross-family` to exclude a subject's own provider
+family from scores and findings. Claude subscription and Anthropic API are one
+family. The default is `all`. Missing neutral votes leave a gap and do not
+satisfy coverage or verdict minima. Arms report `eligibleVotes`; billed costs
+include all current-key votes from selected panels. A panel list accepts votes
+from every listed panel and checks eligible judge slots for each.

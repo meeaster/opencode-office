@@ -108,7 +108,7 @@ export function parseQuestion(raw: string) {
   return yaml(parts[1], (value) => {
     const q = object(
       value,
-      "id title area purpose decision selector compare measures settle budget conclusion",
+      "id title area purpose decision selector compare measures settle budget conclusion judgePolicy",
     );
     const s = object(q.selector, "suite cases variants panel size changeKind");
     const range = s.size === undefined ? undefined : object(s.size, "min max");
@@ -132,6 +132,10 @@ export function parseQuestion(raw: string) {
     }
     return {
       id: id(q.id),
+      judgePolicy: choice(q.judgePolicy === undefined ? "all" : q.judgePolicy, [
+        "all",
+        "cross-family",
+      ]),
       title: text(q.title, "title"),
       area: id(q.area),
       purpose: choice(q.purpose, ["choose", "guard", "calibrate", "learn"]),

@@ -33,7 +33,7 @@ function confidence(n: number, runs: number) {
 }
 
 // A provider is a proxy for family. Claude subscription and API share a family.
-function family(model: string) {
+export function family(model: string) {
   const [provider] = model.toLowerCase().split("/");
   return provider === "claude-agent" ? "anthropic" : provider;
 }

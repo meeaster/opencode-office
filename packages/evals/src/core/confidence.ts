@@ -31,7 +31,9 @@ function estimate(
   B: number,
 ): Confidence {
   const required = compared(rule, keys);
-  const relevant = rows.filter((r) => required.includes(r.key));
+  const relevant = rows.filter(
+    (r) => required.includes(r.key) && (q.judgePolicy === "all" || r.votes.length > 0),
+  );
   const groups = Map.groupBy(relevant, (r) => r.key);
   const { minCases, minReps } = q.settle;
   const paired = [...Map.groupBy(relevant, (r) => r.task.id).values()].flatMap((items) => {
@@ -111,7 +113,7 @@ export function confidence(
   const times = [
     ...new Set(
       rows
-        .flatMap((r) => [r.trial.createdAt, ...r.votes.map((v) => v.grade.createdAt)])
+        .flatMap((r) => [r.trial.createdAt, ...(r.billed ?? r.votes).map((v) => v.grade.createdAt)])
         .filter((t): t is number => t !== undefined),
     ),
   ].sort((a, b) => a - b);
@@ -126,7 +128,11 @@ export function confidence(
     const past = rows
       .values()
       .filter((r) => (r.trial.createdAt ?? 0) <= at)
-      .map((r) => ({ ...r, votes: r.votes.filter((v) => (v.grade.createdAt ?? 0) <= at) }))
+      .map((r) => ({
+        ...r,
+        billed: r.billed?.filter((v) => (v.grade.createdAt ?? 0) <= at),
+        votes: r.votes.filter((v) => (v.grade.createdAt ?? 0) <= at),
+      }))
       .toArray();
     let score = 100;
     for (const rule of rules) {

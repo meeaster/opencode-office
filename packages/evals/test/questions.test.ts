@@ -773,3 +773,86 @@ test("changeKind selects matching clean controls for alarm rates and preserves e
   expect(() => kindSlice("unknown")).toThrow();
   expect(() => parseCase({ id: "x", prompt: "p", changeKind: "other" })).toThrow();
 });
+
+test("cross-family excludes self grades from score and findings, keeps costs and accepts listed panels", () => {
+  const q = parseQuestion(documentFor([compare], { judgePolicy: "cross-family" }));
+  const r = run();
+  const neutral = r.grades.map((g) => ({
+    ...g,
+    judge: { id: id("other"), model: "neutral/judge" },
+  }));
+  const specClaude = {
+    ...spec,
+    variants: spec.variants.map((v) => ({ ...v, model: "claude-agent/opus#medium" })),
+  };
+  const self = r.grades.map((g) => ({
+    ...g,
+    status: "completed" as const,
+    judge: { id: id("self"), model: "anthropic/other" },
+    scores: g.scores.map((s) => ({
+      ...s,
+      score: 1,
+      defects: s.defects?.map((d) => ({ ...d, found: false })) ?? [],
+      falseAlarms: [],
+    })),
+  }));
+  const data = { ...r, spec: specClaude, grades: [...neutral, ...self] };
+  const panels = [{ id: id("p"), judges: [self[0].judge, neutral[0].judge] }];
+  const d = evaluateQuestion(q, [data], { ...catalog, panels });
+  expect(d.judgePolicy).toBe("cross-family");
+  expect(d.arms[0]).toMatchObject({
+    eligibleVotes: 2,
+    score: 8,
+    defectRecall: 0.5,
+    falseAlarmsPerClean: 2,
+    judgeCostPerTrial: 0.04,
+  });
+  expect(d.gaps).toEqual([]);
+  expect(d.status).toBe("met");
+  const all = evaluateQuestion(parseQuestion(documentFor([compare])), [data], catalog);
+  expect(all.judgePolicy).toBe("all");
+  expect(all.arms[0]).toMatchObject({
+    eligibleVotes: 4,
+    score: 4.5,
+    defectRecall: 0.25,
+    falseAlarmsPerClean: 1,
+  });
+  const other = { ...neutral[0], panel: id("extra") };
+  const multi = parseQuestion(
+    documentFor([compare], {
+      judgePolicy: "cross-family",
+      selector: { suite: "demo", cases: "all", variants: ["a", "b"], panel: ["p", "extra"] },
+    }),
+  );
+  expect(
+    evaluateQuestion(multi, [{ ...data, grades: [...data.grades, other] }], catalog).arms[0]
+      .eligibleVotes,
+  ).toBe(3);
+  expect(() => parseQuestion(documentFor([compare], { judgePolicy: "self" }))).toThrow();
+});
+test("a missing neutral judge blocks verdicts and paired coverage, including with only same-family judges configured", () => {
+  const q = parseQuestion(documentFor([compare], { judgePolicy: "cross-family" }));
+  const r = run();
+  const d = evaluateQuestion(q, [r], {
+    ...catalog,
+    panels: [{ id: id("p"), judges: [r.grades[0].judge] }],
+  });
+  expect(d.arms[0]).toMatchObject({
+    eligibleVotes: 0,
+    score: null,
+    defectRecall: null,
+    falseAlarmsPerClean: null,
+  });
+  expect(d.status).toBe("insufficient");
+  expect(d.gaps.some((g) => g.text.includes("needs a neutral judge"))).toBe(true);
+  expect(d.criteria[0].confidence.coverage).toBe(0);
+  expect(d.leaning).toBeNull();
+  const neutral = { ...r.grades[0], judge: { id: id("peer"), model: "other/judge" } };
+  const partial = evaluateQuestion(q, [{ ...r, grades: [...r.grades, neutral] }], catalog);
+  expect(partial.criteria[0]).toMatchObject({
+    result: "insufficient",
+    leaning: "toward_met",
+    confidence: { coverage: 50 },
+  });
+  expect(partial.arms[0].eligibleVotes).toBe(1);
+});

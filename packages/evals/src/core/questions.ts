@@ -1,3 +1,4 @@
+import { family } from "./audit.ts";
 import { answerKeyVersion, versionedGrade } from "./blind.ts";
 import { recallSaturated } from "./saturation.ts";
 import { confidence, compared } from "./confidence.ts";
@@ -10,7 +11,15 @@ import type { Case, Variant, Id, Panel, Score, Trial, GradeRecord } from "./type
 
 export type Catalog = { cases: Array<Case>; variants: Array<Variant>; panels: Array<Panel> };
 type Vote = { score: Score; grade: GradeRecord };
-export type Row = { run: Id; trial: Trial; model: string; key: Id; task: Case; votes: Array<Vote> };
+export type Row = {
+  run: Id;
+  trial: Trial;
+  model: string;
+  key: Id;
+  task: Case;
+  billed?: Array<Vote>;
+  votes: Array<Vote>;
+};
 export type Criterion = Question["settle"]["criteria"][number];
 type Result = "met" | "not_met" | "insufficient";
 function mean(values: Array<number>) {
@@ -45,6 +54,9 @@ export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
         size: task.size ?? match.size,
       }
     : task;
+}
+export function eligibleJudge(q: Question, subject: string, judge: string) {
+  return q.judgePolicy === "all" || family(subject) !== family(judge);
 }
 export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
   const rows: Array<Row> = [];
@@ -82,15 +94,17 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
         continue;
       }
       const version = answerKeyVersion(enriched.expect);
+      const current = (votes.get(trialKey(trial)) ?? []).filter(
+        (v) => versionedGrade(v.grade, task.expect).answerKeyVersion === version,
+      );
       rows.push({
         run: run.runId,
         trial,
         task: enriched,
         model: v.model,
         key: axis(v, q.compare.by),
-        votes: (votes.get(trialKey(trial)) ?? []).filter(
-          (v) => versionedGrade(v.grade, task.expect).answerKeyVersion === version,
-        ),
+        billed: q.judgePolicy === "cross-family" ? current : undefined,
+        votes: current.filter((vote) => eligibleJudge(q, v.model, vote.grade.judge.model)),
       });
     }
   }
@@ -132,13 +146,16 @@ function alarms(rows: Array<Row>, important = false) {
 function summarize(key: Id, rows: Array<Row>) {
   const counts = [...Map.groupBy(rows, (r) => r.task.id).values()].map((items) => items.length);
   const costs = subjectCosts(rows.map((r) => r.trial));
-  const judgeTotals = judgeCosts([...new Set(rows.flatMap((r) => r.votes.map((v) => v.grade)))]);
+  const judgeTotals = judgeCosts([
+    ...new Set(rows.flatMap((r) => (r.billed ?? r.votes).map((v) => v.grade))),
+  ]);
   const judge = rows.map((r) => {
-    if (!r.votes.length) {
+    const paid = r.billed ?? r.votes;
+    if (!paid.length) {
       return null;
     }
     let sum = 0;
-    for (const { grade } of r.votes) {
+    for (const { grade } of paid) {
       const { costPerVote } = judgeCosts([grade]);
       if (costPerVote === null) {
         return null;
@@ -150,6 +167,7 @@ function summarize(key: Id, rows: Array<Row>) {
   return {
     key,
     n: rows.length,
+    eligibleVotes: rows.reduce((sum, r) => sum + r.votes.length, 0),
     cases: counts.length,
     reps: counts.length ? Math.min(...counts) : 0,
     score: mean(rows.flatMap((r) => r.votes.map((v) => v.score.score))),
@@ -330,8 +348,15 @@ export function evaluateQuestion(
   const q = question,
     rows = select(q, snapshots, catalog);
   const runs = [...new Set(rows.map((r) => r.run))];
-  const groups = Map.groupBy(rows, (r) => r.key);
-  const arms = [...groups]
+  const observedGroups = Map.groupBy(rows, (r) => r.key);
+  const groups =
+    q.judgePolicy === "all"
+      ? observedGroups
+      : Map.groupBy(
+          rows.filter((r) => r.votes.length),
+          (r) => r.key,
+        );
+  const arms = [...observedGroups]
     .map(([key, items]) => {
       const models = [...new Set(items.map((r) => r.model))].map((model) => ({
         model,
@@ -346,7 +371,7 @@ export function evaluateQuestion(
     .sort((a, b) => a.key.localeCompare(b.key));
   const { criteria: rules, minCases, minReps } = q.settle;
   const required = new Set(q.measures);
-  const keys = new Set(groups.keys());
+  const keys = new Set(observedGroups.keys());
   if (Array.isArray(q.selector.variants)) {
     for (const variant of q.selector.variants) {
       if (
@@ -403,13 +428,15 @@ export function evaluateQuestion(
   );
   const saturated = needsBugs ? saturatedCases(rows) : new Set<Id>();
   const panelIds = [q.selector.panel].flat();
-  const slots = panelIds.flatMap<{ panel: Id; judge?: Id }>((panel) => {
+  const slots = panelIds.flatMap<{ panel: Id; judge?: Id; model?: string }>((panel) => {
     const judges = catalog.panels.find((p) => p.id === panel)?.judges;
-    return judges?.map((j) => ({ panel, judge: j.id })) ?? [{ panel, judge: undefined }];
+    return (
+      judges?.map((j) => ({ panel, judge: j.id, model: j.model })) ?? [{ panel, judge: undefined }]
+    );
   });
-  const observed = [...new Set(rows.flatMap((r) => r.votes.map((v) => v.grade)))].filter(
-    (g) => g.status !== "quota_exhausted" && g.metrics,
-  );
+  const observed = [
+    ...new Set(rows.flatMap((r) => (r.billed ?? r.votes).map((v) => v.grade))),
+  ].filter((g) => g.status !== "quota_exhausted" && g.metrics);
   const { costPerVote: vote, cost: judgeCost } = judgeCosts(observed);
   const { costPerTrial: subject, cost: subjectCost } = subjectCosts(rows.map((r) => r.trial));
   const billing =
@@ -443,7 +470,7 @@ export function evaluateQuestion(
     );
   }
   for (const key of keys) {
-    const items = groups.get(key) ?? [];
+    const items = observedGroups.get(key) ?? [];
     const missing = [...cases].reduce(
       (n, k) =>
         n +
@@ -479,10 +506,16 @@ export function evaluateQuestion(
     }
   }
   let missingVotes = 0;
-  if (needsVotes) {
+  if (needsVotes || q.judgePolicy === "cross-family") {
+    let missingNeutral = 0,
+      neutralSlots = 0;
     for (const r of rows) {
+      let missing = 0;
       const structured = r.task.expect?.kind === "clean" ? needsClean : needsBugs;
       for (const slot of slots) {
+        if (slot.model && !eligibleJudge(q, r.model, slot.model)) {
+          continue;
+        }
         if (
           !r.votes.some(
             (v) =>
@@ -491,9 +524,23 @@ export function evaluateQuestion(
               (!structured || recorded(r, v.score)),
           )
         ) {
-          missingVotes++;
+          missing++;
         }
       }
+      if (q.judgePolicy === "cross-family" && !r.votes.length) {
+        missingNeutral++;
+        neutralSlots += Math.max(1, missing);
+      } else {
+        missingVotes += missing;
+      }
+    }
+    if (missingNeutral) {
+      gap(
+        `Each trial without an eligible vote needs a neutral judge (${missingNeutral} affected).`,
+        neutralSlots,
+        vote,
+        judgeCost.billing,
+      );
     }
   }
   if (missingVotes) {
@@ -512,7 +559,7 @@ export function evaluateQuestion(
   if (
     (required.has("judge_cost_per_trial") || required.has("total_cost")) &&
     partialJudge &&
-    rows.some((r) => r.votes.some((v) => judgeCosts([v.grade]).cost.partial))
+    rows.some((r) => (r.billed ?? r.votes).some((v) => judgeCosts([v.grade]).cost.partial))
   ) {
     gap("Judge pricing is partial.");
   }
@@ -568,6 +615,7 @@ export function evaluateQuestion(
   const headline = q.conclusion ?? gaps[0]?.text ?? criteria.map((c) => c.detail).join("; ");
   return {
     leaning,
+    judgePolicy: q.judgePolicy,
     confidence: overall,
     question,
     headline,
