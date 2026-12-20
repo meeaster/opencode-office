@@ -49,8 +49,8 @@ regrades. Follow `eval-run` for each authorized increment.
    timing, selection bias and risk to safeguards. Record do now, defer with
    trigger, or reject, with reasons.
 6. **Apply survivors.** The lead decides. Apply changes retiring nothing after
-   replay confirms preservation. Batch evidence-retiring changes at most once
-   per month, with a combined $3 regrade cap. Require a paired gain beyond
+   replay confirms preservation. Defer all evidence-retiring changes. The paired holdout gate is unavailable.
+   Future batches are limited to one per UTC month and $3 for regrading. Require a paired gain beyond
    noise against the current setup on independently verified, known-answer
    references. Freeze the success threshold and split before testing; develop
    on dev and evaluate once on the sealed holdout. If evidence, authorization,
@@ -69,28 +69,28 @@ Use private JSON files and `office-eval audits ACTION AUDIT_ID --input FILE`.
 Cite record IDs and relative source locations. Keep raw messages, personal
 paths and restricted answers out of these files: the site reports the ledger.
 
-1. `create` with `{id,date,scope,manifest,participants,baseline}`. Use
-   YYYY-MM-DD. Record eligible `ordinary` and `pairs` counts, `branch`,
-   `commit` and `questionDigest` in the manifest. For the digest run
-   `export LC_ALL=C; sha256sum -- *.md | sha256sum` in the frozen questions
-   directory. Each participant has `{id,role,model,tokens,usd}` with role
-   `auditor`, `checker` or `challenger` and model `provider/model#effort`.
+1. Before changing evidence or configuration, `create` with
+   `{id,date,scope,manifest:{branch,commit},participants,baseline}`.
+   Dates are YYYY-MM-DD. Each participant has `{id,role,model,tokens,usd}`
+   with role `auditor`, `checker` or `challenger` and `provider/model#effort`.
    Use null and a `missing` reason for unavailable usage. Use null baseline
-   unless selecting a verified development pass (see FORMATS.md).
+   unless selecting a verified development pass (see FORMATS.md). Verify
+   the generated manifest against the frozen pack before proceeding.
 2. `propose` once per distinct proposal, replacing by ID until decided:
    `{id,kind,area,title,summary,raisedBy,citations,check,challenger,retirement}`.
    Use `fix` or `improvement`, a short plain title and one paragraph.
    Areas: judges, judge sessions, cases, reviewer runs, questions and bars,
-   method, site, audit process. Supply auditor IDs and citation strings as
-   lists, check `verified|overstated|wrong|interpretive`, challenger verdict
-   as text and retirement `{reviews,votes,usd}`. Record corrections explicitly.
+   method, site, audit process. Supply auditor IDs, check
+   `verified|overstated|wrong|interpretive`, challenger verdict as text
+   and expected retirement `{reviews,votes}`. Record corrections explicitly.
 3. `decide` with `{id,disposition:{status,reason}}`. Use `rejected`,
    `scheduled` (add `trigger`) or `applied` (add `change` containing
-   `{date,commits,data,claim,gate,recheck}`). Use `[]` for no commits,
-   null for absent data change, gate or initial recheck. Before applying
-   a retirement, inspect `audits list` and `audits show ID --format json`
-   for that month. Report one combined change with total counts, cost and
-   `gate:{result:"passed",evidence:"report ID and paired result"}`.
+   `{commits,data,claim}`). Use `[]` for no commits or null for no data
+   change. The CLI stamps UTC dates. Only for historical reconstruction,
+   use `backfill` with `change.date`. The CLI replays eligibility on
+   application and finish. If a vote is lost, restore the original inputs
+   and defer the proposal. Never supply a gate, estimate or replacement
+   manifest to force an application.
 4. `finish` with `{outcome}` even if nothing changed. Verify
    `office-eval audits show AUDIT_ID --format md` against all dispositions
    and compare eligible vote IDs before and after. At the agreed checkpoint

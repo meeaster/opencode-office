@@ -214,8 +214,13 @@ function routes(
   if (path === "/api/changes") {
     return json(
       changes(deps.audits?.() ?? []).map((c) => ({
-        ...c,
-        result: c.recheck?.result ?? "Not checked yet",
+        audit: c.audit,
+        id: c.id,
+        title: c.title,
+        date: c.date,
+        claim: c.claim,
+        retirement: c.retirement,
+        result: c.rechecks.at(-1)?.result ?? "Not checked yet",
       })),
     );
   }

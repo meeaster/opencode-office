@@ -1,3 +1,4 @@
+import { auditCommand, readAudits } from "../src/adapters/audits.ts";
 import { audit } from "./audit.fixture.ts";
 import { fixtureCli } from "./cli.fixture.ts";
 import { sha256, packetDigest } from "../src/core/identity.ts";
@@ -1015,4 +1016,85 @@ test("all-judge questions ignore empty rows, stale revisions and duplicate draws
     cases: catalog.cases.map((c) => ({ ...c, source: "different commit" })),
   };
   expect(evaluateQuestion(q, [r], changed).confidence.value).toBe(0);
+});
+
+test("a case prompt change blocks zero-retirement decisions, backfills and finish", () => {
+  const root = mkdtempSync(join(tmpdir(), "eligibility-"));
+  try {
+    const r = run();
+    const storage = store(root, r.runId);
+    storage.create(r.spec);
+    for (const t of r.trials) {
+      storage.saveTrial(t, []);
+    }
+    for (const g of r.grades) {
+      storage.saveGrade(g);
+    }
+    for (const folder of ["definitions/demo/cases", "questions", "variants", "panels"]) {
+      mkdirSync(join(root, folder), { recursive: true });
+    }
+    for (const c of spec.cases) {
+      writeFileSync(join(root, "definitions/demo/cases", c.id + ".yaml"), JSON.stringify(c));
+    }
+    for (const v of spec.variants) {
+      writeFileSync(join(root, "variants", v.id + ".yaml"), JSON.stringify(v));
+    }
+    writeFileSync(join(root, "panels/p.yaml"), JSON.stringify(catalog.panels[0]));
+    writeFileSync(join(root, "questions/q.md"), raw);
+    function send(action: string, input: unknown) {
+      const path = join(root, "input");
+      writeFileSync(path, JSON.stringify(input));
+      return auditCommand(root, action, "trial", path, "json");
+    }
+    const header = {
+      id: "trial",
+      date: "2026-01-01",
+      scope: "All",
+      manifest: { branch: "main", commit: "abcdef1" },
+      participants: ["auditor", "checker", "challenger"].map((role) => ({
+        role,
+        id: role,
+        model: "example/model#high",
+        tokens: 1,
+        usd: 1,
+      })),
+      baseline: null,
+    };
+    expect(() =>
+      send("create", { ...header, manifest: { ...header.manifest, questions: [] } }),
+    ).toThrow("Unexpected field");
+    send("create", header);
+    expect(readAudits(root)[0].manifest.ordinary).toBe(4);
+    send("propose", {
+      id: "A",
+      kind: "fix",
+      area: "cases",
+      title: "Correction",
+      summary: "Case update",
+      raisedBy: ["auditor"],
+      citations: ["case:1"],
+      check: "verified",
+      challenger: "Limit scope",
+      retirement: { votes: 0, reviews: 0 },
+    });
+    const change = { data: "case", commits: [], claim: "Fewer errors" };
+    const apply = (action: string, fields: typeof change & { date?: string }) =>
+      send(action, { id: "A", disposition: { status: "applied", reason: "Fix", change: fields } });
+    const file = join(root, "definitions/demo/cases/clean.yaml");
+    const original = readFileSync(file, "utf8");
+    const alter = () =>
+      writeFileSync(file, JSON.stringify({ ...spec.cases[1], prompt: "different" }));
+    alter();
+    expect(() => apply("decide", change)).toThrow("2 votes lost eligibility");
+    expect(() => apply("backfill", { ...change, date: "2026-01-31" })).toThrow(
+      "2 votes lost eligibility",
+    );
+    writeFileSync(file, original);
+    apply("decide", change);
+    alter();
+    expect(() => send("finish", { outcome: "Done" })).toThrow("2 votes lost eligibility");
+    expect(readAudits(root)[0].outcome).toBeNull();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

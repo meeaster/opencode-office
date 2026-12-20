@@ -1,3 +1,5 @@
+import { validateGate } from "../src/core/audit-gate.ts";
+import { id } from "../src/core/parse.ts";
 import { claimAuditLedger } from "../src/adapters/approval.ts";
 import { test, expect } from "bun:test";
 import { join } from "node:path";
@@ -19,11 +21,8 @@ function fixture() {
       date: "2026-01-01",
       scope: "All",
       manifest: {
-        ordinary: 2,
-        pairs: 3,
         branch: "main",
         commit: "abcdef1",
-        questionDigest: "a".repeat(64),
       },
       participants: ["auditor", "checker", "challenger"].map((role) => ({
         role,
@@ -35,7 +34,7 @@ function fixture() {
       baseline: null,
     });
   }
-  function propose(key: string, usd: number | null, votes = 1, reviews = 0) {
+  function propose(key: string, votes = 1, reviews = 0) {
     send("propose", key, {
       id: "A",
       kind: "fix",
@@ -46,11 +45,11 @@ function fixture() {
       citations: ["case:1"],
       check: "verified",
       challenger: "Limit scope",
-      retirement: { votes, reviews, usd },
+      retirement: { votes, reviews },
     });
   }
-  function apply(key: string, date: string, gate: unknown) {
-    send("decide", key, {
+  function apply(key: string, date?: string, gate?: unknown, action = "decide") {
+    send(action, key, {
       id: "A",
       disposition: {
         status: "applied",
@@ -61,7 +60,6 @@ function fixture() {
           data: null,
           claim: "Reduce errors",
           gate,
-          recheck: null,
         },
       },
     });
@@ -77,44 +75,98 @@ function fixture() {
     },
   };
 }
-const passed = { result: "passed", evidence: "paired holdout report 2" };
-test("retirement is guarded across audits, including reviews alone and after a revert", () => {
+const registration = {
+  audit: id("one"),
+  proposal: id("A"),
+  before: "a".repeat(64),
+  after: "b".repeat(64),
+  threshold: 0.1,
+  registeredAt: 100,
+};
+const gate = {
+  registration,
+  split: "holdout",
+  run: "paired",
+  startedAt: 200,
+  pairedGain: 0.12,
+  result: "passed",
+};
+test("no hand-written gate or dev run authorizes evidence retirement", () => {
   using f = fixture();
   f.create("one");
-  f.propose("one", null);
-  expect(() => f.apply("one", "2026-01-31", passed)).toThrow("cost required");
-  f.propose("one", 3.01);
-  expect(() => f.apply("one", "2026-01-31", passed)).toThrow("maximum");
-  f.propose("one", 3);
-  expect(() => f.apply("one", "2026-01-31", null)).toThrow("passing reference");
-  expect(() => f.apply("one", "2026-01-31", { ...passed, result: "failed" })).toThrow(
-    "must have passed",
+  f.propose("one", 1);
+  writeFileSync(join(f.root, "audits/paired.gate"), JSON.stringify(gate));
+  for (const supplied of [{ result: "passed", evidence: "dev-only" }, gate, undefined]) {
+    expect(() => f.apply("one", undefined, supplied)).toThrow("gate mechanism is not available");
+  }
+  expect(() => f.apply("one", "2026-01-31", undefined, "backfill")).toThrow(
+    "gate mechanism is not available",
   );
-  expect(() => f.apply("one", "2026-02-30", passed)).toThrow("calendar");
-  f.apply("one", "2026-01-31", passed);
-  expect(() => f.propose("one", 0, 0)).toThrow("already decided");
-  f.send("finish", "one", { outcome: "Done" });
-  f.send("recheck", "one", {
-    id: "A",
-    recheck: { date: "2026-02-04", result: "reverted", evidence: "Errors increased" },
+  expect(readAudits(f.root)[0].proposals[0].disposition).toBeNull();
+});
+test("holdout gate requires the preregistered proposal, both configurations and paired gain", () => {
+  expect(validateGate(gate, registration).run).toBe(id("paired"));
+  for (const patch of [
+    { audit: "another" },
+    { proposal: "B" },
+    { before: "c".repeat(64) },
+    { after: "d".repeat(64) },
+    { threshold: 0.01 },
+  ]) {
+    expect(() =>
+      validateGate({ ...gate, registration: { ...registration, ...patch } }, registration),
+    ).toThrow();
+  }
+  for (const patch of [
+    { split: "dev" },
+    { startedAt: 100 },
+    { pairedGain: 0.09 },
+    { result: "failed" },
+  ]) {
+    expect(() => validateGate({ ...gate, ...patch }, registration)).toThrow();
+  }
+});
+test("normal applications use UTC and only backfill accepts a historical date", () => {
+  using f = fixture();
+  f.create("one");
+  f.propose("one", 0);
+  for (const date of ["2026-01-31", "2026-02-01"]) {
+    expect(() => f.apply("one", date)).toThrow("Unexpected field: date");
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  f.apply("one");
+  expect(readAudits(f.root)[0].proposals[0].disposition?.change).toMatchObject({
+    date: today,
+    source: "recorded",
   });
-  f.create("two");
-  f.propose("two", 0, 0, 1);
-  expect(() => f.apply("two", "2026-01-01", passed)).toThrow("limit reached");
-  expect(readAudits(f.root).find((a) => a.id === "two")?.proposals[0].disposition).toBeNull();
-  f.apply("two", "2026-02-01", passed);
-  f.create("three");
-  f.propose("three", 0, 0);
-  f.apply("three", "2026-02-01", null);
   expect(statSync(join(f.root, "audits/one.json")).mode & 0o777).toBe(0o600);
   expect(readdirSync(f.root).sort()).toEqual(["audits", "input"]);
+});
+test("reverting appends to a failed recheck without erasing its evidence", () => {
+  using f = fixture();
+  f.create("one");
+  f.propose("one", 0);
+  f.apply("one", "2026-01-31", undefined, "backfill");
+  f.send("finish", "one", { outcome: "Done" });
+  const failed = {
+    date: "2026-02-01",
+    result: "didn't hold" as const,
+    evidence: "errors increased",
+  };
+  const revert = { date: "2026-02-02", result: "reverted" as const, evidence: "rollback commit" };
+  f.send("recheck", "one", { id: "A", recheck: failed });
+  f.send("recheck", "one", { id: "A", recheck: revert });
+  expect(readAudits(f.root)[0].proposals[0].disposition?.change?.rechecks).toEqual([
+    failed,
+    revert,
+  ]);
 });
 test("CLI and read-only views agree on the ledger and its change log", async () => {
   using f = fixture();
   f.create("trial");
   f.propose("trial", 0, 0);
   expect(() => f.send("finish", "trial", { outcome: "Done" })).toThrow("Missing disposition");
-  f.apply("trial", "2026-01-12", null);
+  f.apply("trial");
   f.send("finish", "trial", { outcome: "Improved coverage" });
   const api = createEvalApi({
     audits: () => readAudits(f.root),

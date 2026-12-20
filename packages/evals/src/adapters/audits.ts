@@ -1,15 +1,10 @@
+import { snapshotAudit, replayAudit } from "./audit-replay.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomic, files } from "./store.ts";
 import { claimAuditLedger } from "./approval.ts";
-import { id, InputError } from "../core/parse.ts";
-import {
-  auditReport,
-  auditSummary,
-  editAudit,
-  enforcePolicy,
-  parseAudit,
-} from "../core/audit-record.ts";
+import { id, InputError, object } from "../core/parse.ts";
+import { auditReport, auditSummary, editAudit, parseAudit } from "../core/audit-record.ts";
 import type { AuditRecord } from "../core/audit-record.ts";
 import { evidence } from "./redaction.ts";
 
@@ -24,11 +19,11 @@ export function readAudits(root: string) {
       return a;
     })
     .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-  enforcePolicy(rows);
+
   return rows;
 }
 function update(root: string, key: string, action: string, path: string) {
-  const input: unknown = JSON.parse(readFileSync(path, "utf8"), (_, v: unknown) =>
+  const value: unknown = JSON.parse(readFileSync(path, "utf8"), (_, v: unknown) =>
     typeof v === "string" ? evidence(v) : v,
   );
   const dir = join(root, "audits");
@@ -37,11 +32,23 @@ function update(root: string, key: string, action: string, path: string) {
   using _lock = claimAuditLedger(dir);
   const records = readAudits(root);
   const current = records.find((a) => a.id === key);
+  let input = object(value);
+  if (action === "create") {
+    const header = object(input);
+    const source = object(header.manifest, "branch commit");
+    input = { ...header, manifest: { ...source, ...snapshotAudit(root) } };
+  }
   const next = editAudit(current, action, input);
   if (next.id !== key) {
     throw new InputError("Audit ID mismatch");
   }
-  enforcePolicy([...records.filter((a) => a !== current), next]);
+  if (
+    action === "finish" ||
+    action === "backfill" ||
+    (action === "decide" && object(object(input).disposition).status === "applied")
+  ) {
+    replayAudit(root, next);
+  }
   atomic(join(dir, next.id + ".json"), JSON.stringify(next, null, 2) + "\n");
   return next;
 }
@@ -60,9 +67,12 @@ function markdown(a: AuditRecord) {
         p.subtitle,
         `Raised by ${p.raised}. ${p.check}: ${p.citations.join("; ")}`,
         `Challenge: ${p.challenger}`,
-        `Retires ${p.retirement.reviews} reviews and ${p.retirement.votes} votes · ${p.retirement.usd === null ? "unknown" : `$${p.retirement.usd}`}`,
+        `Retires ${p.retirement.reviews} reviews and ${p.retirement.votes} votes`,
         ...(p.disposition?.change
-          ? [p.disposition.change.claim, p.disposition.change.recheck?.result]
+          ? [
+              p.disposition.change.claim,
+              ...p.disposition.change.rechecks.map((r) => `${r.date}: ${r.result}`),
+            ]
           : []),
       ]),
     ]),
@@ -88,10 +98,10 @@ export function auditCommand(
   if (
     !action ||
     !key ||
-    !["show", "create", "propose", "decide", "recheck", "finish"].includes(action)
+    !["show", "create", "propose", "decide", "backfill", "recheck", "finish"].includes(action)
   ) {
     throw new InputError(
-      "Expected audits list or audits show|create|propose|decide|recheck|finish ID",
+      "Expected audits list or audits show|create|propose|decide|backfill|recheck|finish ID",
     );
   }
   if (action === "show" ? input !== undefined : !input) {

@@ -1,7 +1,7 @@
 import { fingerprint, id, InputError, list, object, text, unique } from "./parse.ts";
 import { modelName } from "./model-name.ts";
 
-export const retirementPolicy = { maxUsd: 3, perMonth: 1 } as const;
+import { unavailable } from "./audit-gate.ts";
 
 function check<T>(ok: T, message: string): asserts ok {
   if (!ok) {
@@ -53,15 +53,27 @@ function participant(x: unknown) {
         : null,
   };
 }
+const ids = (v: unknown) =>
+  unique(
+    list(v, (item) => text(item, "vote ID")),
+    (item) => item,
+  );
 function manifest(x: unknown) {
-  const m = object(x, "ordinary pairs branch commit questionDigest missing");
+  const m = object(x, "branch commit questionDigest questions ordinary pairs");
+  const questions = unique(
+    list(m.questions, (value) => {
+      const q = object(value, "question ordinary pairs");
+      return { question: id(q.question), ordinary: ids(q.ordinary), pairs: ids(q.pairs) };
+    }),
+    (q) => q.question,
+  );
   return {
-    ordinary: amount(m.ordinary, "ordinary votes", true),
-    pairs: amount(m.pairs, "pair votes", true),
     branch: text(m.branch, "branch"),
     commit: revision(m.commit),
-    questionDigest: m.questionDigest === null ? null : fingerprint(m.questionDigest),
-    missing: m.questionDigest === null ? text(m.missing, "reason for missing snapshot") : null,
+    questionDigest: fingerprint(m.questionDigest),
+    questions,
+    ordinary: new Set(questions.flatMap((q) => q.ordinary)).size,
+    pairs: new Set(questions.flatMap((q) => q.pairs)).size,
   };
 }
 function recheck(x: unknown) {
@@ -72,27 +84,49 @@ function recheck(x: unknown) {
     evidence: text(r.evidence, "recheck evidence"),
   };
 }
-function gate(x: unknown) {
-  const g = object(x, "result evidence");
-  check(g.result === "passed", "Reference gate must have passed");
-  return { result: g.result, evidence: text(g.evidence, "reference gate evidence") };
-}
 function change(x: unknown) {
-  const c = object(x, "date commits data claim gate recheck");
+  const c = object(x, "date commits data claim rechecks source");
   const commits = list(c.commits, revision);
   const data = c.data === null ? null : text(c.data, "data change");
   check(commits.length || data, "Provide commits or data change");
   const date = day(c.date);
-  const later = c.recheck === null ? null : recheck(c.recheck);
-  check(!later || later.date >= date, "Recheck precedes change");
+  const rechecks = list(c.rechecks, recheck);
+  check(
+    rechecks.length <= 2 &&
+      rechecks.every((v, i) =>
+        i === 0
+          ? v.date >= date
+          : rechecks[0].result === "didn't hold" &&
+            v.result === "reverted" &&
+            v.date >= rechecks[0].date,
+      ),
+    "Invalid recheck history",
+  );
   return {
     date,
+    source: choice(c.source, ["recorded", "backfill"]),
     commits,
     data,
     claim: text(c.claim, "claim"),
-    gate: c.gate === null ? null : gate(c.gate),
-    recheck: later,
+    rechecks,
   };
+}
+function recordDecision(input: unknown, backfill: boolean) {
+  const d = object(input);
+  if (d.status !== "applied") {
+    check(!backfill, "Backfill requires an applied change");
+    return decision(d);
+  }
+  const c = object(d.change);
+  check(c.gate === undefined, unavailable);
+  object(c, backfill ? "date commits data claim" : "commits data claim");
+  const today = new Date().toISOString().slice(0, 10);
+  const date = backfill ? day(c.date) : today;
+  check(date <= today, "Future backfill date");
+  return decision({
+    ...d,
+    change: { ...c, date, source: backfill ? "backfill" : "recorded", rechecks: [] },
+  });
 }
 function decision(x: unknown) {
   const d = object(x);
@@ -117,16 +151,11 @@ function proposal(x: unknown) {
   const raisedBy = unique(list(p.raisedBy, id), (v) => v);
   const citations = list(p.citations, (v) => text(v, "citation"));
   check(raisedBy.length && citations.length, "Expected auditors and citations");
-  const r = object(p.retirement, "reviews votes usd");
+  const r = object(p.retirement, "reviews votes");
   const retirement = {
     reviews: amount(r.reviews, "retired reviews", true),
     votes: amount(r.votes, "retired votes", true),
-    usd: r.usd === null ? null : amount(r.usd, "regrade cost"),
   };
-  check(
-    retirement.reviews || retirement.votes || retirement.usd === 0,
-    "No retirement requires $0 regrade",
-  );
   return {
     id: id(p.id),
     kind: choice(p.kind, ["fix", "improvement"]),
@@ -170,6 +199,7 @@ export function parseAudit(x: unknown) {
     check(!outcome || p.disposition, `Missing disposition on ${p.id}`);
     if (p.disposition?.status === "applied") {
       check(p.disposition.change.date >= date, "Change precedes audit");
+      check(!p.retirement.votes && !p.retirement.reviews, unavailable);
     }
   }
   const b = a.baseline === null ? null : object(a.baseline, "eval run proseCatches");
@@ -202,7 +232,7 @@ export function changes(records: Array<AuditRecord>) {
                 audit: a.id,
                 id: p.id,
                 title: p.title,
-                retirement: p.retirement,
+                retirement: { votes: 0, reviews: 0, usd: 0 },
                 ...p.disposition.change,
               },
             ]
@@ -210,23 +240,6 @@ export function changes(records: Array<AuditRecord>) {
       ),
     )
     .sort((a, b) => b.date.localeCompare(a.date));
-}
-export function enforcePolicy(records: Array<AuditRecord>) {
-  const months = new Map<string, number>();
-  for (const { retirement: r, date, gate } of changes(records)) {
-    if (!r.votes && !r.reviews) {
-      continue;
-    }
-    check(gate?.result === "passed", "A passing reference gate is required");
-    check(
-      r.usd !== null && r.usd <= retirementPolicy.maxUsd,
-      `Regrade cost required, maximum $${retirementPolicy.maxUsd}`,
-    );
-    const month = date.slice(0, 7);
-    const total = (months.get(month) ?? 0) + 1;
-    check(total <= retirementPolicy.perMonth, `Evidence retirement limit reached for ${month}`);
-    months.set(month, total);
-  }
 }
 export function editAudit(current: AuditRecord | undefined, action: string, input: unknown) {
   if (action === "create") {
@@ -262,22 +275,16 @@ export function editAudit(current: AuditRecord | undefined, action: string, inpu
   }
   check(old, "Proposal not found");
   const d = old.disposition;
-  if (action === "decide") {
+  if (action === "decide" || action === "backfill") {
     check(!d, "Proposal already decided");
-    const next = decision(object(input, "id disposition").disposition);
-    check(!next.change?.recheck, "Record rechecks separately");
-    old.disposition = next;
+    old.disposition = recordDecision(
+      object(input, "id disposition").disposition,
+      action === "backfill",
+    );
   } else {
     check(action === "recheck" && d?.status === "applied", "Expected applied change for recheck");
     const next = recheck(object(input, "id recheck").recheck);
-    check(
-      !d.change.recheck ||
-        (d.change.recheck.result === "didn't hold" &&
-          next.result === "reverted" &&
-          next.date >= d.change.recheck.date),
-      "Change already checked",
-    );
-    d.change.recheck = next;
+    d.change.rechecks.push(next);
   }
   return parseAudit(current);
 }
@@ -320,9 +327,7 @@ export function auditReport(a: AuditRecord) {
           "Evidence (" + p.check + ") · " + p.citations.join("; "),
           "Raised by " + p.raisedBy.map((k) => names.get(k)).join(", "),
           ...(p.retirement.votes || p.retirement.reviews
-            ? [
-                `Would retire ${p.retirement.reviews} reviews and ${p.retirement.votes} votes · regrade ${p.retirement.usd === null ? "unknown" : "$" + p.retirement.usd.toFixed(2)}`,
-              ]
+            ? [`Would retire ${p.retirement.reviews} reviews and ${p.retirement.votes} votes`]
             : []),
         ],
         raised: p.raisedBy.map((k) => names.get(k)).join(", "),

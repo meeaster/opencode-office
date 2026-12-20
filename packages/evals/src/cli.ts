@@ -70,7 +70,7 @@ office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
 office-eval audits list | show ID [--format md|json]
-office-eval audits create|propose|decide|finish|recheck ID --input FILE [--format md|json]
+office-eval audits create|propose|decide|backfill|finish|recheck ID --input FILE [--format md|json]
 office-eval reference <eval> [--pass ID] [--split dev|holdout|all] --panel name [--budget USD] (--dry-run | --plan ID)\noffice-eval reference-report <eval> [--split dev|holdout|all] --result RUN
 office-eval questions [id] [--format md|json]
 office-eval room

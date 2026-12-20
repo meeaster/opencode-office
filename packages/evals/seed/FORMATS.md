@@ -199,44 +199,47 @@ for data or `--format md` for the report. Each write takes `--input FILE`
 Only this ledger changes. Counts, status and the change log are derived.
 
 - `audits create ID`: `{id,date,scope,manifest,participants,baseline}`.
-  `manifest` has `ordinary,pairs` (eligible counts), `branch,commit` and
-  `questionDigest` (hex SHA-256 of `LC_ALL=C sha256sum -- *.md` output
-  in the questions directory with names sorted in C order). Participants:
-  `{id,role,model,tokens,usd}`. Include `auditor`, `checker` and `challenger`
-  roles. Use provider/model#effort and session token totals including cache
-  and reasoning; USD estimates cover these participants only. Unknown
-  fields take null with `missing` explaining missing identity, usage or
-  historical digest. `baseline` is null or `{eval,run,proseCatches}`:
-  a development reference run and a list of score IDs independently judged
-  caught in prose when structured alarms remained unresolved. This annotation
-  is for display only. The structured reference report remains authoritative
-  for automated scoring.
+  Provide `{branch,commit}` for the manifest. The module captures each
+  question's eligible ordinary and pair vote IDs, distinct counts, and
+  the question digest (SHA-256 of sorted `sha256sum -- *.md` output).
+  Include `auditor`, `checker` and `challenger` participants with
+  `{id,role,model,tokens,usd}`. Use provider/model#effort and session totals
+  including cache and reasoning. USD estimates cover participants only.
+  Explain any null usage or missing model in `missing`.
+  `baseline` is null or `{eval,run,proseCatches}`: a development pass and
+  score IDs independently judged caught in prose while structured alarms
+  remained unresolved. This annotation is for display only.
 - `audits propose ID`: `{id,kind,area,title,summary,raisedBy,citations,check,
   challenger,retirement}`. Use `fix` or `improvement`; areas are `judges`,
   `judge sessions`, `cases`, `reviewer runs`, `questions and bars`, `method`,
-  `site`, `audit process`. List auditor IDs and citation strings. `check` is
+  `site`, `audit process`. List auditor IDs in `raisedBy`. `check` is
   `verified`, `overstated`, `wrong` or `interpretive`. `challenger` gives
-  the verdict in plain words. Supply `{reviews,votes,usd}` for retirement
-  (counts and regrade estimate; all zero for none). Repeat to replace a
-  proposal before disposition.
+  the verdict in plain words. `retirement` is a forecast `{reviews,votes}`;
+  zero cannot bypass the replay. Repeat to replace an undecided proposal.
 - `audits decide ID`: `{id,disposition}` with the proposal ID.
   Every disposition has `status` and `reason`. `rejected` needs nothing
   else. `scheduled` requires `trigger`. `applied` requires `change`:
-  `{date,commits,data,claim,gate,recheck}`. Supply Git revisions or a data
-  change description (use `[]` or null for the unused field). Start with
-  null recheck. A nonzero retirement requires `gate` of
-  `{"result":"passed","evidence":"paired comparison report and result"}`,
-  a known regrade estimate at most $3 and no other retirement in that
-  calendar month across any audit. Use null gate otherwise. The ledger
-  verifies the recorded result; the independent review verifies its basis.
-  Record one combined proposal for a batch, including its full retirement.
+  `{commits,data,claim}`. Supply Git revisions or a data change description
+  (use `[]` or null for the unused field). Normal applications use the
+  recording date in UTC. Only `audits backfill ID` accepts historical
+  applied decisions with an additional `change.date` on or before today.
 - `audits finish ID`: `{"outcome":"One paragraph."}` after all decisions.
   This seals the audit, including a no-change audit. Revisit a scheduled
   decision as a new proposal citing the previous audit when triggered.
 - `audits recheck ID`: `{id,recheck:{date,result,evidence}}` with the
-  proposal ID. Results: `held`, `didn't hold`, `reverted`. Only a failed
-  check can be followed by another entry, recording its revert.
+  proposal ID. Results: `held`, `didn't hold`, `reverted`. A failed check
+  may be followed by a revert. The record retains both entries.
 
+Application, backfill and finish compare current eligibility to the
+frozen IDs per question. A lost vote blocks the write, even if another
+vote replaces it or another question still counts it. A planner dry run
+prices affected judge requests when possible; a changed task can require
+new reviews and leave the estimate unknown. The CLI accepts no gate or
+cost assertion. Evidence retirement is unavailable until a paired runner
+can issue a private, passing holdout record tied to the audit, proposal,
+both configuration digests and a preregistered threshold. Backfills
+cannot retire evidence. The future policy allows at most one batch per
+UTC month and at most $3 in regrades.
 GET `/api/audits` returns summaries, `/api/audits/ID` groups proposals
 by disposition, `/api/changes` lists applied changes newest first, and
 `/api/judge-baseline` shows aggregate counts and costs from the most
