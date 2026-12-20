@@ -37,6 +37,11 @@ event. The same view shows the outcome and links to questions and runs.
 **Evals → Recent jobs** reopens finished jobs while the server lists them.
 A stale job has stopped reporting and its process is gone.
 
+Running and queued sessions come first. Issues stay visible. Tap **Completed**
+to show or hide finished sessions. Its header totals local session costs and
+averages CPU seconds across measured process trees. The group starts closed
+even on finished jobs, and keeps its state while the job refreshes.
+
 When a forecast is available, the solid bar tracks elapsed time. The shaded
 band marks the likely total duration (p10–p90), with a tick at p50. Overrun
 means the job crossed a p90 estimate. Without a forecast the bar tracks

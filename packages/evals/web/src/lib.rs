@@ -43,6 +43,7 @@ struct State {
     jobs_busy: bool,
     jobs_pending: bool,
     recent: bool,
+    expanded_job: Option<String>,
     machine: bool,
     clock: u64,
 }
@@ -531,6 +532,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     Some(Page::Room(room)) => room.machine.as_ref(),
                     _ => None,
                 },
+                s.expanded_job.as_deref() == Some(id),
                 w,
                 dark,
             );
@@ -651,6 +653,7 @@ pub fn start() {
         jobs_busy: false,
         jobs_pending: false,
         recent: false,
+        expanded_job: None,
         machine: false,
         clock: 0,
     })

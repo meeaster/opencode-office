@@ -11,7 +11,8 @@ enum JobState {
     Cancelled,
     Failed,
     Stale,
-    QuotaExhausted,
+    #[serde(alias = "quota_exhausted")]
+    QuotaStopped,
     BudgetStopped,
     ReserveStopped,
 }
@@ -206,7 +207,7 @@ impl Job {
             JobState::Cancelled => "Cancelled",
             JobState::Failed => "Failed",
             JobState::Stale => "Stale",
-            JobState::QuotaExhausted => "Quota exhausted",
+            JobState::QuotaStopped => "Quota stopped",
             JobState::BudgetStopped => "Budget stopped",
             JobState::ReserveStopped => "Reserve stopped",
         }
@@ -243,7 +244,7 @@ impl Job {
         match self.state {
             JobState::Running | JobState::Completed => c.success.fg,
             JobState::Failed => c.danger.fg,
-            JobState::QuotaExhausted => c.warning.fg,
+            JobState::QuotaStopped => c.warning.fg,
             _ => c.text_base,
         }
         .mix(c.text_strong, 0.22)
@@ -303,6 +304,7 @@ impl Job {
         &self,
         mut page: El,
         machine: Option<&crate::machine::Machine>,
+        open: bool,
         w: f32,
         dark: bool,
     ) -> El {
@@ -486,20 +488,7 @@ impl Job {
                 .child(label(self.amount(), 16., 600., c.text_strong)),
         );
         if !self.sessions.is_empty() {
-            page = page.child(
-                label(
-                    format!("Sessions · {}", self.sessions.len()),
-                    17.,
-                    620.,
-                    c.text_strong,
-                )
-                .pb(8.),
-            );
-            for s in &self.sessions {
-                page = page
-                    .child(rule(dark))
-                    .child(s.summary(&self.job_id, w, dark));
-            }
+            page = crate::session::groups(page, &self.job_id, &self.sessions, open, w, dark);
         } else if !self.active() {
             page = page.child(label("No session snapshot", 13., 450., c.text_base).pb(12.));
         }
@@ -596,6 +585,7 @@ impl Jobs {
         page: El,
         id: &str,
         machine: Option<&crate::machine::Machine>,
+        open: bool,
         w: f32,
         dark: bool,
     ) -> El {
@@ -605,7 +595,7 @@ impl Jobs {
             .chain(&self.recent)
             .find(|j| j.job_id == id)
         {
-            Some(job) => job.view(page, machine, w, dark),
+            Some(job) => job.view(page, machine, open, w, dark),
             None => page
                 .child(label("Job no longer listed", 16., 500., oc::kit(dark).c.text_base).pt(22.)),
         }

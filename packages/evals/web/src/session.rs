@@ -84,6 +84,8 @@ fn line(name: &str, value: &str, dark: bool) -> El {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Status {
+    Queued,
+    Cancelled,
     Running,
     Idle,
     Completed,
@@ -103,6 +105,8 @@ impl Session {
     fn status(&self) -> &'static str {
         match self.status {
             None => "Unknown",
+            Some(Status::Queued) => "Queued",
+            Some(Status::Cancelled) => "Cancelled",
             Some(Status::Running) => "Running",
             Some(Status::Idle) => "Idle",
             Some(Status::Completed) => "Completed",
@@ -111,6 +115,103 @@ impl Session {
             Some(Status::QuotaExhausted) => "Quota exhausted",
         }
     }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Group {
+    Running,
+    Queued,
+    Problems,
+    Other,
+    Completed,
+}
+
+impl Session {
+    fn group(&self) -> Group {
+        match self.status {
+            Some(Status::Running) => Group::Running,
+            Some(Status::Queued) => Group::Queued,
+            Some(Status::Completed) => Group::Completed,
+            Some(
+                Status::Failed | Status::TimedOut | Status::QuotaExhausted | Status::Cancelled,
+            ) => Group::Problems,
+            Some(Status::Idle) | None => Group::Other,
+        }
+    }
+}
+fn cost<'a>(sessions: impl Iterator<Item = &'a Session>) -> String {
+    let (mut usd, mut estimated, mut partial) = (0., false, false);
+    for s in sessions {
+        let m = &s.metrics;
+        usd += m.reported_cost + m.estimated_cost;
+        estimated |= m.estimated_cost > 0.;
+        partial |= m.partial;
+    }
+    let prefix = if estimated { "≈ " } else { "" };
+    format!("{prefix}{}", price(Some(usd), partial))
+}
+
+pub fn groups(mut page: El, job: &str, sessions: &[Session], open: bool, w: f32, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    for (group, name) in [
+        (Group::Running, "Running"),
+        (Group::Queued, "Queued"),
+        (Group::Problems, "Issues"),
+        (Group::Other, "Other"),
+        (Group::Completed, "Completed"),
+    ] {
+        let rows: Vec<_> = sessions.iter().filter(|s| s.group() == group).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        let caption = format!("{name} · {}", rows.len());
+        if group == Group::Completed {
+            let total = cost(rows.iter().copied());
+            let mut count = 0;
+            let mut seconds = 0.;
+            for f in rows.iter().filter_map(|s| s.footprint.as_ref()) {
+                count += 1;
+                seconds += f.cpu_seconds;
+            }
+            let mean = if count == 0 {
+                "Mean CPU —".into()
+            } else {
+                format!("Mean CPU {:.1}s", seconds / count as f64)
+            };
+            let id = job.to_owned();
+            page = page.child(rule(dark)).child(
+                crate::button(&format!("{caption} · {total} · {mean}"))
+                    .w_full()
+                    .h(52.)
+                    .on_press(move |s: &mut crate::State| {
+                        s.expanded_job = (!open).then(|| id.clone());
+                    })
+                    .child(
+                        row()
+                            .w_full()
+                            .center_y()
+                            .gap(8.)
+                            .child(label(caption, 15., 600., c.text_strong).grow(1.))
+                            .child(label(total, 13., 540., c.text_strong))
+                            .child(label(mean, 12.5, 480., c.text_base))
+                            .child(label(if open { "−" } else { "+" }, 18., 500., c.text_base)),
+                    ),
+            );
+            if !open {
+                continue;
+            }
+        } else {
+            let color = if group == Group::Problems {
+                c.danger.fg.mix(c.text_strong, 0.3)
+            } else {
+                c.text_strong
+            };
+            page = page.child(label(caption, 16., 620., color).py(10.));
+        }
+        for s in rows {
+            page = page.child(rule(dark)).child(s.summary(job, w, dark));
+        }
+    }
+    page
 }
 pub fn model_name(m: &str) -> String {
     let (slug, effort) = m.rsplit_once('#').unwrap_or((m, "unspecified"));
@@ -128,14 +229,6 @@ impl Session {
         self.model
             .as_deref()
             .map_or_else(|| "Model unknown".into(), model_name)
-    }
-    fn cost(&self) -> String {
-        let m = &self.metrics;
-        let approx = if m.estimated_cost > 0. { "≈ " } else { "" };
-        format!(
-            "{approx}{}",
-            price(Some(m.reported_cost + m.estimated_cost), m.partial)
-        )
     }
     pub fn summary(&self, job: &str, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
@@ -187,7 +280,7 @@ impl Session {
                         .shrink()
                         .wrap_anywhere(),
                 )
-                .child(label(self.cost(), 14., 550., c.text_strong))
+                .child(label(cost(std::iter::once(self)), 14., 550., c.text_strong))
                 .child(rune::icon(&oc::icons::CHEVRON_RIGHT, 16.).color(c.text_base)),
         )
         .child(
@@ -322,7 +415,7 @@ impl Detail {
             )
             .child(line(
                 &format!("{} · {}", title(&s.role), case_name(&s.case)),
-                &s.cost(),
+                &cost(std::iter::once(s)),
                 dark,
             ))
             .child(line(

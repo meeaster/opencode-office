@@ -26,7 +26,7 @@ struct Fit {
 #[serde(rename_all = "camelCase")]
 pub struct Footprint {
     peak_rss_bytes: u64,
-    cpu_seconds: f64,
+    pub cpu_seconds: f64,
     disk_bytes: u64,
 }
 #[derive(Deserialize)]
