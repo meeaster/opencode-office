@@ -1,3 +1,4 @@
+import { judgePrices } from "../src/core/effort-pricing.ts";
 import { createEvalApi } from "../src/core/web-api.ts";
 import { promptVersion, answerKeyVersion } from "../src/core/blind.ts";
 import { test, expect } from "bun:test";
@@ -160,7 +161,13 @@ test("reuse priced medium votes, balance groups and charge only missing reps", (
   };
   const plan = (budget: number) =>
     planIncrement([{ questions: [q], catalog }], [prior], {}, budget);
-  const small = plan(2.1);
+  const small = plan(4.1);
+  expect(plan(2.1).cells).toBe(1);
+  expect(small.groups[0].cells[0].subject).toMatchObject({
+    source: "unobserved",
+    usd: 2,
+    uplift: { source: "default", factor: 2, from: "test/one#medium" },
+  });
   expect(evaluateQuestion(q, [prior], catalog).arms.map((a) => a.displayName)).toEqual([
     "One · high",
     "One · medium",
@@ -172,7 +179,7 @@ test("reuse priced medium votes, balance groups and charge only missing reps", (
   expect(small.groups.every((g) => g.judges[0].variants.length === 1 && g.caseId !== "clean")).toBe(
     true,
   );
-  expect(small.estUsd).toBeCloseTo(2 + 2 / 24);
+  expect(small.estUsd).toBeCloseTo(4 + 2 / 24);
   const full = plan(40);
   expect(full.cells).toBe(20);
   const pair = full.groups.filter(
@@ -282,7 +289,14 @@ test("judge effort compares pinned reviews, excludes self and omits severity tie
   Object.assign(r.grades[1], { answerKeyVersion: "stale" });
   const missing = evaluateQuestion(question, [r], calibrationCatalog);
   expect(missing.criteria[0].result).toBe("insufficient");
-  expect(missing.gaps[0].estUsd).toBe(1);
+  expect(missing.gaps[0].estUsd).toBe(2.01);
+  const cold = evaluateQuestion(
+    question,
+    [{ ...r, grades: [r.grades[0], r.grades[2]] }],
+    calibrationCatalog,
+  );
+  expect(cold.gaps[0].estUsd).toBe(2);
+  expect(cold.gaps[0].text).toContain("unobserved: 2.00× peer/j#medium, default");
 });
 test("drift requires matching grade keys on both sides and a positive baseline", () => {
   const { r, data } = calibrationSample();
@@ -355,4 +369,51 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
     reason: { extraDefectCases: 2, costRatio: 2, timeDelta: 0 },
   });
   expect(settled.paired[0].changedCases).toEqual([id("a"), id("b")]);
+});
+
+test("unseen reviewer effort learns only from matched case and skill pairs", () => {
+  const r = sample(1.6);
+  const history = { ...r, trials: r.trials.filter((t) => t.variantId !== "two-high") };
+  const plan = planIncrement([{ questions: [q], catalog }], [history], {}, 10);
+  expect(plan.groups[0].cells[0].subject).toEqual({
+    source: "unobserved",
+    usd: 1.6,
+    uplift: { from: "test/two#medium", factor: 1.6, source: "matched", models: ["test/one"] },
+  });
+});
+test("judge estimates use nearest effort, median matched uplift and compounded fallback", () => {
+  const { r } = calibrationSample();
+  const sample = (model: string, usd: number, trialKey = "t") => ({
+    ...r.grades[0],
+    judge: { id: id("j"), model },
+    metrics: metrics(usd),
+    scores: [{ ...r.grades[0].scores[0], trialKey }],
+  });
+  const price = judgePrices([
+    {
+      ...r,
+      grades: [
+        sample("p/a#medium", 1),
+        sample("p/a#high", 3),
+        sample("p/a#high", 100, "unmatched"),
+        sample("p/b#medium", 2),
+        sample("p/b#high", 4),
+        sample("p/c#low", 1),
+        sample("p/c#medium", 4),
+        sample("p/d#low", 1),
+      ],
+    },
+  ]);
+  expect(price("p/c#high", 2)).toEqual({
+    source: "unobserved",
+    usd: 20,
+    uplift: { from: "p/c#medium", factor: 2.5, source: "matched", models: ["p/b", "p/a"] },
+  });
+  expect(price("p/c#medium", 2)).toEqual({ source: "observed", usd: 8 });
+  expect(price("p/d#max", 1)).toMatchObject({
+    source: "unobserved",
+    usd: 8,
+    uplift: { source: "default", factor: 8 },
+  });
+  expect(price("p/unknown#max", 1)).toBeUndefined();
 });

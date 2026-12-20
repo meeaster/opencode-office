@@ -338,8 +338,13 @@ cost within the ratio. Read each criterion separately. `wall_ms_per_trial`
 is elapsed time per review. The budget planner can buy one model pair at
 a time. It reuses graded, current-key cells, charges only missing reviews and
 their votes, and prefers one-review completions. Among equally sized effort
-options it favors the model with fewer completed or planned pairs. Prices labeled `sibling` use observed costs for another effort of the
-same model and skill until that arm has history.
+options it favors the model with fewer completed or planned pairs. Dry runs mark prices for unseen efforts `unobserved`. The `uplift` field
+shows the nearest observed effort, multiplier, source and contributing models.
+Within the suite and role, use the median cost ratio across models for the
+same effort change, matching reviews by case and skill or votes by candidate
+and grading instructions. Without matches, double per step up (minimal, low,
+medium, high, max) and assume no savings going down. With no effort history
+for the model, token-based reviewer estimates show `basis: repriced`.
 
 ### Judge effort
 
@@ -376,8 +381,7 @@ resamples whole cases, preserving the matched reviews and peer judgments.
 Within `costRatio`, choose higher effort on any classification improvement,
 a reduction of at least `maeGain`, or drift at most `driftRatio` times a
 positive baseline. If only drift could settle the decision, require exact
-repeats on both sides. Gap estimates use the other effort's observed rate
-for an unmeasured arm and exclude optional repeats.
+repeats on both sides. Gap estimates and `grade --dry-run` use the same effort pricing. Optional repeats are excluded from gaps.
 
 Model identities in question, audit, run and active job responses include the
 full model ID and a display name with effort. Missing effort is shown as

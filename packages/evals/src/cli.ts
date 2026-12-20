@@ -1,3 +1,4 @@
+import { judgePrices } from "./core/effort-pricing.ts";
 import { spendingLimit } from "./core/increment.ts";
 import { increment, questionDetails, questions } from "./adapters/questions.ts";
 import {
@@ -428,14 +429,17 @@ async function main() {
       throw Error("Expected integer seed");
     }
     if (o["dry-run"]) {
+      const storage = store(root, id(target));
+      const priceVotes = judgePrices(loadRuns(root, listRuns(root), storage.spec().suite));
       print(
         JSON.stringify(
-          [...pendingGrades(office, store(root, id(target)), p.value, p.reference, seed)].map(
+          [...pendingGrades(office, storage, p.value, p.reference, seed)].map(
             ({ plan, c, bundle }) => ({
               caseId: c.id,
               judge: plan.judge,
               seed: plan.seed,
               candidates: bundle.candidates.length,
+              estimate: priceVotes(plan.judge.model, bundle.candidates.length) ?? null,
               answerKeyVersion: plan.answerKeyVersion,
             }),
           ),

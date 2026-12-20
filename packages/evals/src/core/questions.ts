@@ -1,3 +1,4 @@
+import { judgePrices, reviewerPrices } from "./effort-pricing.ts";
 import { effortData, evidence } from "./profiles.ts";
 import { calibrate, judgeDecision, judgeMetrics } from "./calibration.ts";
 import type { Calibration } from "./calibration.ts";
@@ -357,7 +358,8 @@ export function evaluateQuestion(
   const q = question,
     reviews = select(q, snapshots, catalog);
   const slots = [...judgeSet(catalog.panels, [q.selector.panel].flat()).values()];
-  const calibration = q.references ? calibrate(q, reviews, slots) : undefined;
+  const history = snapshots.filter((r) => r.spec.suite === q.selector.suite);
+  const calibration = q.references ? calibrate(q, reviews, slots, judgePrices(history)) : undefined;
   const rows: Array<Row> = calibration?.rows ?? reviews;
   const effort = q.settle.criteria.filter((c) => c.kind === "reviewer_effort");
   const blocked = exhaustedProviders(snapshots);
@@ -521,6 +523,8 @@ export function evaluateQuestion(
   if (calibration) {
     gaps.push(...calibration.gaps);
   } else if (effort.length) {
+    const review = reviewerPrices(history),
+      grade = judgePrices(history);
     for (const rule of effort) {
       const variants = [rule.arm, rule.against].map((key) =>
         catalog.variants.find((v) => v.id === key),
@@ -544,18 +548,29 @@ export function evaluateQuestion(
       );
       const counts = [...Map.groupBy(existing, (r) => r.task.id).values()]
         .map((items) =>
-          [rule.arm, rule.against].reduce(
-            (sum, key) => sum + Math.min(minReps, items.filter((r) => r.key === key).length),
-            0,
-          ),
+          [high, medium].map((v) => Math.min(minReps, items.filter((r) => r.key === v.id).length)),
         )
-        .sort((a, b) => b - a);
-      const need = 2 * minCases * minReps - counts.slice(0, minCases).reduce((a, b) => a + b, 0);
+        .sort(([a, b], [c, d]) => c + d - a - b)
+        .slice(0, minCases);
+      const missing = [high, medium].flatMap((v, i) => {
+        const n = minCases * minReps - counts.reduce((sum, pair) => sum + pair[i], 0);
+        return n ? [{ v, n }] : [];
+      });
+      const need = missing.reduce((sum, x) => sum + x.n, 0);
       if (need) {
+        const estimates = [
+          ...missing.map(({ v, n }) => {
+            const rate = review(v);
+            return rate && rate.usd * n;
+          }),
+          ...roster.map((j) => grade(j.model, need)?.usd),
+        ];
         gap(
           `${rule.id}: need ${need} more reviews to complete pairs across ${minCases} cases.`,
-          need,
-          subject === null || vote === null ? null : subject + vote * roster.length,
+          1,
+          estimates.some((n) => n === undefined)
+            ? null
+            : estimates.reduce<number>((sum, n) => sum + (n ?? 0), 0),
         );
       }
     }

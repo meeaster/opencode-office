@@ -1,3 +1,4 @@
+import type { judgePrices } from "./effort-pricing.ts";
 import { answerKeyVersion } from "./blind.ts";
 import { consensusDelta, repeatDrift } from "./audit.ts";
 import { judgeCosts } from "./costs.ts";
@@ -170,7 +171,12 @@ export function judgeDecision(rule: Rule, groups: Map<Id, Array<Row>>) {
     detail: `Classification Δ ${change?.toFixed(3) ?? "unavailable"}, MAE reduction ${mae.toFixed(3)}, cost ${ratio.toFixed(2)}×. ${repeats ? "Drift measured." : "Drift pending exact repeats."}`,
   };
 }
-export function calibrate(q: Question, reviews: Array<Row>, judges: Array<Judge>) {
+export function calibrate(
+  q: Question,
+  reviews: Array<Row>,
+  judges: Array<Judge>,
+  priceVotes: ReturnType<typeof judgePrices>,
+) {
   const refs = q.references ?? [];
   const lookup = new Map(reviews.map((r) => [r.run + "/" + trialKey(r.trial), r]));
   const rows = refs.flatMap((ref) => {
@@ -205,11 +211,11 @@ export function calibrate(q: Question, reviews: Array<Row>, judges: Array<Judge>
         continue;
       }
       const source = items.length ? items : other;
-      const price = judgeMetrics(source).costPerVote;
+      const price = priceVotes(judge.model, missing);
       const billing = judgeCosts(source.flatMap((r) => r.votes.map((v) => v.grade))).cost.billing;
       gaps.push({
-        text: `${judge.id}: ${missing} missing current-key votes${items.length ? "" : " (other effort price)"}.`,
-        estUsd: price === null ? null : price * missing,
+        text: `${judge.id}: ${missing} missing current-key votes${price?.uplift ? ` (unobserved: ${price.uplift.factor.toFixed(2)}× ${price.uplift.from}, ${price.uplift.source})` : ""}.`,
+        estUsd: price?.usd ?? null,
         billing,
       });
     }

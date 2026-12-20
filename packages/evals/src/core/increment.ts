@@ -1,8 +1,8 @@
 import { exhaustedProviders, providerOf } from "./quota.ts";
 import { judgeKey } from "./votes.ts";
-import { judgeCosts } from "./costs.ts";
+import type { Estimate } from "./effort-pricing.ts";
+import { judgePrices, reviewerPrices } from "./effort-pricing.ts";
 import type { Pricing } from "./metrics.ts";
-import { summarizeSessionTree } from "./metrics.ts";
 import {
   eligibleJudge,
   evaluateQuestion,
@@ -15,7 +15,7 @@ import {
 import type { Catalog, QuestionDetail } from "./questions.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
-import type { Case, Id, Variant, Cell, SessionTreeMetrics } from "./types.ts";
+import type { Id, Variant, Cell, SessionTreeMetrics } from "./types.ts";
 import { nextReps } from "./matrix.ts";
 
 export type SuiteInput = {
@@ -23,91 +23,15 @@ export type SuiteInput = {
   catalog: Catalog;
   details?: ReadonlyMap<Id, QuestionDetail>;
 };
-type Estimate = { usd: number; source: "observed" | "repriced" | "sibling" };
 type PlannedCell = Cell & { model: string; questions: Array<Id>; subject: Estimate };
 type Bundle = {
   suite: Id;
   caseId: Id;
   cells: Array<PlannedCell>;
-  judges: Array<{ panel: Id; judge: Id; variants: Array<Id>; usd: number }>;
+  judges: Array<{ panel: Id; judge: Id; variants: Array<Id>; model: string } & Estimate>;
   estUsd: number;
 };
 const round = (value: number) => Math.round(value * 1e8) / 1e8;
-
-// Model fixed review overhead separately from the marginal cost of reading the diff.
-function predict(samples: Array<{ size?: number; usd: number }>, size?: number) {
-  const average = samples.reduce((sum, s) => sum + s.usd, 0) / samples.length;
-  if (!size) {
-    return average;
-  }
-  const sized = samples.flatMap((s) => (s.size ? [{ x: s.size, y: s.usd }] : []));
-  if (!sized.length) {
-    return average;
-  }
-  const x = sized.reduce((n, s) => n + s.x, 0) / sized.length;
-  const y = sized.reduce((n, s) => n + s.y, 0) / sized.length;
-  const variance = sized.reduce((n, s) => n + (s.x - x) ** 2, 0);
-  const covariance = sized.reduce((n, s) => n + (s.x - x) * (s.y - y), 0);
-  const slope = variance ? Math.max(0, Math.min(y / x, covariance / variance)) : y / (2 * x);
-  return y + slope * (size - x);
-}
-function estimates(runs: ReadonlyArray<RunSnapshot>, pricing: Pricing) {
-  const history = runs.flatMap((run) =>
-    run.trials.flatMap((t) => {
-      const v = run.spec.variants.find((v) => v.id === t.variantId),
-        c = run.spec.cases.find((c) => c.id === t.caseId);
-      if (!v || !c || t.outcome.status !== "completed") {
-        return [];
-      }
-      const m = t.outcome.metrics;
-      const usd = m.reportedCost + m.estimatedCost;
-      if (!(usd > 0)) {
-        return [];
-      }
-      return [{ v, size: c.size, usd, m }];
-    }),
-  );
-  const grades = runs
-    .flatMap((r) => r.grades)
-    .filter((g) => g.status !== "quota_exhausted" && g.metrics);
-  function subject(v: Variant, task: Case): Estimate | undefined {
-    const exact = history.filter((h) => h.v.id === v.id && h.v.model === v.model);
-    const known = exact.length ? exact : history.filter((h) => h.v.model === v.model);
-    if (known.length) {
-      return { usd: round(predict(known, task.size)), source: "observed" };
-    }
-    const sibling = history.filter(
-      (h) => h.v.model.split("#")[0] === v.model.split("#")[0] && h.v.axes?.skill === v.axes?.skill,
-    );
-    if (sibling.length) {
-      return { usd: round(predict(sibling, task.size)), source: "sibling" };
-    }
-    // With no subject samples for a model, price comparable single-session token
-    // counts at its base rates. Session totals cannot identify message tiers.
-    const peers = history.filter((h) => !h.m.subagents);
-    const same = peers.filter((h) => v.axes?.skill && h.v.axes?.skill === v.axes.skill);
-    const samples = (same.length ? same : peers).flatMap((h) => {
-      const usage = summarizeSessionTree(
-        [{ session: "sample", model: v.model, tokens: h.m.tokens, toolCalls: 0, errors: 0 }],
-        pricing,
-        undefined,
-        true,
-      );
-      return usage.partial || !usage.estimatedCost
-        ? []
-        : [{ size: h.size, usd: usage.estimatedCost }];
-    });
-    if (samples.length) {
-      return { usd: round(predict(samples, task.size)), source: "repriced" };
-    }
-    return undefined;
-  }
-  function vote(model: string) {
-    const byModel = grades.filter((g) => g.judge.model === model);
-    return judgeCosts(byModel).costPerVote;
-  }
-  return { subject, vote };
-}
 
 function bindingCases(q: Question, detail: QuestionDetail) {
   const rule = q.settle.criteria.find((c) => c.id === detail.confidence.limitedBy.criterionId);
@@ -140,7 +64,8 @@ function opportunities(
   const runs = history.filter((r) => r.spec.suite === suite);
   const blocked = exhaustedProviders(history);
   const available = (judge: { model: string }) => !blocked.has(providerOf(judge.model));
-  const costs = estimates(runs, pricing);
+  const review = reviewerPrices(runs, pricing),
+    grade = judgePrices(runs);
   const next = nextReps(runs);
   const active = questions.flatMap((q) => {
     if (q.conclusion) {
@@ -278,7 +203,7 @@ function opportunities(
       const judges: Bundle["judges"] = [];
       let missing = false;
       for (const variant of variants) {
-        const subject = costs.subject(variant, task);
+        const subject = review(variant, task.size);
         if (!subject || subject.usd <= 0) {
           missing = true;
           break;
@@ -314,8 +239,8 @@ function opportunities(
             continue;
           }
           requests.add(request);
-          const vote = costs.vote(judge.model);
-          if (vote === null || vote <= 0) {
+          const vote = grade(judge.model, ids.length);
+          if (!vote || vote.usd <= 0) {
             missing = true;
             break;
           }
@@ -323,7 +248,9 @@ function opportunities(
             panel: key,
             judge: judge.id,
             variants: ids,
-            usd: round(vote * ids.length),
+            model: judge.model,
+            ...vote,
+            usd: round(vote.usd),
           });
         }
       }
