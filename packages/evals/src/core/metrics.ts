@@ -15,14 +15,13 @@ export type Pricing = Record<
   Rate & { context?: number; tiers?: Array<{ above: number; rates: Rate }> }
 >;
 export type BillingConfig = ReadonlySet<string>;
-const subscriptions = new Set(["claude-agent", "google-ai-plan", "opencode-go"]);
 export function billingMode(model: string, extra: BillingConfig = new Set()) {
   const provider = providerOf(model);
-  return subscriptions.has(provider) || extra.has(provider) ? "subscription" : "api";
+  return extra.has(provider) ? "subscription" : "api";
 }
 
 function priceKey(model: string) {
-  return model.split("#")[0].replace(/^google-ai-plan\//, "google/");
+  return model.split("#")[0];
 }
 const emptyTokens = () => ({ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
 export function summarizeSessionTree(

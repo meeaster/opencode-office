@@ -95,7 +95,7 @@ test("learning excludes rounded, reset, mixed and outside movement; conservative
     "contaminated",
   ]);
   expect(
-    headroom([window(10, 50)], jobs, [item], 51).providers[2].windows?.[0].fits[0].count,
+    headroom([window(10, 50)], jobs, [item], 51).providers[0].windows?.[0].fits[0].count,
   ).toBeNull();
   jobs.push(sample(5, 8, 9));
   const report = headroom(
@@ -104,7 +104,7 @@ test("learning excludes rounded, reset, mixed and outside movement; conservative
     [item],
     61,
   );
-  expect(report.providers[2].windows?.[0].fits[0]).toMatchObject({ count: 20, jobs: 3 });
+  expect(report.providers[0].windows?.[0].fits[0]).toMatchObject({ count: 20, jobs: 3 });
   const check = admission(report);
   expect(check([item])).toBeNull();
   expect(check([item])).toContain("weekly");
@@ -114,7 +114,7 @@ test("learning excludes rounded, reset, mixed and outside movement; conservative
   const mixed = sample(7, 1, 2);
   mixed.work.push({ ...item, role: "review" });
   expect(deltas([mixed])[0].status).toBe("insufficient");
-  expect(headroom([window(68, 60)], jobs, [item], 1001).providers[2].windows).toBeNull();
+  expect(headroom([window(68, 60)], jobs, [item], 1001).providers[0].windows).toBeNull();
 });
 
 test("daily shares roll forward at the reset hour and stop rising on the last day", () => {
@@ -170,17 +170,31 @@ test("dispatch refreshes a daily step without forgetting projected work", () => 
   expect(guard(work, true, start + day)).toBeNull();
   expect(guard(Array(14).fill(work[0]), true, start + day)).toContain("daily:");
 });
-test("Go has no reserve on any window, including just after reset", () => {
+test("Configured Go has no reserve on any window, including just after reset", () => {
   const windows = (["5h", "weekly", "monthly"] as const).map((name) => ({
     ...window(99, 1),
     provider: "opencode-go" as const,
     window: name,
     source: "go.usage" as const,
   }));
-  const report = headroom(windows, [], [], 2);
-  expect(report.providers[0].reserve).toBe("none");
-  expect(report.providers[0].windows?.map((w) => w.ceilingPercent)).toEqual([100, 100, 100]);
-  expect(
-    admission(report)([1, 2].map(() => ({ model: "opencode-go/m", role: "vote", count: 1 }))),
-  ).toBeNull();
+  const previous = process.env.OFFICE_EVALS_RESERVE_OPENCODE_GO;
+  try {
+    delete process.env.OFFICE_EVALS_RESERVE_OPENCODE_GO;
+    expect(headroom(windows, [], [], 2).providers[0].reserve).toBe("daily");
+    process.env.OFFICE_EVALS_RESERVE_OPENCODE_GO = "none";
+    const report = headroom(windows, [], [], 2, 70, new Set(["another"]));
+    expect(report.providers[1]).toMatchObject({
+      provider: "another",
+      reserve: "daily",
+      windows: null,
+    });
+    expect(report.providers[0].reserve).toBe("none");
+    expect(report.providers[0].windows?.map((w) => w.ceilingPercent)).toEqual([100, 100, 100]);
+    expect(
+      admission(report)([1, 2].map(() => ({ model: "opencode-go/m", role: "vote", count: 1 }))),
+    ).toBeNull();
+  } finally {
+    if (previous === undefined) delete process.env.OFFICE_EVALS_RESERVE_OPENCODE_GO;
+    else process.env.OFFICE_EVALS_RESERVE_OPENCODE_GO = previous;
+  }
 });

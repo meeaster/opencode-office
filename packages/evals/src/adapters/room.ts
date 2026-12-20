@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { readGo, savedSignals, parseWindow } from "./signals.ts";
+import { pricingContext } from "./pricing.ts";
 import { fits, sampler } from "./machine.ts";
 import { listJobs, atomic, files, listRuns, loadRuns } from "./store.ts";
 import { reservePolicy, headroom, admission, ReserveStop } from "../core/room.ts";
@@ -80,7 +81,14 @@ export async function roomReport(
   usage = readGo,
 ) {
   const samples = history(root);
-  const room = headroom(await snapshot(root, usage), samples, known(runs, samples), Date.now());
+  const room = headroom(
+    await snapshot(root, usage),
+    samples,
+    known(runs, samples),
+    Date.now(),
+    undefined,
+    pricingContext().subscriptions,
+  );
   return { ...room, machine: machineReport(root) };
 }
 export function machineReport(root: string) {
@@ -96,7 +104,8 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
   const work: Array<Workload> = [];
   let current = before;
   let reading: ReturnType<typeof readGo> | undefined;
-  const room = headroom(before, samples, models, startedAt);
+  const { subscriptions } = pricingContext();
+  const room = headroom(before, samples, models, startedAt, undefined, subscriptions);
   const guards = new Map<string, ReturnType<typeof admission>>();
   return {
     room,
@@ -130,7 +139,9 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
       const key = JSON.stringify(
         current.filter((w) => w.provider === provider).map((w) => [w.window, w.observedAt]),
       );
-      const guard = guards.get(key) ?? admission(headroom(current, samples, models, Date.now()));
+      const guard =
+        guards.get(key) ??
+        admission(headroom(current, samples, models, Date.now(), undefined, subscriptions));
       guards.set(key, guard);
       const stop = guard([item], true, Date.now());
       if (stop) {

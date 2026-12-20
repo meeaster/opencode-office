@@ -105,9 +105,13 @@ test("current OpenCode models.dev cache, subscription aliases and missing prices
     expect(billingMode("openai/demo", subscriptions)).toBe("subscription");
     expect(billingMode("openai/demo")).toBe("api");
     expect(billingMode("custom/model", new Set(["custom"]))).toBe("subscription");
-    expect(billingMode("opencode-go/fixture")).toBe("subscription");
-    for (const model of ["google-ai-plan/fixture#high", "claude-agent/alias"]) {
-      const usage = summarizeSessionTree([{ ...row, model }], pricing);
+    expect(billingMode("opencode-go/fixture")).toBe("api");
+    for (const model of ["google/fixture#high", "claude-agent/alias"]) {
+      const usage = summarizeSessionTree(
+        [{ ...row, model }],
+        pricing,
+        new Set(["google", "claude-agent"]),
+      );
       expect(usage.partial).toBe(false);
       expect(usage.byModel?.[0].billing).toBe("subscription");
       expect(usage.estimatedCost).toBeCloseTo(284 / 1e6, 9);
@@ -161,7 +165,9 @@ function grade(panel: string, trials: Array<Trial>, amount?: number): GradeRecor
     sessionId: amount === undefined ? null : "judge",
     wallMs: amount === undefined ? null : 300,
     metrics:
-      amount === undefined ? null : summarizeSessionTree([{ ...row, model, cost: amount }], {}),
+      amount === undefined
+        ? null
+        : summarizeSessionTree([{ ...row, model, cost: amount }], {}, new Set(["opencode-go"])),
   });
 }
 

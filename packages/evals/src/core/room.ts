@@ -26,7 +26,7 @@ export function ceiling() {
 }
 export function reservePolicy(provider: string) {
   const name = "OFFICE_EVALS_RESERVE_" + provider.toUpperCase().replaceAll("-", "_");
-  const policy = process.env[name] ?? (provider === "opencode-go" ? "none" : "daily");
+  const policy = process.env[name] ?? "daily";
   if (policy !== "none" && policy !== "daily") {
     throw Error("Expected daily or none for " + name);
   }
@@ -125,60 +125,55 @@ export function headroom(
   models: Array<Workload>,
   now: number,
   limit = ceiling(),
+  subscriptions: ReadonlySet<string> = new Set(),
 ) {
   const changes = deltas(samples);
-  const providers = ["opencode-go", "claude-agent", "openai", "google-ai-plan"].map((provider) => {
-    const windows = readings
-      .values()
-      .filter((w) => w.provider === provider && (w.resetsAt === null || w.resetsAt > now))
-      .map((w) => {
-        const info = allowance(w, now, 1, limit);
-        const { availablePercent } = info;
-        const fits = models
-          .values()
-          .filter((m) => m.model.startsWith(provider + "/"))
-          .map(({ model, role }) => {
-            const rates = changes.flatMap((c) =>
-              c.provider === provider &&
-              c.window === w.window &&
-              c.status === "usable" &&
-              c.work[0].model === model &&
-              c.work[0].role === role &&
-              c.delta !== null
-                ? [(c.delta + 1) / c.work[0].count]
-                : [],
-            );
-            const percentPerUnit = rates.length >= 3 ? Math.max(...rates) : null;
-            return {
-              model,
-              role,
-              jobs: rates.length,
-              status: percentPerUnit ? "estimated" : "insufficient",
-              percentPerUnit,
-              nextFitsAt: allowance(w, now, percentPerUnit ?? 1, limit).nextFitsAt,
-              count: percentPerUnit ? Math.floor(availablePercent / percentPerUnit) : null,
-            };
-          })
-          .toArray();
-        return { ...w, ...info, remainingPercent: 100 - w.usedPercent, availablePercent, fits };
-      })
-      .toArray();
-    const reason = windows.length
-      ? null
-      : provider === "google-ai-plan"
-        ? "no usage signal"
-        : provider === "openai"
-          ? "no verified Codex signal"
-          : provider === "claude-agent"
-            ? "no unexpired eval rateLimit"
-            : "Go usage unavailable";
-    return {
-      provider,
-      reserve: reservePolicy(provider),
-      windows: windows.length ? windows : null,
-      reason,
-    };
-  });
+  const providers = [...new Set([...readings.map((w) => w.provider), ...subscriptions])].map(
+    (provider) => {
+      const windows = readings
+        .values()
+        .filter((w) => w.provider === provider && (w.resetsAt === null || w.resetsAt > now))
+        .map((w) => {
+          const info = allowance(w, now, 1, limit);
+          const { availablePercent } = info;
+          const fits = models
+            .values()
+            .filter((m) => m.model.startsWith(provider + "/"))
+            .map(({ model, role }) => {
+              const rates = changes.flatMap((c) =>
+                c.provider === provider &&
+                c.window === w.window &&
+                c.status === "usable" &&
+                c.work[0].model === model &&
+                c.work[0].role === role &&
+                c.delta !== null
+                  ? [(c.delta + 1) / c.work[0].count]
+                  : [],
+              );
+              const percentPerUnit = rates.length >= 3 ? Math.max(...rates) : null;
+              return {
+                model,
+                role,
+                jobs: rates.length,
+                status: percentPerUnit ? "estimated" : "insufficient",
+                percentPerUnit,
+                nextFitsAt: allowance(w, now, percentPerUnit ?? 1, limit).nextFitsAt,
+                count: percentPerUnit ? Math.floor(availablePercent / percentPerUnit) : null,
+              };
+            })
+            .toArray();
+          return { ...w, ...info, remainingPercent: 100 - w.usedPercent, availablePercent, fits };
+        })
+        .toArray();
+      const reason = windows.length ? null : "No current usage signal";
+      return {
+        provider,
+        reserve: reservePolicy(provider),
+        windows: windows.length ? windows : null,
+        reason,
+      };
+    },
+  );
   return {
     limit,
     asOf: now,

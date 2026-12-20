@@ -163,6 +163,8 @@ test("CLI validates, dry runs, isolates providers, resumes, grades and promotes"
     HOME: home,
     OFFICE_DIR: office,
     OFFICE_EVALS_OPENCODE_BIN: bin,
+    OFFICE_EVALS_RESERVE_OPENCODE_GO: "none",
+    OFFICE_EVALS_SUBSCRIPTION_PROVIDERS: "opencode-go",
     OPENCODE_CONFIG_CONTENT: "leak",
     LD_LIBRARY_PATH: join(office, "fixture-lib"),
     OPENCODE_CLAUDE_PATH: join(office, "fixture-claude"),
@@ -287,6 +289,7 @@ fi
   expect(cli("grade", run, "--panel", "jury")).toContain("1 grades");
   expect(cli("grade", run, "--panel", "jury")).toContain("0 grades");
   const report = JSON.parse(cli("report", run, "--format", "json"));
+  expect(report.costs.judge.billing).toBe("subscription");
   expect(report.variants[0]).toMatchObject({ passed: 1, scoresByPanel: [{ score: { mean: 8 } }] });
   expect(cli("report", run, "--panel", "jury")).toContain("## Panel: jury");
   expect(() => cli("report", run, "--panel", "missing")).toThrow("No grades");
