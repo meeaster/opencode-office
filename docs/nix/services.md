@@ -87,6 +87,7 @@ Use editable `executor-apps/<slug>/{package.json,index.ts,...}` under the worksp
 
 | Enable under `office` | Settings and delivery |
 |---|---|
+| `evals.web.enable` | Held [evals-web service](#evals-viewer) on loopback port 8789. API only until a viewer is installed. |
 | `design.enable` | Doop + Postgres, generated keys, `port` 41441, `url`, `oauth`, `executorApp`, `opencodeMcp`. Direct route: `office secrets set design DOOP_AGENT_KEY`. |
 | `chatgpt-apps.enable` | Held loopback bridge (`bridgePort` 41442), `connectors`, `showUnselectedConnectors`, `executorApp`, `opencodeMcp`. Run `office up` for the unit; `office check` probes authenticated routes. Requires Codex on the service PATH for discovery. Direct defaults to the opposite of `executorApp`, as for Doop. |
 | `github.enable` | `actionlint`, `shellcheck`, `zizmor`, optional `act` (default on), `jira` mappings. Direct `opencodeMcp` defaults on: `office secrets set github GITHUB_TOKEN`. `readonly` requests read tools; choose token permissions independently. `executorApp` is separate. |
@@ -95,6 +96,48 @@ Use editable `executor-apps/<slug>/{package.json,index.ts,...}` under the worksp
 | `aws.enable` | `aws`, optional `sam`, `cdk`, `emulator`. Floci `port` 4566, `uiPort` 4500, `storage`, `sourceReference` with the workspace module. Use an explicit endpoint; AWS is not redirected. `dockerSocket` defaults **off**. Turning it on gives Floci control of Docker, including spawned services whose upstream port bindings are not all configurable. |
 
 `executorApp` requires `office.executor.enable`. Enable `office.opencode.enable` for OpenCode delivery. Native tool logins remain separate from OAuth MCP, Executor and Desktop. Plugins use the [shared applied generation](agents.md). The ChatGPT bridge starts inside its approved generation so a crash restart retains the approved port and settings.
+
+## Evals viewer
+
+`office.evals.web.enable` requires [office.evals.enable](agents.md#module-switches).
+`office up` starts `evals-web`; `office status` shows pending changes. Review
+all held changes before `office up --upgrade`. Keep this loopback service
+private: reports may contain sensitive material. With defaults, try
+`http://127.0.0.1:8789/api/health`. Set `port` (1–65535), `basePath`
+(empty or a prefix like `/results` without trailing slash) and `webDir`
+(an absolute directory, default `<office>/evals/web`) under `office.evals.web`.
+
+Leave the directory absent for API-only operation. The UI returns 503 with
+a build hint. If the directory exists, readiness and `office check` also
+require the served index to match a nonempty `index.html`. An empty folder
+fails startup. After three starts in 30 seconds, correct the cause and wait
+for the limit to expire. Restart the user unit `office-<name>-evals-web.service`
+after installing the first bundle.
+
+### Viewer admission
+
+The optional viewer is a manual Linux x86-64 build. **Blocked until admitted:**
+the checkout needs the following [acquisition evidence](acquisition.md) under
+`nix/policy/`. Never run the viewer build against an unreviewed policy tree.
+
+- Rune `e323a403da718f63503731d787a38fae4de230af` from `anomalyco/rune`:
+  approved ref reachability and independent age in `git.json` and
+  `verified.json`. The Desktop pin lacks the required web features.
+- Every registry archive in [Cargo.lock](../../packages/evals/web/Cargo.lock):
+  verify sparse index checksums and publication times first, then obtain
+  cold Socket Firewall receipts and commit the reviewed ledger and checksum.
+  Use an isolated, screened sparse Cargo cache (`VIEWER_CARGO_HOME`).
+- `wasm-bindgen` 0.2.129 Linux x86-64 musl release archive:
+  record its URL, SHA-256 in hex, release and asset times in `releases.json`
+  and `verified.json`. Set `WASM_BINDGEN_ARCHIVE` to the verified local tarball.
+  Use an admitted Rust toolchain with the WASM target already installed.
+
+Require at least 72 hours of age per third-party input. Once admitted, set
+`RUNE_SOURCE` to that checkout, and run `packages/evals/web/build.sh <office>/evals/web`
+from the collection with Python 3.11+, Bash and GNU tools. The build stages
+the pinned tree, checks receipts and archive hashes, builds locked and offline,
+and publishes the viewer with Rune and font notices. No viewer inputs are
+needed by the CLI or API.
 
 ## Acquisition and unverified checks
 
