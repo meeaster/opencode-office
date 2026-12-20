@@ -41,7 +41,7 @@ function inputs(root: string, selected: Array<Question>) {
     catalog: { variants, panels, references, cases: evalCases(root, evalId) },
   }));
 }
-export function questionInputs(root: string, ids: Array<Id>, evalId?: Id) {
+export function questionInputs(root: string, ids: Array<Id>, evalId?: Id, pairPanel?: Id) {
   const selected = !ids.length
     ? questions(root).filter((q) => !evalId || q.selector.eval === evalId)
     : ids.map((key) => {
@@ -51,7 +51,12 @@ export function questionInputs(root: string, ids: Array<Id>, evalId?: Id) {
         }
         return q;
       });
-  const evals = inputs(root, selected);
+  const evals = inputs(
+    root,
+    pairPanel
+      ? selected.map((q) => (q.quality ? { ...q, quality: { ...q.quality, panel: pairPanel } } : q))
+      : selected,
+  );
   for (const { catalog, questions: group } of evals) {
     for (const q of group) {
       const filter = q.selector.variants;

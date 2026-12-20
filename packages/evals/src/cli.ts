@@ -626,14 +626,14 @@ async function main() {
     for (const { questions, catalog } of questionInputs(
       root,
       unique(o.question.split(",").map(id), (v) => v),
+      undefined,
+      o.panel === undefined ? undefined : id(o.panel),
     )) {
       for (const q of questions) {
         if (!q.quality) {
           throw Error("Expected a preference question");
         }
-        const comparison =
-          o.panel === undefined ? q : { ...q, quality: { ...q.quality, panel: id(o.panel) } };
-        const groups = matchups(comparison, select(q, history, catalog), catalog);
+        const groups = matchups(q, select(q, history, catalog), catalog);
         for (const { rule, panel: value, reference, pairs } of groups) {
           for (const { pair, judges: members } of pairs) {
             const { left, right } = pair;

@@ -443,9 +443,15 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       expect(cli(...compare, "--allow-peak-price", "--dry-run").stderr.toString()).toContain(
         "requires --only-keys",
       );
+      writeFileSync(join(root, "process.md"), "Judge the evidence.");
       writeFileSync(
         join(root, "panels/calibration.yaml"),
-        JSON.stringify({ ...panel, id: "calibration", judges: [held] }),
+        JSON.stringify({
+          ...panel,
+          id: "calibration",
+          processReference: "process.md",
+          judges: [held],
+        }),
       );
       expect(
         JSON.parse(cli(...compare, "--panel", "calibration", "--dry-run").stdout.toString()),
