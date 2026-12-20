@@ -1,3 +1,4 @@
+import { sha256 } from "../src/core/identity.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import type { RunSnapshot } from "../src/core/audit.ts";
 import { expect, test } from "bun:test";
@@ -51,7 +52,8 @@ function grade(
     panel: id("blind"),
     judge: { model, id: id(`judge-${seed}`) },
     seed,
-    processRef: "",
+    processRef: sha256(""),
+    packetDigest: sha256(""),
     unblind: {},
     scores: scores.map((score, i) => ({
       defects: null,

@@ -1,4 +1,5 @@
-import { safeJson, redact, safeOutput } from "./redaction.ts";
+import { caseRevision, reviewDigest } from "../core/identity.ts";
+import { safeJson, evidence, safeOutput } from "./redaction.ts";
 import { forecast } from "../core/timing.ts";
 import type { TimedItem } from "../core/timing.ts";
 import { toolEntry } from "./session-db.ts";
@@ -106,17 +107,27 @@ export function store(root: string, run: Id) {
           })
       : [];
   }
+  function saveSpec(value: RunSpec) {
+    const clean: RunSpec = JSON.parse(safeJson(value));
+    save("run", { ...clean, caseRevisions: clean.cases.map(caseRevision) });
+  }
   return {
     create(value: RunSpec) {
       mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
       mkdirSync(dir, { mode: 0o700 });
-      save("run", value);
+      saveSpec(value);
     },
-    spec: (): RunSpec => parseSpec(JSON.parse(readFileSync(spec, "utf8"))),
+    spec(): RunSpec {
+      const { caseRevisions, ...data } = object(JSON.parse(readFileSync(spec, "utf8")));
+      const parsed = parseSpec(data);
+      if (JSON.stringify(caseRevisions) !== JSON.stringify(parsed.cases.map(caseRevision)))
+        throw Error("Case revision mismatch");
+      return parsed;
+    },
     releaseUnstartedCells() {
       const snapshot = this.spec();
       const started = new Set(this.trials().map(trialKey));
-      save("run", { ...snapshot, cells: snapshot.cells.filter((c) => started.has(trialKey(c))) });
+      saveSpec({ ...snapshot, cells: snapshot.cells.filter((c) => started.has(trialKey(c))) });
     },
     saveTrial(t: Trial, checks: Array<Check>) {
       const key = trialKey(t);
@@ -127,7 +138,24 @@ export function store(root: string, run: Id) {
         createdAt: t.createdAt === undefined ? Date.now() : t.createdAt,
       });
     },
-    trials: () => records("trials", parseTrial),
+    trials: () =>
+      records("trials", parseTrial).map((t): Trial => {
+        const o = t.outcome;
+        if (o.status !== "completed") return t;
+        const read = (path: string) => evidence(readFileSync(join(dir, path), "utf8"));
+        try {
+          return {
+            ...t,
+            reviewDigest: reviewDigest({
+              output: read(o.outputPath),
+              diff: o.diffPath ? read(o.diffPath) : undefined,
+            }),
+          };
+        } catch (error) {
+          if (error instanceof Error && "code" in error && error.code === "ENOENT") return t;
+          throw error;
+        }
+      }),
     checks: () => records("checks", parseChecks).flat(),
     attempts: () =>
       records("attempts", (value) => {
@@ -179,7 +207,7 @@ export function store(root: string, run: Id) {
     grades: () => records("grades", parseGrade),
     artifact(key: string, kind: "output" | "diff", body: string) {
       const path = join("artifacts", key + "." + kind);
-      atomic(join(dir, path), redact(body));
+      atomic(join(dir, path), evidence(body));
       return path;
     },
     path: (relative: string) => join(dir, relative),

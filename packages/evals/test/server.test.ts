@@ -1,3 +1,4 @@
+import { sha256, packetDigest } from "../src/core/identity.ts";
 import { Database } from "bun:sqlite";
 import { cachedUsage } from "../src/adapters/room.ts";
 import { snapshot } from "../src/adapters/session-db.ts";
@@ -73,7 +74,12 @@ function seed(office: string, run: string, evalId: string) {
       panel: id(panel),
       judge: { id: id("judge"), model: `other/${panel}#medium` },
       seed: 1,
-      processRef: "",
+      processRef: sha256(""),
+      packetDigest: packetDigest(task, {}, new Map(), {
+        processRef: sha256(""),
+        promptVersion: promptVersion(task.rubric),
+        answerKeyVersion: answerKeyVersion(task.expect),
+      }),
       unblind: {},
       scores: [
         {

@@ -57,7 +57,7 @@ test("store refuses spec replacement and publishes only explicit snapshots", () 
   const diff = s.artifact(
     "k",
     "diff",
-    "+Authorization: Bearer diff-sentinel\n+password=second-sentinel",
+    "+Authorization: Bearer long-secret-diff-sentinel\n+password=placeholder",
   );
   expect(readFileSync(s.path(diff), "utf8")).not.toContain("sentinel");
   s.promote("md", "hello");
@@ -247,16 +247,17 @@ if [ "$prompt" = hello ]; then
  grep -q safe "$OPENCODE_CONFIG_DIR/opencode.json"
  if grep -q hidden "$OPENCODE_CONFIG_DIR/opencode.json"; then exit 7; fi
  bun -e '${recordUsage}' ses_trial
- echo '{"sessionID":"ses_trial","type":"text","part":{"text":"answer fixture-opaque-review Bearer review-sentinel"}}'
+ echo '{"sessionID":"ses_trial","type":"text","part":{"text":"answer GH_TOKEN: gh auth token fixture-opaque-review Bearer long-secret-review-sentinel"}}'
 else
  test ! -e "$OPENCODE_CONFIG_DIR/skills/demo"
  grep -Fq '"permissions":[{"action":"*","resource":"*","effect":"deny"}]' "$OPENCODE_CONFIG_DIR/opencode.json" || exit 9
  printf '%s' "$prompt" | grep -q 'Candidate A'
+ printf '%s' "$prompt" | grep -Fq 'GH_TOKEN: gh auth token'
  if printf '%s' "$prompt" | grep -Eq "plain|fixture-opaque-review|review-sentinel"; then exit 8; fi
  grep -q '"opencode":' "$XDG_DATA_HOME/opencode/auth.json"
  grep -q from-db-fixture "$XDG_DATA_HOME/opencode/auth.json"
  bun -e '${recordUsage}' ses_judge
- echo '{"sessionID":"ses_judge","type":"text","part":{"text":"[{\\\\"label\\\\":\\\\"Candidate A\\\\",\\\\"score\\\\":8,\\\\"reason\\\\":\\\\"ok from-db-fixture Bearer judge-sentinel\\\\"}]"}}'
+ echo '{"sessionID":"ses_judge","type":"text","part":{"text":"[{\\\\"label\\\\":\\\\"Candidate A\\\\",\\\\"score\\\\":8,\\\\"reason\\\\":\\\\"ok from-db-fixture Bearer long-secret-judge-sentinel\\\\"}]"}}'
 fi
 `,
   );

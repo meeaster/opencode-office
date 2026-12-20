@@ -8,10 +8,9 @@ export function filterText(value: string, known: Iterable<string> = []) {
       /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w ]*PRIVATE KEY-----|$)/g,
       hidden,
     )
-    .replaceAll(/\b(?:Bearer|Basic)\s+[\w.+/=-]+/gi, hidden)
-    .replaceAll(/(\b(?:set-cookie|cookie|authorization)\s*:\s*)[^\r\n]+/gi, "$1" + hidden)
+    .replaceAll(/\bBearer\s+[\w.+/=-]{20,}/gi, hidden)
     .replaceAll(
-      /((?:authorization|cookie|api[_-]?key|password|passwd|secret|token|["'](?:access|refresh)["'])["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^\s,}]+)/gi,
+      /([?&](?:X-Amz-Signature|X-Goog-Signature|Signature|sig)=)[^&#\s"']+/gi,
       "$1" + hidden,
     )
     .replaceAll(/(https?:\/\/)[^/\s@]+:[^/\s@]+@/gi, "$1" + hidden + "@")
@@ -20,22 +19,19 @@ export function filterText(value: string, known: Iterable<string> = []) {
       hidden,
     );
 }
+export function diagnosticText(value: string, known: Iterable<string> = []) {
+  return filterText(value, known)
+    .replaceAll(/\b(?:Bearer|Basic)\s+[\w.+/=-]+/gi, hidden)
+    .replaceAll(/(\b(?:set-cookie|cookie|authorization)\s*:\s*)[^\r\n]+/gi, "$1" + hidden)
+    .replaceAll(
+      /((?:authorization|cookie|api[_-]?key|password|passwd|secret|token|["'](?:access|refresh)["'])["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^\s,}]+)/gi,
+      "$1" + hidden,
+    );
+}
 export function filteredJson(value: unknown, known: Iterable<string> = [], space?: number) {
   return JSON.stringify(
     value,
-    (key, item: unknown) => {
-      if (typeof item !== "string") {
-        return item;
-      }
-      if (
-        /^(?:authorization|cookie|api[_-]?key|password|secret|access[_-]?token|refresh[_-]?token|token)$/i.test(
-          key,
-        )
-      ) {
-        return hidden;
-      }
-      return filterText(item, known);
-    },
+    (_, item: unknown) => (typeof item === "string" ? filterText(item, known) : item),
     space,
   );
 }

@@ -121,6 +121,7 @@ export type TrialOutcome =
       reason: (typeof failureReasons)[number];
     });
 export type Trial = Cell & {
+  reviewDigest?: string;
   createdAt?: number | null;
   missingReason?: string;
   outcome: TrialOutcome;
@@ -140,6 +141,7 @@ export type GradePlan = {
   judge: Judge;
   seed: number;
   processRef: string;
+  packetDigest: string;
   unblind: Record<string, string>;
 };
 export type Score = Findings & { voteId: string; trialKey: string; score: number; reason: string };

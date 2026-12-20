@@ -1,5 +1,5 @@
 import { releaseQuota, quotaReleases } from "./adapters/store.ts";
-import { redact, safeOutput } from "./adapters/redaction.ts";
+import { evidence, redact, safeOutput } from "./adapters/redaction.ts";
 import { jobLifetime, sweepOrphans } from "./adapters/lifecycle.ts";
 import { reviewLimit, providerLimit } from "./adapters/machine.ts";
 import type { Task } from "./adapters/dispatch.ts";
@@ -93,7 +93,7 @@ function panel(name: string | undefined, override?: string) {
   const path = override
     ? resolve(override)
     : value.processReference && join(root, value.processReference);
-  return { value, reference: path ? readFileSync(path, "utf8") : "" };
+  return { value, reference: path ? evidence(readFileSync(path, "utf8")) : "" };
 }
 async function run(
   storage: Store,
@@ -754,13 +754,13 @@ async function main() {
                   return [];
                 }
                 seen.add(key);
-                const pairPrompt = comparisonPrompt(pair, plan, (row) => {
+                const pairPrompt = comparisonPrompt(pair, plan, reference, (row) => {
                   const t = row.trial.outcome;
                   if (t.status !== "completed") {
                     throw Error("Missing review");
                   }
                   const read = (path: string) =>
-                    redact(readFileSync(store(root, row.run).path(path), "utf8"));
+                    evidence(readFileSync(store(root, row.run).path(path), "utf8"));
                   return {
                     output: read(t.outputPath),
                     diff: t.diffPath ? read(t.diffPath) : undefined,
@@ -857,7 +857,7 @@ async function main() {
         ? panel(o.panel, o["process-ref"])
         : {
             value: direct,
-            reference: o["process-ref"] ? readFileSync(resolve(o["process-ref"]), "utf8") : "",
+            reference: o["process-ref"] ? evidence(readFileSync(resolve(o["process-ref"]), "utf8")) : "",
           };
     if (!p.value) {
       throw Error("Expected --judges or --panel");

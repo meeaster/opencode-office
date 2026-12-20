@@ -1,3 +1,4 @@
+import { sha256 } from "../src/core/identity.ts";
 import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
@@ -102,7 +103,8 @@ test("matrix preserves recorded failures and leaves quota cells pending", () => 
       judge: { id: "j", model: "demo/a" },
       panel: "p",
       seed: 1,
-      processRef: "",
+      processRef: sha256(""),
+      packetDigest: sha256(""),
       unblind: {},
       scores: [{ score: 9 }],
     }),
@@ -410,16 +412,20 @@ ${serveFixture}
   }
 });
 
-test("report redaction preserves JSON structure and removes auth, cookies and URL credentials", () => {
+test("reports preserve examples and remove URL credentials and signatures", () => {
   const payload = {
-    note: "Cookie: a=sentinel; b=sentinel",
-    source: "https://test:sentinel@example.org",
-    nested: { password: "sentinel" },
+    note: "Basic checks pass. const token = await getToken()",
+    source: "https://test:sentinel@example.org/?X-Amz-Signature=sentinel",
+    nested: { password: "example" },
     votes: 3,
   };
   const output = safeOutput(JSON.stringify(payload));
   expect(output).not.toContain("sentinel");
-  expect(JSON.parse(output)).toMatchObject({ votes: 3, nested: { password: "[redacted]" } });
+  expect(JSON.parse(output)).toMatchObject({
+    votes: 3,
+    note: payload.note,
+    nested: payload.nested,
+  });
 });
 
 test("a terminal judge failure leaves the next queued session runnable", () => {

@@ -1,3 +1,5 @@
+import { packetDigest, reviewDigest, sha256 } from "./identity.ts";
+import type { Case } from "./types.ts";
 import { exclusion, judgeKey } from "./votes.ts";
 import type { Expectation, Rubric, GradePlan, GradeRecord, Panel } from "./types.ts";
 function blindKey(expect?: Expectation): Expectation | undefined {
@@ -75,6 +77,7 @@ export function gradeKey(g: GradePlan) {
     g.answerKeyVersion,
     g.promptVersion,
     g.processRef,
+    g.packetDigest,
     g.seed,
     Object.entries(g.unblind).sort(([a], [b]) => a.localeCompare(b)),
   ]);
@@ -82,24 +85,30 @@ export function gradeKey(g: GradePlan) {
 
 export function* planGrades(
   candidates: Parameters<typeof buildBlindBundles>[0],
-  rubric: Rubric | undefined,
+  task: Case,
   panel: Panel,
   processRef: string,
   seed: number,
   history: ReadonlyArray<GradeRecord>,
-  expect?: Expectation,
+  reviews: ReadonlyMap<string, string> = new Map(
+    candidates.map((c) => [c.trialKey, reviewDigest(c)]),
+  ),
 ) {
+  const { rubric, expect } = task;
   const seen = new Set<string>();
   for (const judge of panel.judges) {
     const target = {
       judge,
-      processRef,
+      processRef: sha256(processRef),
       answerKeyVersion: answerKeyVersion(expect),
       promptVersion: promptVersion(rubric),
     };
     const done = new Set(
       history.flatMap((g) =>
-        g.draw === seed && !exclusion(g, target) ? g.scores.map((score) => score.trialKey) : [],
+        g.draw === seed &&
+        !exclusion(g, { ...target, packetDigest: packetDigest(task, g.unblind, reviews, target) })
+          ? g.scores.map((score) => score.trialKey)
+          : [],
       ),
     );
     const pending = candidates.filter((c) => !done.has(c.trialKey));
@@ -128,6 +137,12 @@ export function* planGrades(
     );
     const plan = {
       ...target,
+      packetDigest: packetDigest(
+        task,
+        unblind,
+        new Map(pending.map((c) => [c.trialKey, reviewDigest(c)])),
+        target,
+      ),
       draw: seed,
       panel: panel.id,
       seed: effectiveSeed,

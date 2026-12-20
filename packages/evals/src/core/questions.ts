@@ -1,3 +1,4 @@
+import { caseRevision, packetDigest, sha256 } from "./identity.ts";
 import { qualityEvidence } from "./quality.ts";
 import { judgePrices, reviewerPrices } from "./effort-pricing.ts";
 import { effortData, evidence } from "./profiles.ts";
@@ -65,9 +66,6 @@ export function includesCase(q: Question, task: Case) {
     (!size || (task.size !== undefined && task.size >= size.min && task.size <= size.max))
   );
 }
-export function caseRevision(c: Case) {
-  return JSON.stringify([c.id, c.prompt, c.workspace, c.source, c.packets]);
-}
 export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
   const match = cases.find((c) => caseRevision(c) === caseRevision(task));
   return match
@@ -81,10 +79,16 @@ export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
 export function eligibleJudge(q: Question, subject: string, judge: string) {
   return q.judgePolicy === "all" || family(subject) !== family(judge);
 }
+export function reviewDigests(trials: ReadonlyArray<Trial>) {
+  return new Map(
+    trials.flatMap((t) => (t.reviewDigest ? [[trialKey(t), t.reviewDigest] as const] : [])),
+  );
+}
 export function ordinaryVotes(
   votes: Array<Vote>,
   task: Case,
   panels: ReadonlyArray<Panel>,
+  reviews: ReadonlyMap<string, string>,
   references?: ReadonlyMap<Id, string>,
 ) {
   const revision = {
@@ -98,7 +102,11 @@ export function ordinaryVotes(
         if (panel.processReference && !processRef) {
           return false;
         }
-        return panel.judges.some((judge) => !exclusion(grade, { ...revision, judge, processRef }));
+        const target = { ...revision, processRef: sha256(processRef) };
+        const packet = packetDigest(task, grade.unblind, reviews, target);
+        return panel.judges.some(
+          (judge) => !exclusion(grade, { ...target, judge, packetDigest: packet }),
+        );
       }),
     ),
     (v) => v.grade,
@@ -112,6 +120,7 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
       continue;
     }
     const votes = trialVotes(run.grades);
+    const reviews = reviewDigests(run.trials);
     for (const trial of run.trials) {
       if (trial.outcome.status !== "completed") {
         continue;
@@ -133,6 +142,7 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
         votes.get(trialKey(trial)) ?? [],
         enriched,
         panels,
+        reviews,
         catalog.references,
       );
       rows.push({

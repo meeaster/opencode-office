@@ -518,6 +518,10 @@ export function parseChecks(value: unknown): Array<Check> {
     };
   });
 }
+function fingerprint(value: unknown) {
+  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) fail("Expected SHA-256 digest");
+  return value;
+}
 export function parseGradePlan(g: Record<string, Json>) {
   if (!Number.isSafeInteger(g.draw) || !Number.isSafeInteger(g.seed)) {
     fail("Expected integer draw and seed");
@@ -530,7 +534,8 @@ export function parseGradePlan(g: Record<string, Json>) {
     panel: id(g.panel),
     judge: judge(g.judge),
     seed: number(g.seed),
-    processRef: string(g.processRef),
+    processRef: fingerprint(g.processRef),
+    packetDigest: fingerprint(g.packetDigest),
     unblind: Object.fromEntries(
       Object.entries(object(g.unblind)).map(([label, key]) => [label, string(key)]),
     ),

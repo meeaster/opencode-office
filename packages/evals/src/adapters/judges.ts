@@ -1,12 +1,12 @@
 import { summarizeSessionTree } from "../core/metrics.ts";
-import { redact, safeJson } from "./redaction.ts";
+import { evidence, redact, safeJson } from "./redaction.ts";
 import type { trackRoom } from "./room.ts";
 import { pairKey, parsePairResponse } from "../core/pairs.ts";
 import type { Case, GradePlan } from "../core/types.ts";
 import type { spendingLimit } from "../core/budget.ts";
 import type { Id } from "../core/types.ts";
 import { evalCases } from "./questions.ts";
-import { historicalCase } from "../core/questions.ts";
+import { historicalCase, reviewDigests } from "../core/questions.ts";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { creditRule, planGrades } from "../core/blind.ts";
@@ -17,7 +17,7 @@ import type { providerLimits } from "../core/quota.ts";
 import type { JobWriter, Store } from "./store.ts";
 import type { judgeExecutor } from "./judge-executor.ts";
 function redactField(_key: string, value: unknown) {
-  return typeof value === "string" ? redact(value) : value;
+  return typeof value === "string" ? evidence(value) : value;
 }
 function judgeJson(output: string) {
   return output
@@ -69,7 +69,7 @@ export function* pendingGrades(
   const spec = store.spec();
   const trials = store.trials();
   const grades = store.grades();
-  const read = (path: string) => redact(readFileSync(store.path(path), "utf8"));
+  const read = (path: string) => evidence(readFileSync(store.path(path), "utf8"));
 
   const cases = evalCases(join(office, "evals"), spec.eval);
   for (const task of spec.cases) {
@@ -92,12 +92,12 @@ export function* pendingGrades(
     }
     for (const { plan, bundle } of planGrades(
       candidates,
-      c.rubric,
+      c,
       panel,
       processRef,
       seed,
       grades,
-      c.expect,
+      reviewDigests(trials),
     )) {
       yield { plan, bundle, c };
     }

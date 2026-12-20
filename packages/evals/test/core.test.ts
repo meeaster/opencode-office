@@ -1,3 +1,6 @@
+import { safeJson } from "../src/adapters/redaction.ts";
+import { parseGrade } from "../src/core/parse.ts";
+import { sha256, packetDigest, reviewDigest } from "../src/core/identity.ts";
 import { expect, test } from "bun:test";
 import { id, parseCase, parsePanel, parseVariant, InputError, yaml } from "../src/core/parse.ts";
 import { planMatrix, trialKey } from "../src/core/matrix.ts";
@@ -139,7 +142,12 @@ test("panel filtering separates votes and leaves the trial denominator unchanged
     panel: id(panel),
     judge: { id: id(judge), model: `test/${judge}` },
     seed: 1,
-    processRef: "",
+    processRef: sha256(""),
+    packetDigest: packetDigest(task, { "Candidate A": trialKey(cell) }, new Map(), {
+      processRef: sha256(""),
+      promptVersion: promptVersion(task.rubric),
+      answerKeyVersion: answerKeyVersion(task.expect),
+    }),
     unblind: { "Candidate A": trialKey(cell) },
     scores: [
       {
@@ -184,9 +192,8 @@ test("grade identity ignores names but binds the judge, ordered candidates, proc
     { trialKey: "two", output: "second" },
   ];
   const rubric = { criteria: ["accurate"] };
-  const [{ plan }] = [
-    ...planGrades(candidates, rubric, panel, "reference", 1, [], { kind: "clean" }),
-  ];
+  const input = { ...task, rubric, expect: { kind: "clean" as const } };
+  const [{ plan }] = [...planGrades(candidates, input, panel, "reference", 1, [])];
   const key = gradeKey(plan);
   const done = {
     ...plan,
@@ -203,44 +210,53 @@ test("grade identity ignores names but binds the judge, ordered candidates, proc
       falseAlarms: [],
     })),
   };
+  const ref = "Basic checks pass. api_key: placeholder";
+  const [{ plan: identity }] = [...planGrades(candidates, input, panel, ref, 1, [])];
+  const saved = parseGrade(JSON.parse(safeJson({ ...done, ...identity, createdAt: 1 })));
+  expect(saved.processRef).toBe(sha256(ref));
+  expect([...planGrades(candidates, input, panel, ref, 1, [saved])]).toEqual([]);
+  expect([
+    ...planGrades([{ ...candidates[0], output: "changed" }, candidates[1]], input, panel, ref, 1, [
+      saved,
+    ]),
+  ]).toHaveLength(1);
   const previous = { ...done, promptVersion: promptVersion(rubric, "v1") };
   expect(gradeKey(previous)).not.toBe(key);
-  expect([
-    ...planGrades(candidates, rubric, panel, "reference", 1, [previous], { kind: "clean" }),
-  ]).toHaveLength(1);
+  expect([...planGrades(candidates, input, panel, "reference", 1, [previous])]).toHaveLength(1);
   for (const stale of [
     { ...done, processRef: "old" },
     { ...done, metrics: { ...done.metrics, toolCalls: 1 } },
   ]) {
-    expect([
-      ...planGrades(candidates, rubric, panel, "reference", 1, [stale], { kind: "clean" }),
-    ]).toHaveLength(1);
+    expect([...planGrades(candidates, input, panel, "reference", 1, [stale])]).toHaveLength(1);
   }
   expect(plan.seed).toBe(shuffleSeed(judges[0].model, 1));
   expect(plan.seed).not.toBe(shuffleSeed("provider/model#medium", 1));
   const frozen = buildBlindBundles(candidates, rubric, "reference", 12, { kind: "clean" });
-  const recorded = { ...done, seed: 12, unblind: frozen.unblind };
-  expect([
-    ...planGrades(candidates, rubric, panel, "reference", 1, [recorded], { kind: "clean" }),
-  ]).toEqual([]);
-  expect(
-    [...planGrades(candidates, rubric, panel, "reference", 2, [recorded], { kind: "clean" })][0]
-      .plan.seed,
-  ).toBe(shuffleSeed(judges[0].model, 2));
+  const recorded = {
+    ...done,
+    seed: 12,
+    unblind: frozen.unblind,
+    packetDigest: packetDigest(
+      input,
+      frozen.unblind,
+      new Map(candidates.map((c) => [c.trialKey, reviewDigest(c)])),
+      done,
+    ),
+  };
+  expect([...planGrades(candidates, input, panel, "reference", 1, [recorded])]).toEqual([]);
+  expect([...planGrades(candidates, input, panel, "reference", 2, [recorded])][0].plan.seed).toBe(
+    shuffleSeed(judges[0].model, 2),
+  );
   const renamed = { id: id("another"), judges: [{ ...judges[0], id: id("alias") }] };
-  expect([
-    ...planGrades(candidates, rubric, renamed, "reference", 1, [done], { kind: "clean" }),
-  ]).toEqual([]);
+  expect([...planGrades(candidates, input, renamed, "reference", 1, [done])]).toEqual([]);
   const expanded = parsePanel({
     id: "expanded",
     judges: [{ id: "new", model: "other/judge" }, judges[0]],
   });
   expect(
-    [
-      ...planGrades(candidates, rubric, expanded, "reference", 1, [done], {
-        kind: "clean",
-      }),
-    ].map((g) => g.plan.judge.id),
+    [...planGrades(candidates, input, expanded, "reference", 1, [done])].map(
+      (g) => g.plan.judge.id,
+    ),
   ).toEqual([id("new")]);
   for (const patch of [
     { judge: { ...judges[0], model: "provider/model#low" } },

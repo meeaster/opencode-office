@@ -57,3 +57,13 @@ only the pinned snapshot into each detached checkout. Supply packet files under
 Checks run after capture with the trial as their working directory, the eval's
 `checks/` directory in `EVAL_CHECKS` and the answer file in `EVAL_OUTPUT`.
 Checks default to 60 seconds. Diffs include nonignored new files inside repos.
+
+## Evidence identity
+
+Run snapshots bind each pinned case to a SHA-256 revision (task, workspace,
+source and packet digests). Grade and pair plans store a SHA-256 processRef
+and a packetDigest covering that revision, prompt and answer-key versions,
+process reference and the original blinded mapping with review and diff
+digests. Changed evidence retires the whole affected vote bundle. Ordinary
+grading bundles only pending candidates, so a later bundle may have fewer
+peers. The historical mapping remains attached to every request.

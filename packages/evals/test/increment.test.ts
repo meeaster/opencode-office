@@ -1,3 +1,4 @@
+import { sha256, packetDigest } from "../src/core/identity.ts";
 import { exhaustedProviders } from "../src/core/quota.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
@@ -94,7 +95,12 @@ const snapshot: RunSnapshot = {
     {
       judge: panel.judges[0],
       panel: panel.id,
-      processRef: "",
+      processRef: sha256(""),
+      packetDigest: packetDigest(spec.cases[0], {}, new Map(), {
+        processRef: sha256(""),
+        promptVersion: promptVersion(spec.cases[0].rubric),
+        answerKeyVersion: answerKeyVersion(spec.cases[0].expect),
+      }),
       unblind: {},
       seed: 1,
       status: "completed",
@@ -340,7 +346,7 @@ db.run("create table session_part(message_id,type,data)");
 db.run("insert into session_v2 values ('s',NULL)");
 db.run("insert into session_message values ('m','s','assistant',?)",[JSON.stringify({model:{providerID:"paid",id:"a"},cost:${stop ? 0.32 : 0.01},tokens:{input:1,output:0,reasoning:0,cache:{read:0,write:0}}})]);
 db.close();
-const text=prompt.startsWith("Compare")?"\\x60\\x60\\x60json\\n"+JSON.stringify({winner:"none",differences:[],summary:"No difference. Bearer pair-sentinel"})+"\\n\\x60\\x60\\x60":prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
+const text=prompt.startsWith("Compare")?"\\x60\\x60\\x60json\\n"+JSON.stringify({winner:"none",differences:[],summary:"No difference. Bearer long-secret-pair-sentinel"})+"\\n\\x60\\x60\\x60":prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
 console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         { mode: 0o700 },
       );
@@ -563,6 +569,10 @@ test("the limiting alarm criterion outranks cheaper defects, including provision
       .map((g) => ({
         ...g,
         answerKeyVersion: answerKeyVersion(cases[0].expect),
+        packetDigest: packetDigest(cases[0], g.unblind, new Map(), {
+          ...g,
+          answerKeyVersion: answerKeyVersion(cases[0].expect),
+        }),
         status: "completed" as const,
         scores: g.scores.map((s) => ({
           ...s,

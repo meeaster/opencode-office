@@ -1,3 +1,4 @@
+import { sha256, packetDigest } from "../src/core/identity.ts";
 import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
 import { decide, decisionHistory } from "../src/adapters/decisions.ts";
@@ -150,7 +151,12 @@ function run(runId = "r", swap = false, unstructured = false): RunSnapshot {
       panel: "p",
       judge: { id: "j", model: "paid/judge" },
       seed: 1,
-      processRef: "",
+      processRef: sha256(""),
+      packetDigest: packetDigest(task, {}, new Map(), {
+        processRef: sha256(""),
+        promptVersion: promptVersion(task.rubric),
+        answerKeyVersion: answerKeyVersion(task.expect),
+      }),
       unblind: {},
       metrics: metrics(0.04),
       scores: trials.flatMap<Json>((t) => {
@@ -814,6 +820,7 @@ test("explicit grade keys: provenance is neutral but acceptable findings change 
     ...prior.grades[1],
     answerKeyVersion: answerKeyVersion(current.cases[1].expect),
   };
+  updated.packetDigest = packetDigest(current.cases[1], updated.unblind, new Map(), updated);
   const matching = evaluateQuestion(q, [{ ...prior, grades: [...prior.grades, updated] }], current);
   expect(matching.arms[0].falseAlarmsPerClean).toBe(2);
   expect(matching.arms[0].judgeCostPerTrial).toBeCloseTo(0.02);

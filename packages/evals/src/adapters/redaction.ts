@@ -1,4 +1,4 @@
-import { filterText, filteredJson } from "../core/redact.ts";
+import { filterText, diagnosticText, filteredJson } from "../core/redact.ts";
 
 // Match opaque values from credentials already needed by this process, even
 // when an error or a tool repeats one without a key or token prefix.
@@ -27,7 +27,8 @@ export function protectCredentials(value: unknown) {
   }
 }
 protectCredentials(process.env);
-export const redact = (value: string) => filterText(value, known);
+export const evidence = (value: string) => filterText(value, known);
+export const redact = (value: string) => diagnosticText(value, known);
 export const safeJson = (value: unknown, space?: number) => filteredJson(value, known, space);
 export function safeOutput(value: string) {
   if (/^\s*[[{]/.test(value)) {
@@ -40,5 +41,5 @@ export function safeOutput(value: string) {
       /* Plain text beginning with a bracket. */
     }
   }
-  return redact(value);
+  return evidence(value);
 }

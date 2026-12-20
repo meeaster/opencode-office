@@ -1,3 +1,4 @@
+import { reviewDigest } from "../src/core/identity.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { expect, test } from "bun:test";
 import {
@@ -26,6 +27,7 @@ function row(run: string, variant: string, rep = 1): Row {
   return {
     run: id(run),
     trial: {
+      reviewDigest: reviewDigest({ output: variant === "left" ? "alpha" : "beta" }),
       caseId: task.id,
       variantId: id(variant),
       rep,
@@ -51,7 +53,7 @@ test("prefer shared runs, pair each repetition once, never cross changes", () =>
 test("pair identity covers run, draw, judge, process and order; prompt contains only blinded evidence", () => {
   const plan = comparisonPlan(pair, judge, id("panel"), "reference", 1);
 
-  const prompt = comparisonPrompt(pair, plan, (r) => ({
+  const prompt = comparisonPrompt(pair, plan, "reference", (r) => ({
     output: r === pair.left ? "alpha" : "beta",
   }));
   expect(prompt).toContain("Length or thoroughness alone earns nothing");

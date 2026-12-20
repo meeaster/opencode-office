@@ -1,3 +1,4 @@
+import { sha256, packetDigest } from "../src/core/identity.ts";
 import { decide, decisionHistory } from "../src/adapters/decisions.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -131,7 +132,12 @@ function sample(cost = 2, alarm = false): RunSnapshot {
       panel: panel.id,
       seed: 1,
       unblind: {},
-      processRef: "",
+      processRef: sha256(""),
+      packetDigest: packetDigest(task, {}, new Map(), {
+        processRef: sha256(""),
+        promptVersion: promptVersion(task.rubric),
+        answerKeyVersion: answerKeyVersion(task.expect),
+      }),
       metrics: metrics(1 / 3),
       wallMs: 240,
       scores: scores.filter((s) => s.trialKey.startsWith(task.id + "__")),

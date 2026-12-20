@@ -1,3 +1,4 @@
+import { evidence } from "./redaction.ts";
 import { pinCase } from "./workspace.ts";
 import { decisionHistory, decide } from "./decisions.ts";
 import { planIncrement } from "../core/increment.ts";
@@ -35,7 +36,7 @@ function inputs(root: string, selected: Array<Question>) {
     panels.flatMap((p) =>
       p.processReference &&
       selected.some((q) => q.quality?.panel === p.id || [q.selector.panel].flat().includes(p.id))
-        ? [[p.id, readFileSync(join(root, p.processReference), "utf8")] as const]
+        ? [[p.id, evidence(readFileSync(join(root, p.processReference), "utf8"))] as const]
         : [],
     ),
   );
@@ -137,7 +138,7 @@ export function reportRun(root: string, runId: Id) {
   const references = new Map(
     run.panels.flatMap((p) =>
       p.processReference
-        ? [[p.id, readFileSync(join(root, p.processReference), "utf8")] as const]
+        ? [[p.id, evidence(readFileSync(join(root, p.processReference), "utf8"))] as const]
         : [],
     ),
   );

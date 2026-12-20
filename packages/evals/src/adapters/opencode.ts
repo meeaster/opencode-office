@@ -1,4 +1,4 @@
-import { protectCredentials, protect, redact } from "./redaction.ts";
+import { protectCredentials, protect, evidence } from "./redaction.ts";
 import type { Snapshot } from "./session-db.ts";
 import { installHook, captureWindows } from "./signals.ts";
 import { providerOf } from "../core/quota.ts";
@@ -603,7 +603,7 @@ export async function invoke(
       env,
       seconds,
       stop,
-      redact(prompt),
+      evidence(prompt),
       (source, chunk) => {
         if (source === "stderr") {
           const text = diagnostics + chunk;
@@ -646,7 +646,7 @@ export async function invoke(
     if (home && !sessionId) {
       sessionId = isolatedRoot(env.OPENCODE_DB || "");
     }
-    output = redact(output);
+    output = evidence(output);
     captureWindows(office, provider, home, env.OPENCODE_DB || hostDb, sessionId);
     const { wallMs, exitCode } = result;
     sample(

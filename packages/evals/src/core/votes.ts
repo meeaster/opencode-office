@@ -73,7 +73,10 @@ type Recorded = GradePlan & {
 };
 export function exclusion(
   record: Recorded,
-  target: Pick<GradePlan, "judge" | "answerKeyVersion" | "promptVersion" | "processRef">,
+  target: Pick<
+    GradePlan,
+    "judge" | "answerKeyVersion" | "promptVersion" | "processRef" | "packetDigest"
+  >,
 ) {
   if (record.status !== "completed") {
     return "not-completed";
@@ -93,6 +96,7 @@ export function exclusion(
   if (record.processRef !== target.processRef) {
     return "process";
   }
+  if (record.packetDigest !== target.packetDigest) return "packet";
 }
 export function latestVotes<T>(items: ReadonlyArray<T>, record: (item: T) => Recorded) {
   const latest = new Map<string, T>();

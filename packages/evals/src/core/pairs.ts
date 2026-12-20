@@ -1,3 +1,4 @@
+import { sha256, packetDigest, reviewDigest } from "./identity.ts";
 import {
   creditRule,
   judgeRevision,
@@ -214,18 +215,28 @@ export function comparisonPlan(
     "",
     seed,
   );
-  return {
-    judge,
-    panel,
-    processRef,
-    draw,
-    seed,
+  const mapping = { A: unblind["Candidate A"], B: unblind["Candidate B"] };
+  const reviews = new Map(
+    [left, right].flatMap((r) =>
+      r.trial.reviewDigest ? [[link(r), r.trial.reviewDigest] as const] : [],
+    ),
+  );
+  const revision = {
+    processRef: sha256(processRef),
     answerKeyVersion: answerKeyVersion(left.task.expect),
     promptVersion: promptVersion(
       left.task.rubric,
       judgeRevision(digest(["pair-v3", instruction, change(left)])),
     ),
-    unblind: { A: unblind["Candidate A"], B: unblind["Candidate B"] },
+  };
+  return {
+    judge,
+    panel,
+    draw,
+    seed,
+    ...revision,
+    packetDigest: packetDigest(left.task, mapping, reviews, revision),
+    unblind: mapping,
   };
 }
 export function pairVotes(
@@ -252,13 +263,28 @@ export function pairVotes(
 export function comparisonPrompt(
   pair: Pair,
   plan: GradePlan,
+  reference: string,
   read: (row: Row) => { output: string; diff?: string },
 ) {
   const c = pair.left.task;
+  const candidatesRead = [pair.left, pair.right].map((row) => ({
+    trialKey: link(row),
+    ...read(row),
+  }));
+  if (
+    sha256(reference) !== plan.processRef ||
+    packetDigest(
+      c,
+      plan.unblind,
+      new Map(candidatesRead.map((r) => [r.trialKey, reviewDigest(r)])),
+      plan,
+    ) !== plan.packetDigest
+  )
+    throw new InputError("Judge packet changed");
   const { bundle, unblind } = buildBlindBundles(
-    [pair.left, pair.right].map((row) => ({ trialKey: link(row), ...read(row) })),
+    candidatesRead,
     c.rubric,
-    plan.processRef,
+    reference,
     plan.seed,
     c.expect,
   );

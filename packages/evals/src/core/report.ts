@@ -1,5 +1,5 @@
 import type { RunSnapshot } from "./audit.ts";
-import { ordinaryVotes, historicalCase } from "./questions.ts";
+import { reviewDigests, ordinaryVotes, historicalCase } from "./questions.ts";
 import { modelIdentity } from "./model-name.ts";
 import { reportPanels, byJudge, judgeSet, trialVotes, judgeKey } from "./votes.ts";
 import { runCosts, costTable } from "./costs.ts";
@@ -47,6 +47,7 @@ export function aggregateRun(
       votes,
       historicalCase(task, run.currentCases ?? []),
       panels,
+      reviewDigests(trials),
       run.references,
     );
   }

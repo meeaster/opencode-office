@@ -1,3 +1,4 @@
+import { sha256 } from "../src/core/identity.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -151,7 +152,8 @@ function grade(panel: string, trials: Array<Trial>, amount?: number): GradeRecor
     panel,
     judge: { model, id: "j" },
     seed: 1,
-    processRef: "",
+    processRef: sha256(""),
+    packetDigest: sha256(""),
     unblind: {},
     scores: trials.map((t) => ({
       defects: null,

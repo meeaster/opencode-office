@@ -1,5 +1,5 @@
 import { captureWindows } from "./signals.ts";
-import { protect, redact, safeOutput } from "./redaction.ts";
+import { protect, evidence, safeOutput } from "./redaction.ts";
 import { supervised } from "./process.ts";
 import { temporaryRoot } from "./lifecycle.ts";
 import { createInterface } from "node:readline";
@@ -173,7 +173,8 @@ async function open(
       const filtered =
         split < 0
           ? safeOutput(prompt)
-          : redact(prompt.slice(0, split)) + "\n" + safeOutput(prompt.slice(split + 1));
+          : evidence(prompt.slice(0, split)) + "\n" + safeOutput(prompt.slice(split + 1));
+      if (filtered !== prompt) throw Error("Judge packet changed during credential setup");
       stop.throwIfAborted();
       const started = Date.now(),
         deadline = AbortSignal.timeout(seconds * 1000);

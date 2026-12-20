@@ -1,3 +1,4 @@
+import { safeJson } from "./redaction.ts";
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
@@ -41,25 +42,27 @@ function packetDigest(path: string): string {
   return new Bun.CryptoHasher("sha256").update("tree:" + JSON.stringify(tree)).digest("hex");
 }
 export function pinCase(office: string, definitionDir: string, c: Case): Case {
-  return {
-    ...c,
-    packets: c.packets.map((p) => ({
-      ...p,
-      sha256: packetDigest(packet(join(definitionDir, "packets"), p.from)),
-    })),
-    workspace: c.workspace.map(({ repo, ref }) => ({
-      repo,
-      ref: /^[a-f0-9]{40}$/.test(ref)
-        ? ref
-        : git(
-            resolve(office, "repos", repo),
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            `${ref}^{commit}`,
-          ).trim(),
-    })),
-  };
+  return JSON.parse(
+    safeJson({
+      ...c,
+      packets: c.packets.map((p) => ({
+        ...p,
+        sha256: packetDigest(packet(join(definitionDir, "packets"), p.from)),
+      })),
+      workspace: c.workspace.map(({ repo, ref }) => ({
+        repo,
+        ref: /^[a-f0-9]{40}$/.test(ref)
+          ? ref
+          : git(
+              resolve(office, "repos", repo),
+              "rev-parse",
+              "--verify",
+              "--end-of-options",
+              `${ref}^{commit}`,
+            ).trim(),
+      })),
+    }),
+  );
 }
 // A separate index keeps the agent's staging area intact for hidden checks.
 function snapshot(cwd: string, ref: string) {

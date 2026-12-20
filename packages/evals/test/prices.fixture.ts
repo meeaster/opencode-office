@@ -1,3 +1,4 @@
+import { sha256 } from "../src/core/identity.ts";
 import { store } from "../src/adapters/store.ts";
 import { parseSpec, id } from "../src/core/parse.ts";
 import { trialKey } from "../src/core/matrix.ts";
@@ -65,7 +66,8 @@ export function seedPrices(
       judge: { id: id("seed"), model },
       panel: id("seed"),
       seed: 1,
-      processRef: "",
+      processRef: sha256(""),
+      packetDigest: sha256(""),
       answerKeyVersion: answerKeyVersion(),
       promptVersion: promptVersion(),
       metrics: usage(model),
