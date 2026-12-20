@@ -1,3 +1,4 @@
+import { auditCommand } from "./adapters/audits.ts";
 import { processReference } from "./adapters/paths.ts";
 import { loadReferences, referenceRequests, referenceSplit } from "./adapters/references.ts";
 import { reservation } from "./core/reservations.ts";
@@ -68,6 +69,8 @@ office-eval grade --pairwise --question id,... [--panel name] [--case id] [--var
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
+office-eval audits list | show ID [--format md|json]
+office-eval audits create|propose|decide|finish|recheck ID --input FILE [--format md|json]
 office-eval reference <eval> [--pass ID] [--split dev|holdout|all] --panel name [--budget USD] (--dry-run | --plan ID)\noffice-eval reference-report <eval> [--split dev|holdout|all] --result RUN
 office-eval questions [id] [--format md|json]
 office-eval room
@@ -658,6 +661,7 @@ async function main() {
       "skip-keys": { type: "string" },
       seed: { type: "string" },
       format: { type: "string" },
+      input: { type: "string" },
       promote: { type: "boolean" },
     },
   });
@@ -679,6 +683,7 @@ async function main() {
       : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
     report: "panel format promote",
     audit: "eval runs format",
+    audits: "input format",
     reference: "pass panel split budget dry-run plan",
     "reference-report": "split result",
     serve: "host port base-path web-dir",
@@ -688,6 +693,7 @@ async function main() {
       command === "release-quota" ||
       command === "room" ||
       command === "reference-report" ||
+      command === "audits" ||
       command === "reference" ||
       command === "questions" ||
       command === "serve" ||
@@ -697,7 +703,7 @@ async function main() {
       command === "grade" ||
       command === "run"
     ) ||
-    rest.length ||
+    (command === "audits" ? rest.length > 1 : rest.length > 0) ||
     (command === "run"
       ? o.resume !== undefined && target !== undefined
       : command !== "questions" &&
@@ -777,6 +783,10 @@ async function main() {
   const format = o.format ?? "md";
   if (format !== "md" && format !== "json") {
     throw Error("Expected md or json");
+  }
+  if (command === "audits") {
+    print(auditCommand(root, target, rest[0], o.input, format));
+    return;
   }
   if (command === "reference-report") {
     const run = id(o.result);

@@ -188,3 +188,57 @@ at least ten percentage points, a one-sided exact sign test across independent
 non-tied families at p ≤ .05, no observed regression in other objective or
 invalid rates, and all required controls. Three holdout families cannot
 meet this threshold even on a sweep (p = .125). Keep the baseline.
+
+## Audit records
+
+`office-eval audit` computes current judge statistics. `office-eval audits list`
+and `office-eval audits show ID` report investigations. Use `--format json`
+for data or `--format md` for the report. Each write takes `--input FILE`
+(private JSON). Dates are YYYY-MM-DD. A complete record lives in
+`audits/ID.json` (0600), updated by atomic rename under a library-wide lock.
+Only this ledger changes. Counts, status and the change log are derived.
+
+- `audits create ID`: `{id,date,scope,manifest,participants,baseline}`.
+  `manifest` has `ordinary,pairs` (eligible counts), `branch,commit` and
+  `questionDigest` (hex SHA-256 of `LC_ALL=C sha256sum -- *.md` output
+  in the questions directory with names sorted in C order). Participants:
+  `{id,role,model,tokens,usd}`. Include `auditor`, `checker` and `challenger`
+  roles. Use provider/model#effort and session token totals including cache
+  and reasoning; USD estimates cover these participants only. Unknown
+  fields take null with `missing` explaining missing identity, usage or
+  historical digest. `baseline` is null or `{eval,run,proseCatches}`:
+  a development reference run and a list of score IDs independently judged
+  caught in prose when structured alarms remained unresolved. This annotation
+  is for display only. The structured reference report remains authoritative
+  for automated scoring.
+- `audits propose ID`: `{id,kind,area,title,summary,raisedBy,citations,check,
+  challenger,retirement}`. Use `fix` or `improvement`; areas are `judges`,
+  `judge sessions`, `cases`, `reviewer runs`, `questions and bars`, `method`,
+  `site`, `audit process`. List auditor IDs and citation strings. `check` is
+  `verified`, `overstated`, `wrong` or `interpretive`. `challenger` gives
+  the verdict in plain words. Supply `{reviews,votes,usd}` for retirement
+  (counts and regrade estimate; all zero for none). Repeat to replace a
+  proposal before disposition.
+- `audits decide ID`: `{id,disposition}` with the proposal ID.
+  Every disposition has `status` and `reason`. `rejected` needs nothing
+  else. `scheduled` requires `trigger`. `applied` requires `change`:
+  `{date,commits,data,claim,gate,recheck}`. Supply Git revisions or a data
+  change description (use `[]` or null for the unused field). Start with
+  null recheck. A nonzero retirement requires `gate` of
+  `{"result":"passed","evidence":"paired comparison report and result"}`,
+  a known regrade estimate at most $3 and no other retirement in that
+  calendar month across any audit. Use null gate otherwise. The ledger
+  verifies the recorded result; the independent review verifies its basis.
+  Record one combined proposal for a batch, including its full retirement.
+- `audits finish ID`: `{"outcome":"One paragraph."}` after all decisions.
+  This seals the audit, including a no-change audit. Revisit a scheduled
+  decision as a new proposal citing the previous audit when triggered.
+- `audits recheck ID`: `{id,recheck:{date,result,evidence}}` with the
+  proposal ID. Results: `held`, `didn't hold`, `reverted`. Only a failed
+  check can be followed by another entry, recording its revert.
+
+GET `/api/audits` returns summaries, `/api/audits/ID` groups proposals
+by disposition, `/api/changes` lists applied changes newest first, and
+`/api/judge-baseline` shows aggregate counts and costs from the most
+recently dated audit with a selected development run. No private reference
+texts or adjudication keys are served. SSE `audits` refreshes reports.

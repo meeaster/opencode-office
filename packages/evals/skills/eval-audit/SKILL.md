@@ -59,3 +59,40 @@ regrades. Follow `eval-run` for each authorized increment.
    the claim, replay, spend, retirement, rollback and a dated or evidence-based
    recheck. Tell the owner what changed, what was deferred and why, including
    a no-change result. Recheck each claim and revert changes that fail.
+
+## Record the audit
+
+Keep the frozen pack private. Give everyone the same dated manifest and
+branch. Ask for at most three proposals per auditor. After challenge,
+capture token totals and API-equivalent costs before closing sessions.
+Use private JSON files and `office-eval audits ACTION AUDIT_ID --input FILE`.
+Cite record IDs and relative source locations. Keep raw messages, personal
+paths and restricted answers out of these files: the site reports the ledger.
+
+1. `create` with `{id,date,scope,manifest,participants,baseline}`. Use
+   YYYY-MM-DD. Record eligible `ordinary` and `pairs` counts, `branch`,
+   `commit` and `questionDigest` in the manifest. For the digest run
+   `export LC_ALL=C; sha256sum -- *.md | sha256sum` in the frozen questions
+   directory. Each participant has `{id,role,model,tokens,usd}` with role
+   `auditor`, `checker` or `challenger` and model `provider/model#effort`.
+   Use null and a `missing` reason for unavailable usage. Use null baseline
+   unless selecting a verified development pass (see FORMATS.md).
+2. `propose` once per distinct proposal, replacing by ID until decided:
+   `{id,kind,area,title,summary,raisedBy,citations,check,challenger,retirement}`.
+   Use `fix` or `improvement`, a short plain title and one paragraph.
+   Areas: judges, judge sessions, cases, reviewer runs, questions and bars,
+   method, site, audit process. Supply auditor IDs and citation strings as
+   lists, check `verified|overstated|wrong|interpretive`, challenger verdict
+   as text and retirement `{reviews,votes,usd}`. Record corrections explicitly.
+3. `decide` with `{id,disposition:{status,reason}}`. Use `rejected`,
+   `scheduled` (add `trigger`) or `applied` (add `change` containing
+   `{date,commits,data,claim,gate,recheck}`). Use `[]` for no commits,
+   null for absent data change, gate or initial recheck. Before applying
+   a retirement, inspect `audits list` and `audits show ID --format json`
+   for that month. Report one combined change with total counts, cost and
+   `gate:{result:"passed",evidence:"report ID and paired result"}`.
+4. `finish` with `{outcome}` even if nothing changed. Verify
+   `office-eval audits show AUDIT_ID --format md` against all dispositions
+   and compare eligible vote IDs before and after. At the agreed checkpoint
+   use `recheck` with `{id,recheck:{date,result,evidence}}` for `held`,
+   `didn't hold` or `reverted`. Log the revert after a failed check.
