@@ -440,6 +440,16 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         pairs: 1,
         votes: 1,
       });
+      expect(cli(...compare, "--allow-peak-price", "--dry-run").stderr.toString()).toContain(
+        "requires --only-keys",
+      );
+      writeFileSync(
+        join(root, "panels/calibration.yaml"),
+        JSON.stringify({ ...panel, id: "calibration", judges: [held] }),
+      );
+      expect(
+        JSON.parse(cli(...compare, "--panel", "calibration", "--dry-run").stdout.toString()),
+      ).toMatchObject({ votes: 0 });
       const preview: { requests: Array<{ judges: Array<{ key: string }> }> } = JSON.parse(
         cli(...compare, "--dry-run").stdout.toString(),
       );

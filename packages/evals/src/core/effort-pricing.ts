@@ -104,7 +104,7 @@ function extrapolate(
   };
 }
 
-// Preview only: assume a cold cache and retain the most expensive peer workload.
+// Assume a cold cache and retain the most expensive peer workload.
 function coldPairEstimate(
   runs: ReadonlyArray<RunSnapshot>,
   model: string,
@@ -159,7 +159,7 @@ function coldPairEstimate(
 export function judgePrices(
   runs: ReadonlyArray<RunSnapshot>,
   measure: "usd" | "seconds" = "usd",
-  previewRates?: Pricing,
+  peakRates?: Pricing,
 ) {
   const samples = runs.flatMap((r) =>
     r.grades.flatMap((g) => {
@@ -214,9 +214,7 @@ export function judgePrices(
       if (proxy) {
         return { ...proxy, source: "unobserved", basis: "pair-proxy" };
       }
-      return measure === "usd" && previewRates
-        ? coldPairEstimate(runs, model, previewRates)
-        : undefined;
+      return measure === "usd" && peakRates ? coldPairEstimate(runs, model, peakRates) : undefined;
     }
     if (!Number.isSafeInteger(count) || count < 1) {
       throw Error("Expected a nonempty judge bundle");

@@ -473,8 +473,12 @@ Pair records live in the first arm's run under `pairs/`, separate from scores.
 For a pairwise dry run with no judge price history or ordinary proxy,
 `pair-uncached-peak` reprices the most expensive complete, single-session
 pair workload from the same eval, provider and effort at the target
-catalog rates, assuming uncached input. This estimate is for planning
-only. Live dispatch still requires price history.
+catalog rates, assuming uncached input. Live use requires explicit
+`--allow-peak-price` together with `--only-keys`, `--judges` and `--budget`.
+The normal request guard and quota stops still apply. Use `grade --pairwise
+--panel name` to collect calibration votes without changing the question’s
+panel. Family exclusions still apply. Only eligible judges in the question’s
+configured panel contribute to its verdict.
 
 `pair-proxy` prices a two-review grading request until the judge has
 fully priced pair requests (`pair-request`). This is an estimate of a new prompt.

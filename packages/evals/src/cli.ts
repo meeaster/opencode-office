@@ -37,7 +37,7 @@ let job: JobWriter | undefined;
 const help = `office-eval validate <eval> [--variants v1,v2] [--panel name]
 office-eval run [eval] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--budget USD] [--dry-run]
-office-eval grade --pairwise --question id,... [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run]
+office-eval grade --pairwise --question id,... [--panel name] [--allow-peak-price] [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
@@ -397,6 +397,7 @@ async function main() {
       runs: { type: "string" },
       judges: { type: "string" },
       pairwise: { type: "boolean" },
+      "allow-peak-price": { type: "boolean" },
       panel: { type: "string" },
       case: { type: "string" },
       reps: { type: "string" },
@@ -426,7 +427,7 @@ async function main() {
         ? "resume case variants budget concurrency timeout dry-run"
         : "question variants reps case judges budget concurrency timeout dry-run",
     grade: o.pairwise
-      ? "pairwise question judges case variants budget seed only-keys skip-keys dry-run"
+      ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run"
       : "panel judges case variants budget process-ref seed dry-run",
     report: "panel format promote",
     audit: "eval runs format",
@@ -461,6 +462,9 @@ async function main() {
     if (!allowed[command].split(" ").includes(flag)) {
       throw Error(`Unexpected --${flag} for ${command}`);
     }
+  }
+  if (o["allow-peak-price"] && (!o["only-keys"] || !o.budget || !o.judges)) {
+    throw Error("--allow-peak-price requires --only-keys, --judges and --budget");
   }
   if ((command === "run" || command === "grade") && !o["dry-run"]) {
     job = startJob(root, command);
@@ -588,7 +592,7 @@ async function main() {
       reps,
     },
     tracker?.room,
-    dry && !!o.pairwise,
+    !!o.pairwise && (dry || !!o["allow-peak-price"]),
   );
   plannedStops = work.stops;
   if (byQuestion) {
@@ -627,7 +631,9 @@ async function main() {
         if (!q.quality) {
           throw Error("Expected a preference question");
         }
-        const groups = matchups(q, select(q, history, catalog), catalog);
+        const comparison =
+          o.panel === undefined ? q : { ...q, quality: { ...q.quality, panel: id(o.panel) } };
+        const groups = matchups(comparison, select(q, history, catalog), catalog);
         for (const { rule, panel: value, reference, pairs } of groups) {
           for (const { pair, judges: members } of pairs) {
             const { left, right } = pair;
