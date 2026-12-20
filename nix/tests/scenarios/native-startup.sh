@@ -2,12 +2,13 @@ owner
 cp "$TESTS/fixtures/n3/new.json" tools.lock.json
 sed -i '2i\
   office.toolsLock = ./tools.lock.json;\
+  office.windows.enable = true;\
   office.opencode = { enable = true; windowsDesktop = true; };\
   office.compose.enable = true;\
   office.update = { mode = "automatic"; directory = "/home/dev/config"; };' office.nix
 commit startup
 nix eval --offline --no-update-lock-file --json .#homeConfigurations.personal.config --apply 'c: {
-  inherit (c.office.manifest) windowsDesktop;
+  windowsDesktop = c.office.manifest.windows.installs.opencode.kind == "installer";
   inherit (c.systemd.user.services) office-personal-compose;
   command = c.office.jobs.office-update.command;
   launcher = c.office.manifest.updateLauncher;
@@ -52,11 +53,10 @@ pass "fixture gh: one lookup, anonymous fallback, no output or cross-origin cred
 
 cat >startup.mjs <<'JS'
 import { strict as assert } from "node:assert"
-import ensure from "/src/nix/helper/commands/opencode-desktop.ts"
+import { desktop } from "/src/nix/helper/windows-opencode.ts"
 import compose from "/src/nix/helper/commands/compose.ts"
 const stateDir = process.env.HOME + "/state"
 const m = { stateDir, name:"fixture", dir:process.cwd(), machine:{claim:stateDir+"/machine"},
-  windowsDesktop:true, tools:{opencode:{version:"2.5.1"}},
   policy:{minimumReleaseAgeHours:72,sources:{releases:["https://github.com/anomalyco/opencode/releases/download/"]}} }
 await compose(m, ["boot"])
 await compose(m, ["up"])
@@ -74,21 +74,35 @@ const query = async url => {
   assert.equal(url,"https://api.github.com/repos/anomalyco/opencode/releases/tags/v2.5.1")
   return JSON.stringify({tag_name:"v2.5.1",published_at:date,draft:false,prerelease:false,assets:[asset]})
 }
-await ensure(m, [], () => "3.1.0", () => assert.fail("already installed"))
+let observed = "3.1.0"
 let installs = 0
 const ps = script => {
-  if (!script.includes("Start-Process")) return installs ? "2.5.1" : "x64"
+  if (script.includes("DisplayVersion")) return observed
+  if (script.includes("PROCESSOR_ARCHITECTURE")) return "x64"
+  if (!script.includes("Start-Process")) return ""
   assert.ok(script.includes(asset.browser_download_url) && script.includes("a".repeat(64)))
+  assert.ok(script.includes("Get-AuthenticodeSignature"))
   installs++
+  observed = "2.5.1"
 }
+const ensure = (upgrade = true, shell = ps) =>
+  desktop(m.policy, m.policy.sources.releases[0].slice(0,-1), "2.5.1", upgrade, shell, query)
+assert.equal((await ensure(false)).state, "drift")
+assert.equal((await ensure(true, s => s.includes("Get-Process") ? "held" : ps(s))).state, "held")
+assert.equal(installs, 0)
+observed = ""
+await assert.rejects(desktop({...m.policy, sources:{releases:[]}}, m.policy.sources.releases[0].slice(0,-1),
+  "2.5.1", true, ps, () => assert.fail("unapproved lookup")), /unapproved/)
+assert.equal((await ensure(false)).state, "missing")
 asset.created_at = new Date().toISOString()
-await assert.rejects(ensure(m, [], ps, query), /younger/)
+await assert.rejects(ensure(), /younger/)
 asset.created_at = date
 asset.digest = "missing"
-await assert.rejects(ensure(m, [], ps, query), /metadata mismatch/)
+await assert.rejects(ensure(), /metadata mismatch/)
 asset.digest = "sha256:"+"a".repeat(64)
-await ensure(m, [], ps, query)
-await ensure(m, [], ps, query)
+await assert.rejects(ensure(true, s => s.includes("Start-Process") ? "" : ps(s)), /did not register/)
+await ensure()
+assert.equal((await ensure()).state, "current")
 assert.equal(installs, 1)
 JS
 bun --no-install startup.mjs

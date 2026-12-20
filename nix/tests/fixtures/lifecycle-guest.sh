@@ -51,7 +51,7 @@ refuse 'unknown listener' office up
 kill "$other"
 wait "$other" || :
 systemd-run --user --unit=foreign "$start"
-office ready --timeout 150 | jq -e '.pid > 1'
+office check --wait --timeout 150 | jq -e '.pid > 1'
 refuse 'belongs to foreign.service' office up
 systemctl --user is-active foreign.service
 systemctl --user stop foreign.service
@@ -59,7 +59,7 @@ pass "unrelated and other-service listeners left alone"
 
 "$start" >unmanaged.log 2>&1 &
 standalone=$!
-office ready --timeout 150 | jq -e --argjson pid "$standalone" '.pid == $pid'
+office check --wait --timeout 150 | jq -e --argjson pid "$standalone" '.pid == $pid'
 mv password good
 cat /proc/sys/kernel/random/uuid >password
 refuse 'HTTP 401' office up
@@ -87,7 +87,7 @@ count=$(wc -l <office/runs)
 refuse "may be requested by dependency only" systemctl --user start "${timer%.timer}.service"
 test "$(wc -l <office/runs)" = "$count"
 pass "an independent oneshot start cannot duplicate a timer firing"
-office run-job sample
+"$HOME/.nix-profile/libexec/office-run-job" sample
 test "$(wc -l <office/runs)" = "$((count + 1))"
 sleep 16
 test "$(wc -l <office/runs)" = "$((count + 1))"
@@ -108,7 +108,7 @@ office status | jq -e '.approved.opencode.unit != .desired.units.opencode.unit'
 refuse "pending upgrade" office check
 touch "$HOME"/attempt
 kill -9 "$first"
-OFFICE_MANIFEST=$v1manifest office ready --timeout 150 | jq -e --argjson old "$first" '
+OFFICE_MANIFEST=$v1manifest office check --wait --timeout 150 | jq -e --argjson old "$first" '
   .pid != $old and (.loaded.skills | index("ticker")) != null'
 grep 'refusing to restart the calling service' "$HOME"/attempt-result
 rm "$HOME"/attempt
@@ -119,13 +119,13 @@ pass "held definition survives SIGKILL and in-server upgrade is refused"
 office up --upgrade
 test "$(invocation)" != "$crashed"
 second=$(pid)
-office ready | jq -e '.loaded.skills | index("signal") != null and index("ticker") == null'
+office check --wait | jq -e '.loaded.skills | index("signal") != null and index("ticker") == null'
 test ! -e "$approved/${v1unit##*/}"
 pass "verified explicit upgrade and old root withdrawn"
 "$gen/activate"
 test "$(pid)" = "$second"
 office up --upgrade
-office ready | jq -e '.loaded.skills | index("ticker") != null'
+office check --wait | jq -e '.loaded.skills | index("ticker") != null'
 rolled=$(pid)
 test "$rolled" != "$second"
 
@@ -149,21 +149,21 @@ nix-store --query --roots "$plan" | grep -F "$approved/"
 test -s "$(jq -r .plugins.scratch.bundle "$plan")"
 test "$(pid)" = "$rolled"
 kill -9 "$rolled"
-OFFICE_MANIFEST=$HOME/old.json office ready --timeout 150 | jq -e --argjson old "$rolled" '
+OFFICE_MANIFEST=$HOME/old.json office check --wait --timeout 150 | jq -e --argjson old "$rolled" '
   .pid != $old and (.loaded.skills | index("ticker")) != null and
   (.loaded.plugins | index("office.core.scratch")) != null'
 rolled=$(pid)
 pass "expired profiles and GC preserve the approved plugin closure across crash restart"
 "$restart/activate"
 test "$(pid)" != "$rolled"
-office ready | jq -e '.loaded.skills | index("signal") != null'
+office check --wait | jq -e '.loaded.skills | index("signal") != null'
 office check
 pass "rollback remains pending until upgrade; restart policy activates changed server"
 test "$(systemctl --user list-timers --all --no-legend "$timer" | wc -l)" = 1
 "$disabled/activate"
 test ! -e "$HOME/.config/systemd/user/$timer"
 if systemctl --user is-active --quiet "$timer"; then fail "withdrawn timer active"; fi
-refuse "stale or disabled" office run-job sample
+refuse "stale or disabled" "$HOME/.nix-profile/libexec/office-run-job" sample
 pass "one schedule across switches; disabled job withdrawn"
 previous=$(jq -er .opencode.unit "$approved/receipt.json")
 refuse 'missing skills: absent' office up --upgrade

@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 let
   inherit (lib) mkOption types;
   o = config.office;
@@ -8,6 +8,11 @@ let
 in {
   options.office.secretStore = {
     enable = lib.mkEnableOption "age-encrypted office secrets";
+    directory = mkOption {
+      type = types.enum [ "secrets/provided" "secrets" ];
+      default = "secrets/provided";
+      description = "Workspace directory for owner-supplied SOPS files.";
+    };
     identity = mkOption { type = runtime; default = "${config.home.homeDirectory}/.config/sops/age/keys.txt"; };
     recipients = mkOption { type = types.listOf (types.strMatching "age1[a-z0-9]+"); default = []; };
     entries = mkOption {
@@ -33,11 +38,15 @@ in {
       }) cfg.entries;
     }
     (lib.mkIf cfg.enable {
+      office.cli.commands.secrets = {
+        description = "Manage encrypted secrets";
+        executable = "${pkgs.callPackage ../../pkgs/office.nix {}}/libexec/office-secrets";
+      };
       office.tools = {
         age = { bins = [ "age" "age-keygen" ]; floors.secrets = "1.3.2"; };
         sops = { bins = [ "sops" ]; floors.secrets = "3.13.3"; };
       };
-      office.manifest.secretStore = { inherit (cfg) entries identity recipients; };
+      office.manifest.secretStore = { inherit (cfg) directory entries identity recipients; };
       office.secrets = lib.mapAttrs (key: _: { path = "${o.stateDir}/secrets/files/${key}"; })
         (lib.filterAttrs (_: e: e.file) cfg.entries);
     })

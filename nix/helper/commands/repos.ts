@@ -130,7 +130,7 @@ export async function checkouts(m: Workspace, groups: Array<Group>, check = fals
       if (!directory(dir)) {
         if (check) {
           if (group === "references") { throw new Error("missing reference; run office references update") }
-          warn(`${label}: missing; run office workspace sync`)
+          warn(`${label}: missing; run office repos sync`)
           return
         }
         mkdirSync(m.dir, { recursive: true })
@@ -235,7 +235,7 @@ function hooks(m: Workspace, check: boolean) {
     } else { wanted = target }
   }
   if (check) {
-    if (wanted && (!owned || wanted !== previous)) { conflict("run office workspace hooks to install pre-commit") }
+    if (wanted && (!owned || wanted !== previous)) { conflict("run office repos hooks to install pre-commit") }
     return
   }
   if (wanted && stat(receipt) && !stat(receipt)?.isFile()) { throw new Error("unsafe hook receipt") }
@@ -250,7 +250,7 @@ function hooks(m: Workspace, check: boolean) {
 
 export default async function workspace(m: Workspace, args: Array<string>) {
   if (args.length !== 1 || !["sync", "check", "hooks"].includes(args[0])) {
-    throw new Error("usage: office workspace sync | check | hooks")
+    throw new Error("usage: office repos sync | check | hooks")
   }
   const check = args[0] === "check"
   if (args[0] === "hooks" || check) { hooks(m, check) }

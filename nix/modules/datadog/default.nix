@@ -14,7 +14,7 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [{ assertion = lib.unique cfg.toolsets == cfg.toolsets; message = "office.datadog.toolsets must be unique"; }];
     office.tools.pup = lib.mkIf cfg.pup { package = lib.mkDefault tools.pup; bins = [ "pup" ]; floors.datadog = "3.2.1"; };
-    office.opencode.settings.mcp.datadog = lib.mkIf (config.office.opencode.enable && cfg.opencodeMcp) {
+    office.opencode.settings.mcp.servers.datadog = lib.mkIf (config.office.opencode.enable && cfg.opencodeMcp) {
       type = "remote";
       url = "https://mcp.${cfg.site}/v1/mcp" + lib.optionalString (cfg.toolsets != []) "?toolsets=${lib.concatStringsSep "," cfg.toolsets}";
     };

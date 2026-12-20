@@ -37,18 +37,25 @@ mkdir -p "$HOME/office" "$HOME/.local/state"
 office up
 office status
 office check
-office run-job daily
+~/.nix-profile/libexec/office-run-job daily
 ```
 
 ## Service ownership
 
 Office runs `opencode serve --service` in the foreground on the configured host
-and port. At startup it atomically updates `service.json` (0600) with the runtime
-password, address and discovery enabled. Project discovery uses the XDG config
-directory (`~/.config/opencode` by default). Generated profiles use
-`opencode-config` under `office.stateDir` with links to settings and skills.
-Other settings survive; turn off remote access before starting. OpenCode
-registers the listener and credential under XDG state. Protect both directories.
+and port. By default it atomically updates `service.json` (0600) under
+`${office.stateDir}/opencode-config` with the runtime password, address and
+discovery enabled. Other settings survive; turn off remote access before starting.
+
+With `office.opencode.projectConfig = true`, the launcher leaves the global
+`~/.config/opencode/service.json` (under XDG config) untouched. Before startup,
+provide a regular file owned by the server user with mode 0400 or 0600, remote
+access off, discovery enabled and the same password as `server.passwordSecret`.
+Keep both credentials in sync when rotating them. The launcher refuses to start
+if the global file is missing or the credential differs.
+
+OpenCode registers the listener and credential under XDG state. Protect both
+directories.
 Use one server per XDG profile and manage it through Office and systemd. Avoid
 `opencode service start/restart` and launching the TUI during downtime: upstream
 clients can start a separate service. Plain `opencode run` discovers a running
@@ -61,9 +68,9 @@ effects and check resumed subagents before sending more work.
 | `opencode.server.url`, `listen_host`, upgrade policy | `office.opencode.server.port`, `hostname` (default `127.0.0.1`), `afterUpgrade` (`hold` or `restart`). The probe always uses loopback. The server registers with the declared private password. Use `environment` for public settings only. |
 | `sync`, `opencode upgrade` | Select reviewed package/lock changes and switch. `office status` compares activated **desired**, **approved**, manager invocation (`units`) and OpenCode's response (`running`). Source edits are not visible until activation. There is no native self-updater. |
 | `up`, `up --upgrade` | `office up` approves the first definition and starts approved services; `office up --upgrade` also adopts changed definitions. `afterUpgrade = "restart"` does this for an already-running changed service during activation. |
-| `check` | `office check` compares recorded units with systemd, checks timers and probes desired OpenCode. `office ready [--timeout SECONDS]` checks only the authenticated server, including loaded skills, plugins and MCP. |
+| `check` | `office check` compares recorded units with systemd, checks timers and probes desired OpenCode. `office check --wait [--timeout SECONDS]` checks only the authenticated server, including loaded skills, plugins and MCP. |
 | `down`, `sync --release-machine` | `office down` stops schedules and removes approved services and roots. `office release` does that and drops the matching machine claim. Neither evaluates the owner project. Switch to an empty profile to withdraw Home Manager files, including inactive timer definitions. |
-| `Cron()`, `cron list`, `applied cron run ID` | Define `office.jobs.<id>`, read `.jobs` in `~/.local/share/office/current.json`, inspect `systemctl --user list-timers`, or use `office run-job ID`. |
+| `Cron()`, `cron list`, `applied cron run ID` | Define `office.jobs.<id>`, read `.jobs` in `~/.local/share/office/current.json`, inspect `systemctl --user list-timers`, or use `~/.nix-profile/libexec/office-run-job ID`. |
 
 For the former `env_commands`, set e.g.
 `office.opencode.server.envCommands.RUNTIME_USER = "id -un";`.
@@ -78,9 +85,15 @@ A generation carries the desired unit as data. Only the helper publishes the
 approved copy under `~/.config/systemd/user/`. It roots the store unit and
 transitive dependencies under `<stateDir>/approved/` and records them in
 `receipt.json`. Crashing or reloading the manager continues to use that copy.
-The server pins its configuration, executable and launch script. A hold does
-not freeze external credentials, workspace, mutable plugin data or profile
-tools. To rotate the password at an unchanged path, stop, rotate and start.
+The server pins its executable and launch script. By default, startup publishes
+the configuration and a held server keeps its approved readiness checks.
+With `projectConfig = true`, activation publishes the watched configuration.
+Readiness and status use the activated generation’s plugins, skills, MCP servers
+and timeout, including after rollback. The receipt keeps the launch settings.
+Changing modes requires a restart. For a held server, run `office down` before
+switching and `office up` afterwards. A hold leaves external credentials,
+workspace, mutable plugin data and profile tools live. To rotate the password
+at an unchanged path, stop, rotate and start.
 
 A verified receipt identifies a specific PID and invocation. A crash changes
 the invocation: run `office up` to verify again. OpenCode must report that PID,
@@ -113,7 +126,8 @@ Start uses the selected manifest before host units start. Shutdown follows host
 units. The old manifest is available through `OFFICE_MANIFEST` on withdrawal.
 Use the normal current manifest when that variable is unset. Stop from receipts
 without opening the source checkout. Standard output from `status` appears in
-`.providers.<id>`; exit nonzero on failure and explain it on stderr.
+`.providers.<id>` as a JSON object if the provider prints one, otherwise as text.
+Exit nonzero on failure and explain it on stderr.
 `office release` runs shutdown and clears delivered secret files before removing the matching claim.
 Restart activation follows plugin, seed, skill, shell and Home Manager file-change steps. A failed readiness check leaves the new unit unverified and retains the previous GC root until successful verification by `office up` or shutdown.
 
@@ -123,7 +137,7 @@ Home Manager owns the persistent timer and oneshot. An activation can switch
 the schedule of an already started office. `office up` enables scheduling after
 service checks. Unlike the legacy timers, enabled jobs also need the Office machine claim. `office down` clears the scheduling marker. Persistent timers
 can catch up for missed time. The oneshot refuses direct starts, including
-a duplicate start during a Home Manager switch. Use `office run-job ID` for
+a duplicate start during a Home Manager switch. Use `~/.nix-profile/libexec/office-run-job ID` for
 manual runs independent of the schedule.
 
 `command` is Bash source, stored publicly. Both triggers use the active

@@ -41,26 +41,26 @@ grep -x v1 "$root/identical"
 grep -x owner "$root/different"
 test ! -e "$root/notes/deleted"
 grep -x v2 "$store/$(jq -r '.receipts["notes/deleted"].sha256' "$receipt")"
-office seeds diff | grep -F 'pending notes/edit'
-office seeds diff notes/edit >"$HOME/diff"
+"$HOME/.nix-profile/libexec/office-seeds" diff | grep -F 'pending notes/edit'
+"$HOME/.nix-profile/libexec/office-seeds" diff notes/edit >"$HOME/diff"
 grep -x '+v2' "$HOME/diff"
 grep -x '+mine' "$HOME/diff"
 test "$(grep -cx -- '-v1' "$HOME/diff")" = 2
-office seeds diff identical | grep 'manual review'
+"$HOME/.nix-profile/libexec/office-seeds" diff identical | grep 'manual review'
 pass "untouched update, deleted receipt advances, two-sided pending diff and manual review"
-office seeds settle notes/edit
-office seeds diff | grep 'No seeds'
+"$HOME/.nix-profile/libexec/office-seeds" settle notes/edit
+"$HOME/.nix-profile/libexec/office-seeds" diff | grep 'No seeds'
 grep -x mine "$root/notes/edit"
 "$first/activate"
 grep -x v1 "$root/notes/auto"
 test ! -e "$root/notes/deleted"
 grep -x mine "$root/notes/edit"
-office seeds diff notes/edit | grep -x '+v1'
+"$HOME/.nix-profile/libexec/office-seeds" diff notes/edit | grep -x '+v1'
 pass "settle preserves edits; rollback tracks only untouched content"
 base=$(jq -r '.receipts["notes/edit"].sha256' "$receipt")
 cp "$receipt" "$HOME/saved"
 echo corrupt >"$store/$base"
-if office seeds settle notes/edit >"$HOME/error" 2>&1; then fail "settled corrupt base"; fi
+if "$HOME/.nix-profile/libexec/office-seeds" settle notes/edit >"$HOME/error" 2>&1; then fail "settled corrupt base"; fi
 grep 'corrupt stored seed' "$HOME/error"
 cmp "$HOME/saved" "$receipt"
 echo v2 >"$store/$base"

@@ -169,6 +169,7 @@ run() {
   local entry=$scenario
   if [[ $scenario == prepare-peer ]]; then entry=prepare; fi
   case $entry in
+    apply) set -- --network=none "$@" ;;
     prepare)
       if [[ $kind == warm ]] && docker run --rm --label office.run="$id" -v "$store:/nix:ro" "$image" test -f /nix/.office-dev-store; then
         set -- --user 1000:1000 -e HOME=/tmp -e USER=dev --tmpfs /src:uid=1000,gid=1000 "$@"

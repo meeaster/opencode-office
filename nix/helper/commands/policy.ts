@@ -16,7 +16,7 @@ import type { GitPolicy, Lock } from "../admission-git.ts"
 import { observer } from "../admission-observer.ts"
 import { archiveAuthority, publicationAge, refreshPublication } from "../admission-publication.ts"
 import { inputTree, nixOptions, ownerTree } from "../admission-nix.ts"
-import { observeImage } from "../admission-images.ts"
+import { admitImage, observeImage } from "../admission-images.ts"
 import type { Images } from "../admission-images.ts"
 
 interface Pin {
@@ -134,7 +134,7 @@ function recipeRelease(m: Admission, pin: Pin) {
 }
 
 // Only the reviewed manifest and fixed public API paths authorize metadata requests.
-async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: number, verify: boolean, observe: boolean) {
+async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: number, verify: boolean, observe: boolean, offline: boolean) {
   releaseURL(m, p)
   const known = m.releases[p.url]
   if (known && (sri(hash(known) ?? "") !== sri(hash(p) ?? "") || known.version !== p.version || known.releaseDate !== p.releaseDate)) {
@@ -145,7 +145,7 @@ async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: 
     const repo = `github:${git[1]}`
     const sources = m.policy.sources
     const policy = { ...m.policy, minimumReleaseAgeHours: gitHours, sources: { ...sources, flakes: [...sources.flakes, repo] } }
-    return gitAge({ ...m, policy }, repo, git[2], observe, verify, Date.now)
+    return gitAge({ ...m, policy }, repo, git[2], observe, verify, Date.now, offline ? offlineMetadata : undefined)
   }
   const gh = p.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\//)
   const h = hash(p) ?? ""
@@ -157,6 +157,7 @@ async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: 
     const authority = `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}`
     const file = join(m.stateDir, "admission", "assets", digest(JSON.stringify([p.url, hex])))
     const receipt = m.verified?.[p.url] ?? (existsSync(file) ? parse(readFileSync(file, "utf8")) : undefined)
+    if (offline && !receipt) { throw new Error("missing offline release receipt") }
     const evidence = verify || !receipt ? await assetEvidence(p.url, authority, hex, p.releaseDate) : receipt
     if (evidence.kind !== "github-release-api-time" || evidence.metadata !== authority ||
         evidence.hash !== hex || evidence.time !== p.releaseDate) { throw new Error("release metadata mismatch") }
@@ -184,14 +185,20 @@ async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: 
   return { ...eligible(evidence, hours, now), hash: hex }
 }
 
+async function offlineMetadata(): Promise<never> {
+  throw new Error("missing offline Git evidence")
+}
+
 export default async function policy(m: Admission, args: Array<string>) {
   const [op, dir] = args
   const admit = op === "admit"
   const flags = args.slice(admit ? 2 : 1)
+  const offline = flags.includes("--offline")
   const prefetch = flags.find(f => /^--before-prefetch=[\w.-]+$/.test(f))?.split("=")[1]
-  if ((prefetch && (!admit || !flags.includes("--json") || flags.includes("--screen"))) || (admit ? !dir || dir.startsWith("-") : op !== "check") ||
-      flags.some(f => f !== "--json" && !(prefetch && f === `--before-prefetch=${prefetch}`) && (!admit || !["--screen", "--verify-metadata"].includes(f)))) {
-    throw new Error("usage: office policy check [--json] | admit FLAKE-DIR[#PROFILE] [--json] [--verify-metadata] [--screen]")
+  if ((offline && (!admit || !dir?.includes("#") || prefetch || flags.includes("--verify-metadata"))) ||
+      (prefetch && (!admit || !flags.includes("--json") || flags.includes("--screen"))) || (admit ? !dir || dir.startsWith("-") : op !== "check") ||
+      flags.some(f => f !== "--json" && !(prefetch && f === `--before-prefetch=${prefetch}`) && (!admit || !["--screen", "--verify-metadata", "--offline"].includes(f)))) {
+    throw new Error("usage: office policy check [--json] | admit FLAKE-DIR[#PROFILE] [--json] [--verify-metadata | --offline] [--screen]")
   }
   const [directory, profile] = (dir ?? "").split("#")
   if (admit && dir.includes("#") && (!directory || !profile || !/^[A-Za-z0-9_-]+$/.test(profile) ||
@@ -269,7 +276,7 @@ export default async function policy(m: Admission, args: Array<string>) {
         }
       } else {
         if (p.source !== "upstream-release") { throw new Error("unapproved acquisition type") }
-        row(label, classes, await release(m, p, floor, dependencies, now, verify, admit))
+        row(label, classes, await release(m, p, floor, dependencies, now, verify, admit && !offline, offline))
       }
     }, p.source === "upstream-release" ? "declared-unverified" : "blocked")
     for (const [i, child] of (p.dependencies ?? []).entries()) { await pin(`${id} dependency ${i + 1}`, child, dependencies) }
@@ -301,10 +308,11 @@ export default async function policy(m: Admission, args: Array<string>) {
         }
         const tree = async (pending: boolean) => {
           if (!admit || !options || prefetch) { return }
-          const path = await inputTree(options, repo, lock.rev, lock.narHash, pending)
+          const path = await inputTree(options, repo, lock.rev, lock.narHash, pending || offline)
+          if (offline && !path) { throw new Error("locked input missing from offline store") }
           if (path) { trees.set(id, path) }
         }
-        const evidence = await gitAge(m, repo, lock.rev, admit, verify, Date.now).catch(async (error: unknown) => {
+        const evidence = await gitAge(m, repo, lock.rev, admit && !offline, verify, Date.now, offline ? offlineMetadata : undefined).catch(async (error: unknown) => {
           if (Pending.is(error)) {
             // Local inspection is optional until the age gate opens.
             try { await tree(true) } catch { throw error }
@@ -342,7 +350,8 @@ export default async function policy(m: Admission, args: Array<string>) {
             if (!trusted || Object.keys(r).length !== 2 || trusted.metadata !== r.metadata || trusted.releaseDate !== r.releaseDate) {
               throw new Error("modified or untrusted image receipt")
             }
-            row(prefix + image, classes, await observeImage({ ...m, policy: { ...m.policy, minimumReleaseAgeHours } }, image, verify))
+            const trustedImages = { ...m, policy: { ...m.policy, minimumReleaseAgeHours } }
+            row(prefix + image, classes, offline ? admitImage(trustedImages, image) : await observeImage(trustedImages, image, verify))
           }, "declared-unverified")
         }
         if (!prefix && Object.keys(m.imageLedger ?? {}).some(image => !Object.hasOwn(records, image))) {
@@ -416,7 +425,7 @@ export default async function policy(m: Admission, args: Array<string>) {
               return
             }
             if (provenance.source === "local" && inputs[id]) {
-              await gitAge({ ...m, policy: { ...m.policy, minimumReleaseAgeHours: required } }, source(inputs[id]), inputs[id].rev, inputs[id].type === "git", false, Date.now)
+              await gitAge({ ...m, policy: { ...m.policy, minimumReleaseAgeHours: required } }, source(inputs[id]), inputs[id].rev, !offline && inputs[id].type === "git", false, Date.now, offline ? offlineMetadata : undefined)
               return
             }
             const p = parsePin(provenance)
@@ -450,7 +459,7 @@ export default async function policy(m: Admission, args: Array<string>) {
           await check(id, async () => {
             const leaf = matches.get(request.url)
             if (!leaf) { throw new Error("missing selected fixed output") }
-            const evidence = await stage(m, request, hours, leaf.path, settings, verify)
+            const evidence = await stage(m, request, hours, leaf.path, settings, verify, offline)
             verifiedTools.add(id)
             row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
           })
@@ -559,7 +568,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   })
   const traffic = {
     metadata: "Git observations and publication queries are metadata only, not screened downloads",
-    downloads: flags.includes("--screen") ? "cold package downloads via Socket Firewall when eligible" :
+    downloads: offline ? "offline: local inputs and receipts only" : flags.includes("--screen") ? "cold package downloads via Socket Firewall when eligible" :
       profile ? "eligible locked input trees and verified selected tool payloads" : admit ? "eligible locked input trees may be prefetched; no release or package downloads" : "no artifact downloads; screened records describe exact bytes at admission",
   }
   const ok = !reasons.length

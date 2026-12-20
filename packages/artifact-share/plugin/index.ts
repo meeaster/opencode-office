@@ -4,8 +4,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Option, Ref, Schema } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
+import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import { packageFolderOf } from "@office/core/sdk/applied-settings";
+
+const guidance = "`artifacts/` holds only folders the user asked to share or publish. They may become public. Never put effort hubs, plans, evidence, checkouts or worker output there. Use `scratch/` for working files. Follow the `share-artifact` skill.";
 
 class ArtifactShareFileError extends Schema.TaggedError<ArtifactShareFileError>()("ArtifactShareFileError", {
   path: Schema.String,
@@ -40,6 +43,7 @@ const readSkill = Effect.fn("artifact-share.readSkill")(function* (path: string)
 
 /** The host domains and methods this plugin calls: OpenCode passes the whole `Plugin.Context`, a test only these. */
 export interface Host {
+  readonly session: Pick<SessionDomain, "hook"> & { readonly instructions: { readonly entry: Pick<SessionDomain["instructions"]["entry"], "put"> } };
   readonly skill: Pick<SkillDomain, "transform">;
 }
 
@@ -63,5 +67,14 @@ export default Plugin.define({
         editor.add(skill.value);
       }
     });
+
+    const attached = new Set<string>();
+
+    yield* ctx.session.hook("prompt", ({ sessionID }) => attached.has(sessionID)
+      ? Effect.void
+      : ctx.session.instructions.entry.put({ sessionID, key: "artifact-share", value: guidance }).pipe(
+        Effect.andThen(Effect.sync(() => attached.add(sessionID))),
+        Effect.catch(error => Effect.logError(`artifact-share plugin: cannot add publishing guidance: ${String(error)}`)),
+      ));
   }),
 });

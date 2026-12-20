@@ -19,7 +19,7 @@ The tools are the `doop` MCP server's. When there are none, the office has no ag
 
 1. Open Doop at the address below and sign up, or sign in if they already have an account.
 2. Under **Settings → Agent keys**, create a key named after the office.
-3. In their own terminal, from the office, run `office secrets set design DOOP_AGENT_KEY` and paste the key at its hidden prompt. It is stored encrypted in `secrets/provided/design.enc.json`, which they commit.
+3. In their own terminal, from the office, run `office secrets set design DOOP_AGENT_KEY` and paste the key at its hidden prompt. Commit the encrypted `design.enc.json` in the directory configured by `office.secretStore.directory` (default `secrets/provided`).
 
 Don't run that command for them, and never ask the user to paste the key into the conversation.
 

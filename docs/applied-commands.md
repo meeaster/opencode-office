@@ -20,7 +20,7 @@ After admission and activation, inspect the installed job and timer:
 ```sh
 jq -r '.jobs | keys[]' ~/.local/share/office/current.json
 systemctl --user list-timers
-office run-job daily
+~/.nix-profile/libexec/office-run-job daily
 ```
 
 The last command runs the job immediately. Check its effects before repeating.

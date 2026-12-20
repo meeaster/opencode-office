@@ -6,7 +6,7 @@ import type { Manifest } from "../runtime.ts"
 
 type Entry = { generate: "hex" | "base64" | null; prefix: string; bytes: number; file: boolean; pattern: string }
 export interface Vault extends Manifest {
-  secretStore?: { entries: Record<string, Entry>; identity: string; recipients: Array<string> }
+  secretStore?: { directory?: string; entries: Record<string, Entry>; identity: string; recipients: Array<string> }
 }
 
 export function atomic(path: string, data: string | Buffer) {
@@ -129,7 +129,7 @@ function location(m: Vault, key: string) {
     throw new Error("expected owner.NAME")
   }
   const [owner, name] = key.split(".")
-  return { name, path: join(m.dir, "secrets/provided", `${owner}.enc.json`) }
+  return { name, path: join(m.dir, config(m).directory ?? "secrets/provided", `${owner}.enc.json`) }
 }
 
 export async function value(m: Vault, key: string) {

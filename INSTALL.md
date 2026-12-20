@@ -60,5 +60,5 @@ and `office check`. An existing deployment needs a separate
 Add modules incrementally. For upstream tools, follow the
 [first-lock procedure](docs/nix/updates.md#first-lock-or-changed-selection)
 before repeating admission. Provision runtime credentials separately. Use
-`office up` for approved services and `office ready` for a managed OpenCode
+`office up` for approved services and `office check --wait` for a managed OpenCode
 server. Review [service holds](docs/nix/lifecycle.md) before any upgrade.

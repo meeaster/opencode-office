@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { summary } from "../ui.ts"
 import { observe } from "../runtime.ts"
-import { liveUnits, providers, records } from "../lifecycle.ts"
+import { liveUnits, providers, readinessServer, records } from "../lifecycle.ts"
 
 import { join } from "node:path"
 import { object, parse } from "../admission-json.ts"
@@ -45,7 +45,7 @@ export default async function (manifest: Office) {
   const approved = records(manifest)
   const state = manifest.stateDir + "/updates/"
   const last = existsSync(state + "last.json") ? parse(readFileSync(state + "last.json", "utf8")) : null
-  const server = approved.opencode?.server ?? opencode
+  const server = approved.opencode ? readinessServer(manifest, "opencode", approved.opencode) ?? opencode : opencode
   const running = server
     ? await observe(server).catch((error: unknown) => ({ unavailable: String(error) }))
     : null

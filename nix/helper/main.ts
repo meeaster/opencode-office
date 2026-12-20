@@ -1,40 +1,57 @@
-import { readdirSync } from "node:fs"
-import { homedir } from "node:os"
-import { join } from "node:path"
-import { start, finish } from "./ui.ts"
+import { object, string } from "./admission-json.ts"
+import { handle, path, run } from "./entry.ts"
+import usage from "./usage.json"
 
-const commands = join(import.meta.dir, "commands")
-const files = readdirSync(commands).filter((file) => file.endsWith(".ts"))
-const argv = Bun.argv.slice(2)
-if (argv[0] === "--verbose") {
-  process.env.OFFICE_VERBOSE = "1"
-  argv.shift()
-}
-const [name, ...args] = argv
-if (["update", "policy", "up", "down", "check", "status"].includes(name) && args.includes("--verbose")) {
-  process.env.OFFICE_VERBOSE = "1"
-  args.splice(args.indexOf("--verbose"), 1)
-}
-const path = process.env.OFFICE_MANIFEST ?? join(homedir(), ".local/share/office/current.json")
+const builtins = new Map(Object.entries({ ...usage.Core, ...usage.Maintenance }))
 
-function isCommand(value: unknown): value is { default(manifest: unknown, args: Array<string>): Promise<void> } {
-  return !!value && typeof value === "object" && "default" in value && typeof value.default === "function"
+function help(commands: ReturnType<typeof object>) {
+  const names = Object.keys(commands).sort()
+  const width = Math.max(...names.map(name => name.length))
+  return [
+    "Usage: office [--verbose] <command> [options]",
+    "", "Core:", "  " + Object.keys(usage.Core).join("  "),
+    "", "Maintenance:", "  " + Object.keys(usage.Maintenance).join("  "),
+    "", "Modules:",
+    ...names.map(name => `  ${name.padEnd(width)}  ${string(object(commands[name]).description)}`),
+    ...(names.length ? [] : ["  (none enabled)"]),
+  ].join("\n")
 }
 
-try {
-  if (!files.includes(`${name}.ts`)) {
-    throw new Error(`usage: office ${files.map((file) => file.slice(0, -3)).join("|")} ...`)
+await handle(async () => {
+  const argv = Bun.argv.slice(2)
+  if (argv[0] === "--verbose") {
+    process.env.OFFICE_VERBOSE = "1"
+    argv.shift()
   }
-  const manifest: unknown = await Bun.file(path).json()
-  const command: unknown = await import(join(commands, `${name}.ts`))
-  if (!isCommand(command)) {
-    throw new Error(`invalid office command: ${name}`)
+  const [name, ...args] = argv
+  const file = Bun.file(path)
+  if (builtins.has(name)) {
+    if (args.includes("--verbose")) {
+      process.env.OFFICE_VERBOSE = "1"
+      args.splice(args.indexOf("--verbose"), 1)
+    }
+    if (args.includes("--help")) {
+      process.stdout.write(`Usage: office ${name} ${builtins.get(name)}`.trimEnd() + "\n")
+      return
+    }
+    return run(name, args, await file.json())
   }
-  start(name, args, manifest)
-  await command.default(manifest, args)
-} catch (error) {
-  process.stderr.write(`office: ${error instanceof Error ? error.message : String(error)}\n`)
-  process.exitCode = 1
-} finally {
-  finish()
-}
+
+  const showHelp = name === "--help" || name === "help"
+  const manifest = showHelp && !await file.exists() ? {} : object(await file.json())
+  const commands = object(object(manifest.cli ?? {}).commands ?? {})
+  if (showHelp && !args.length) {
+    process.stdout.write(help(commands) + "\n")
+    return
+  }
+  if (!Object.hasOwn(commands, name)) { throw new Error(help(commands)) }
+  const executable = string(object(commands[name]).executable)
+  if (!executable.startsWith("/nix/store/") || executable.split("/").includes("..")) {
+    throw new Error(`expected a Nix store executable for ${name}`)
+  }
+  const child = Bun.spawn([executable, ...args], {
+    env: { ...process.env, OFFICE_MANIFEST: path, OFFICE_ROOT: string(manifest.dir) },
+    stdin: "inherit", stdout: "inherit", stderr: "inherit",
+  })
+  process.exitCode = await child.exited
+})

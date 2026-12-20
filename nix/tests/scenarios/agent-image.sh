@@ -47,6 +47,11 @@ cmp skill/SKILL.md "$HOME/state/work/welcome.md"
 test -L "$HOME/state/work/.agents/skills/ticker"
 cmp "$config/skills/ticker/SKILL.md" "$HOME/state/work/.agents/skills/ticker/SKILL.md"
 pass "OCI stream builds; repeated startup delivers config targets, seeds and skill links on the volume"
+sed -i '/scratch.enable/a\    opencode.projectConfig = true;' bot.nix
+prepare=$(build_output prepare)
+"$prepare"
+cmp "$(build_output config)/opencode.json" "$HOME/state/office/opencode-config/opencode.json"
+pass "project mode publishes the same external config during image preparation"
 sed -i '/scratch.enable/a\    secretStore.enable = true;' bot.nix
 if build_output image >error 2>&1; then fail "image accepted host secretStore"; fi
 grep -F 'office.lib.ociImage: office.secretStore' error

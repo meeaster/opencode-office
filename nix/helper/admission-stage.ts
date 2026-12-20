@@ -77,7 +77,7 @@ export function npmReceipt(state: string, url: string, hash: string) {
 }
 
 export async function stage(m: { stateDir: string; admissionBin?: string }, request: Request,
-  hours: Age, path: string, options: Array<string>, refresh: boolean) {
+  hours: Age, path: string, options: Array<string>, refresh: boolean, offline = false) {
   const { hash, url } = request
   const recipe = object(request.recipe)
   const pin = object(request.pin)
@@ -94,6 +94,7 @@ export async function stage(m: { stateDir: string; admissionBin?: string }, requ
       return r
     }
   }
+  if (offline) { throw new Error("missing offline tool payload or screening receipt") }
   const dir = mkdtempSync(join(tmpdir(), "office-tool-"))
   const file = join(dir, "source")
   try {

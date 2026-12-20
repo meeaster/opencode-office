@@ -1,3 +1,4 @@
+import { parse } from "./admission-json.ts"
 import { runNix } from "./ui.ts"
 import { nixOptions } from "./admission-nix.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
@@ -103,6 +104,14 @@ function inspect(m: Manifest, id: string, approved?: Approval) {
   return state
 }
 
+export function readinessServer(m: Manifest, id: string, approved: Approval) {
+  const server = approved.server
+  const next = m.opencode
+  // Project config is published on activation, even when the launch unit stays identical.
+  if (id !== "opencode" || !server || !next || server.configSource || next.configSource) { return server }
+  return { ...server, expect: next.expect, readinessTimeout: next.readinessTimeout }
+}
+
 async function verify(m: Manifest, id: string, approved: Approval, previous?: string) {
   const before = inspect(m, id, approved)
   const pid = Number(before.MainPID)
@@ -110,7 +119,8 @@ async function verify(m: Manifest, id: string, approved: Approval, previous?: st
   if (before.ActiveState !== "active" || !(pid > 1) || !invocation || invocation === previous) {
     throw new Error(`${id}: no new active invocation`)
   }
-  if (approved.server && (await ready(approved.server)).pid !== pid) {
+  const server = readinessServer(m, id, approved)
+  if (server && (await ready(server)).pid !== pid) {
     throw new Error(`${id}: answering PID differs from MainPID`)
   }
   const after = inspect(m, id, approved)
@@ -123,7 +133,7 @@ async function verify(m: Manifest, id: string, approved: Approval, previous?: st
 // Provider programs receive the same recorded OFFICE_MANIFEST as the caller.
 // Status must stay a single JSON document even when a provider is unavailable.
 export function providers(m: Manifest, action: "up" | "down" | "status" | "check" | "withdraw", mode?: string, keep?: Manifest["lifecycle"]) {
-  const results: Record<string, string | { unavailable: string }> = {}
+  const results: Record<string, string | ReturnType<typeof parse>> = {}
   for (const [id, program] of Object.entries(m.lifecycle)) {
     if (keep && Object.hasOwn(keep, id)) { continue }
     const args = mode === "--upgrade" ? [action, mode] : [action]
@@ -133,7 +143,15 @@ export function providers(m: Manifest, action: "up" | "down" | "status" | "check
     if (!result.success) {
       if (action !== "status") { throw new Error(`${id}: ${action} failed`) }
       results[id] = { unavailable: `${id} status failed` }
-    } else if (action === "status") { results[id] = result.stdout?.toString().trim() ?? "" }
+    } else if (action === "status") {
+      const text = result.stdout?.toString().trim() ?? ""
+      results[id] = text
+      if (text.startsWith("{")) {
+        try {
+          results[id] = parse(text)
+        } catch { /* Plain text providers may also start with a brace. */ }
+      }
+    }
   }
   return results
 }
@@ -209,7 +227,7 @@ function checkTimers(m: Manifest) {
         : id === "office-update"
         ? lines.includes("ExecStart=%h/.local/share/office/update-job") &&
           realpathSync(join(homedir(), ".local/share/office/update-job")) === m.updateLauncher
-        : lines.some(line => line.startsWith("ExecStart=") && line.endsWith(` run-job ${id} --timer ${program}`))
+        : lines.some(line => line.startsWith("ExecStart=") && line.endsWith(`/libexec/office-run-job ${id} --timer ${program}`))
       if (!current) { throw new Error(`${unit}: schedule or launch command differs from the activated job`) }
     }
   }
@@ -244,7 +262,15 @@ export async function check(m: Manifest) {
   checkTimers(m)
 }
 
-type Withdrawal = Pick<Manifest, "stateDir" | "name" | "services" | "lifecycle"> & { jobPrograms: Record<string, string> }
+type Withdrawal = Pick<Manifest, "stateDir" | "name" | "services" | "lifecycle" | "opencode"> & { jobPrograms: Record<string, string> }
+
+export function guardProjectConfig(m: Manifest, next: Withdrawal, approved = records(m).opencode) {
+  if (!approved?.server || !next.opencode || !!approved.server.configSource === !!next.opencode.configSource) { return }
+  const desired = next.services.opencode
+  if (desired?.afterUpgrade === "restart" && desired.unit !== approved.unit &&
+      inspect(m, "opencode", approved).ActiveState === "active") { return }
+  throw new Error("opencode: changing projectConfig requires a restart; run office down before switching, then office up")
+}
 
 export function withdrawal(input: unknown): input is Withdrawal {
   return object(input) && typeof input.stateDir === "string" && typeof input.name === "string" &&
@@ -257,6 +283,7 @@ export async function down(m: Manifest, next?: Withdrawal) {
   if (next && !existsSync(m.machine.claim)) { return }
   if (!Object.keys(approvals).length && !Object.keys(m.lifecycle).length && !existsSync(marker(m))) { return }
   await claim(m)
+  if (same && process.env.OFFICE_UPDATE_ROLLBACK !== "1") { guardProjectConfig(m, next, approvals.opencode) }
   const failures: Array<string> = []
   if (existsSync(marker(m))) {
     const previous: unknown = JSON.parse(readFileSync(marker(m), "utf8"))
@@ -321,7 +348,7 @@ export async function snapshotServices(m: Manifest, backup: string, options: Arr
 }
 
 export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnType<typeof snapshotServices>>,
-  rollback: boolean, options: Array<string>) {
+  rollback: boolean, options: Array<string>, restart: ReadonlyArray<string> = []) {
   if (m.machine.managing) { await claim(m) }
   const approvals = records(m)
   const pending: Array<string> = []
@@ -333,11 +360,12 @@ export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnTyp
     const state = inspect(m, id, current)
     const active = state.ActiveState === "active"
     const expected = snapshot.active[id]
-    const replace = !rollback && expected && desired.afterUpgrade === "restart"
+    const renew = !!expected && restart.includes(id)
+    const replace = !rollback && expected && (renew || desired.afterUpgrade === "restart")
     const target: Approval = replace ? { unit: desired.unit, server: id === "opencode" ? m.opencode : undefined } : { ...old }
     const changed = current.unit !== target.unit
     if (!rollback && (current.unit !== old.unit || !!expected !== active)) { throw new Error(`${id}: service changed during update`) }
-    if (changed || active !== !!expected) { protectCaller(Number(state.MainPID), unit, state.InvocationID) }
+    if (renew || changed || active !== !!expected) { protectCaller(Number(state.MainPID), unit, state.InvocationID) }
     if (changed) {
       for (const path of [target.unit, ...(target.retained ?? [])]) {
         await retain(...options, "--realise", path, "--add-root", root(m, path))
@@ -350,8 +378,8 @@ export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnTyp
       inspect(m, id, target)
     }
     if (expected) {
-      if (changed || !active) { ctl("restart", unit) }
-      target.verified = await verify(m, id, target, changed ? state.InvocationID : undefined)
+      if (renew || changed || !active) { ctl("restart", unit) }
+      target.verified = await verify(m, id, target, changed || renew ? state.InvocationID : undefined)
     } else if (active) { ctl("stop", unit) }
     approvals[id] = target
     save(m, approvals)

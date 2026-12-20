@@ -40,7 +40,6 @@ let
   generation = builtins.unsafeDiscardStringContext (builtins.baseNameOf "${plan}");
   applied = "${o.stateDir}/applied/${generation}";
   run = "${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${./apply.mjs} ${plan}";
-  helper = pkgs.callPackage ../../pkgs/office.nix {};
   # Rune confines icon and module paths to each plugin's own directory.
   desktopPlugins = pkgs.runCommand "office-rune-plugins" {} (''
     mkdir -p "$out"
@@ -55,7 +54,6 @@ in {
     corePatches = mkOption { type = types.attrsOf types.lines; default = {}; };
     bundles = mkOption { type = types.attrsOf bundle; default = {}; };
     overlayRevision = mkOption { type = types.ints.unsigned; default = 0; };
-    windowsAppData = mkOption { type = types.nullOr (types.strMatching "/.+"); default = null; };
     desktopPlugins = mkOption { type = types.attrsOf types.path; default = {}; };
     integration = {
       enable = lib.mkEnableOption "OpenCode authoring skills and skill filters";
@@ -74,7 +72,8 @@ in {
         { assertion = lib.length (lib.unique (lib.mapAttrsToList (_: b: b.id) plugins)) == lib.length (lib.attrNames plugins);
           message = "OpenCode bundle IDs must be unique"; }
       ];
-      home.activation.officePlugins = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      # Materialize plugins before activation publishes any watched configuration.
+      home.activation.officePlugins = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" "officeWithdraw" ] ''
         ${if cfg.bundles == {} && cfg.serviceSettings == {} then ''
           if [[ -f ${lib.escapeShellArg "${o.stateDir}/applied/current.json"} ]]; then run ${run}; fi
         '' else "run ${run}"}
@@ -92,20 +91,29 @@ in {
       office.checks.plugins = "${run} check";
     })
     (lib.mkIf (cfg.bundles != {}) {
-      # Root all plugin and asset inputs in the held unit's closure.
-      office.opencode.environment.OFFICE_PLUGIN_PLAN = "${plan}";
+      # Activation and checks root the plan in each Home Manager generation.
       office.agent.plugins = lib.mapAttrs' (name: b: lib.nameValuePair b.id {
         opencode.source = "${applied}/${name}";
       }) plugins;
     })
     (lib.mkIf cfg.enable {
-      office.manifest.desktopPlugins = {
-        source = "${desktopPlugins}";
-        dataHome = config.xdg.dataHome;
-        inherit (cfg) windowsAppData;
+      office.windows.installs = lib.mkIf o.windows.enable {
+        rune = {
+          kind = "sync";
+          adapter = "rune";
+          source = desktopPlugins;
+          target = { root = "roaming"; path = "rune-opencode.stable/plugins"; };
+        };
+        opencode = lib.mkIf cfg.windowsDesktop {
+          kind = "installer";
+          adapter = "opencode";
+          source = "https://github.com/anomalyco/opencode/releases/download";
+          version = lib.getVersion o.tools.opencode.package;
+          target = { root = "local"; path = "Programs/OpenCode"; };
+        };
       };
       home.activation.officeDesktopPlugins = lib.hm.dag.entryAfter [ "officeClaim" ] ''
-        run env OFFICE_MANIFEST=${o.manifestFile} ${helper}/bin/office opencode-desktop sync-plugins
+        run ${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${../../helper}/desktop-plugins.ts ${o.name} ${desktopPlugins} ${lib.escapeShellArg config.xdg.dataHome}
       '';
     })
   ];

@@ -14,6 +14,7 @@ let
     run() { "$@"; }
     ${c.home.activation.officeSeeds.data}
     ${c.home.activation.officePlugins.data}
+    ${lib.optionalString o.opencode.projectConfig c.home.activation.officeOpenCodeConfig.data}
     ${c.home.activation.officeSkills.data}
   '';
   start = pkgs.writeShellScript "office-${o.name}-start" ''

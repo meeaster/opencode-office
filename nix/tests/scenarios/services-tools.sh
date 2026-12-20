@@ -18,7 +18,7 @@ activate
 for tool in aws sam cdk twg actionlint zizmor act shellcheck pup; do "$tool" --version; done
 pass "real provider tool versions"
 cfg=$(jq -r .opencodeConfig "$MANIFEST")
-jq -e '.mcp.atlassian.type=="remote" and .mcp.datadog.url=="https://mcp.datadoghq.com/v1/mcp?toolsets=core,apm" and (.plugins|length)==4' "$cfg/opencode.json"
+jq -e '.mcp.servers.atlassian.type=="remote" and .mcp.servers.datadog.url=="https://mcp.datadoghq.com/v1/mcp?toolsets=core,apm" and (.plugins|length)==4' "$cfg/opencode.json"
 for s in floci twg twg-jira twg-confluence; do test -s "$cfg/skills/$s/SKILL.md"; done
 jq -e '.executor.apps|keys == ["chatgpt-apps","doop","github"]' "$MANIFEST"
 floci=$(jq -r .compose.services.floci.source "$MANIFEST")

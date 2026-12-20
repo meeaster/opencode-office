@@ -1,6 +1,7 @@
 # Nix edition
 
-- Auto-discovery: modules at `modules/<name>/default.nix`, derivations at `pkgs/<name>.nix`, helper verbs at `helper/commands/<verb>.ts`, Bash scenarios at `tests/scenarios/<name>.sh`. Reuse runtime assets in place.
+- Auto-discovery: modules at `modules/<name>/default.nix`, derivations at `pkgs/<name>.nix`, Bash scenarios at `tests/scenarios/<name>.sh`. Reuse runtime assets in place.
+- Register module commands through `office.cli.commands.<name>` under the same guard as the feature. Only `helper/usage.json` declares built-in commands. Keep activation and timer entry points in `libexec`.
 - Register options on import. Guard contributions with `mkIf`. Keep standalone features and warn when an optional consumer is absent; assert required consumers with the module name and fix.
 - Only public values and runtime path strings enter Nix. Keep secrets, identities and private overlays outside the store and flake.
 - Home Manager owns job timers and oneshots. Deliver held units as data; only the helper publishes approved definitions and roots.

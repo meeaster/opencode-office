@@ -18,7 +18,7 @@ let
     cd ${lib.escapeShellArg o.dir}
     ${if job.command == null then "" else job.command}
   '';
-  launch = id: "${helper}/bin/office run-job ${id} --timer ${program id jobs.${id}}";
+  launch = id: "${helper}/libexec/office-run-job ${id} --timer ${program id jobs.${id}}";
   # Keep the updater unit byte-identical across switches: sd-switch can stop
   # a changed oneshot while it is still activating its own replacement.
   updateLauncher = pkgs.writeShellScript "office-update-job" ''
@@ -58,7 +58,7 @@ in {
     systemd.user.services = units (id: _: {
       Unit = {
         Description = "Office job ${id}";
-        # Only a timer may start the oneshot. Manual runs use office run-job.
+        # Only a timer may start the oneshot. Manual runs use the same libexec launcher.
         RefuseManualStart = true;
         X-RestartIfChanged = false;
       };

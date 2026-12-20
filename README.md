@@ -23,13 +23,13 @@ shared skills and plugins. Agents are optional.
 | Task | Command |
 | --- | --- |
 | Inspect the active configuration and services | `office status --json` |
-| Check the installation or probe a managed server | `office check` · `office ready` |
+| Check the installation or probe a managed server | `office check` · `office check --wait` |
 | Inspect eligible updates | `office update --check` |
 | Stage, admit, build, switch and verify | `office update` |
 | Adopt held changes from an independent terminal | `office up --upgrade` |
-| Reconcile working checkouts | `office workspace sync` |
-| Install the selected Windows OpenCode client from WSL | `office opencode-desktop` |
-| Restore selected Rune plugins | `office opencode-desktop sync-plugins` |
+| Reconcile working checkouts | `office repos sync` |
+| Install the selected Windows OpenCode client from WSL | `office up --upgrade` ([Windows setup](docs/nix/windows.md#windows-profile-delivery)) |
+| Restore selected Rune plugins | Reactivate the Home Manager profile |
 
 Interactive commands use Clack-style progress on stderr. For automation use
 supported JSON modes such as `office update --check --json`. Set

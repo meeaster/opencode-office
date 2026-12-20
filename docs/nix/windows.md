@@ -23,7 +23,7 @@ office.browser = { enable = true; agentBrowserTools = "all"; browse = true; };
 office.baku = { enable = true; wslHip = true; };
 ```
 
-The MCP commands and skills go through `office.agent`. For `office ready`, also [configure a managed server and password file](README.md#start-with-no-agents). Select Windows-only servers only where they can start: absent interop now produces an explicit failure instead of silently omitting the MCP. After a profile change, restart an interactive agent or approve the changed server generation with `office up --upgrade` from an outside terminal. A running agent no longer watches a mutable tools link. Disable a module and switch to remove its launchers and contributions. This does not undo external app settings, remove Windows files or terminate already running apps.
+The MCP commands and skills go through `office.agent`. For `office check --wait`, also [configure a managed server and password file](README.md#start-with-no-agents). Select Windows-only servers only where they can start: absent interop now produces an explicit failure instead of silently omitting the MCP. After a profile change, restart an interactive agent or approve the changed server generation with `office up --upgrade` from an outside terminal. A running agent no longer watches a mutable tools link. Disable a module and switch to remove its launchers and contributions. This does not undo external app settings, remove Windows files or terminate already running apps.
 
 ## Commands and settings
 
@@ -37,16 +37,66 @@ The MCP commands and skills go through `office.agent`. For `office ready`, also 
 | `Baku({wsl_hip})` | `office.baku.wslHip`. Nix Office supports Linux Blender only; the legacy `windows_blender` and `hip_device` settings are withdrawn. `ba`, `baku` and `style-pack` move together. With `wslHip` enabled, activation renders a Cycles test **before** replacing the profile; failing stops the switch. The ROCm environment applies only to `ba`. Switch with it false to restore standard `ba`. Shut down old sessions with `ba session.shutdown` before testing a changed backend. |
 | `Desktop({port,system_llvm,runeSource})`, `office desktop …` | `office.desktop.port` defaults to 47831. Nix supplies LLVM, Clang, LLD, cargo-xwin and the pinned Rune source (override `runeSource` only with reviewed public source). Use `office-desktop workspace`, `serve`, `check`, `build`, `open`, `uninstall`. Build and Windows install are explicit, not part of `office up`. Close the window and uninstall before disabling or moving the office. |
 
+## Windows profile delivery
+
+`office.windows.enable` defaults to `false`. Enable it before contributing
+`office.windows.installs.<name>`. For OpenCode, select:
+
+```nix
+office.windows.enable = true;
+office.opencode = { enable = true; windowsDesktop = true; };
+```
+
+Switch the profile. Activation syncs [Rune plugins](agents.md) after the machine
+claim. Run `office status | jq .providers.windows` and `office check` to inspect
+the result. From an outside terminal run `office up --upgrade` to install or
+update executables and installers **and approve pending service upgrades**.
+Plain `office up` leaves Windows apps alone. Close a `held` app and retry;
+Office never kills it. Missing, held and drifted installations fail `office check`.
+Without a Windows host the provider reports `unavailable` and skips the work.
+
+Targets have `root = "roaming"` or `"local"` and a relative, slash-separated
+`path`. Windows PowerShell and `wslpath` locate the profile. To sync via an
+existing mounted directory without interop, set `office.windows.appData`
+(Roaming, replacing `office.opencode.windowsAppData`) or `office.windows.localAppData`
+(Local). Missing mounts are skipped. Use separate, non-overlapping destinations.
+
+```nix
+office.windows.installs = {
+  templates = {
+    kind = "sync";
+    source = ./templates;
+    target = { root = "roaming"; path = "Example/Templates"; };
+  };
+  viewer = {
+    kind = "executable";
+    source = ./reviewed/viewer.exe;
+    version = "1.2.0";
+    target = { root = "local"; path = "Programs/Viewer/viewer.exe"; };
+  };
+};
+```
+
+A sync source is a directory of ordinary files. Activation replaces and
+withdraws only directories marked `.office-owner` for this office. The `rune`
+adapter manages individual plugin directories under a shared parent. Reactivate
+with the mount available to retry sync. Keep credentials outside these sources.
+An executable source is an already built, reviewed artifact. Office checks
+its SHA-256 against the selected file, stages replacements alongside it and
+keeps an adjacent ownership marker. Removal is manual. This does not build
+Office Desktop or manage its connection, shortcuts or launcher.
+
 ## OpenCode Windows client
 
-Set `office.opencode.enable = true;` and `office.opencode.windowsDesktop = true;`,
-switch, then run `office opencode-desktop` in WSL with Windows interop and
-`/mnt/c` available. The helper checks the current user's uninstall entry
-before doing any network work. Existing installations update themselves.
+`office.opencode.windowsDesktop` contributes the supported `installer` adapter,
+`opencode`. It compares the HKCU uninstall entry's `DisplayVersion` exactly
+with the activated CLI version. The vendor updater remains enabled; a newer
+registered version also counts as drift. Review the selection before retrying.
 
-For a first install it selects the x64 or ARM64 Windows asset from the
-[official release](https://github.com/anomalyco/opencode/releases) matching
-the activated CLI version. Both release and asset must meet the policy age
+For a missing or mismatched version the explicit upgrade selects the x64 or
+ARM64 Windows asset from the allowlisted
+[official release](https://github.com/anomalyco/opencode/releases).
+Both release and asset must meet the policy age
 (at least 72 hours). Windows verifies the GitHub SHA-256 and Anomaly Innovations
 Authenticode signature before running `/S /currentuser`. The helper removes
 the temporary download and checks the registered version. Manage removal in
@@ -119,7 +169,7 @@ Run on a disposable authorized Windows host with the above settings, never in a 
   ```
 
   Verify the shortcut, page navigation, refresh, theme persistence and window replacement, then close and run `office-desktop uninstall`. The Linux checks cover workspace assembly, API and events. Check the six built-in pages with real data, especially context detail and review/run history. Native rendering, real logins and live provider data are unverified.
-- On an unlocked desktop: `agent-desktop --version && office ready`; in a fresh session call `desktop_status` and snapshot a test window. `hex --version && office-hex apply && office-hex check && office ready`; verify dictation and `list_meetings` with disposable data.
+- On an unlocked desktop: `agent-desktop --version && office check --wait`; in a fresh session call `desktop_status` and snapshot a test window. `hex --version && office-hex apply && office-hex check && office check --wait`; verify dictation and `list_meetings` with disposable data.
 - `browse pair && browse status`; open a disposable tab through the extension, restart the relay and repeat. With `deadbolt` selected run `office-deadbolt register && office-deadbolt check` and load the printed unpacked extension directory in Windows Chrome.
 - With `systemChrome` selected, provision the [Ubuntu prerequisites and update policy](../../packages/browser/system/google-chrome.toml) with the host administrator. From the collection checkout run `AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable bash packages/browser/scripts/verify-system-chrome.sh` to verify the launched process and a headless page read.
 - On supported AMD hardware switch with `wslHip = true`, then run `office check`. From the collection checkout run `bash nix/modules/baku/probe.sh "$(command -v ba)"` to repeat just the isolated HIP render. A zero exit requires a nonempty PNG and the HIP result. Disable the switch, reactivate, then check `ba --version` and a CPU render.

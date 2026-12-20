@@ -43,7 +43,7 @@ in {
     };
     office.agent.skills = lib.mkIf (cfg.twg && cfg.skills) (lib.genAttrs [ "twg" "twg-jira" "twg-confluence" ]
       (id: { source = "${skills}/skills/${id}"; }));
-    office.opencode.settings.mcp.atlassian = lib.mkIf (config.office.opencode.enable && cfg.opencodeMcp) {
+    office.opencode.settings.mcp.servers.atlassian = lib.mkIf (config.office.opencode.enable && cfg.opencodeMcp) {
       type = "remote"; url = "https://mcp.atlassian.com/v2/mcp";
     };
   };

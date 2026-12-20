@@ -1,6 +1,6 @@
 # Verified updates
 
-Keep the configuration in its own Git repository. Commit `flake.lock`.
+Keep the configuration in Git. Commit `flake.lock`.
 Locked nixpkgs packages advance with their input. Upstream selections share
 one generated `tools.lock.json` beside `flake.nix`; set
 `office.toolsLock = ./tools.lock.json;` and pass `inherit inputs;` to `mkOffice`.
@@ -258,3 +258,72 @@ diagnostics go to a timestamped private file in `~/.local/state/office/logs/`
 (`logs/` inside a custom `stateDir`). A failed Nix command prints its log path
 and last 20 lines. Use `office --verbose update` or `OFFICE_VERBOSE=1` to see
 diagnostics as they arrive.
+
+### Shared workspace
+
+Set `office.update.workspace = { repository = "/home/dev/work"; ref = "main";
+paths = [ "flake.nix" "flake.lock" "tools.lock.json" "modules" ]; };`
+and set `office.update.directory` to an initially absent candidate under an
+existing private directory. Keep `commit = true`. The updater exports committed
+blobs and executable bits from the local branch, checks literal Nix paths and
+records the revision, paths and NAR hash in the update result. Include all local
+assets; computed paths still need profile evaluation. The sibling `.nar` file
+guards the disposable candidate. Move a previous checkout aside before adoption.
+The timer still compares the export against the reviewed generation.
+
+### Apply local edits
+
+With the shared workspace configured in the active profile, commit your
+skills, plugins, modules or `office.nix` changes on the configured local branch.
+Include every file the flake needs in `paths`. Staged, unstaged and untracked
+changes under those paths block apply. Other work can stay dirty.
+
+```sh
+office apply --check         # export, admit, build and preflight without switching
+office apply                 # repeat the checks, then activate if needed
+office apply --check --json  # structured result on stdout
+```
+
+Both commands refresh the disposable export under the updater lock. They skip
+release discovery, lock changes, commits and pushes. The default admission
+command receives `--offline` and requires local inputs, evidence and selected
+tool payloads. A custom admission command must honor this flag. If anything
+is missing, review and admit the inputs separately before retrying.
+
+An identical generation reports `already current`. A switch uses the usual
+service policies, readiness checks and rollback. An unchanged running OpenCode
+unit stays up. Use `office status` to check for pending service changes.
+
+### Publish workspace updates
+
+After readiness `office update` commits only admitted lock changes with a temporary
+index and a conditional branch update. Concurrent branch movement blocks the
+transaction. When the configured checkout is on that branch, only changed
+lock paths advance in its index and working tree. Staged or unstaged edits to
+these paths block publication with `blocked: lock files locally modified`.
+Other paths and checkouts stay untouched. Set `workspace.push` to
+a remote name to push normally after local success. On push failure the applied
+generation and local commit remain; reconcile the remote before retrying.
+
+Publication requires the configured branch checked out in the configured
+repository. A prepared Git ref transaction and the worktree's index lock
+exclude checkout and staging while the helper exchanges only changed lock
+files. A late edit blocks publication. After an interruption, stop writers,
+confirm the updater and Git transaction have exited and inspect
+`$(git rev-parse --git-dir)/office-publication/receipt.json` alongside the
+updater transaction. Keep a backup. From the matching collection, use
+`bun --no-install -e 'import {recoverPublication} from "./nix/helper/update-publication.ts"; recoverPublication(process.argv[1])' /absolute/workspace`.
+This completes the index for the committed ref or restores captured files
+for the old ref. A foreign lock or conflicting edit needs manual reconciliation.
+Check the active generation against the recovered commit before clearing
+any updater transaction. Never discard an index lock blindly.
+
+An owner migration can run inside the same transaction using
+`withUpdateLock` and `switchReviewed` from `nix/helper/commands/update.ts`.
+Use the current manifest, a separate staging directory and an empty private
+recovery directory. Pass only explicitly approved active service IDs to
+restart. The helper admits and builds the immutable source, protects the old
+generation and approvals, activates, reconciles timers and services, and
+requires the supplied verification callback to succeed. A failure restores
+the previous profile and approvals. Keep external state changes and recovery
+under the same lock. This entry point does not discover new releases.

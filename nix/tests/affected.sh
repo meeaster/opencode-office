@@ -27,10 +27,12 @@ affected() {
       nix/tests/fixtures/update-guest.sh) chosen[update-manager]=1 ;;
       nix/tests/fixtures/lifecycle-vm.nix|nix/tests/fixtures/lifecycle-init.sh|nix/tests/fixtures/lifecycle-caller/*)
         chosen[lifecycle-manager]=1; chosen[update-manager]=1 ;;
-      nix/helper/commands/workspace.ts|nix/helper/commands/seeds.ts)
+      nix/helper/commands/repos.ts|nix/helper/commands/seeds.ts)
         for name in nix/tests/scenarios/workspace-*.sh; do chosen[${name##*/}]=1; done
         chosen[integration-all]=1 ;;
-      nix/helper/commands/update.ts|nix/helper/update-source.ts)
+      nix/helper/commands/apply.ts) chosen[apply]=1 ;;
+      nix/helper/commands/update.ts|nix/helper/update-source.ts|nix/helper/update-workspace.ts)
+        chosen[apply]=1
         for name in nix/tests/scenarios/update-*.sh; do chosen[${name##*/}]=1; done
         chosen[integration-all]=1; chosen[native-examples]=1; chosen[native-releases]=1 ;;
       *) broad=true ;;

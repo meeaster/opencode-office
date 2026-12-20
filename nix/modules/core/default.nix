@@ -16,6 +16,7 @@ let
   identity = pkgs.writeText "office-owner.json" (builtins.toJSON {
     inherit (o) name dir stateDir;
   });
+  usage = builtins.fromJSON (builtins.readFile ../../helper/usage.json);
   helper = pkgs.callPackage ../../pkgs/office.nix {};
 in {
   imports = [ ./tools.nix ];
@@ -24,6 +25,14 @@ in {
     dir = mkOption { type = runtimePath; default = "${config.home.homeDirectory}/office"; };
     stateDir = mkOption { type = runtimePath; default = "${config.home.homeDirectory}/.local/state/office/${o.name}"; };
     helper.enable = mkOption { type = types.bool; default = true; };
+    cli.commands = record {
+      description = mkOption { type = types.nonEmptyStr; };
+      executable = mkOption {
+        type = types.coercedTo types.package toString
+          (types.addCheck types.str (s: lib.hasPrefix "${builtins.storeDir}/" s && builtins.hasContext s));
+        description = "Executable in the Nix store, e.g. a writeShellScript derivation.";
+      };
+    };
     machine.manage = mkOption {
       type = types.bool;
       default = false;
@@ -53,10 +62,14 @@ in {
     assertions = lib.mapAttrsToList (name: job: {
       assertion = job.command != null;
       message = "office.jobs.${name}: remove the stale override or enable the module defining its command";
-    }) o.jobs;
+    }) o.jobs ++ lib.mapAttrsToList (name: _: {
+      assertion = builtins.match "[a-z][a-z0-9-]*" name != null &&
+        !(builtins.hasAttr name (usage.Core // usage.Maintenance)) && name != "help";
+      message = "office.cli.commands.${name}: invalid or reserved office command name";
+    }) o.cli.commands;
     home.packages = lib.optional o.helper.enable helper;
     office.manifest = {
-      inherit (o) name dir stateDir jobs services lifecycle policy;
+      inherit (o) name dir stateDir cli jobs services lifecycle policy;
       machine = { inherit claim managing; };
       seeds = lib.mapAttrs (_: seed: "${seed.source}") o.seeds;
       secrets = lib.mapAttrs (_: secret: secret.path) o.secrets;

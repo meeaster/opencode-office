@@ -30,6 +30,9 @@ test ! -e "$file"
 office secrets apply
 test "$(stat -c %a "$file")" = 600
 cmp "$file" "$HOME/needle"
+jq '.secretStore.directory = "secrets"' "$MANIFEST" >"$HOME/flat"
+printf %s "$canary" | OFFICE_MANIFEST="$HOME/flat" office secrets set test KEY
+office secrets decrypt secrets/test.enc.json | jq -jr '.KEY' | cmp - "$HOME/needle"
 pass "private identity and verified SOPS round trip"
 office secrets get test.RANDOM >"$HOME/generated"
 test "$(wc -c <"$HOME/generated")" = 64

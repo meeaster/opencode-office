@@ -61,6 +61,7 @@ grep -Fx 'id = "office-warming"' "$dir/plugin.toml"
 test -s "$dir/init.js"
 test -s "$dir/icons/flame.svg"
 pass "activation installs the warming desktop plugin, entry and icon"
+test ! -e "$root/artifacts/AGENTS.md"
 mkdir -p "$root/artifacts/report"
 printf '# Sample report\n\nBody.\n' >"$root/artifacts/report/index.md"
 office-artifacts --settings | jq -e '.theme == "paper"'

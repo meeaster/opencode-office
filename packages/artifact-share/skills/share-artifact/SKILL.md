@@ -5,6 +5,8 @@ description: Share a page, report or document as a published artifact on the off
 
 # Sharing an artifact
 
+Only publish folders the user asked to share. The site may be public. Keep drafts and worker output in `scratch/`. Read `artifacts/AGENTS.md` if present.
+
 An artifact is one folder in the office root's `artifacts/`, published to a GitHub Pages site with an index page. From a working repository, write to the root's `artifacts/`, never to a folder of the repository.
 
 1. **Folder.** `artifacts/<name>/`, with `<name>` in lowercase words and dashes naming what it explains (`q3-latency-findings`, not `report-2`); `themes` is taken by the site's own themes. To update an artifact, change its existing folder; its link stays the same.

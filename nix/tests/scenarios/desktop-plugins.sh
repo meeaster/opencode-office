@@ -2,13 +2,19 @@ owner
 with_opencode
 sed -i '2i\
   office.opencode.enable = true;\
-  office.opencode.windowsAppData = "/home/dev/Windows User/AppData/Roaming";\
+  office.windows.enable = true;\
+  office.windows.appData = "/home/dev/Windows User/AppData/Roaming";\
   office.warming.desktopPlugin = true;' office.nix
 commit desktop
 export OFFICE_MANIFEST
 OFFICE_MANIFEST=$(nix build --no-update-lock-file --no-link --print-out-paths .#homeConfigurations.personal.config.office.manifestFile)
-nix eval --offline --no-update-lock-file --raw .#homeConfigurations.personal.config.home.activation.officeDesktopPlugins.data | grep -F 'opencode-desktop sync-plugins'
-sync_plugins() { bun --no-install /src/nix/helper/main.ts opencode-desktop sync-plugins; }
+activation() { nix eval --offline --no-update-lock-file --raw ".#homeConfigurations.personal.config.home.activation.$1.data"; }
+linux_hook=$(activation officeDesktopPlugins)
+activation officeWindows | grep -F 'libexec/office-windows sync'
+sync_plugins() {
+  bash -c "${linux_hook#run }" || return
+  "$(jq -r .lifecycle.windows "$OFFICE_MANIFEST")" sync
+}
 linux="$HOME/.local/share/rune-opencode.stable/plugins"
 windows="$HOME/Windows User/AppData/Roaming/rune-opencode.stable/plugins"
 sync_plugins
@@ -35,9 +41,11 @@ for root in "$linux" "$windows"; do
   done
 done
 pass "same regular files installed and refreshed on Linux and simulated mounted Windows profile"
-mkdir "$HOME/empty"
-jq --arg dir "$HOME/empty" '.desktopPlugins.source = $dir' "$OFFICE_MANIFEST" >empty.json
-OFFICE_MANIFEST="$PWD/empty.json" sync_plugins
+sed -i '/office.warming.desktopPlugin/d' office.nix
+commit withdraw
+empty=$(nix build --no-update-lock-file --no-link --print-out-paths .#homeConfigurations.personal.config.office.manifestFile)
+linux_hook=$(activation officeDesktopPlugins)
+OFFICE_MANIFEST="$empty" sync_plugins
 for root in "$linux" "$windows"; do
   test ! -e "$root/office-warming"
   grep -Fx mine "$root/office-link/init.js"
