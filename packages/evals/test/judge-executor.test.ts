@@ -1,3 +1,4 @@
+import { protect } from "../src/adapters/redaction.ts";
 import { judgeUsage } from "../src/adapters/session-db.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
@@ -70,4 +71,38 @@ test("step usage adds without double-counting cumulative updates", () => {
     tokens: { input: 22 },
     reportedCost: 0.2,
   });
+});
+
+test("a credential registered after session creation never reaches the prompt endpoint", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "late-auth-")),
+    command = join(dir, "server"),
+    sent = join(dir, "sent");
+  try {
+    writeFileSync(
+      command,
+      `#!/usr/bin/env bun
+ const server=Bun.serve({hostname:"127.0.0.1",port:0,async fetch(req){
+ const path=new URL(req.url).pathname;
+ if(path==="/api/event")return new Response(new ReadableStream({start(c){c.enqueue("data: "+JSON.stringify({type:"server.connected",data:{}})+"\\n\\n");}}),{headers:{"content-type":"text/event-stream"}});
+ if(path==="/api/session")return Response.json({data:{id:"ses_new"}});
+ if(path.endsWith("/prompt"))await Bun.write(${JSON.stringify(sent)},"sent");
+ return Response.json({});
+ }});
+ console.log("server listening on "+server.url);`,
+      { mode: 0o700 },
+    );
+    await using executor = judgeExecutor(dir, { quota: () => {}, rate: () => {} }, command);
+    const marker = crypto.randomUUID();
+    expect(
+      executor.run({
+        judge: { id: id("local"), model: "fixture/demo" },
+        prompt: marker,
+        seconds: 1,
+        observe: () => protect(marker),
+      }),
+    ).rejects.toThrow("credential");
+    expect(await Bun.file(sent).exists()).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

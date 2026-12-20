@@ -171,9 +171,6 @@ async function open(
     const [id, variant] = judge.model.slice(provider.length + 1).split("#");
     const model = { providerID: provider, id, variant };
     async function run({ prompt, seconds, observe }: Request) {
-      if (evidence(prompt) !== prompt) {
-        throw Error("Judge packet changed during credential setup");
-      }
       stop.throwIfAborted();
       const started = Date.now(),
         deadline = AbortSignal.timeout(seconds * 1000);
@@ -297,8 +294,13 @@ async function open(
       listeners.set(sid, receive);
       signal.addEventListener("abort", abort, { once: true });
       let status: End;
+      publish("running");
+      if (evidence(prompt) !== prompt) {
+        listeners.delete(sid);
+        signal.removeEventListener("abort", abort);
+        throw Error("Judge packet changed during credential setup");
+      }
       try {
-        publish("running");
         await (await api(path + "/prompt", { text: prompt, delivery: "steer" }, signal)).text();
         status = await ended.promise;
       } catch {
