@@ -5,6 +5,7 @@ import { promptVersion } from "./blind.ts";
 import { risk } from "./budget.ts";
 import { admission } from "./room.ts";
 import type { Room, Workload } from "./room.ts";
+import type { QuotaHold } from "./quota.ts";
 import { exhaustedProviders, providerOf } from "./quota.ts";
 import { judgeKey } from "./votes.ts";
 import type { Estimate } from "./effort-pricing.ts";
@@ -43,6 +44,7 @@ const round = (value: number) => Math.round(value * 1e8) / 1e8;
 export type Filters = {
   capacity?: Capacity;
   bootstrapUsd?: number;
+  privateHolds?: ReadonlyArray<QuotaHold>;
   releases?: ReadonlyMap<string, number>;
   caseId?: Id;
   variants?: Array<Id>;
@@ -76,7 +78,7 @@ export function planner(
   const bootstrap: Estimate | undefined =
     usd === undefined ? undefined : { usd, source: "unobserved", basis: "bootstrap" };
   const capacity = filters.capacity ?? { reviews: 4, provider: () => 16 };
-  const blocked = exhaustedProviders(history, filters.releases);
+  const blocked = exhaustedProviders(history, filters.releases, Date.now(), filters.privateHolds);
   const check = room ? admission(room) : undefined;
   const stops = new Set<string>();
   function available(model: string) {

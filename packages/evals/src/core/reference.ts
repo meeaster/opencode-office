@@ -1,7 +1,4 @@
-import { judgePrices } from "./effort-pricing.ts";
-import type { RunSnapshot } from "./audit.ts";
-import { judgeSet } from "./votes.ts";
-import type { Expectation, Findings, Id, Panel } from "./types.ts";
+import type { Expectation, Findings, Id } from "./types.ts";
 import type { parsePairResponse } from "./pairs.ts";
 import { id, list, object, unique, InputError } from "./parse.ts";
 
@@ -222,59 +219,4 @@ export function scoreReferencePair(
       (d.presentIn !== base) === injection &&
       result.falseAlarmIndexes.includes(i) === injection,
   );
-}
-export function referencePlan(
-  reviews: Array<ReferenceReview>,
-  panel: Panel,
-  history: ReadonlyArray<RunSnapshot>,
-) {
-  const price = judgePrices(history);
-  const judges = [...judgeSet([panel], [panel.id]).values()];
-  const splits = (["dev", "holdout"] as const).map((split) => {
-    const rows = reviews.filter((r) => r.split === split);
-    const originals = rows.filter((r) => !r.control);
-    const controls = rows.filter((r) => r.control);
-    const bundles = Array.from(Map.groupBy(originals, (r) => r.caseId).values(), (g) => g.length);
-    const sizes = [...bundles, ...controls.map(() => 1)];
-    const pairs = controls.filter((r) => r.control?.kind !== "clean-negative").length;
-    return { split, originals: originals.length, controls: controls.length, sizes, pairs };
-  });
-  const grades = splits.flatMap((s) => s.sizes);
-  const pairs = splits.reduce((n, s) => n + s.pairs, 0);
-  const seats = judges.map((j) => {
-    const prices = [
-      ...grades.map((n) => price(j.model, n)?.usd),
-      ...Array.from({ length: pairs }, () => price(j.model, 2, true)?.usd),
-    ];
-    const estUsd = prices.includes(undefined)
-      ? null
-      : 2 * prices.reduce<number>((n, p) => n + (p ?? 0), 0);
-    return { model: j.model, agent: j.agent, estUsd };
-  });
-  function pass(seatCount: number, configurations: number, usd: number | null) {
-    const multiplier = 2 * seatCount * configurations;
-    const requests = multiplier * (grades.length + pairs);
-    return {
-      seatCount,
-      configurations,
-      ordinary: multiplier * grades.length,
-      pair: multiplier * pairs,
-      requests,
-      estUsd: usd === null ? null : usd * configurations,
-    };
-  }
-  const total = seats.some((s) => s.estUsd === null)
-    ? null
-    : seats.reduce((n, s) => n + (s.estUsd ?? 0), 0);
-  return {
-    dryRun: true,
-    panel: panel.id,
-    draws: 2,
-    order: "reverse bundles and swap pair sides on draw 2",
-    splits,
-    seats,
-    current: pass(seats.length, 1, total),
-    pairedAtCurrentRates: pass(seats.length, 2, total),
-    perSeat: seats.map((s) => ({ model: s.model, pairedAtCurrentRates: pass(1, 2, s.estUsd) })),
-  };
 }

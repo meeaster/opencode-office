@@ -49,7 +49,7 @@ export type Job = Status & {
   basis: Array<string>;
   jobId: string;
   planId: string | null;
-  kind: "run" | "grade";
+  kind: "run" | "grade" | "reference";
   pid: number;
   startedAt: number;
   heartbeatAt: number;

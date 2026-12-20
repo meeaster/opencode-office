@@ -276,6 +276,14 @@ export function comparisonPrompt(
     trialKey: link(row),
     ...read(row),
   }));
+  return pairPacket(c, plan, reference, candidatesRead);
+}
+export function pairPacket(
+  c: Row["task"],
+  plan: GradePlan,
+  reference: string,
+  candidatesRead: Parameters<typeof buildBlindBundles>[0],
+) {
   if (
     sha256(reference) !== plan.processRef ||
     packetDigest(

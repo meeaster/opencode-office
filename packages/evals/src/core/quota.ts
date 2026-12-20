@@ -27,27 +27,28 @@ export function quotaCounts(trials: ReadonlyArray<Trial>, grades: ReadonlyArray<
   };
 }
 
+export type QuotaHold = { provider: string; createdAt: number; resetsAt?: number };
 // A successful sibling is never a release. Each stop has its own reset.
 export function exhaustedProviders(
   history: ReadonlyArray<RunSnapshot>,
   releases: ReadonlyMap<string, number> = new Map(),
   now = Date.now(),
+  privateHolds: ReadonlyArray<QuotaHold> = [],
 ) {
   const held = new Set<string>();
+  function observe({ provider, createdAt, resetsAt }: QuotaHold) {
+    if ((releases.get(provider) ?? -1) <= createdAt && (resetsAt === undefined || resetsAt > now)) {
+      held.add(provider);
+    }
+  }
+  privateHolds.forEach(observe);
   for (const run of history) {
     for (const record of [...run.grades, ...(run.pairs ?? []), ...run.trials]) {
       const outcome = "outcome" in record ? record.outcome : record;
       if (outcome.status !== "quota_exhausted") {
         continue;
       }
-      const { provider, resetsAt } = outcome;
-      if ((releases.get(provider) ?? -1) > (record.createdAt ?? 0)) {
-        continue;
-      }
-      if (resetsAt !== undefined && resetsAt <= now) {
-        continue;
-      }
-      held.add(provider);
+      observe({ ...outcome, createdAt: record.createdAt ?? 0 });
     }
   }
   return held;

@@ -1,5 +1,7 @@
-import { loadReferences } from "./adapters/references.ts";
-import { referencePlan } from "./core/reference.ts";
+import { loadReferences, referenceRequests, referenceSplit } from "./adapters/references.ts";
+import { reservation } from "./core/reservations.ts";
+import { referenceReport } from "./adapters/reference-report.ts";
+import { atomic, privateHolds } from "./adapters/store.ts";
 import { exclusion } from "./core/votes.ts";
 import { checkPlan, claimPlan, PlanMismatch } from "./adapters/approval.ts";
 import { caseRevision, sha256 } from "./core/identity.ts";
@@ -65,12 +67,12 @@ office-eval grade --pairwise --question id,... [--panel name] [--case id] [--var
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
-office-eval reference <eval> --panel name --dry-run
+office-eval reference <eval> [--split dev|holdout|all] --panel name [--budget USD] (--dry-run | --plan ID)\noffice-eval reference-report <eval> [--split dev|holdout|all] --result RUN
 office-eval questions [id] [--format md|json]
 office-eval room
 office-eval release-quota <provider> (owner only)
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
-Live run and grade require --budget USD and --plan ID. Preview with --dry-run.\nExit 6: absent or changed plan. Stop and compare a fresh preview with the authorized work.
+Live run, grade and reference require --budget USD and --plan ID. Preview with --dry-run.\nExit 6: absent or changed plan. Stop and compare a fresh preview with the authorized work.
 First comparison: --bootstrap-usd USD per unpriced review or ordinary judge request
 requires --budget, --case and one repetition. Estimates are unobserved.
 Exit 5: reserve_stopped. Subscription reserve protected.
@@ -106,7 +108,11 @@ function panel(name: string | undefined, override?: string) {
 // Room checks may await the network. Refresh shared state afterwards, at the queue boundary.
 function dispatchHistory(model: string) {
   const runs = loadRuns(root, listRuns(root));
-  if (exhaustedProviders(runs, quotaReleases(root)).has(providerOf(model))) {
+  if (
+    exhaustedProviders(runs, quotaReleases(root), Date.now(), privateHolds(root)).has(
+      providerOf(model),
+    )
+  ) {
     limits.block(model);
   }
   if (!limits.stops.size && !lifetime?.signal.aborted) {
@@ -322,7 +328,11 @@ function previewTime(items: Array<TimedItem>) {
 async function execute(
   batches: Array<Batch>,
   work: ReturnType<typeof planner>,
-  action: { kind: "run" | "grade"; approved?: string },
+  action: {
+    kind: "run" | "grade" | "reference";
+    approved?: string;
+    pilot?: { folder: string; fingerprint: string; selection: string };
+  },
   concurrency: number,
 ) {
   const { budget, guard } = work;
@@ -375,6 +385,7 @@ async function execute(
       variants: batches.map((b) => b.spec.variants.map((v) => [v, reviews.get(v)])),
       judgeConfig: [...judges],
       requests: batches.map((b) => [
+        ...(action.pilot ? [action.pilot.selection, action.pilot.fingerprint] : []),
         b.existing,
         b.spec.eval,
         b.spec.questions,
@@ -400,7 +411,9 @@ async function execute(
   );
   if (action.approved === undefined) {
     process.stderr.write(`Plan ID: ${planId}\n`);
-    previewTime(items);
+    if (!action.pilot) {
+      previewTime(items);
+    }
     return;
   }
   if (budget === null) {
@@ -454,7 +467,19 @@ async function execute(
   }
   const votes: Array<Task> = [];
   for (const { runId, spec, existing, prices, panels, pending } of planned) {
-    const storage = store(root, runId);
+    const storage = action.pilot ? store(action.pilot.folder, runId, root) : store(root, runId);
+    if (action.pilot) {
+      atomic(
+        join(action.pilot.folder, "runs", runId, "pass.json"),
+        JSON.stringify({
+          planId,
+          fingerprint: action.pilot.fingerprint,
+          panel: panels[0].value,
+          split: action.pilot.selection,
+        }),
+      );
+      print("Reference result: " + runId);
+    }
     job?.plan({ runId, eval: spec.eval });
     if (!pending) {
       if (!existing) {
@@ -586,6 +611,8 @@ async function main() {
     args: process.argv.slice(2),
     allowPositionals: true,
     options: {
+      split: { type: "string" },
+      result: { type: "string" },
       group: { type: "string" },
       setting: { type: "string" },
       choice: { type: "string" },
@@ -638,13 +665,15 @@ async function main() {
       : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
     report: "panel format promote",
     audit: "eval runs format",
-    reference: "panel dry-run",
+    reference: "panel split budget dry-run plan",
+    "reference-report": "split result",
     serve: "host port base-path web-dir",
   };
   if (
     !(
       command === "release-quota" ||
       command === "room" ||
+      command === "reference-report" ||
       command === "reference" ||
       command === "questions" ||
       command === "serve" ||
@@ -681,12 +710,14 @@ async function main() {
   if (o["allow-peak-price"] && (!o["only-keys"] || !o.budget || !o.judges)) {
     throw Error("--allow-peak-price requires --only-keys, --judges and --budget");
   }
-  if ((command === "run" || command === "grade") && !o["dry-run"]) {
+  if ((command === "run" || command === "grade" || command === "reference") && !o["dry-run"]) {
     if (!o.budget) {
-      throw Error("Live run and grade require --budget USD");
+      throw Error("Live run, grade and reference require --budget USD");
     }
     if (!o.plan) {
-      throw new PlanMismatch("Live run and grade require --plan ID from a checked --dry-run");
+      throw new PlanMismatch(
+        "Live run, grade and reference require --plan ID from a checked --dry-run",
+      );
     }
     lifetime = jobLifetime();
   }
@@ -733,18 +764,10 @@ async function main() {
   if (format !== "md" && format !== "json") {
     throw Error("Expected md or json");
   }
-  if (command === "reference") {
-    if (!o["dry-run"]) {
-      throw Error("Reference planning requires --dry-run; live dispatch is unavailable");
-    }
-    const evalId = id(target);
-    const { fingerprint, reviews } = loadReferences(root, evalId);
-    const plan = referencePlan(
-      reviews,
-      panel(o.panel).value,
-      loadRuns(root, listRuns(root), evalId),
-    );
-    print(JSON.stringify({ fingerprint, ...plan }, null, 2));
+  if (command === "reference-report") {
+    const run = id(o.result);
+    const set = loadReferences(root, id(target), referenceSplit(o.split), "report:" + run);
+    print(JSON.stringify(referenceReport(set, run), null, 2));
     return;
   }
   if (command === "questions") {
@@ -826,6 +849,7 @@ async function main() {
       variants: selected,
       capacity: { reviews: concurrency, provider: providerLimit },
       releases: quotaReleases(root),
+      privateHolds: privateHolds(root),
       bootstrapUsd: o["bootstrap-usd"] === undefined ? undefined : Number(o["bootstrap-usd"]),
       judges,
       reps,
@@ -838,6 +862,74 @@ async function main() {
     kind: command === "grade" ? ("grade" as const) : ("run" as const),
     approved: o.plan,
   };
+  if (command === "reference") {
+    const evalId = id(target);
+    const p = panel(o.panel);
+    const set = loadReferences(
+      root,
+      evalId,
+      referenceSplit(o.split),
+      dry ? "preview" : "execution",
+    );
+    const cases = [...set.cases.values()];
+    const planned = referenceRequests(set, p.value, p.reference);
+    const pending = work.requests(evalId, cases, planned);
+    if (set.selection !== "dev") {
+      plannedStops = new Set(
+        [...work.stops].map((reason) =>
+          reason.startsWith("budget_stopped:")
+            ? "budget_stopped: reference request blocked"
+            : reason,
+        ),
+      );
+    }
+    const seats = Array.from(
+      Map.groupBy(planned, (r) => r.plan.judge.id),
+      ([judge, rows]) => {
+        const accepted = pending.filter((r) => r.plan.judge.id === judge);
+        const charges = accepted.flatMap((r) =>
+          r.estimate
+            ? [{ kind: "judge" as const, model: r.plan.judge.model, quote: r.estimate }]
+            : [],
+        );
+        const priced = charges.length === accepted.length;
+        return {
+          judge,
+          model: rows[0].plan.judge.model,
+          requested: rows.length,
+          requests: accepted.length,
+          pairs: accepted.filter((r) => "pairPrompt" in r).length,
+          estUsd: priced ? charges.reduce((n, r) => n + r.quote.usd, 0) : null,
+          reservedUsd: priced
+            ? reservation(charges, { reviews: concurrency, provider: providerLimit })
+            : null,
+        };
+      },
+    );
+    print(
+      JSON.stringify(
+        {
+          split: set.selection,
+          fingerprint: set.fingerprint,
+          draws: 2,
+          seats,
+          requests: pending.length,
+          requested: planned.length,
+          estUsd: work.total,
+          guard: work.guard,
+        },
+        null,
+        2,
+      ),
+    );
+    const spec = { eval: evalId, cases, questions: [], variants: [], cells: [], timeout, reps: 1 };
+    return execute(
+      [{ spec, panels: [{ ...p, charges: [] }], prices: new Map(), estUsd: work.total, pending }],
+      work,
+      { kind: "reference", approved: o.plan, pilot: set },
+      concurrency,
+    );
+  }
   if (byQuestion) {
     if (!evals.length) {
       throw Error("No matching questions");

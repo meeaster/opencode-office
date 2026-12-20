@@ -30,7 +30,7 @@ const path = (key: string) =>
 // compares against freshly resolved work, even if the cache is absent.
 export function checkPlan(
   sections: {
-    command: "run" | "grade";
+    command: "run" | "grade" | "reference";
     budget: number | null;
     bootstrap: number | null;
     limits: Limits;

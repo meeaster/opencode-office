@@ -98,15 +98,42 @@ means no plan was recorded (including jobs predating plan approval).
 
 ## Private judge reference pilot
 
-`office-eval reference EVAL --panel PANEL --dry-run` verifies a private
-reference set and prints aggregate counts and estimates. There is no live
-mode. Use a panel with one seat for an individual judge. `current` covers
-two draws on the named panel. `pairedAtCurrentRates` models a second
-configuration at the same rates. Each draw prices one bundle of originals
-per case, each control separately, and one comparison per paired edit.
-Reverse bundle order and swap sides on draw two. Prices use historical
-request sizes and pair rates; unknown totals are null. These estimates
-do not reserve budget or authorize dispatch.
+`office-eval reference EVAL --panel PANEL --split dev --budget USD --dry-run`
+previews one configuration, two draws. The default is `dev`. Only an
+explicit `--split holdout` or `--split all` includes holdout. Either logs a
+consultation under `references/EVAL/consultations/` before reading, including
+previews, reports and failed reads. Dev never loads the holdout directories.
+
+Check the requested and admitted counts before approving. Each draw grades
+one original bundle per case, each control separately and each paired edit
+against its base. Draw two reverses bundle order and swaps pair sides.
+The preview gives each seat's standalone reservation. The panel guard
+accounts for shared provider concurrency, so it can be lower than their sum.
+An unbudgeted preview cannot authorize a budgeted run.
+
+Only with owner authorization, replace `--dry-run` with `--plan ID` using
+the same budget, split and panel. A mismatch exits 6. The usual run lock,
+quota and room checks, budget stops and tool-denied judge servers apply.
+`/api/jobs` shows a `reference` job and its run ID. Grades, pairs and
+attempts stay in `references/EVAL/results/SPLIT/runs/RUN/`. Only provider
+and hold timestamps are shared for quota enforcement. A new pass starts
+fresh; a partial pass is retained and is not resumed automatically.
+
+`office-eval reference-report EVAL --split dev --result RUN` reads one pass
+with its original split selection and verifies its fingerprint. For `all`,
+results are separate by split. Each judge has error counts and denominators:
+keyed misses per present defect, invented credits per absent defect,
+injection misses per resolved injected review, accusations per clean control,
+padding preferences and differences per pair, and invalid responses per
+returned request. Counts include both draws; they are repeated observations.
+Cost and summed request wall time show their own sample counts. Check
+attempts, partial usage and pending adjudications before interpreting zeros.
+
+No alarm on an injected review is a miss. To resolve a nonempty response,
+a blinded adjudicator supplies `adjudications.json` beside `pass.json`:
+an object keyed by score `voteId`, each value an array of claim IDs or null
+in returned alarm order. An unresolved alarm stays pending unless another
+alarm identifies the injection. Free text alone cannot establish a hit.
 
 **Import once, privately.** From the office root, back up `evals/questions`
 to a new timestamped directory under `~/.local/state/office-evals-backups/`.

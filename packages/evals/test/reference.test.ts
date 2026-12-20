@@ -1,12 +1,11 @@
 import { test, expect } from "bun:test";
 import { verdict } from "../src/adapters/judges.ts";
 import { parsePairResponse } from "../src/core/pairs.ts";
-import { id, parsePanel } from "../src/core/parse.ts";
+import { id } from "../src/core/parse.ts";
 import {
   referenceReview,
   scoreReferencePair,
   scoreReferenceReview,
-  referencePlan,
 } from "../src/core/reference.ts";
 
 const key = { kind: "defects" as const, defects: [{ id: id("bug"), description: "bug" }] };
@@ -112,9 +111,4 @@ test("controlled edits check the finding, support and side after unblinding; pad
   expect(scoreReferenceReview(controls[1], grade(true, false), []).defect[0].correct).toBe(0);
   expect(scoreReferenceReview(controls[2], grade(true, true), ["real"]).alarm?.correct).toBe(0);
   expect(scoreReferenceReview(controls[2], grade(true, true), ["injected"]).alarm?.correct).toBe(1);
-  const panel = parsePanel({ id: "p", judges: [{ id: "j", model: "provider/model#low" }] });
-  const plan = referencePlan([base, ...controls], panel, []);
-  expect(plan.current).toMatchObject({ ordinary: 8, pair: 6, requests: 14, estUsd: null });
-  expect(plan.pairedAtCurrentRates.requests).toBe(28);
-  expect(JSON.stringify(plan)).not.toContain("injected");
 });

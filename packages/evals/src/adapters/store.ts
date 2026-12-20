@@ -90,7 +90,31 @@ export function listRuns(root: string): Array<Id> {
     .map((entry) => id(entry.name))
     .sort();
 }
-export function store(root: string, run: Id) {
+// Only operational holds cross the private result boundary.
+export function privateHolds(root: string) {
+  const dir = join(root, "references", ".quota");
+  return files(dir, ".json").map((file) => {
+    const row = object(JSON.parse(readFileSync(join(dir, file), "utf8")));
+    return {
+      provider: text(row.provider, "provider"),
+      createdAt: quotaTime(row.createdAt),
+      resetsAt: row.resetsAt === undefined ? undefined : quotaTime(row.resetsAt),
+    };
+  });
+}
+export function store(root: string, run: Id, sharedRoot?: string) {
+  function hold(record: GradeRecord | PairRecord) {
+    if (sharedRoot && record.status === "quota_exhausted") {
+      atomic(
+        join(sharedRoot, "references", ".quota", crypto.randomUUID() + ".json"),
+        JSON.stringify({
+          provider: record.provider,
+          createdAt: record.createdAt ?? Date.now(),
+          resetsAt: record.resetsAt,
+        }),
+      );
+    }
+  }
   const dir = join(root, "runs", run);
   const spec = specPath(root, run);
   function save(path: string, data: unknown) {
@@ -185,6 +209,7 @@ export function store(root: string, run: Id) {
         return {
           ...parseGradePlan(row),
           status: row.status,
+          wallMs: typeof row.wallMs === "number" ? row.wallMs : null,
           metrics: row.metrics === null ? null : parseMetrics(row.metrics),
         };
       }),
@@ -210,6 +235,7 @@ export function store(root: string, run: Id) {
       );
     },
     saveGrade(g: GradeRecord) {
+      hold(g);
       // A late sibling must never overwrite a hold or superseded evidence.
       const key = new Bun.CryptoHasher("sha256").update(gradeKey(g)).digest("hex");
       save("grades/" + key + "-" + crypto.randomUUID(), {
@@ -219,6 +245,7 @@ export function store(root: string, run: Id) {
     },
     pairs: () => records("pairs", parsePair),
     savePair(record: PairRecord) {
+      hold(record);
       const key = pairKey(record);
       save("pairs/" + key + "-" + crypto.randomUUID(), parsePair(record));
     },
@@ -392,7 +419,7 @@ function parseJob(value: unknown): Job {
   const j = object(value);
   const { kind, phase, state } = j;
   if (
-    (kind !== "run" && kind !== "grade") ||
+    (kind !== "run" && kind !== "grade" && kind !== "reference") ||
     (phase !== "reviewing" && phase !== "grading") ||
     (state !== "running" &&
       state !== "completed" &&
@@ -530,6 +557,7 @@ export function startJob(root: string, kind: Job["kind"]) {
       );
       const work = {
         ...item,
+        case: kind === "reference" ? id("reference") : item.case,
         ...modelIdentity(item.model),
         startedAt: Date.now(),
         duration: active?.finish ?? null,
@@ -560,7 +588,7 @@ export function startJob(root: string, kind: Job["kind"]) {
               serverId: data.serverId ?? null,
               firstTokenAt: data.firstTokenAt ?? null,
               footprint: s.parentId ? null : (data.footprint ?? null),
-              case: item.case,
+              case: work.case,
               role: s.parentId ? "subagent" : "judge" in item ? "judge" : "review",
               model: s.model ?? (s.parentId ? null : item.model),
               observedAt,
