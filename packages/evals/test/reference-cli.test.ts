@@ -1,5 +1,13 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, rmSync, chmodSync, existsSync, readdirSync } from "node:fs";
+import {
+  mkdirSync,
+  symlinkSync,
+  mkdtempSync,
+  rmSync,
+  chmodSync,
+  existsSync,
+  readdirSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { atomic, store, listRuns } from "../src/adapters/store.ts";
@@ -91,7 +99,14 @@ test("guarded dev reference dispatch stays private and reports both draws throug
       },
     };
     const baseReview = { artifact, artifactSha256: sha256("first") };
-    atomic(join(dir, "families.json"), '{"bug":"example"}');
+    const families = '{"bug":"example"}';
+    atomic(join(dir, "families.json"), families);
+    const assign = (side: string) =>
+      atomic(
+        join(dir, "splits.json"),
+        JSON.stringify({ familiesSha256: sha256(families), assignments: { example: side } }),
+      );
+    assign("dev");
     atomic(
       join(dir, "dev/source-labels.jsonl"),
       JSON.stringify({
@@ -166,6 +181,9 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     const before = await get("questions/q");
     expect(JSON.parse(before)).toMatchObject({ question: { id: "q" } });
     const args = ["reference", "demo", "--panel", "p", "--budget", "1"];
+    assign("holdout");
+    expect(cli(...args, "--dry-run").stderr.toString()).toContain("split or case mismatch");
+    assign("dev");
     expect(cli(...args, "--plan", "wrong").exitCode).toBe(6);
     expect(existsSync(join(dir, "results"))).toBe(false);
     const live = cli(...args);
@@ -204,5 +222,45 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
   } finally {
     await server.stop(true);
     rmSync(officeDir, { recursive: true, force: true });
+  }
+});
+
+test("dev rejects holdout process references and symlink escapes before planning", () => {
+  const office = mkdtempSync(join(tmpdir(), "reference-path-"));
+  try {
+    const root = join(office, "evals");
+    const privateFile = "references/demo/holdout/marker";
+    atomic(join(root, privateFile), "private");
+    const safe = join(root, "process-references");
+    mkdirSync(safe);
+    symlinkSync(join(root, privateFile), join(safe, "escape"));
+    for (const path of [privateFile, "process-references/escape"]) {
+      atomic(
+        join(root, "panels/p.yaml"),
+        JSON.stringify({
+          id: "p",
+          processReference: path,
+          judges: [{ id: "j", model: "local/judge" }],
+        }),
+      );
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          "--no-env-file",
+          "--config=/dev/null",
+          join(import.meta.dir, "../src/cli.ts"),
+          "reference",
+          "demo",
+          "--panel",
+          "p",
+          "--dry-run",
+        ],
+        { cwd: office, env: { OFFICE_DIR: office, HOME: office, PATH: process.env.PATH } },
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain("inside evals/process-references/");
+    }
+  } finally {
+    rmSync(office, { recursive: true, force: true });
   }
 });

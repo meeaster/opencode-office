@@ -721,7 +721,7 @@ test("approval binds review.md, skill tree and model settings and executes the v
   expect(seen[0]).toContain("original");
   expect(seen[0]).toContain("before");
   expect(seen[1]).toBe(seen[0]);
-  const ref = join(office, "process.md");
+  const ref = join(root, "process-references/process.md");
   write(ref, "criteria");
   const grade = (...args: Array<string>) =>
     Bun.spawnSync(

@@ -1,3 +1,4 @@
+import { processReference } from "./paths.ts";
 import { pinCase } from "./workspace.ts";
 import type { Question } from "../core/question-schema.ts";
 import { readFileSync } from "node:fs";
@@ -50,7 +51,7 @@ function inputs(root: string, selected: Array<Question>) {
     panels.flatMap((p) =>
       p.processReference &&
       selected.some((q) => q.quality?.panel === p.id || [q.selector.panel].flat().includes(p.id))
-        ? [[p.id, readFileSync(join(root, p.processReference), "utf8")] as const]
+        ? [[p.id, processReference(root, join(root, p.processReference))] as const]
         : [],
     ),
   );
@@ -128,7 +129,7 @@ export function reportRun(root: string, runId: Id) {
       continue;
     }
     try {
-      references.set(p.id, readFileSync(join(root, p.processReference), "utf8"));
+      references.set(p.id, processReference(root, join(root, p.processReference)));
     } catch {
       // This panel cannot establish current scores. Its history is still readable.
     }

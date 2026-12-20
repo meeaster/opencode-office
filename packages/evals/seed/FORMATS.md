@@ -141,7 +141,11 @@ With umask 077 copy the verified set to a fresh `evals/references/EVAL/`
 outside served files. Ignore the directory in version control. Preserve
 `dev/` and `holdout/` with their `source-labels.jsonl`, `decoys.jsonl` and
 `reviews/` outputs and edit patches. Add `families.json` mapping each case
-ID to a family ID; related cases stay on the same side. Run the preview and
+ID to a family ID. Freeze `splits.json` before grading: `familiesSha256`
+is the SHA-256 of the exact `families.json` bytes; `assignments` maps every
+family ID (including reserves) to `dev` or `holdout`. Use the preregistered
+split, never infer membership from the selected files. Every load verifies
+the mapping and selected rows, including single-split previews. Run the preview and
 compare the fingerprint and counts with the staged set. Check the original
 questions against the backup and replay eligibility, shares, vetoes and
 confidence. Import adds no runs, question fields, votes or verdict inputs.

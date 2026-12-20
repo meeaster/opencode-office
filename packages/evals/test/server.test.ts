@@ -815,7 +815,7 @@ test("broken runs and missing references isolate only their own evidence", async
   atomic(join(root, "definitions/demo/eval.yaml"), "title: Demo");
   atomic(
     join(root, "panels/first.yaml"),
-    "id: first\nprocessReference: reference.md\njudges: [{id: judge, model: other/first#medium}]",
+    "id: first\nprocessReference: process-references/reference.md\njudges: [{id: judge, model: other/first#medium}]",
   );
   const server = startEvalServer({ officeDir, port: 0 });
   const get = async (path: string) => (await fetch(new URL(path, server.url))).json();
@@ -828,7 +828,7 @@ test("broken runs and missing references isolate only their own evidence", async
     expect(await get("/api/runs/intact?panel=second")).toMatchObject({
       variants: [{ meanScore: 3 }],
     });
-    atomic(join(root, "reference.md"), "");
+    atomic(join(root, "process-references/reference.md"), "");
     expect(await get("/api/runs/intact?panel=first")).toMatchObject({
       variants: [{ meanScore: 8 }],
     });

@@ -1,3 +1,4 @@
+import { processReference } from "./adapters/paths.ts";
 import { loadReferences, referenceRequests, referenceSplit } from "./adapters/references.ts";
 import { reservation } from "./core/reservations.ts";
 import { referenceReport } from "./adapters/reference-report.ts";
@@ -103,7 +104,7 @@ function panel(name: string | undefined, override?: string) {
   const path = override
     ? resolve(override)
     : value.processReference && join(root, value.processReference);
-  return { value, reference: path ? readFileSync(path, "utf8") : "" };
+  return { value, reference: path ? processReference(root, path) : "" };
 }
 // Room checks may await the network. Refresh shared state afterwards, at the queue boundary.
 function dispatchHistory(model: string) {
@@ -1097,7 +1098,7 @@ async function main() {
         ? panel(o.panel, o["process-ref"])
         : {
             value: direct,
-            reference: o["process-ref"] ? readFileSync(resolve(o["process-ref"]), "utf8") : "",
+            reference: o["process-ref"] ? processReference(root, o["process-ref"]) : "",
           };
     if (!p.value) {
       throw Error("Expected --judges or --panel");

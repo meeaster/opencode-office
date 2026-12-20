@@ -75,8 +75,8 @@ match a live process.
 
 Start a new run after changing inputs. Case and variant definitions and resolved commits
 are saved; keep packet files, checks, instructions and skills unchanged between
-attempts. `grade --dry-run` lists pending judges without model calls. Grading skips matching votes across panels. Use a new seed for another round. The process reference is relative to `evals/`;
-`--process-ref` overrides it with a path relative to the current directory.
+attempts. `grade --dry-run` lists pending judges without model calls. Grading skips matching votes across panels. Use a new seed for another round. The process reference must resolve inside `evals/process-references/`. Panel paths are relative to `evals/`;
+`--process-ref` overrides it with a path relative to the current directory under the same restriction.
 
 Within a run, vote identity includes the exact model and variant, agent,
 answer key, rubric and judge instruction revision, process reference contents,

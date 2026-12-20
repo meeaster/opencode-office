@@ -49,7 +49,15 @@ export function loadReferences(root: string, evalId: Id, selection: Split, purpo
   const controls = new Map<Id, ReferenceReview>();
   const families = readFileSync(join(folder, "families.json"), "utf8");
   const groups = object(JSON.parse(families));
-  const splits = new Map<Id, string>();
+  const manifest = readFileSync(join(folder, "splits.json"), "utf8");
+  const frozenSplit = object(JSON.parse(manifest), "familiesSha256 assignments");
+  check(frozenSplit.familiesSha256 === sha256(families));
+  const assignments = object(frozenSplit.assignments);
+  for (const family of Object.values(groups)) {
+    const side = assignments[id(family)];
+    check(side === "dev" || side === "holdout");
+  }
+  hashes.push(sha256(manifest));
   function artifact(path: unknown, hash: unknown) {
     const match = /^evals\/runs\/([\w.-]+)\/artifacts\/([\w.-]+)\.output$/.exec(
       text(path, "artifact"),
@@ -69,8 +77,7 @@ export function loadReferences(root: string, evalId: Id, selection: Split, purpo
     function task(r: Record<string, Json>, hash: unknown) {
       const caseId = id(r.case);
       const family = id(groups[caseId]);
-      check(r.split === split && (!splits.has(family) || splits.get(family) === split));
-      splits.set(family, split);
+      check(r.split === split && assignments[family] === split);
       const pinned = yaml(
         frozen(join(root, "definitions", evalId, "cases", caseId + ".yaml"), hash),
         parseCase,
