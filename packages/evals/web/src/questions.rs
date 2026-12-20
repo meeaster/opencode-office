@@ -8,6 +8,7 @@ use crate::{
 };
 use rune::{El, col, el, row};
 use rune_theme_opencode as oc;
+use serde::Deserialize;
 use std::collections::BTreeMap;
 
 fn status(value: &str, dark: bool, leaning: Option<&str>) -> El {
@@ -288,10 +289,22 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
                                         "Effort by model".into()
                                     }
                                 } else {
-                                    q.detail.as_ref().map_or_else(
-                                        || gap_text(&q.headline),
-                                        |a| friendly(&q.headline, a),
-                                    )
+                                    if let Some(a) = q
+                                        .detail
+                                        .as_ref()
+                                        .filter(|_| q.headline.chars().count() > 140)
+                                    {
+                                        format!(
+                                            "{} criteria · {} gaps",
+                                            a.criteria.len(),
+                                            q.gaps.count
+                                        )
+                                    } else {
+                                        q.detail.as_ref().map_or_else(
+                                            || gap_text(&q.headline),
+                                            |a| friendly(&q.headline, a),
+                                        )
+                                    }
                                 },
                                 14.,
                                 450.,
@@ -317,7 +330,7 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
     page
 }
 
-fn heading(name: &str, dark: bool) -> El {
+pub(super) fn heading(name: &str, dark: bool) -> El {
     label(name, 18., 620., oc::kit(dark).c.text_strong)
         .pt(24.)
         .pb(9.)
@@ -596,17 +609,108 @@ pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El
             }
         }
     }
-    page = page.child(heading("Evidence", dark));
-    if a.runs.is_empty() {
-        page = page.child(body("No matching runs yet."));
+    evidence(page, a, None, dark)
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Evidence {
+    case_id: String,
+    trial_id: String,
+    trial: String,
+    run_id: String,
+    version: String,
+    vote_ids: Vec<String>,
+}
+pub fn evidence(
+    mut page: El,
+    a: &Answer,
+    case: Option<(&str, &crate::evals::Definition)>,
+    dark: bool,
+) -> El {
+    let c = &oc::kit(dark).c;
+    let selector = &a.question.selector;
+    let panel = selector.panel.first();
+    let target = |path: String| match panel {
+        Some(p) => format!("{path}?panel={p}"),
+        None => path,
+    };
+    let eval = &selector.eval;
+    let name = title(&eval.replace('-', " "));
+    let mut cases = BTreeMap::new();
+    for e in &a.evidence {
+        let trials = cases.entry(&e.case_id).or_insert_with(BTreeMap::new);
+        let (_, votes) = trials
+            .entry(&e.trial_id)
+            .or_insert_with(|| (e, std::collections::BTreeSet::new()));
+        votes.extend(&e.vote_ids);
     }
-    for id in a.runs.iter().rev() {
-        page = page.child(rule(dark)).child(run_link(
-            id,
-            None,
-            a.question.selector.panel.first(),
+    if let Some((id, definition)) = case {
+        page = page
+            .child(
+                label(&a.question.title, 13., 450., c.text_base)
+                    .w_full()
+                    .wrap()
+                    .pt(16.),
+            )
+            .child(
+                label(crate::evals::case_name(id), 22., 630., c.text_strong)
+                    .w_full()
+                    .wrap()
+                    .pt(6.)
+                    .pb(9.),
+            )
+            .child(crate::evals::entry(
+                "Case & answer key",
+                target(format!("case/{eval}/{id}")),
+                "",
+                "",
+                dark,
+            ));
+        if let Some((_, trials)) = cases.iter().find(|(k, _)| k.as_str() == id) {
+            let mut entries: Vec<_> = trials.values().collect();
+            entries.sort_by_key(|(e, _)| std::cmp::Reverse(&e.run_id));
+            for (e, votes) in entries {
+                let date = crate::run_date(&e.run_id).unwrap_or_else(|| e.run_id.clone());
+                let key: String = e.version.chars().take(7).collect();
+                let setup = e.trial.split("__").nth(1).unwrap_or(&e.trial);
+                let caption = definition.setup(setup);
+                page = page.child(crate::evals::entry(
+                    &caption,
+                    target(format!("run/{}", e.run_id)),
+                    &format!("{date} · {key}"),
+                    &format!("{} votes", votes.len()),
+                    dark,
+                ));
+            }
+        }
+        return page;
+    }
+    page = page
+        .child(heading("Evidence", dark))
+        .child(crate::evals::entry(
+            &name,
+            target(format!("eval/{eval}")),
+            "",
+            "Eval",
             dark,
         ));
+    for (id, trials) in &cases {
+        let n = trials.len();
+        page = page.child(crate::evals::entry(
+            &crate::evals::case_name(id),
+            format!("evidence/{}/{id}", a.question.id),
+            "",
+            &format!("{n} review{}", if n == 1 { "" } else { "s" }),
+            dark,
+        ));
+    }
+    if cases.is_empty() {
+        if a.runs.is_empty() {
+            page = page.child(label("No matching runs yet.", 14., 450., c.text_base).pt(12.));
+        }
+        for id in a.runs.iter().rev() {
+            page = page.child(run_link(id, panel, dark)).child(rule(dark));
+        }
     }
     page
 }

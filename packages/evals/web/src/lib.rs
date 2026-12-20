@@ -1,6 +1,9 @@
 mod api;
+mod evals;
 mod jobs;
 mod models;
+mod room;
+mod session;
 mod table;
 use table::{Header, Table, short_model};
 mod questions;
@@ -25,6 +28,7 @@ struct State {
     route: String,
     sequence: u64,
     panel: String,
+    choosing: bool,
     update_available: bool,
     pending_refresh: bool,
     detail: Option<String>,
@@ -34,6 +38,7 @@ struct State {
     group: Option<usize>,
     metric: [usize; 2],
     jobs: Option<jobs::Jobs>,
+    tools: session::Tools,
     jobs_error: Option<String>,
     jobs_busy: bool,
     jobs_pending: bool,
@@ -42,6 +47,13 @@ struct State {
 }
 
 impl State {
+    fn with_panel(&self, path: String) -> String {
+        if self.panel.is_empty() {
+            path
+        } else {
+            format!("{path}?panel={}", self.panel)
+        }
+    }
     fn show_detail(&mut self, value: &str) {
         self.detail = if self.detail.as_deref() == Some(value) {
             None
@@ -50,11 +62,6 @@ impl State {
         };
     }
     fn refresh_jobs(&mut self) {
-        if !matches!(self.route.as_str(), "" | "questions" | "runs")
-            && !self.route.starts_with("job/")
-        {
-            return;
-        }
         if self.jobs_busy {
             self.jobs_pending = true;
             return;
@@ -62,12 +69,13 @@ impl State {
         self.jobs_busy = true;
         let handle = self.handle.clone();
         js_sys::futures::spawn_local(async move {
-            let result = api::get("./api/jobs").await;
+            let result = api::get::<jobs::Jobs>("./api/jobs").await;
             handle.update(move |s, tx| {
                 tx.instant();
                 s.jobs_busy = false;
                 match result {
                     Ok(jobs) => {
+                        jobs.observe(&mut s.tools);
                         s.jobs = Some(jobs);
                         s.jobs_error = None;
                     }
@@ -93,6 +101,7 @@ impl State {
             self.criteria = false;
             self.group = None;
             self.recent = false;
+            self.choosing = false;
             self.panel = route
                 .split_once("?panel=")
                 .map(|(_, panel)| panel.to_owned())
@@ -110,9 +119,10 @@ impl State {
             return;
         }
         let sequence = self.sequence;
+        let panel = self.panel.clone();
         let handle = self.handle.clone();
         js_sys::futures::spawn_local(async move {
-            let result = api::load(route.split('?').next().unwrap_or_default()).await;
+            let result = api::load(route.split('?').next().unwrap_or_default(), &panel).await;
             handle.update_if(move |s, tx| {
                 if sequence != s.sequence {
                     return false;
@@ -158,50 +168,11 @@ fn run_date(id: &str) -> Option<String> {
         date.get_minutes()
     ))
 }
-fn run_link(id: &str, run: Option<&Run>, panel: Option<&str>, dark: bool) -> El {
-    let c = &oc::kit(dark).c;
-    let caption = run.map_or_else(
-        || run_date(id).unwrap_or_else(|| "View run".into()),
-        |r| {
-            format!(
-                "{} · {}/{} trials",
-                title(&r.suite.replace('-', " ")),
-                r.completed_trials,
-                r.total_trials
-            )
-        },
-    );
-    let path = panel.map_or_else(
-        || format!("run/{id}"),
-        |panel| format!("run/{id}?panel={panel}"),
-    );
-    link(&format!("View run {caption} {id}"), path)
-        .py(12.)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(
-                    col()
-                        .grow(1.)
-                        .shrink()
-                        .gap(3.)
-                        .child(label(caption, 16., 550., c.text_strong).w_full().wrap())
-                        .child(if run.is_some() {
-                            label(
-                                run_date(id).unwrap_or_else(|| id.into()),
-                                13.,
-                                450.,
-                                c.text_base,
-                            )
-                        } else {
-                            el()
-                        }),
-                )
-                .child(rune::icon(&oc::icons::CHEVRON_RIGHT, 20.).color(c.text_base)),
-        )
+fn run_link(id: &str, panel: Option<&str>, dark: bool) -> El {
+    let date = run_date(id).unwrap_or_else(|| id.into());
+    let path = panel.map_or_else(|| format!("run/{id}"), |p| format!("run/{id}?panel={p}"));
+    evals::entry(&date, path, "", "", dark)
 }
-
 fn label(s: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
     text(s.into())
         .font(TextStyle::new(size, weight).lh((size * 1.35).round()))
@@ -234,6 +205,7 @@ fn panel_name(name: &str) -> String {
     match name {
         "deepseek-max-calibration" => "DeepSeek · Max".into(),
         "go-calibration" => "Go Cal".into(),
+        "panel" => "Primary panel".into(),
         "judge-effort" => "Judge effort".into(),
         "3family" => "3 families".into(),
         "4family" => "4 families".into(),
@@ -243,80 +215,84 @@ fn panel_name(name: &str) -> String {
         _ => name.split(" + ").map(title).collect::<Vec<_>>().join(" + "),
     }
 }
-fn scores(mut page: El, run: &Run, results: &Results, selected: &str, w: f32, dark: bool) -> El {
+fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     let ink = c.text_strong;
 
-    let panel = results
-        .panels
-        .iter()
-        .find(|p| p.id == selected)
-        .or_else(|| results.panels.first());
-    if let Some(active) = panel {
-        if !selected.is_empty() && selected != active.id {
-            page = page.child(
-                label(
-                    "Requested panel unavailable for this run.",
-                    14.,
-                    500.,
-                    c.text_base,
-                )
+    let active = results.selected.as_deref();
+    let caption = |id: Option<&str>| {
+        id.map_or_else(
+            || "All judges".to_owned(),
+            |id| panel_name(api::short(&run.eval, id)),
+        )
+    };
+    let title = caption(active);
+    page = page
+        .child(
+            button(&format!("Judges: {title}"))
                 .w_full()
-                .wrap()
-                .py(6.),
-            );
-        }
-        for group in results
-            .panels
-            .chunks(if results.panels.len() == 4 { 2 } else { 3 })
-        {
-            let names: Vec<_> = group.iter().map(|p| panel_name(&p.title)).collect();
-            let weight = |n: &String| n.chars().count().max(10) as f32;
-            let total = names.iter().map(weight).sum::<f32>();
-            let mut tabs = row().w_full();
-            for (tab, name) in group.iter().zip(&names) {
-                let key = tab.id.clone();
-                let width = 44. + (w - 44. * group.len() as f32) * weight(name) / total;
-                let on = active.id == key;
-                tabs = tabs.child(
-                    col()
-                        .key(key.clone())
-                        .w(width)
+                .on_press(|s: &mut State| s.choosing = !s.choosing)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(9.)
+                        .center_y()
+                        .child(label("Judges", 14., 500., c.text_base))
                         .child(
-                            button(name)
-                                .w_full()
-                                .on_press(move |s: &mut State| s.panel = key.clone())
-                                .child(
-                                    label(
-                                        name,
-                                        if w < 340. {
-                                            12.
-                                        } else if group.len() == 3 {
-                                            13.
-                                        } else {
-                                            14.
-                                        },
-                                        550.,
-                                        if on { ink } else { c.text_base },
-                                    )
-                                    .w(width - 3.)
-                                    .align(rune::Align::Center)
-                                    .truncate_fade(),
-                                ),
+                            label(title, 15., 600., ink)
+                                .grow(1.)
+                                .shrink()
+                                .truncate_fade(),
                         )
-                        .child(el().h(2.).w_full().fill(if on {
-                            oc::brand(dark)
-                        } else {
-                            c.border_weak
-                        })),
-                );
-            }
-            page = page.child(tabs);
+                        .child(label(if s.choosing { "−" } else { "⌄" }, 18., 550., ink)),
+                ),
+        )
+        .child(rule(dark));
+    if s.choosing {
+        for id in std::iter::once(None).chain(results.available.iter().map(|p| Some(p.as_str()))) {
+            let name = caption(id);
+            let key = id.unwrap_or("all").to_owned();
+            let on = active == id;
+            page = page
+                .child(
+                    button(&name)
+                        .w_full()
+                        .on_press(move |s: &mut State| {
+                            s.choosing = false;
+                            if !on {
+                                s.panel = key.clone();
+                                s.refresh();
+                            }
+                        })
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .child(
+                                    label(name, 14., if on { 620. } else { 460. }, ink)
+                                        .grow(1.)
+                                        .shrink()
+                                        .truncate_fade(),
+                                )
+                                .child(label(if on { "✓" } else { "" }, 16., 600., c.success.fg)),
+                        ),
+                )
+                .child(rule(dark));
         }
-    } else {
-        page = page.child(label("No panel scores yet", 14., 450., c.text_base).py(12.));
     }
-
+    if results.unavailable {
+        page = page.child(
+            label(
+                "Requested judges unavailable · showing all",
+                13.,
+                450.,
+                c.text_base,
+            )
+            .pt(8.)
+            .w_full()
+            .wrap(),
+        );
+    }
     let headers = results
         .columns
         .iter()
@@ -345,11 +321,9 @@ fn scores(mut page: El, run: &Run, results: &Results, selected: &str, w: f32, da
             Header::new(short, full)
         })
         .collect();
-    let mut grid = Table::new(w, 108., "Variant", headers, dark);
+    let mut grid = Table::new(w, 108., "Setup", headers, dark);
     let columns = &results.columns;
-    if let Some(p) = panel {
-        grid.scores("Score", None, &p.means);
-    }
+    grid.scores("Score", None, &results.means);
     grid.line(
         "Checks",
         columns.iter().map(|v| v.checks.clone()).collect(),
@@ -360,14 +334,12 @@ fn scores(mut page: El, run: &Run, results: &Results, selected: &str, w: f32, da
         columns.iter().map(|v| v.time.clone()).collect(),
         false,
     );
-    let prices: Vec<_> = columns.iter().map(|v| v.prices(panel)).collect();
+    let prices: Vec<_> = columns.iter().map(|v| v.prices(active)).collect();
     for (i, name) in ["Subject", "Judges", "Total"].iter().enumerate() {
         grid.line(name, prices.iter().map(|p| p[i].clone()).collect(), i == 2);
     }
-    if let Some(p) = panel {
-        for (case, values) in run.cases.iter().zip(&p.cells) {
-            grid.scores(case, Some(case.clone()), values);
-        }
+    for (case, values) in run.cases.iter().zip(&results.cells) {
+        grid.scores(&evals::case_name(case), Some(case.clone()), values);
     }
     let mode = questions::cost_label(columns.iter().map(|v| v.billing()));
     let note = if prices.iter().flatten().any(|s| s.contains('*')) {
@@ -418,15 +390,20 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let w = width - if width < 370. { 20. } else { 36. };
     let mut bar = row().w_full().center_y();
     let section = s.route.split('/').next().unwrap_or("");
-    if matches!(section, "question" | "run" | "job" | "model") {
-        let target = if section == "model" {
+    if matches!(
+        section,
+        "question" | "run" | "job" | "model" | "eval" | "case" | "evidence" | "session" | "room"
+    ) {
+        let target = if section == "room" {
+            "models"
+        } else if section == "model" {
             if s.route.starts_with("model/judge/") {
                 "models/judge"
             } else {
                 "models"
             }
-        } else if section == "run" {
-            "runs"
+        } else if matches!(section, "eval" | "case" | "run") {
+            "evals"
         } else {
             "questions"
         };
@@ -445,8 +422,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         for (name, path, width) in [
             ("Questions", "questions", 93.),
+            ("Evals", "evals", 62.),
             ("Models", "models", 76.),
-            ("Runs", "runs", 60.),
         ] {
             let active = section == path
                 || (section == "judges" && path == "models")
@@ -555,48 +532,41 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
     } else {
         if let Some(jobs) = &s.jobs {
-            match s.route.as_str() {
-                "" | "questions" => page = jobs.home(page, dark),
-                "runs" => page = jobs.recent(page, s.recent, dark),
-                _ => {}
-            }
+            page = jobs.home(page, w, dark);
         }
         page = match &s.data {
+            Some(Page::Room(room)) => room::view(page, room, w, dark),
+            Some(Page::Session(job, detail)) => detail.view(page, job, w, dark, &s.tools),
             Some(Page::Home(questions)) => questions::home(page, questions, dark),
+            Some(Page::Evidence(answer, case, definition)) => {
+                questions::evidence(page, answer, Some((case, definition)), dark)
+            }
             Some(Page::Question(answer)) => questions::detail(page, answer, w, dark, s),
             Some(Page::Models(index, audit)) => {
                 models::grid(page, index, audit.as_ref(), s, w, dark)
             }
             Some(Page::Profile(p)) => models::profile(page, p, w, dark),
-            Some(Page::Runs(runs)) => {
-                if runs.is_empty() {
-                    page = page.child(label("No runs yet", 16., 500., c.text_base).pt(24.));
-                }
-                for run in runs {
-                    page = page
-                        .child(run_link(&run.run_id, Some(run), None, dark))
-                        .child(rule(dark));
+            Some(Page::Evals(items)) => {
+                page = evals::list(page, items, w, dark);
+                if let Some(jobs) = &s.jobs {
+                    page = jobs.recent(page, s.recent, w, dark);
                 }
                 page
             }
+            Some(Page::Eval(item)) => item.view(page, s, w, dark),
             Some(Page::Run(run, results)) => {
                 page = page
                     .child(
-                        label(
-                            title(&run.suite.replace('-', " ")),
-                            22.,
-                            650.,
-                            c.text_strong,
-                        )
-                        .pt(15.),
+                        label(title(&run.eval.replace('-', " ")), 22., 650., c.text_strong).pt(15.),
                     )
                     .child(
                         label(
                             format!(
-                                "{} · {}/{} trials",
+                                "{} · {}/{} trial{}",
                                 run_date(&run.run_id).unwrap_or_else(|| run.run_id.clone()),
                                 run.completed_trials,
-                                run.total_trials
+                                run.total_trials,
+                                if run.total_trials == 1 { "" } else { "s" }
                             ),
                             14.,
                             450.,
@@ -605,7 +575,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .pt(4.)
                         .pb(8.),
                     );
-                scores(page, run, results, &s.panel, w, dark)
+                scores(page, run, results, s, w, dark)
             }
             None if s.busy => page.child(label("Loading…", 15., 500., c.text_base).pt(22.)),
             None => page,
@@ -638,7 +608,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 pub fn start() {
     let app = App::new(AppSpec {
         poll: Some(|s: &mut State, _, tx| {
-            if !s.jobs.as_ref().is_some_and(|j| j.ticking(&s.route)) {
+            if !s.jobs.as_ref().is_some_and(|j| j.ticking()) {
                 return false;
             }
             let now = js_sys::Date::now() as u64;
@@ -660,6 +630,7 @@ pub fn start() {
         route: String::new(),
         sequence: 0,
         panel: String::new(),
+        choosing: false,
         update_available: false,
         pending_refresh: false,
         detail: None,
@@ -669,6 +640,7 @@ pub fn start() {
         group: None,
         metric: [0, 0],
         jobs: None,
+        tools: Default::default(),
         jobs_error: None,
         jobs_busy: false,
         jobs_pending: false,
@@ -693,8 +665,16 @@ pub fn start() {
                 });
             }),
             refresh.into_js_value(),
-            Closure::<dyn FnMut()>::new(move || jobs.update(|s, _| s.refresh_jobs()))
-                .into_js_value(),
+            Closure::<dyn FnMut()>::new(move || {
+                jobs.update(|s, _| {
+                    if s.route.starts_with("session/") {
+                        s.refresh()
+                    } else {
+                        s.refresh_jobs()
+                    }
+                })
+            })
+            .into_js_value(),
         );
         handle.update(|s, tx| {
             tx.instant();

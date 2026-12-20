@@ -7,7 +7,10 @@ use wasm_bindgen::JsCast;
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub run_id: String,
-    pub suite: String,
+    pub eval: String,
+    pub panels: Vec<String>,
+    #[serde(skip)]
+    pub cost: crate::evals::Spend,
     pub cases: Vec<String>,
     pub variants: Vec<String>,
     pub completed_trials: usize,
@@ -30,7 +33,6 @@ struct Variant {
     checks: usize,
     passed: usize,
     wall_ms: Option<Stats>,
-    scores_by_panel: Vec<PanelScore>,
     costs: Option<Costs>,
 }
 
@@ -73,11 +75,11 @@ struct Costs {
 }
 
 impl Column {
-    pub fn prices(&self, panel: Option<&Panel>) -> [String; 3] {
+    pub fn prices(&self, panel: Option<&str>) -> [String; 3] {
         let Some(costs) = &self.costs else {
             return std::array::from_fn(|_| "—".into());
         };
-        let selected = panel.and_then(|p| costs.by_panel.iter().find(|c| c.panel == p.id));
+        let selected = panel.and_then(|p| costs.by_panel.iter().find(|c| c.panel == p));
         [
             costs.subject.display(),
             selected.map_or(&costs.judge, |s| &s.judge).display(),
@@ -96,19 +98,14 @@ struct Stats {
     mean: f64,
 }
 #[derive(Deserialize)]
-struct PanelScore {
-    panel: String,
-    score: Option<Stats>,
-}
-#[derive(Deserialize)]
 struct Grade {
-    panel: String,
     judge: Judge,
     scores: Vec<Vote>,
 }
 #[derive(Deserialize)]
 struct Judge {
-    id: String,
+    model: String,
+    agent: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,25 +134,23 @@ pub struct Column {
     pub time: String,
     costs: Option<Costs>,
 }
-pub struct Panel {
-    pub id: String,
-    pub title: String,
-    pub means: Vec<Option<f64>>,
-    pub cells: Vec<Vec<Option<f64>>>,
-}
 pub struct Results {
     pub columns: Vec<Column>,
-    pub panels: Vec<Panel>,
+    pub means: Vec<Option<f64>>,
+    pub cells: Vec<Vec<Option<f64>>>,
+    pub selected: Option<String>,
+    pub available: Vec<String>,
+    pub unavailable: bool,
 }
 
-pub fn short<'a>(suite: &str, id: &'a str) -> &'a str {
-    id.strip_prefix(suite)
+pub fn short<'a>(eval: &str, id: &'a str) -> &'a str {
+    id.strip_prefix(eval)
         .and_then(|rest| rest.strip_prefix('-'))
         .unwrap_or(id)
 }
 
 impl Report {
-    fn results(self, run: &Run) -> Results {
+    fn results(self, run: &Run, selected: Option<String>, unavailable: bool) -> Results {
         let variants: Vec<_> = run
             .variants
             .iter()
@@ -168,7 +163,7 @@ impl Report {
             .map(|(id, v)| Column {
                 model: v.and_then(|v| v.display_name.clone()),
                 costs: None,
-                name: short(&run.suite, id).to_string(),
+                name: short(&run.eval, id).to_string(),
                 checks: v
                     .filter(|v| v.checks > 0)
                     .map_or_else(|| "—".into(), |v| format!("{}/{}", v.passed, v.checks)),
@@ -178,66 +173,61 @@ impl Report {
             })
             .collect();
 
-        let mut panels = Vec::new();
-        for id in self.available_panels {
-            let mut votes = HashMap::new();
-            let mut judges = Vec::new();
-            for grade in self.grades.iter().filter(|g| g.panel == id) {
-                if !judges.contains(&grade.judge.id.as_str()) {
-                    judges.push(grade.judge.id.as_str());
-                }
-                for vote in &grade.scores {
-                    // Matrix keys forbid "__" inside IDs. Pool all reps and judges for each cell.
-                    let mut parts = vote.trial_key.split("__");
-                    if let (Some(case), Some(variant)) = (parts.next(), parts.next()) {
-                        let entry = votes.entry((case, variant)).or_insert((0., 0u32));
-                        entry.0 += vote.score;
-                        entry.1 += 1;
-                    }
+        // The report already filters to the requested roster. Grade.panel only records
+        // where a vote originated; a judge can belong to several panels.
+        let mut draws = HashMap::new();
+        for grade in &self.grades {
+            for vote in &grade.scores {
+                let key = (&vote.trial_key, &grade.judge.model, &grade.judge.agent);
+                let entry = draws.entry(key).or_insert((0., 0u32));
+                entry.0 += vote.score;
+                entry.1 += 1;
+            }
+        }
+        let mut votes = HashMap::new();
+        let mut totals = HashMap::new();
+        for ((trial, _, _), (sum, n)) in draws {
+            let mut ids = trial.split("__");
+            if let (Some(case), Some(variant)) = (ids.next(), ids.next()) {
+                let score = sum / f64::from(n);
+                for entry in [
+                    votes.entry((case, variant)).or_insert((0., 0u32)),
+                    totals.entry(variant).or_insert((0., 0u32)),
+                ] {
+                    entry.0 += score;
+                    entry.1 += 1;
                 }
             }
-            let cells = run
-                .cases
-                .iter()
-                .map(|case| {
-                    run.variants
-                        .iter()
-                        .map(|variant| {
-                            votes
-                                .get(&(case.as_str(), variant.as_str()))
-                                .map(|(sum, n)| sum / f64::from(*n))
-                        })
-                        .collect()
-                })
-                .collect();
-            let means = variants
-                .iter()
-                .map(|v| {
-                    v.and_then(|v| v.scores_by_panel.iter().find(|s| s.panel == id))
-                        .and_then(|s| s.score.as_ref())
-                        .map(|s| s.mean)
-                })
-                .collect();
-            let title = match short(&run.suite, &id) {
-                "panel" => {
-                    judges.sort_unstable();
-                    judges.join(" + ")
-                }
-                other => other.to_string(),
-            };
-            panels.push(Panel {
-                id,
-                title,
-                means,
-                cells,
-            });
         }
+        let mean = |(sum, n): &(f64, u32)| sum / f64::from(*n);
+        let cells = run
+            .cases
+            .iter()
+            .map(|case| {
+                run.variants
+                    .iter()
+                    .map(|v| votes.get(&(case.as_str(), v.as_str())).map(mean))
+                    .collect()
+            })
+            .collect();
+        let means = run
+            .variants
+            .iter()
+            .map(|v| totals.get(v.as_str()).map(mean))
+            .collect();
         for v in self.variants {
             if let Some(i) = run.variants.iter().position(|id| id == &v.variant) {
                 columns[i].costs = v.costs;
             }
         }
-        Results { columns, panels }
+        Results {
+            columns,
+            means,
+            cells,
+            selected,
+            available: self.available_panels,
+            unavailable,
+        }
     }
 }
 
@@ -287,6 +277,7 @@ pub struct GapSummary {
 
 #[derive(Deserialize)]
 pub struct Question {
+    pub id: String,
     pub title: String,
     pub decision: String,
     pub selector: Selector,
@@ -295,6 +286,7 @@ pub struct Question {
 
 #[derive(Deserialize)]
 pub struct Selector {
+    pub eval: String,
     pub panel: Panels,
 }
 #[derive(Deserialize)]
@@ -354,6 +346,7 @@ pub struct Model {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
+    pub evidence: Vec<crate::questions::Evidence>,
     pub paired: Vec<crate::models::Paired>,
     pub role: String,
     pub decisions: Vec<crate::models::Verdict>,
@@ -406,9 +399,13 @@ pub struct Gap {
 }
 
 pub enum Page {
+    Room(crate::room::Room),
+    Session(String, crate::session::Detail),
     Home(Vec<Summary>),
     Question(Answer),
-    Runs(Vec<Run>),
+    Evidence(Answer, String, crate::evals::Definition),
+    Evals(Vec<crate::evals::Definition>),
+    Eval(crate::evals::Definition),
     Run(Run, Results),
     Models(crate::models::Index, Option<Audit>),
     Profile(crate::models::Profile),
@@ -419,8 +416,18 @@ async fn answer(id: &str) -> Result<Answer, String> {
     get(&format!("./api/questions/{id_path}")).await
 }
 
-pub async fn load(route: &str) -> Result<Page, String> {
+pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
     match route.split_once('/') {
+        Some(("session", tail)) => {
+            let (job, sid) = tail.split_once('/').ok_or("Unknown session")?;
+            let detail = get(&format!(
+                "./api/jobs/{}/sessions/{}",
+                js_sys::encode_uri_component(job),
+                js_sys::encode_uri_component(sid)
+            ))
+            .await?;
+            Ok(Page::Session(job.into(), detail))
+        }
         Some(("model", tail)) => {
             let (role, id) = tail.split_once('/').ok_or("Unknown profile")?;
             if !matches!(role, "reviewer" | "judge")
@@ -434,6 +441,27 @@ pub async fn load(route: &str) -> Result<Page, String> {
                 .await
                 .map(Page::Profile)
         }
+        Some(("eval" | "case", tail)) => {
+            let id = tail.split('/').next().unwrap_or_default();
+            let case = route.starts_with("case/");
+            crate::evals::load(
+                id,
+                case || tail.ends_with("/history"),
+                case || !tail.contains('/') || tail.ends_with("/cases"),
+            )
+            .await
+            .map(Page::Eval)
+        }
+        Some(("evidence", path)) => {
+            let (id, case) = path.split_once('/').ok_or("Unknown case")?;
+            let answer = answer(id).await?;
+            let definition = get(&format!(
+                "./api/evals/{}",
+                js_sys::encode_uri_component(&answer.question.selector.eval)
+            ))
+            .await?;
+            Ok(Page::Evidence(answer, case.into(), definition))
+        }
         Some(("question", id)) => answer(id).await.map(Page::Question),
         Some(("run", id)) => {
             let runs: Vec<Run> = get("./api/runs").await?;
@@ -442,12 +470,27 @@ pub async fn load(route: &str) -> Result<Page, String> {
                 .find(|r| r.run_id == id)
                 .ok_or("Run no longer available.")?;
             let id = js_sys::encode_uri_component(id);
-            let report: Report = get(&format!("./api/runs/{id}")).await?;
-            let results = report.results(&run);
+            let defs: Vec<crate::evals::Summary> = get("./api/evals").await?;
+            let default = defs
+                .iter()
+                .find(|d| d.id == run.eval)
+                .and_then(|d| d.default_judge_panel.as_deref());
+            let requested = match panel {
+                "" => default,
+                "all" => None,
+                p => Some(p),
+            };
+            let selected = requested.filter(|p| run.panels.iter().any(|id| id == p));
+            let query = selected.map_or_else(String::new, |p| {
+                format!("?panel={}", js_sys::encode_uri_component(p))
+            });
+            let report: Report = get(&format!("./api/runs/{id}{query}")).await?;
+            let results = report.results(&run, selected.map(str::to_owned), requested != selected);
             Ok(Page::Run(run, results))
         }
         _ => match route {
-            "runs" => get("./api/runs").await.map(Page::Runs),
+            "room" => get("./api/room").await.map(Page::Room),
+            "evals" => crate::evals::index().await.map(Page::Evals),
             "models" | "models/judge" | "judges" => {
                 let role = if route == "models" {
                     "reviewer"

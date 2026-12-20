@@ -13,12 +13,17 @@ pub struct Jobs {
 #[serde(rename_all = "camelCase")]
 struct Job {
     job_id: String,
+    sessions: Vec<crate::session::Session>,
+    elapsed_s: f64,
+    finish: Option<Finish>,
+    overrun: bool,
+    basis: Vec<String>,
     state: String,
     phase: String,
     started_at: u64,
     ended_at: Option<u64>,
     heartbeat_at: u64,
-    suite: Option<String>,
+    eval: Option<String>,
     panel: Option<String>,
     questions: Vec<String>,
     run_ids: Vec<String>,
@@ -57,12 +62,103 @@ fn elapsed(start: u64, end: u64) -> String {
 
 fn name(id: &str) -> String {
     match id {
-        "astra-opus-v2" | "astra-opus" | "google-calibration" => crate::panel_name(id),
+        "4family" | "3family" | "astra-opus-v2" | "astra-opus" | "google-calibration" => {
+            crate::panel_name(id)
+        }
         _ => title(&id.replace(['-', '_'], " ")).replace("Deepseek", "DeepSeek"),
     }
 }
 
+fn time_label(seconds: f64) -> String {
+    if seconds < 60. {
+        format!("{seconds:.0}s")
+    } else if seconds < 3600. {
+        format!("{}m", (seconds / 60.).ceil())
+    } else {
+        format!(
+            "{}h {}m",
+            (seconds / 3600.).floor(),
+            (seconds % 3600. / 60.).floor()
+        )
+    }
+}
+#[derive(Deserialize)]
+struct Finish {
+    #[serde(rename = "p10S")]
+    low: f64,
+    #[serde(rename = "p50S")]
+    middle: f64,
+    #[serde(rename = "p90S")]
+    high: f64,
+}
 impl Job {
+    fn timer(&self, w: f32, dark: bool) -> El {
+        let c = &oc::kit(dark).c;
+        let elapsed = if self.active() {
+            self.elapsed_s
+                .max((js_sys::Date::now() - self.started_at as f64) / 1000.)
+        } else {
+            self.elapsed_s
+        };
+        let over = self.overrun || self.finish.as_ref().is_some_and(|f| elapsed > f.high);
+        let color = if over { c.warning.fg } else { self.tone(dark) };
+        let mut track = el().w(w).h(8.).radius(3.).fill(c.border_weak);
+        let mut caption = String::new();
+        if let Some(f) = &self.finish {
+            let scale = w / elapsed.max(f.high).max(1.) as f32;
+            let x = |t: f64| (t as f32 * scale).clamp(0., w);
+            track = track
+                .child(el().absolute(0., 2.).h(4.).w(x(elapsed)).fill(color))
+                .child(
+                    el().absolute(x(f.low), 0.)
+                        .h(8.)
+                        .w((x(f.high) - x(f.low)).max(0.))
+                        .fill(color.alpha(0.3)),
+                )
+                .child(
+                    el().absolute(x(f.middle).min(w - 2.), -2.)
+                        .h(12.)
+                        .w(2.)
+                        .fill(c.text_strong),
+                );
+            caption = format!(
+                "{} {}–{}",
+                if over { "Overrun ·" } else { "Likely done" },
+                time_label(f.low),
+                time_label(f.high)
+            );
+        } else {
+            let p = self.progress();
+            if p.planned > 0 {
+                track = track.child(
+                    el().absolute(0., 0.)
+                        .h(8.)
+                        .w(w * p.done.min(p.planned) as f32 / p.planned as f32)
+                        .fill(color),
+                );
+            }
+            if over {
+                caption = "Overrun".into();
+            }
+        }
+        col().w_full().pt(9.).gap(7.).child(track).child(
+            row()
+                .w_full()
+                .child(
+                    label(
+                        format!(
+                            "{} elapsed",
+                            crate::jobs::elapsed(0, (elapsed * 1000.) as u64)
+                        ),
+                        12.5,
+                        480.,
+                        c.text_base,
+                    )
+                    .grow(1.),
+                )
+                .child(label(caption, 12.5, 560., color.mix(c.text_strong, 0.35))),
+        )
+    }
     fn active(&self) -> bool {
         self.state == "running"
     }
@@ -83,7 +179,7 @@ impl Job {
         {
             return display.clone();
         }
-        let suite = self.suite.as_deref().unwrap_or_default();
+        let eval = self.eval.as_deref().unwrap_or_default();
         let id = if self.phase == "grading" {
             self.votes
                 .running
@@ -96,7 +192,7 @@ impl Job {
                 .first()
                 .and_then(|v| v.variant.as_deref())
         };
-        name(crate::api::short(suite, id.unwrap_or(suite)))
+        name(crate::api::short(eval, id.unwrap_or(eval)))
     }
 
     fn progress(&self) -> &Progress {
@@ -122,7 +218,7 @@ impl Job {
         .mix(c.text_strong, 0.22)
     }
 
-    fn strip(&self, dark: bool) -> El {
+    fn strip(&self, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         let caption = self.caption();
         let target = self.target();
@@ -133,8 +229,20 @@ impl Job {
             format!("{}/{}", p.done, p.planned)
         };
         let cost = self.amount();
-        link(
-            &format!("{caption} {target} {count} {cost}"),
+        let range = self.finish.as_ref().map_or_else(String::new, |f| {
+            format!(
+                "{} {} to {}",
+                if self.overrun {
+                    "Overrun"
+                } else {
+                    "Likely done"
+                },
+                time_label(f.low),
+                time_label(f.high)
+            )
+        });
+        let item = link(
+            &format!("{caption} {target} {count} {cost} {range}"),
             format!("job/{}", self.job_id),
         )
         .py(10.)
@@ -152,7 +260,12 @@ impl Job {
                 )
                 .child(label(count, 13., 600., c.text_strong))
                 .child(label(cost, 13., 450., c.text_base)),
-        )
+        );
+        if self.active() || self.finish.is_some() || self.overrun {
+            item.child(self.timer(w, dark))
+        } else {
+            item
+        }
     }
 
     fn view(&self, mut page: El, w: f32, dark: bool) -> El {
@@ -163,10 +276,10 @@ impl Job {
             self.ended_at.unwrap_or(self.heartbeat_at)
         };
         let context = [
-            self.suite.as_deref(),
+            self.eval.as_deref(),
             self.panel
                 .as_deref()
-                .map(|p| crate::api::short(self.suite.as_deref().unwrap_or(""), p)),
+                .map(|p| crate::api::short(self.eval.as_deref().unwrap_or(""), p)),
         ]
         .into_iter()
         .flatten()
@@ -195,8 +308,20 @@ impl Job {
                     .pt(4.),
             );
         }
+        if self.finish.is_some() || self.active() || self.overrun {
+            page = page.child(self.timer(w, dark));
+            if !self.basis.is_empty() {
+                page = page.child(
+                    label(self.basis.join(" · "), 12., 450., c.text_base)
+                        .w_full()
+                        .wrap_anywhere()
+                        .pt(5.),
+                );
+            }
+        }
         for (metric, p) in [("Reviews", &self.cells), ("Votes", &self.votes)] {
-            if p.planned == 0 && p.done == 0 && p.running.is_empty() {
+            if p.planned == 0 && p.done == 0 && (p.running.is_empty() || !self.sessions.is_empty())
+            {
                 continue;
             }
             let mut track = row().w_full().h(5.).radius(3.).fill(c.border_weak);
@@ -216,21 +341,25 @@ impl Job {
                         .pb(8.)
                         .child(label(metric, 15., 550., c.text_strong).grow(1.))
                         .child(label(
-                            format!("{}/{}", p.done, p.planned),
+                            if p.planned == 0 {
+                                "—".to_string()
+                            } else {
+                                format!("{}/{}", p.done, p.planned)
+                            },
                             15.,
                             600.,
                             c.text_strong,
                         )),
                 )
                 .child(track);
-            if self.active() {
+            if self.active() && self.sessions.is_empty() {
                 for work in &p.running {
                     let id = work
                         .judge
                         .as_deref()
                         .or(work.variant.as_deref())
                         .unwrap_or(metric);
-                    let who = crate::api::short(self.suite.as_deref().unwrap_or(""), id);
+                    let who = crate::api::short(self.eval.as_deref().unwrap_or(""), id);
                     page = page
                         .child(
                             row()
@@ -279,6 +408,24 @@ impl Job {
                 .child(label("Spent / budget", 14., 450., c.text_base).grow(1.))
                 .child(label(self.amount(), 16., 600., c.text_strong)),
         );
+        if !self.sessions.is_empty() {
+            page = page.child(
+                label(
+                    format!("Sessions · {}", self.sessions.len()),
+                    17.,
+                    620.,
+                    c.text_strong,
+                )
+                .pb(8.),
+            );
+            for s in &self.sessions {
+                page = page
+                    .child(rule(dark))
+                    .child(s.summary(&self.job_id, w, dark));
+            }
+        } else if !self.active() {
+            page = page.child(label("No session snapshot", 13., 450., c.text_base).pb(12.));
+        }
         if let Some(event) = self.last_event.as_deref().filter(|text| !text.is_empty()) {
             page = page
                 .child(rule(dark))
@@ -292,7 +439,7 @@ impl Job {
                 );
         }
         for id in &self.questions {
-            let caption = name(crate::api::short(self.suite.as_deref().unwrap_or(""), id));
+            let caption = name(crate::api::short(self.eval.as_deref().unwrap_or(""), id));
             page = page.child(rule(dark)).child(
                 link(&format!("Question {caption}"), format!("question/{id}")).child(
                     row()
@@ -312,19 +459,27 @@ impl Job {
         for id in &self.run_ids {
             page = page
                 .child(rule(dark))
-                .child(run_link(id, None, self.panel.as_deref(), dark));
+                .child(run_link(id, self.panel.as_deref(), dark));
         }
         page
     }
 }
 
 impl Jobs {
-    pub fn ticking(&self, route: &str) -> bool {
-        route
-            .strip_prefix("job/")
-            .is_some_and(|id| self.running.iter().any(|j| j.job_id == id && j.active()))
+    pub fn observe(&self, tools: &mut crate::session::Tools) {
+        for s in self
+            .running
+            .iter()
+            .chain(&self.recent)
+            .flat_map(|j| &j.sessions)
+        {
+            s.observe(tools);
+        }
     }
-    pub fn home(&self, mut page: El, dark: bool) -> El {
+    pub fn ticking(&self) -> bool {
+        self.running.iter().any(Job::active)
+    }
+    pub fn home(&self, mut page: El, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         let mut active = self.running.iter().filter(|j| j.active()).peekable();
         if active.peek().is_none() {
@@ -339,11 +494,11 @@ impl Jobs {
                 .child(label("Running", 14., 600., c.text_strong)),
         );
         for j in active {
-            page = page.child(j.strip(dark)).child(rule(dark));
+            page = page.child(j.strip(w, dark)).child(rule(dark));
         }
         page
     }
-    pub fn recent(&self, mut page: El, open: bool, dark: bool) -> El {
+    pub fn recent(&self, mut page: El, open: bool, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         if self.recent.is_empty() {
             return page;
@@ -364,7 +519,7 @@ impl Jobs {
             .child(rule(dark));
         if open {
             for j in &self.recent {
-                page = page.child(j.strip(dark)).child(rule(dark));
+                page = page.child(j.strip(w, dark)).child(rule(dark));
             }
         }
         page

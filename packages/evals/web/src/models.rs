@@ -116,6 +116,7 @@ impl Verdict {
     fn explanation(&self, pair: Option<&Paired>, judge: bool) -> String {
         let r = &self.reason;
         match self.reason_code.as_str() {
+            "preference" => Some("Judge preference".into()),
             "cost" => r.cost_ratio.map(|v| format!("{v:.2}× cost · over limit")),
             "coverage" => pair.map(|p| {
                 let unit = if judge { "votes" } else { "reviews" };
@@ -253,7 +254,31 @@ pub fn grid(
         switch = switch.child(tab);
     }
     page = page
-        .child(label("Models", 24., 650., c.text_strong).pt(16.).pb(12.))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .pt(9.)
+                .pb(6.)
+                .child(label("Models", 24., 650., c.text_strong).grow(1.))
+                .child(
+                    button("Room")
+                        .w(84.)
+                        .on_press(|_: &mut State| navigate("room", false))
+                        .child(
+                            row()
+                                .center_y()
+                                .px(11.)
+                                .h(31.)
+                                .radius(7.)
+                                .fill(c.layer_01)
+                                .child(label("Room", 14., 550., c.text_strong))
+                                .child(
+                                    rune::icon(&oc::icons::CHEVRON_RIGHT, 15.).color(c.text_base),
+                                ),
+                        ),
+                ),
+        )
         .child(switch);
     let mut scopes = BTreeMap::new();
     for r in &index.rows {
@@ -557,7 +582,7 @@ pub fn profile(mut page: El, p: &Profile, w: f32, dark: bool) -> El {
     }
     runs.sort();
     for id in runs.into_iter().rev() {
-        page = page.child(rule(dark)).child(run_link(id, None, None, dark));
+        page = page.child(rule(dark)).child(run_link(id, None, dark));
     }
     page
 }

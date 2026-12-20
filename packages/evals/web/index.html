@@ -8,6 +8,11 @@
 <main>Loading questions…</main>
 <script type="module">
 const buildId = "__BUILD_ID__";
+globalThis.evalKeyVersion = async text => {
+  if (!crypto.subtle) return "";
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
+};
 globalThis.evalNavigate = (route, back) => {
   if (back && history.state?.evalLink) return history.back();
   if (back) location.replace("#" + route);
@@ -21,7 +26,7 @@ let edge;
 addEventListener("touchstart", event => {
   const touch = event.touches[0];
   edge = event.touches.length === 1 && touch.clientX < 10 &&
-    history.state?.evalLink && /^#(question|run|job|model)\//.test(location.hash)
+    history.state?.evalLink && (location.hash === "#room" || /^#(question|run|job|model|eval|case|evidence|session)\//.test(location.hash))
     ? {x: touch.clientX, y: touch.clientY, hash: location.hash} : null;
 }, {capture: true, passive: true});
 addEventListener("touchcancel", () => edge = null, true);
@@ -45,7 +50,9 @@ globalThis.watchEvalBuild = (notify, refresh, jobs) => {
   }
   events.addEventListener("version", event => version(JSON.parse(event.data)));
   events.addEventListener("jobs", jobs);
+  events.addEventListener("room", () => { if (location.hash === "#room") refresh(); });
   events.addEventListener("runs", refresh);
+  events.addEventListener("evals", refresh);
   events.addEventListener("questions", refresh);
   let reconnecting = false;
   events.onerror = () => { reconnecting = true; };

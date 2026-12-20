@@ -4,8 +4,18 @@ This mobile Rune client reads the same origin as `office-eval serve`. The bundle
 contains no evaluation data. **Questions** groups decisions by area. Tap a
 question to see the answer, pre-registered criteria, comparisons, missing
 evidence and the runs that contributed. Evidence links request the question’s
-first selected panel and indicate when it is unavailable. **Runs** lists all
-runs, newest first.
+first selected panel. Tap an evidence case to see the contributing reviews,
+vote counts and recorded answer-key versions.
+
+**Evals** lists the definitions. Open an eval for its process and cases, then
+tap a step or case to inspect the task, checks and grading. **Coverage** shows
+completed repetitions per case and setup (model, effort and skill). Tap a
+setup header for its full name. **Questions** links to the decisions this
+eval informs. **History** lists runs, newest first.
+
+A run opened from History uses the eval's default judge panel. The **Judges**
+selector also offers **All judges**. If the requested panel is unavailable,
+the viewer indicates that it is showing all judges.
 
 **Models** compares efforts within a role. Select **Reviewer** or **Judge**,
 then choose a measure. Tap a model × effort cell for its profile and the
@@ -20,11 +30,26 @@ results include early leanings and comparisons using a draft reference key.
 Confidence applies to the comparison. Profiles show observed values, including
 reviews or votes that have no matching result at the other effort.
 
-**Running** appears above the questions while evaluations are active.
+**Running** appears across the viewer while evaluations are active.
 Tap a job for progress, elapsed times, spend against budget and the latest
 event. The same view shows the outcome and links to questions and runs.
-**Runs → Recent jobs** reopens finished jobs while the server lists them.
+**Evals → Recent jobs** reopens finished jobs while the server lists them.
 A stale job has stopped reporting and its process is gone.
+
+When a forecast is available, the solid bar tracks elapsed time. The shaded
+band marks the likely total duration (p10–p90), with a tick at p50. Overrun
+means the job crossed a p90 estimate. Without a forecast the bar tracks
+completed requests. Tap a session for token counts, tools observed while
+the viewer was connected, and direct subagents. Counts and costs are local
+to each session. The API supplies the current tool and completed call count;
+short calls can be missed and historical tool names are unavailable.
+Older jobs may have no snapshot.
+
+**Models → Room** shows provider usage and reserve ceilings for each window.
+The tick marks the ceiling. The remaining allowance for evals is shaded.
+Daily adds an allowance at each reset-relative day boundary. Flat uses a fixed
+ceiling; none uses provider quota.
+Reset dates are local month/day and time. A missing reading is shown separately.
 
 Confidence is the weakest criterion’s score out of 100. The bars show its
 history, oldest first. Both screens show the question direction supplied
@@ -37,12 +62,12 @@ Drag across the values to reveal more columns. The first column stays
 fixed. Tap an arm, judge, case or metric header for its full name or
 definition. Tap **i** for confidence limits, **Criterion** for a single
 rule, or the gap count for the missing evidence and individual costs.
-A dash in a skill header means no skill.
+A dash in a skill header means no skill. Coverage uses defined cases × tested setups as its denominator. A repeated combination counts once. The viewer reads individual run reports for spend and computes the short answer-key version from the grading fields using Web Crypto in secure contexts.
 
 The URL fragment identifies the page. Use browser Back or the **Back** button
 to retrace a question and its evidence. On linked detail screens, a swipe
 right from the left gutter also goes back. **Refresh** updates the current page
-without reloading WASM. Changing panels uses the grades already loaded.
+without reloading WASM. Changing panels requests a fresh run report.
 A failed refresh keeps the previous results visible.
 
 Costs for subscription usage are API-equivalent estimates. Per-review
@@ -90,8 +115,8 @@ also checks `./api/version` once. Both endpoints bypass caches. The server
 sends a heartbeat comment every 25 seconds. Changes to runs and questions
 refresh the visible page. The question watcher needs the questions directory
 at connection time. Run and job watchers also detect newly created directories.
-On Home, Runs and job pages, a `jobs` event refreshes `./api/jobs`.
-Elapsed times advance locally while a running job is open.
+A `jobs` event refreshes `./api/jobs` and any open session. A `room` event refreshes the open Room page.
+Elapsed times advance locally while a job is running.
 Reconnecting also requests fresh data. The last disconnect releases the
 shared watchers and timer.
 
@@ -100,9 +125,9 @@ shared watchers and timer.
 - In a mobile browser, check that `app.<hash>.wasm` is `application/wasm` with
   `Content-Encoding: gzip`. Open a question, follow an evidence run, then
   use browser Back twice. Check that `./api/questions`, `./api/questions/<id>`,
-  `./api/runs`, `./api/runs/<id>` and `./api/audit` return JSON on their screens.
+  `./api/evals`, `./api/evals/<id>`, `./api/runs`, `./api/runs/<id>` and `./api/audit` return JSON on their screens.
 - Change panels and compare scores with the selected run report. Each case
-  averages all panel votes across repetitions. Green marks the highest means,
+  averages repeated scores for each judge and trial before combining them. Green marks the highest means,
   including ties. In a six-variant run, drag across the values at 375px.
   Check that the scores move with their headers and the labels stay fixed.
   Missing values appear as dashes. The judge table uses
