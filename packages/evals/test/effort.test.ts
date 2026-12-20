@@ -674,3 +674,22 @@ test("local decisions preserve independent settings and the evidence at write ti
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a quota hold cannot turn a partly judged comparison into a settled decision", () => {
+  const { r, records } = pairedSample();
+  const judge = { id: id("held"), model: "blocked/j#high" };
+  const stop = {
+    ...records[0],
+    judge,
+    status: "quota_exhausted" as const,
+    provider: "blocked",
+    model: judge.model,
+    message: "HTTP 402",
+  };
+  const detail = evaluateQuestion(q, [{ ...r, pairs: [...records, stop] }], {
+    ...catalog,
+    panels: [{ ...panel, judges: [...panel.judges, judge] }],
+  });
+  expect(detail.criteria[0]).toMatchObject({ result: "insufficient", confidence: { coverage: 0 } });
+  expect(detail.quality?.groups[0].pairs[0].missing).toEqual([judge]);
+});

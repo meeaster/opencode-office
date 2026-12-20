@@ -315,6 +315,10 @@ async function open(
           .catch(lost);
       }
       listeners.delete(sid);
+      // The provider can report quota before the prompt HTTP connection fails.
+      if (message) {
+        status = "quota_exhausted";
+      }
       const metrics = publish(status);
       captureWindows(office, provider, home, join(home, "opencode.db"), sid);
       const common = { sessionId: sid, wallMs: Date.now() - started, metrics };

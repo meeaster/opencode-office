@@ -151,7 +151,7 @@ judges:
     ["limited/a#low", "limited/b", "independent/c"],
     ["limited/judge", "limited/other", "independent/judge"],
   );
-  function fake(mode: "retry" | "stderr" | "ok") {
+  function fake(mode: "retry" | "stderr" | "ok" | "failed") {
     writeFileSync(
       bin,
       `#!/usr/bin/env bun
@@ -160,7 +160,7 @@ import {appendFileSync} from "node:fs";
 const model=process.argv[process.argv.indexOf("--model")+1],mode=${JSON.stringify(mode)};
 const prompt=await Bun.stdin.text();
 appendFileSync(${JSON.stringify(log)},model+"\\n");
-if(model.startsWith("limited/") && mode==="retry"){
+if(model==="limited/judge" && mode==="failed"){process.exit(1)}else if(model.startsWith("limited/") && mode==="retry"){
   process.stdout.write('{"type":"retry","sessionID":"ses_example","attempt":2,"error":{"type":"provider.');
   setTimeout(()=>console.log('quota","status":402,"message":"private detail"}}'),5);
   setTimeout(()=>appendFileSync(${JSON.stringify(log)},"RETRIED\\n"),1200);
@@ -420,4 +420,21 @@ test("report redaction preserves JSON structure and removes auth, cookies and UR
   const output = safeOutput(JSON.stringify(payload));
   expect(output).not.toContain("sentinel");
   expect(JSON.parse(output)).toMatchObject({ votes: 3, nested: { password: "[redacted]" } });
+});
+
+test("a terminal judge failure leaves the next queued session runnable", () => {
+  const f = fixture();
+  f.fake("ok");
+  expect(f.cli("run", "demo", "--variants", "c", "--case", "one").code).toBe(0);
+  const run = f.runId();
+  f.fake("failed");
+  const result = f.cli("grade", run, "--panel", "p", "--judges", "limited/judge,limited/other");
+  expect(result.code).toBe(1);
+  expect(store(f.root, run).attempts()).toMatchObject([{ status: "failed" }]);
+  expect(store(f.root, run).grades()).toMatchObject([{ judge: { id: "second" } }]);
+  expect(listJobs(f.root).recent[0]).toMatchObject({
+    state: "failed",
+    reason: "partial_judge_failure",
+    votes: { done: 1 },
+  });
 });
