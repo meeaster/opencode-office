@@ -768,3 +768,24 @@ test("machine samples need no provider access; room viewers share one Go reading
     await server.stop(true);
   }
 });
+
+test("an absent configured bundle leaves the API available; invalid viewer paths still fail startup", async () => {
+  const officeDir = fixture(),
+    webDir = join(officeDir, "missing");
+  const server = startEvalServer({ officeDir, webDir, port: 0, basePath: "/results" });
+  try {
+    for (const path of ["/results/", "/results/app.js"]) {
+      const response = await fetch(new URL(path, server.url));
+      expect(response.status).toBe(503);
+      expect(await response.text()).toContain("Build the viewer");
+    }
+    expect(await (await fetch(new URL("/results/api/health", server.url))).json()).toMatchObject({
+      ok: true,
+    });
+  } finally {
+    await server.stop(true);
+  }
+  writeFileSync(webDir, "file");
+  expect(() => startEvalServer({ officeDir, webDir, port: 0 })).toThrow("directory");
+  expect(() => startEvalServer({ officeDir, webDir: join(webDir, "invalid"), port: 0 })).toThrow();
+});

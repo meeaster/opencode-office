@@ -134,6 +134,16 @@ async function staticResponse(
   return new Response(file, { headers });
 }
 
+function viewerRoot(path: string) {
+  try {
+    const real = realpathSync(path);
+    if (!statSync(real).isDirectory()) throw Error("Expected a web directory");
+    return real;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+}
 export function startEvalServer({
   host = "127.0.0.1",
   port = 8789,
@@ -151,10 +161,7 @@ export function startEvalServer({
   if (host !== "127.0.0.1" && host !== "::1") throw Error("Expected a loopback host");
   const prefix = normalizeBasePath(basePath);
   const deps = dependencies(officeDir);
-  const root = webDir ? realpathSync(webDir) : undefined;
-  if (root && !statSync(root).isDirectory()) {
-    throw Error("Expected a web directory");
-  }
+  const root = webDir === undefined ? undefined : viewerRoot(webDir);
   if (root) {
     const version = () => {
       try {
@@ -181,7 +188,14 @@ export function startEvalServer({
     development: false,
     idleTimeout: 60,
     fetch(request) {
-      return handler(request, (path) => staticResponse(request, path, root, prefix));
+      return handler(request, (path) =>
+        webDir !== undefined && !root
+          ? new Response("Build the viewer and restart the evals service.", {
+              status: 503,
+              headers: { "Cache-Control": "no-store" },
+            })
+          : staticResponse(request, path, root, prefix),
+      );
     },
     error() {
       return new Response("Unable to serve file", { status: 500 });
