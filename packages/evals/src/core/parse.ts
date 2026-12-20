@@ -118,28 +118,54 @@ export function parseAxes(x: unknown) {
   }
   return Object.fromEntries(entries.map(([k, v]) => [id(k), id(v)]));
 }
+function confidenceLabel(value: Json | undefined): "low" | "medium" | "high" | undefined {
+  if (value === undefined || value === "low" || value === "medium" || value === "high") {
+    return value;
+  }
+  return fail("Invalid defect confidence");
+}
 function expectation(x: unknown): Expectation {
   const e = object(x);
+  const acceptable =
+    e.acceptable === undefined
+      ? undefined
+      : named(e.acceptable, (v) => {
+          const a = object(v, "id description why");
+          return {
+            id: id(a.id),
+            description: text(a.description, "description"),
+            why: text(a.why, "why"),
+          };
+        });
   if (e.kind === "clean") {
-    object(e, "kind provisional");
+    object(e, "kind provisional acceptable");
     if (e.provisional !== undefined && typeof e.provisional !== "boolean") {
       fail("Expected provisional boolean");
     }
-    return { kind: e.kind, provisional: e.provisional };
+    return { kind: e.kind, acceptable, provisional: e.provisional };
   }
-  object(e, "kind defects");
+  object(e, "kind defects acceptable");
   if (e.kind !== "defects") {
     fail("Invalid expectation");
   }
   const defects = named(e.defects, (v) => {
-    const d = object(v, "id description evidence addedAfter reason");
-    if (d.addedAfter !== undefined && (d.evidence === undefined || d.reason === undefined)) {
+    const d = object(
+      v,
+      "id description evidence addedAfter reason relabeledAfter evidenceKind confidence",
+    );
+    if (
+      (d.addedAfter !== undefined || d.relabeledAfter !== undefined) &&
+      (d.evidence === undefined || d.reason === undefined)
+    ) {
       fail("A revised defect needs evidence and a reason");
     }
     return {
       id: id(d.id),
       description: text(d.description, "description"),
       evidence: d.evidence === undefined ? undefined : text(d.evidence, "evidence"),
+      relabeledAfter: d.relabeledAfter === undefined ? undefined : id(d.relabeledAfter),
+      evidenceKind: d.evidenceKind === undefined ? undefined : id(d.evidenceKind),
+      confidence: confidenceLabel(d.confidence),
       addedAfter: d.addedAfter === undefined ? undefined : id(d.addedAfter),
       reason: d.reason === undefined ? undefined : text(d.reason, "reason"),
     };
@@ -147,10 +173,18 @@ function expectation(x: unknown): Expectation {
   if (!defects.length) {
     fail("Empty defects");
   }
-  return { kind: e.kind, defects };
+  if (acceptable?.some((a) => defects.some((d) => d.id === a.id))) {
+    fail("Overlapping acceptable and defect ids");
+  }
+  return { kind: e.kind, defects, acceptable };
 }
 export function findings(s: Record<string, Json>, expect?: Expectation): Findings {
-  if (!expect && s.defects === undefined && s.falseAlarms === undefined) {
+  if (
+    !expect &&
+    s.acceptable === undefined &&
+    s.defects === undefined &&
+    s.falseAlarms === undefined
+  ) {
     return {};
   }
   const defects = named(s.defects, (v) => {
@@ -173,7 +207,20 @@ export function findings(s: Record<string, Json>, expect?: Expectation): Finding
     }
     return { severity: alarm.severity, text: text(alarm.text, "alarm") };
   });
-  return { defects, falseAlarms };
+  if (s.acceptable === undefined && !expect?.acceptable?.length) {
+    return { defects, falseAlarms };
+  }
+  const acceptable = unique(list(s.acceptable, id), (v) => v);
+  if (
+    acceptable.some(
+      (key) =>
+        defects.some((d) => d.id === key) ||
+        (expect && !expect.acceptable?.some((a) => a.id === key)),
+    )
+  ) {
+    fail("Unexpected acceptable finding");
+  }
+  return { defects, falseAlarms, acceptable };
 }
 export function parseCase(value: unknown): Case {
   const c = object(value, "id prompt source workspace packets checks rubric expect size");

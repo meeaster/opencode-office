@@ -2,7 +2,7 @@ export type Json = null | boolean | number | string | Array<Json> | { [key: stri
 export type Id = string & { readonly __id: unique symbol };
 export type Location = Id | `/${string}`;
 export type Rubric = { criteria: Array<string>; notes?: string };
-export type Expectation =
+export type Expectation = { acceptable?: Array<{ id: Id; description: string; why: string }> } & (
   | { kind: "clean"; provisional?: boolean }
   | {
       kind: "defects";
@@ -11,13 +11,18 @@ export type Expectation =
         description: string;
         evidence?: string;
         addedAfter?: Id;
+        relabeledAfter?: Id;
+        evidenceKind?: Id;
+        confidence?: "low" | "medium" | "high";
         reason?: string;
       }>;
-    };
+    }
+);
 export type FalseAlarm = { severity: "important" | "nit"; text: string };
-export type Findings =
+export type Findings = { acceptable?: Array<Id> } & (
   | { defects?: never; falseAlarms?: never }
-  | { defects: Array<{ id: Id; found: boolean }>; falseAlarms: Array<FalseAlarm> };
+  | { defects: Array<{ id: Id; found: boolean }>; falseAlarms: Array<FalseAlarm> }
+);
 export type Case = {
   size?: number;
   expect?: Expectation;

@@ -265,3 +265,9 @@ seen for subsequent rounds in the same increment. Alarm criteria
 need clean controls; recall needs known defects. Ranking prioritizes the
 missing kind when only one is missing. Provisional controls can collect
 evidence while their confirmation remains an open gap.
+
+Both kinds of expectation may include `acceptable: [{id, description, why}]`.
+Judges return matched IDs in `acceptable`. Matches count toward neither recall
+nor false alarms. Keep IDs distinct from known defects. Defects can record
+`relabeledAfter`, `reason`, `evidence`, `evidenceKind` and `confidence`
+(low, medium or high). These fields stay outside blind prompts.

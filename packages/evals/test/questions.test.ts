@@ -621,3 +621,66 @@ test("recall saturation needs complete unanimous votes, independent of score spr
   expect(audit([r]).cases[0].flags).not.toContain("saturated_defect_recall");
   expect(audit([run("old", false, true)]).cases[0].flags).not.toContain("saturated_defect_recall");
 });
+
+test("acceptable findings have distinct ids, stay neutral, and never reveal relabel provenance", () => {
+  const item = { id: id("diagnostic"), description: "extra fetch", why: "outside lock" };
+  const defect = {
+    id: "lock",
+    description: "no recovery",
+    evidence: "secret source",
+    evidenceKind: "source-verified-consensus",
+    confidence: "medium",
+    relabeledAfter: "prior-run",
+    reason: "private reason",
+  };
+  const key = { kind: "defects", defects: [defect], acceptable: [item] };
+  const task = parseCase({ id: "test", prompt: "review", expect: key });
+  const { bundle, unblind } = buildBlindBundles(
+    [{ trialKey: "private", output: "review" }],
+    undefined,
+    "",
+    1,
+    task.expect,
+  );
+  expect(bundle.expect).toEqual({
+    kind: "defects",
+    defects: [{ id: id("lock"), description: "no recovery" }],
+    acceptable: [item],
+  });
+  const answer = {
+    label: "Candidate A",
+    score: 8,
+    reason: "ok",
+    defects: [{ id: "lock", found: false }],
+    falseAlarms: [],
+  };
+  const parse = (ids?: Array<string>) =>
+    verdict(JSON.stringify([{ ...answer, acceptable: ids }]), unblind, task.expect);
+  expect(parse(["diagnostic"])[0]).toMatchObject({
+    acceptable: ["diagnostic"],
+    falseAlarms: [],
+    defects: [{ id: "lock", found: false }],
+  });
+  expect(() => parse()).toThrow();
+  expect(() => parse(["lock"])).toThrow();
+  expect(() => parse(["diagnostic", "diagnostic"])).toThrow();
+  expect(() =>
+    parseCase({ ...task, expect: { ...key, acceptable: [{ ...item, id: "lock" }] } }),
+  ).toThrow();
+  const clean = parseCase({ ...task, expect: { kind: "clean", acceptable: [item] } });
+  expect(
+    verdict(
+      JSON.stringify([{ ...answer, defects: [], acceptable: ["diagnostic"] }]),
+      unblind,
+      clean.expect,
+    )[0].falseAlarms,
+  ).toEqual([]);
+  const first = run();
+  const before = evaluateQuestion(parseQuestion(raw), [first], catalog);
+  for (const grade of first.grades) {
+    for (const score of grade.scores) {
+      score.acceptable = [id("diagnostic")];
+    }
+  }
+  expect(evaluateQuestion(parseQuestion(raw), [first], catalog)).toEqual(before);
+});
