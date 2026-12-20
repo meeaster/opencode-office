@@ -5,7 +5,7 @@ import { readFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startEvalServer } from "../src/adapters/server.ts";
-import { startJob, listJobs, store } from "../src/adapters/store.ts";
+import { atomic, startJob, listJobs, store } from "../src/adapters/store.ts";
 import { createEvalApi } from "../src/core/web-api.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
@@ -416,6 +416,8 @@ test("new run and job directories notify an already connected viewer", async () 
       running: [],
       recent: [{ state: "completed" }],
     });
+    atomic(join(root, "runs/.room", job.jobId + ".json"), "{}");
+    expect(await next()).toContain("event: room");
     await reader.cancel();
   } finally {
     await server.stop(true);

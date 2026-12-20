@@ -242,6 +242,32 @@ fi
   expect(cli("run", "demo", "--variants", "plain")).toContain("completed");
   const [run] = listRuns(root);
   expect(cli("run", "--resume", run)).toContain("0 pending");
+  const stopped = Bun.spawnSync(
+    [
+      process.execPath,
+      "--preload",
+      preload,
+      join(import.meta.dir, "../src/cli.ts"),
+      "grade",
+      run,
+      "--panel",
+      "jury",
+    ],
+    { cwd: office, env: { ...env, OFFICE_EVALS_ROOM_LIMIT: "10" } },
+  );
+  expect(stopped.exitCode).toBe(5);
+  expect(stopped.stderr.toString()).toContain("reserve_stopped");
+  expect(JSON.parse(cli("room"))).toMatchObject({
+    latest: { complete: false, work: [] },
+    providers: expect.arrayContaining([
+      expect.objectContaining({
+        provider: "opencode-go",
+        windows: expect.arrayContaining([
+          expect.objectContaining({ remainingPercent: 90, availablePercent: 60 }),
+        ]),
+      }),
+    ]),
+  });
   expect(cli("grade", run, "--panel", "jury")).toContain("1 grades");
   expect(cli("grade", run, "--panel", "jury")).toContain("0 grades");
   const report = JSON.parse(cli("report", run, "--format", "json"));
