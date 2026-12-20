@@ -1,6 +1,7 @@
 mod api;
 mod evals;
 mod jobs;
+mod machine;
 mod models;
 mod room;
 mod session;
@@ -42,6 +43,7 @@ struct State {
     jobs_busy: bool,
     jobs_pending: bool,
     recent: bool,
+    machine: bool,
     clock: u64,
 }
 
@@ -99,6 +101,7 @@ impl State {
             self.criteria = false;
             self.group = None;
             self.recent = false;
+            self.machine = false;
             self.choosing = false;
             self.panel = route
                 .split_once("?panel=")
@@ -112,10 +115,7 @@ impl State {
         self.error = None;
         self.sequence += 1;
         self.refresh_jobs();
-        self.busy = !route.starts_with("job/");
-        if !self.busy {
-            return;
-        }
+        self.busy = true;
         let sequence = self.sequence;
         let panel = self.panel.clone();
         let handle = self.handle.clone();
@@ -524,7 +524,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             page = page.child(label(message, 14., 450., c.warning.fg).pt(10.));
         }
         if let Some(jobs) = &s.jobs {
-            page = jobs.detail(page, id, w, dark);
+            page = jobs.detail(
+                page,
+                id,
+                match &s.data {
+                    Some(Page::Room(room)) => room.machine.as_ref(),
+                    _ => None,
+                },
+                w,
+                dark,
+            );
         } else if s.jobs_busy {
             page = page.child(label("Loading…", 15., 500., c.text_base).pt(22.));
         }
@@ -533,7 +542,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             page = jobs.home(page, w, dark);
         }
         page = match &s.data {
-            Some(Page::Room(room)) => room::view(page, room, w, dark),
+            Some(Page::Room(room)) => room::view(page, room, s.machine, w, dark),
             Some(Page::Session(job, detail)) => detail.view(page, job, w, dark),
             Some(Page::Home(questions)) => questions::home(page, questions, dark),
             Some(Page::Evidence(answer, case, definition)) => {
@@ -642,6 +651,7 @@ pub fn start() {
         jobs_busy: false,
         jobs_pending: false,
         recent: false,
+        machine: false,
         clock: 0,
     })
     .on_ready(move |_| {
@@ -664,7 +674,10 @@ pub fn start() {
             refresh.into_js_value(),
             Closure::<dyn FnMut()>::new(move || {
                 jobs.update(|s, _| {
-                    if s.route.starts_with("session/") {
+                    if s.route.starts_with("session/")
+                        || s.route.starts_with("job/")
+                        || (s.route == "room" && s.machine)
+                    {
                         s.refresh()
                     } else {
                         s.refresh_jobs()

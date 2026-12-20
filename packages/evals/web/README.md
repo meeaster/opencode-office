@@ -46,7 +46,20 @@ in that session. A cross marks an error. “not captured” means tool history w
 unavailable, while zero calls means capture was active. Counts and costs are
 local to each session. Older jobs may have no snapshot.
 
-**Models → Room** shows provider usage and reserve ceilings for each window.
+The running job shows simultaneous requests by kind and provider. A dash
+means the API did not report a limit. A back-off supplies the reduced
+provider limit. Pressure pauses new work. CPU and RAM bars show
+host usage. Peak Δ is the largest increase since the job began. Temp
+and worktree may share a volume. Session peak RSS, CPU time and disk
+include the root process tree; subagents share that footprint.
+
+**Models → Room → Machine** shows current headroom and how many requests
+might fit per model, effort and task kind. The estimate uses observed
+peak footprints and the provider cap. Sample counts show the evidence
+behind it; one sample is marked low confidence. Without samples the
+viewer shows insufficient data.
+
+**Models → Room → Subscriptions** shows provider usage and reserve ceilings for each window.
 The tick marks the ceiling. The remaining allowance for evals is shaded.
 Daily adds an allowance at each reset-relative day boundary. Flat uses a fixed
 ceiling; none uses provider quota.

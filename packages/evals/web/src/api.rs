@@ -429,6 +429,7 @@ async fn judge_audit(role: &str) -> Result<Option<Audit>, String> {
 }
 pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
     match route.split_once('/') {
+        Some(("job", _)) => get("./api/room").await.map(Page::Room),
         Some(("session", tail)) => {
             let (job, sid) = tail.split_once('/').ok_or("Unknown session")?;
             let detail = get(&format!(

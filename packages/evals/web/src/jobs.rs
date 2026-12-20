@@ -3,6 +3,38 @@ use rune::{El, col, el, row};
 use rune_theme_opencode as oc;
 use serde::Deserialize;
 
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum JobState {
+    Running,
+    Completed,
+    Cancelled,
+    Failed,
+    Stale,
+    QuotaExhausted,
+    BudgetStopped,
+    ReserveStopped,
+}
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Phase {
+    Reviewing,
+    Grading,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Review,
+    Judge,
+}
+impl Kind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Review => "Review",
+            Self::Judge => "Judge",
+        }
+    }
+}
 #[derive(Deserialize)]
 pub struct Jobs {
     running: Vec<Job>,
@@ -14,12 +46,15 @@ pub struct Jobs {
 struct Job {
     job_id: String,
     sessions: Vec<crate::session::Session>,
+    machine_peaks: Option<crate::machine::Peaks>,
+    #[serde(default)]
+    backoffs: Vec<crate::machine::Backoff>,
     elapsed_s: f64,
     finish: Option<Finish>,
     overrun: bool,
     basis: Vec<String>,
-    state: String,
-    phase: String,
+    state: JobState,
+    phase: Phase,
     started_at: u64,
     ended_at: Option<u64>,
     heartbeat_at: u64,
@@ -44,14 +79,13 @@ struct Progress {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Work {
-    display_name: Option<String>,
+    model: String,
+    display_name: String,
     case: String,
-    judge: Option<String>,
-    variant: Option<String>,
     started_at: u64,
 }
 
-fn elapsed(start: u64, end: u64) -> String {
+pub fn elapsed(start: u64, end: u64) -> String {
     let secs = end.saturating_sub(start) / 1000;
     if secs >= 3600 {
         format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
@@ -160,43 +194,40 @@ impl Job {
         )
     }
     fn active(&self) -> bool {
-        self.state == "running"
+        self.state == JobState::Running
     }
-    fn caption(&self) -> String {
-        match self.state.as_str() {
-            "running" => title(&self.phase),
-            "quota_exhausted" => "Quota exhausted".into(),
-            other => name(other),
+    fn caption(&self) -> &'static str {
+        match self.state {
+            JobState::Running => match self.phase {
+                Phase::Reviewing => "Reviewing",
+                Phase::Grading => "Grading",
+            },
+            JobState::Completed => "Completed",
+            JobState::Cancelled => "Cancelled",
+            JobState::Failed => "Failed",
+            JobState::Stale => "Stale",
+            JobState::QuotaExhausted => "Quota exhausted",
+            JobState::BudgetStopped => "Budget stopped",
+            JobState::ReserveStopped => "Reserve stopped",
         }
     }
-
     fn target(&self) -> String {
-        if let Some(display) = self
-            .progress()
-            .running
-            .first()
-            .and_then(|v| v.display_name.as_ref())
-        {
-            return display.clone();
+        match self.progress().running.as_slice() {
+            [] => {
+                let eval = self.eval.as_deref().unwrap_or_default();
+                let id = if self.phase == Phase::Grading {
+                    self.panel.as_deref().unwrap_or(eval)
+                } else {
+                    eval
+                };
+                name(crate::api::short(eval, id))
+            }
+            [work] => work.display_name.clone(),
+            running => format!("{} running", running.len()),
         }
-        let eval = self.eval.as_deref().unwrap_or_default();
-        let id = if self.phase == "grading" {
-            self.votes
-                .running
-                .first()
-                .and_then(|v| v.judge.as_deref())
-                .or(self.panel.as_deref())
-        } else {
-            self.cells
-                .running
-                .first()
-                .and_then(|v| v.variant.as_deref())
-        };
-        name(crate::api::short(eval, id.unwrap_or(eval)))
     }
-
     fn progress(&self) -> &Progress {
-        if self.phase == "grading" {
+        if self.phase == Phase::Grading {
             &self.votes
         } else {
             &self.cells
@@ -209,10 +240,10 @@ impl Job {
 
     fn tone(&self, dark: bool) -> rune::Color {
         let c = &oc::kit(dark).c;
-        match self.state.as_str() {
-            "running" | "completed" => c.success.fg,
-            "failed" => c.danger.fg,
-            "quota_exhausted" => c.warning.fg,
+        match self.state {
+            JobState::Running | JobState::Completed => c.success.fg,
+            JobState::Failed => c.danger.fg,
+            JobState::QuotaExhausted => c.warning.fg,
             _ => c.text_base,
         }
         .mix(c.text_strong, 0.22)
@@ -268,7 +299,13 @@ impl Job {
         }
     }
 
-    fn view(&self, mut page: El, w: f32, dark: bool) -> El {
+    fn view(
+        &self,
+        mut page: El,
+        machine: Option<&crate::machine::Machine>,
+        w: f32,
+        dark: bool,
+    ) -> El {
         let c = &oc::kit(dark).c;
         let end = if self.active() {
             js_sys::Date::now() as u64
@@ -319,6 +356,59 @@ impl Job {
                 );
             }
         }
+        let live = machine.filter(|_| self.active());
+        if self.active() {
+            let mut lanes = vec![];
+            let mut providers = std::collections::BTreeMap::new();
+            for (kind, p) in [("Review", &self.cells), ("Judge", &self.votes)] {
+                if p.planned > 0 || !p.running.is_empty() {
+                    lanes.push((kind, p.running.len(), None));
+                }
+                for work in &p.running {
+                    if let Some((id, _)) = work.model.split_once('/') {
+                        *providers.entry(id).or_insert(0) += 1;
+                    }
+                }
+            }
+            for (id, n) in providers {
+                let limit = self
+                    .backoffs
+                    .iter()
+                    .rev()
+                    .find(|b| b.provider.as_deref() == Some(id))
+                    .and_then(|b| b.limit);
+                lanes.push((crate::machine::provider(id), n, limit));
+            }
+            if !lanes.is_empty() {
+                page = page.child(crate::questions::heading("Running / limit", dark));
+                for (key, n, limit) in lanes {
+                    page = page.child(rule(dark)).child(
+                        row()
+                            .w_full()
+                            .py(6.)
+                            .child(label(key, 14., 500., c.text_base).grow(1.))
+                            .child(label(
+                                format!(
+                                    "{n} / {}",
+                                    limit.map_or_else(|| "—".into(), |n| n.to_string())
+                                ),
+                                14.,
+                                600.,
+                                c.text_strong,
+                            )),
+                    );
+                }
+            }
+        }
+        page = crate::machine::job(
+            page,
+            live,
+            self.machine_peaks.as_ref(),
+            &self.backoffs,
+            self.started_at,
+            w,
+            dark,
+        );
         for (metric, p) in [("Reviews", &self.cells), ("Votes", &self.votes)] {
             if p.planned == 0 && p.done == 0 && (p.running.is_empty() || !self.sessions.is_empty())
             {
@@ -354,12 +444,6 @@ impl Job {
                 .child(track);
             if self.active() && self.sessions.is_empty() {
                 for work in &p.running {
-                    let id = work
-                        .judge
-                        .as_deref()
-                        .or(work.variant.as_deref())
-                        .unwrap_or(metric);
-                    let who = crate::api::short(self.eval.as_deref().unwrap_or(""), id);
                     page = page
                         .child(
                             row()
@@ -372,16 +456,9 @@ impl Job {
                                         .grow(1.)
                                         .shrink()
                                         .child(
-                                            label(
-                                                work.display_name
-                                                    .clone()
-                                                    .unwrap_or_else(|| name(who)),
-                                                15.,
-                                                550.,
-                                                c.text_strong,
-                                            )
-                                            .w_full()
-                                            .wrap_anywhere(),
+                                            label(&work.display_name, 15., 550., c.text_strong)
+                                                .w_full()
+                                                .wrap_anywhere(),
                                         )
                                         .child(
                                             label(&work.case, 13., 450., c.text_base)
@@ -514,14 +591,21 @@ impl Jobs {
         }
         page
     }
-    pub fn detail(&self, page: El, id: &str, w: f32, dark: bool) -> El {
+    pub fn detail(
+        &self,
+        page: El,
+        id: &str,
+        machine: Option<&crate::machine::Machine>,
+        w: f32,
+        dark: bool,
+    ) -> El {
         match self
             .running
             .iter()
             .chain(&self.recent)
             .find(|j| j.job_id == id)
         {
-            Some(job) => job.view(page, w, dark),
+            Some(job) => job.view(page, machine, w, dark),
             None => page
                 .child(label("Job no longer listed", 16., 500., oc::kit(dark).c.text_base).pt(22.)),
         }

@@ -6,6 +6,7 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 pub struct Room {
     providers: Vec<Provider>,
+    pub machine: Option<crate::machine::Machine>,
 }
 #[derive(Deserialize)]
 struct Provider {
@@ -49,11 +50,41 @@ fn reset(ms: Option<f64>) -> String {
         date.get_minutes()
     )
 }
-pub fn view(mut page: El, room: &Room, w: f32, dark: bool) -> El {
+pub fn view(mut page: El, room: &Room, machine: bool, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
+    let mut tabs = row().w_full().px(3.).py(3.).radius(9.).fill(c.layer_01);
+    for (name, on) in [("Subscriptions", false), ("Machine", true)] {
+        let active = on == machine;
+        let mut tab = crate::button(name).grow(1.).w(0.).radius(7.).child(label(
+            name,
+            14.,
+            550.,
+            if active { c.text_strong } else { c.text_base },
+        ));
+        if active {
+            tab = tab.fill(c.bg_base)
+        } else {
+            tab = tab.on_press(move |s: &mut crate::State| {
+                s.machine = on;
+                s.refresh();
+            });
+        }
+        tabs = tabs.child(tab);
+    }
     page = page
-        .child(label("Room for evals", 23., 650., c.text_strong).pt(18.))
-        .child(label("Used / ceiling", 13., 480., c.text_base).pt(5.));
+        .child(
+            label("Room for evals", 23., 650., c.text_strong)
+                .pt(18.)
+                .pb(12.),
+        )
+        .child(tabs);
+    if machine {
+        return match &room.machine {
+            Some(m) => m.view(page, dark),
+            None => page.child(label("No machine reading", 14., 480., c.text_base).pt(16.)),
+        };
+    }
+    page = page.child(label("Used / ceiling", 13., 480., c.text_base).pt(5.));
     for p in &room.providers {
         let name = match p.provider.as_str() {
             "openai" => "ChatGPT",

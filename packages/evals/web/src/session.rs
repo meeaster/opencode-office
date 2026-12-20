@@ -14,13 +14,14 @@ pub struct Session {
     role: String,
     case: String,
     model: Option<String>,
-    status: Option<String>,
+    status: Option<Status>,
     steps: usize,
     context: Context,
     current_tool: Option<String>,
     tools: Option<Vec<Tool>>,
     subagents: Agents,
     metrics: Metrics,
+    footprint: Option<crate::machine::Footprint>,
 }
 #[derive(Deserialize)]
 pub struct Detail {
@@ -80,21 +81,53 @@ fn line(name: &str, value: &str, dark: bool) -> El {
         )
         .child(label(value, 14., 560., c.text_strong))
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Running,
+    Idle,
+    Completed,
+    Failed,
+    TimedOut,
+    QuotaExhausted,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ToolStatus {
+    Running,
+    Pending,
+    Completed,
+    Error,
+}
 impl Session {
-    fn model(&self) -> String {
-        let Some(m) = &self.model else {
-            return "Model unknown".into();
-        };
-        let (slug, effort) = m.rsplit_once('#').unwrap_or((m, "unspecified"));
-        let slug = slug.rsplit('/').next().unwrap_or(slug);
-        let name = if let Some((version, name)) =
-            slug.strip_prefix("gpt-").and_then(|v| v.split_once('-'))
-        {
+    fn status(&self) -> &'static str {
+        match self.status {
+            None => "Unknown",
+            Some(Status::Running) => "Running",
+            Some(Status::Idle) => "Idle",
+            Some(Status::Completed) => "Completed",
+            Some(Status::Failed) => "Failed",
+            Some(Status::TimedOut) => "Timed out",
+            Some(Status::QuotaExhausted) => "Quota exhausted",
+        }
+    }
+}
+pub fn model_name(m: &str) -> String {
+    let (slug, effort) = m.rsplit_once('#').unwrap_or((m, "unspecified"));
+    let slug = slug.rsplit('/').next().unwrap_or(slug);
+    let name =
+        if let Some((version, name)) = slug.strip_prefix("gpt-").and_then(|v| v.split_once('-')) {
             format!("{} {version}", title(name))
         } else {
             title(&slug.replace('-', " ")).replace("Glm ", "GLM ")
         };
-        format!("{name} · {effort}")
+    format!("{name} · {effort}")
+}
+impl Session {
+    fn model(&self) -> String {
+        self.model
+            .as_deref()
+            .map_or_else(|| "Model unknown".into(), model_name)
     }
     fn cost(&self) -> String {
         let m = &self.metrics;
@@ -108,13 +141,7 @@ impl Session {
         let c = &oc::kit(dark).c;
         let t = &self.metrics.tokens;
         let name = self.model();
-        let status = title(
-            &self
-                .status
-                .as_deref()
-                .unwrap_or("unknown")
-                .replace('_', " "),
-        );
+        let status = self.status();
         let mut bar = row().w_full().h(5.).radius(3.).fill(c.border_weak);
         if let Some(p) = self.context.percent {
             bar = bar.child(
@@ -198,7 +225,7 @@ impl Session {
 #[serde(rename_all = "camelCase")]
 struct Tool {
     name: Option<String>,
-    status: Option<String>,
+    status: Option<ToolStatus>,
     started_at: Option<u64>,
     ended_at: Option<u64>,
     duration_ms: Option<u64>,
@@ -210,9 +237,9 @@ impl Tool {
             Some(ms) if ms < 1000 => format!("{ms} ms"),
             Some(ms) if ms < 60000 => format!("{:.1} s", ms as f64 / 1000.),
             Some(ms) => format!("{}m {:02}s", ms / 60000, ms / 1000 % 60),
-            None => match self.status.as_deref() {
-                Some("pending") => "Pending".into(),
-                Some("running") => "Running".into(),
+            None => match self.status {
+                Some(ToolStatus::Pending) => "Pending".into(),
+                Some(ToolStatus::Running) => "Running".into(),
                 _ => "—".into(),
             },
         }
@@ -300,7 +327,7 @@ impl Detail {
             ))
             .child(line(
                 &format!("{} step{}", s.steps, if s.steps == 1 { "" } else { "s" }),
-                &title(s.status.as_deref().unwrap_or("unknown")),
+                s.status(),
                 dark,
             ))
             .child(rule(dark));
@@ -308,6 +335,9 @@ impl Detail {
             page = page.child(line("Context", &format!("{used} / {limit}"), dark));
         } else if let Some(reason) = &s.context.reason {
             page = page.child(line(reason, "—", dark));
+        }
+        if let Some(f) = &s.footprint {
+            page = page.child(rule(dark)).child(f.view(dark));
         }
         page = page.child(heading("Tokens", dark));
         for (name, n) in [
