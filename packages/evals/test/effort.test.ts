@@ -341,7 +341,7 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
     const body = await (await get(path)).json();
     if (!body || typeof body !== "object" || !("rows" in body) || !Array.isArray(body.rows))
       throw Error("Expected rows");
-    return body;
+    return { rows: body.rows };
   };
   const index = await rows("?role=reviewer&eval=demo");
   expect(index.rows).toHaveLength(2);
