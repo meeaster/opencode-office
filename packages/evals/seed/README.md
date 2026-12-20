@@ -340,3 +340,38 @@ cost within the ratio. Read each criterion separately. `wall_ms_per_trial`
 is elapsed time per review. The budget planner can buy one model pair at
 a time. Prices labeled `sibling` use observed costs for another effort of the
 same model and skill until that arm has history.
+
+### Judge effort
+
+Use `purpose: calibrate`, `compare: {by: judge}`, one panel and `judge_effort`
+criteria. Each `arm` and `against` pair names panel judges with the same model
+and agent but different efforts. Use the same `seedOffset` within a pair.
+`run` buys no subjects for calibration. Use `grade RUN --panel PANEL --seed 1
+--dry-run` for every referenced run, checking the candidate count before
+authorizing any grading. Grades cover whole bundles.
+
+Pin `references` by `run`, `trial` (trial key), and `version` (answer-key
+hash). Record `defects` and `acceptable` as lists of IDs actually raised by
+the review, and `falseAlarm` as a boolean for any unsupported finding. These
+are independent annotations; a case key alone cannot tell what a reviewer
+reported. Stale references cannot settle the question. `minReps` counts
+distinct referenced reviews per case. Each effort must cover every reference.
+
+Judge measures are a closed set:
+
+- `classification`: fraction correct over binary decisions for each known
+  defect, each acceptable finding and any false alarm per review.
+- `severity_agreement`: agreement on whether a review contains an important
+  false alarm with a strict majority of other judges. Omit ties.
+- `consensus_mae`: mean absolute distance from the other judges' mean score.
+- `repeat_drift`: mean score range across identical grade keys, as in audit.
+- `cost_per_vote` and `wall_ms_per_vote`: divide request cost and elapsed
+  milliseconds by the number of scored candidates.
+
+Each judge has one voice per review after averaging repeats. Confidence
+resamples whole cases, preserving the matched reviews and peer judgments.
+Within `costRatio`, choose higher effort on any classification improvement,
+a reduction of at least `maeGain`, or drift at most `driftRatio` times a
+positive baseline. If only drift could settle the decision, require exact
+repeats on both sides. Gap estimates use the other effort's observed rate
+for an unmeasured arm and exclude optional repeats.

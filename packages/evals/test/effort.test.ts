@@ -1,3 +1,4 @@
+import { answerKeyVersion } from "../src/core/blind.ts";
 import { test, expect } from "bun:test";
 import { id, parsePanel, parseSpec } from "../src/core/parse.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
@@ -151,4 +152,130 @@ test("a small effort budget buys complete within-model pairs, never an unpaired 
     id("one-high"),
     id("one-medium"),
   ]);
+});
+
+const judges = parsePanel({
+  id: "p",
+  judges: [
+    { id: "low", model: "peer/j#medium" },
+    { id: "high", model: "peer/j#high" },
+    { id: "third", model: "external/other#high" },
+  ],
+});
+const calibrationCatalog = { ...catalog, panels: [judges] };
+function calibrationSample() {
+  const r = sample();
+  const trial = r.trials[0];
+  const grade = r.grades[0];
+  if (grade.status === "quota_exhausted") {
+    throw Error("Expected completed grade");
+  }
+  const votes = judges.judges.map((judge, i) => ({
+    ...grade,
+    judge,
+    metrics: metrics(i === 1 ? 2 : 1),
+    scores: [
+      {
+        ...grade.scores[0],
+        score: [3, 7, 7][i],
+        defects: [{ id: id("bug"), found: i !== 0 }],
+        falseAlarms: i === 0 ? [{ severity: "important" as const, text: "bad" }] : [],
+      },
+    ],
+  }));
+  const data = {
+    ...base,
+    purpose: "calibrate",
+    compare: { by: "judge" },
+    measures: [
+      "classification",
+      "severity_agreement",
+      "consensus_mae",
+      "repeat_drift",
+      "cost_per_vote",
+      "wall_ms_per_vote",
+    ],
+    references: [
+      {
+        run: r.runId,
+        trial: trialKey(trial),
+        version: answerKeyVersion(spec.cases[0].expect),
+        defects: ["bug"],
+        acceptable: [],
+        falseAlarm: false,
+      },
+    ],
+    settle: {
+      minCases: 1,
+      minReps: 1,
+      criteria: [
+        {
+          id: "pair",
+          text: "pair",
+          kind: "judge_effort",
+          arm: "high",
+          against: "low",
+          maeGain: 0.3,
+          driftRatio: 0.5,
+          costRatio: 2,
+        },
+      ],
+    },
+  };
+  return { data, r: { ...r, grades: votes } };
+}
+test("judge effort compares pinned reviews, excludes self and omits severity ties", () => {
+  const { r, data } = calibrationSample();
+  const question = doc(data);
+  const detail = evaluateQuestion(question, [r], calibrationCatalog);
+  expect(detail.criteria[0].result).toBe("met");
+  expect(detail.arms.find((a) => a.key === "low")?.judgeMetrics).toMatchObject({
+    classification: 0,
+    severityAgreement: 0,
+    consensusMae: 4,
+    repeatDrift: null,
+    costPerVote: 1,
+    wallMsPerVote: 240,
+  });
+  expect(detail.arms.find((a) => a.key === "high")?.judgeMetrics).toMatchObject({
+    classification: 1,
+    severityAgreement: null,
+    consensusMae: 2,
+  });
+  expect(
+    planIncrement([{ questions: [question], catalog: calibrationCatalog }], [r], {}, 10).cells,
+  ).toBe(0);
+  expect(() => doc({ ...data, measures: ["score"] })).toThrow();
+  r.grades[1].metrics = metrics(2.01);
+  expect(evaluateQuestion(question, [r], calibrationCatalog).criteria[0].result).toBe("not_met");
+  Object.assign(r.grades[1], { answerKeyVersion: "stale" });
+  const missing = evaluateQuestion(question, [r], calibrationCatalog);
+  expect(missing.criteria[0].result).toBe("insufficient");
+  expect(missing.gaps[0].estUsd).toBe(1);
+});
+test("drift requires matching grade keys on both sides and a positive baseline", () => {
+  const { r, data } = calibrationSample();
+  const question = doc(data);
+  const verdict = () => evaluateQuestion(question, [r], calibrationCatalog).criteria[0].result;
+  const [low, high, third] = r.grades;
+  low.scores[0] = { ...high.scores[0], score: 5 };
+  high.scores[0].score = 5;
+  third.scores[0].score = 5;
+  expect(verdict()).toBe("insufficient");
+  const repeat = (g: typeof low, n: number) => ({ ...g, scores: [{ ...g.scores[0], score: n }] });
+  r.grades.push(
+    repeat(low, 7),
+    repeat(low, 3),
+    { ...repeat(high, 6), seed: 4 },
+    { ...repeat(high, 4), seed: 5 },
+  );
+  expect(verdict()).toBe("insufficient");
+  for (const g of r.grades) {
+    g.seed = high.seed;
+  }
+  expect(verdict()).toBe("met");
+  for (const grade of r.grades) {
+    grade.scores[0].score = 5;
+  }
+  expect(verdict()).toBe("not_met");
 });

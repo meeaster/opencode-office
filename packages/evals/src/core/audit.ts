@@ -5,7 +5,8 @@ import { modelName } from "./model-name.ts";
 import { judgeCosts, subjectCosts, money } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
-import type { Check, Panel, GradeRecord, Id, RunSpec, Trial } from "./types.ts";
+import type { Vote } from "./votes.ts";
+import type { Case, Check, Panel, GradeRecord, Id, RunSpec, Trial } from "./types.ts";
 
 export type RunSnapshot = {
   readonly runId: Id;
@@ -41,6 +42,24 @@ export function family(model: string) {
   return provider === "claude-agent" ? "anthropic" : provider;
 }
 
+export function repeatDrift(group: ReadonlyArray<Vote>, task?: Case) {
+  const repeats = [
+    ...Map.groupBy(group, (v) =>
+      gradeKey(versionedGrade(v.grade, task?.expect, task?.rubric)),
+    ).values(),
+  ].flatMap((items) => {
+    if (items.length < 2) {
+      return [];
+    }
+    const values = items.map((v) => v.score.score);
+    return [Math.max(...values) - Math.min(...values)];
+  });
+  return repeats;
+}
+export function consensusDelta(score: number, peers: Array<number>) {
+  const peerMean = mean(peers);
+  return peerMean === null ? null : score - peerMean;
+}
 function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
   const variants = new Map(spec.variants.map((v) => [v.id, v.model]));
   const results = Map.groupBy(checks, (c) => c.trialKey);
@@ -54,17 +73,7 @@ function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
     const task = spec.cases.find((c) => c.id === trial.caseId);
     const judges = byJudge(trial.outcome.status === "completed" ? (votes.get(key) ?? []) : []).map(
       ({ judge, scores, score, group }) => {
-        const repeats = [
-          ...Map.groupBy(group, (v) =>
-            gradeKey(versionedGrade(v.grade, task?.expect, task?.rubric)),
-          ).values(),
-        ].flatMap((items) => {
-          if (items.length < 2) {
-            return [];
-          }
-          const values = items.map((v) => v.score.score);
-          return [Math.max(...values) - Math.min(...values)];
-        });
+        const repeats = repeatDrift(group, task);
         return { judge, scores, score, repeats };
       },
     );
@@ -89,12 +98,15 @@ function observations(rows: Array<Row>) {
   return rows.flatMap((row) =>
     row.judges.map((j) => {
       const peers = row.judges.filter((p) => p.judge !== j.judge);
-      const peerMean = mean(peers.map((p) => p.score));
+
       return {
         ...j,
         runId: row.runId,
         same: family(row.model) === family(j.judge),
-        delta: peerMean === null ? null : j.score - peerMean,
+        delta: consensusDelta(
+          j.score,
+          peers.map((p) => p.score),
+        ),
         peers: peers.map((p) => ({ model: p.judge, error: Math.abs(j.score - p.score) })),
       };
     }),

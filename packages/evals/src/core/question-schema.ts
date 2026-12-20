@@ -12,6 +12,28 @@ import {
 } from "./parse.ts";
 import type { Id } from "./types.ts";
 
+const judgeMeasures = [
+  "classification",
+  "severity_agreement",
+  "consensus_mae",
+  "repeat_drift",
+  "cost_per_vote",
+  "wall_ms_per_vote",
+] as const;
+function reference(x: unknown) {
+  const r = object(x, "run trial version defects acceptable falseAlarm");
+  if (typeof r.falseAlarm !== "boolean") {
+    throw new InputError("Expected falseAlarm boolean");
+  }
+  return {
+    run: id(r.run),
+    trial: text(r.trial, "trial"),
+    version: text(r.version, "version"),
+    defects: unique(list(r.defects, id), (v) => v),
+    acceptable: unique(list(r.acceptable, id), (v) => v),
+    falseAlarm: r.falseAlarm,
+  };
+}
 const measures = [
   "wall_ms_per_trial",
   "score",
@@ -40,6 +62,14 @@ type Criterion = { id: Id; text: string } & (
       against: Id;
       extraCases: number;
       scoreGain: number;
+      costRatio: number;
+    }
+  | {
+      kind: "judge_effort";
+      arm: Id;
+      against: Id;
+      maeGain: number;
+      driftRatio: number;
       costRatio: number;
     }
   | { kind: "retain"; arm: Id; against: Id }
@@ -85,12 +115,23 @@ function criterion(x: unknown): Criterion {
         op: choice(c.op, ["gte", "lte"]),
         value: amount(c.value),
       };
+    case "judge_effort":
     case "reviewer_effort":
     case "retain":
     case "compare": {
       const pair = { ...base, arm: id(c.arm), against: id(c.against) };
       if (pair.arm === pair.against) {
         throw new InputError("Expected distinct arms");
+      }
+      if (c.kind === "judge_effort") {
+        object(c, "id text kind arm against maeGain driftRatio costRatio");
+        return {
+          ...pair,
+          kind: c.kind,
+          maeGain: amount(c.maeGain),
+          driftRatio: amount(c.driftRatio),
+          costRatio: amount(c.costRatio),
+        };
       }
       if (c.kind === "reviewer_effort") {
         object(c, "id text kind arm against extraCases scoreGain costRatio");
@@ -128,7 +169,7 @@ export function parseQuestion(raw: string) {
   return yaml(parts[1], (value) => {
     const q = object(
       value,
-      "id title area purpose decision selector compare measures settle budget conclusion judgePolicy",
+      "id title area purpose decision selector compare measures settle budget conclusion judgePolicy references",
     );
     const s = object(q.selector, "suite cases variants panel size changeKind");
     const range = s.size === undefined ? undefined : object(s.size, "min max");
@@ -151,6 +192,26 @@ export function parseQuestion(raw: string) {
       throw new InputError("Too few selected cases for minCases");
     }
     const criteria = items(settle.criteria, criterion, (v) => v.id);
+    const judge = c.by === "judge";
+    if (
+      criteria.some((v) => (v.kind === "judge_effort") !== judge) ||
+      (!judge && q.references !== undefined)
+    ) {
+      throw new InputError("Judge comparisons require judge_effort criteria and references");
+    }
+    if (judge) {
+      if (
+        q.purpose !== "calibrate" ||
+        typeof panel !== "string" ||
+        (q.judgePolicy ?? "all") !== "all"
+      ) {
+        throw new InputError("Judge calibration requires one panel and all judges");
+      }
+      unique(
+        criteria.flatMap((v) => (v.kind === "judge_effort" ? [v.arm, v.against] : [])),
+        (v) => v,
+      );
+    }
     const effort = criteria.filter((v) => v.kind === "reviewer_effort");
     if (effort.length) {
       if (effort.length !== criteria.length || c.by !== "variant") {
@@ -180,9 +241,10 @@ export function parseQuestion(raw: string) {
         changeKind: changeKind(s.changeKind),
       },
       compare: { by: id(c.by), baseline: c.baseline === undefined ? undefined : id(c.baseline) },
+      references: judge ? items(q.references, reference, (r) => r.run + "/" + r.trial) : undefined,
       measures: items(
         q.measures,
-        (v) => choice(v, measures),
+        (v) => choice(v, judge ? judgeMeasures : measures),
         (v) => v,
       ),
       settle: {

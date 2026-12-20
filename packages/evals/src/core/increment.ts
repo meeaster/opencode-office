@@ -169,6 +169,7 @@ function opportunities(
       q.measures.some((m) => m.includes("alarm") || m === "defect_recall") ||
       q.settle.criteria.some(
         (c) =>
+          c.kind === "judge_effort" ||
           c.kind === "reviewer_effort" ||
           c.kind === "retain" ||
           c.kind === "rank" ||
@@ -360,7 +361,7 @@ export function planIncrement(
   }
   const choices = inputs.flatMap((input) => {
     const ordinary = input.questions.filter(
-      (q) => !q.settle.criteria.some((c) => c.kind === "reviewer_effort"),
+      (q) => !q.references && !q.settle.criteria.some((c) => c.kind === "reviewer_effort"),
     );
     const groups = ordinary.length ? [ordinary] : [];
     for (const q of input.questions) {

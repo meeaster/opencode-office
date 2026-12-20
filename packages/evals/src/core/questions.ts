@@ -1,3 +1,5 @@
+import { calibrate, judgeDecision, judgeMetrics } from "./calibration.ts";
+import type { Calibration } from "./calibration.ts";
 import { pairedReviews, reviewDecision } from "./effort.ts";
 import { exhaustedProviders, providerOf } from "./quota.ts";
 import { byJudge, judgeSet, judgeKey, trialVotes, findingsByJudge } from "./votes.ts";
@@ -15,6 +17,7 @@ import type { Case, Variant, Id, Panel, Score, Trial } from "./types.ts";
 
 export type Catalog = { cases: Array<Case>; variants: Array<Variant>; panels: Array<Panel> };
 export type Row = {
+  calibration?: Calibration;
   run: Id;
   trial: Trial;
   model: string;
@@ -212,6 +215,8 @@ function measure(rows: Array<Row>, name: Question["measures"][number]) {
       return a.costPerTrial === null || a.judgeCostPerTrial === null
         ? null
         : a.costPerTrial + a.judgeCostPerTrial;
+    default:
+      return null;
   }
 }
 function check(c: Criterion, groups: Map<Id, Array<Row>>) {
@@ -220,6 +225,10 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
     return { id: c.id, text: c.text, result: outcome, detail, winner };
   }
   const missing = result(null, "Not recorded for all required arms.");
+  if (c.kind === "judge_effort") {
+    const d = judgeDecision(c, groups);
+    return d ? result(d.pass, d.detail) : missing;
+  }
   if (c.kind === "rank") {
     const arms = [...groups].map(([k, rows]) => ({
       ...summarize(k, rows),
@@ -352,36 +361,66 @@ export function evaluateQuestion(
   catalog: Catalog,
 ) {
   const q = question,
-    rows = select(q, snapshots, catalog);
+    reviews = select(q, snapshots, catalog);
+  const slots = [...judgeSet(catalog.panels, [q.selector.panel].flat()).values()];
+  const calibration = q.references ? calibrate(q, reviews, slots) : undefined;
+  const rows: Array<Row> = calibration?.rows ?? reviews;
   const effort = q.settle.criteria.filter((c) => c.kind === "reviewer_effort");
   const blocked = exhaustedProviders(snapshots);
-  const roster = [...judgeSet(catalog.panels, [q.selector.panel].flat()).values()].filter(
-    (j) => !blocked.has(providerOf(j.model)),
-  );
+  const roster = slots.filter((j) => !blocked.has(providerOf(j.model)));
   const ready = effort.length
     ? rows.filter((r) =>
         roster.every((j) => r.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j))),
       )
     : rows;
-  const paired = effort.length ? effort.flatMap((rule) => pairedReviews(ready, rule)) : rows;
+  const paired: Array<Row> =
+    calibration?.paired ??
+    (effort.length ? effort.flatMap((rule) => pairedReviews(ready, rule)) : rows);
   const runs = [...new Set(rows.map((r) => r.run))];
   const observedGroups = Map.groupBy(rows, (r) => r.key);
-  const groups = effort.length
-    ? Map.groupBy(paired, (r) => r.key)
-    : q.judgePolicy === "all"
-      ? observedGroups
-      : Map.groupBy(
-          rows.filter((r) => r.votes.length),
-          (r) => r.key,
-        );
+  if (calibration) {
+    for (const j of slots) {
+      if (!observedGroups.has(j.id)) {
+        observedGroups.set(j.id, []);
+      }
+    }
+  }
+  const groups =
+    calibration || effort.length
+      ? Map.groupBy(paired, (r) => r.key)
+      : q.judgePolicy === "all"
+        ? observedGroups
+        : Map.groupBy(
+            rows.filter((r) => r.votes.length),
+            (r) => r.key,
+          );
   const arms = [...observedGroups]
     .map(([key, items]) => {
       const models = [...new Set(items.map((r) => r.model))].map((model) => ({
         model,
         displayName: modelName(model),
       }));
+      const metrics = calibration ? judgeMetrics(items) : undefined;
+      const arm = summarize(key, calibration ? [] : items);
+      if (metrics) {
+        const slot = slots.find((j) => j.id === key);
+        if (slot && !models.length) {
+          models.push({ model: slot.model, displayName: modelName(slot.model) });
+        }
+        const costs = judgeCosts([...new Set(items.flatMap((r) => r.votes.map((v) => v.grade)))]);
+        arm.judgeBilling = costs.cost.billing;
+        arm.judgePartial = costs.cost.partial;
+        arm.n = items.length;
+        arm.eligibleVotes = items.length;
+        const counts = [...Map.groupBy(items, (r) => r.task.id).values()];
+        arm.cases = counts.length;
+        arm.reps = counts.length ? Math.min(...counts.map((group) => group.length)) : 0;
+        arm.score = mean(items.map((r) => byJudge(r.votes)[0].score));
+        arm.judgeCostPerTrial = metrics.costPerVote;
+      }
       return {
-        ...summarize(key, items),
+        judgeMetrics: metrics,
+        ...arm,
         displayName: q.compare.by === "model" ? models.map((m) => m.displayName).join(", ") : key,
         models,
       };
@@ -445,7 +484,7 @@ export function evaluateQuestion(
       : q.selector.cases,
   );
   const saturated = needsBugs ? saturatedCases(rows) : new Set<Id>();
-  const slots = [...judgeSet(catalog.panels, [q.selector.panel].flat()).values()];
+
   const observed = [
     ...new Set(rows.flatMap((r) => (r.billed ?? r.votes).map((v) => v.grade))),
   ].filter((g) => g.status !== "quota_exhausted" && g.metrics);
@@ -469,7 +508,9 @@ export function evaluateQuestion(
       estUsd: !count ? 0 : rate === null ? null : count * rate,
     });
   }
-  if (effort.length) {
+  if (calibration) {
+    gaps.push(...calibration.gaps);
+  } else if (effort.length) {
     for (const rule of effort) {
       const variants = [rule.arm, rule.against].map((key) =>
         catalog.variants.find((v) => v.id === key),
@@ -593,7 +634,7 @@ export function evaluateQuestion(
       );
     }
   }
-  const partialSubject = !effort.length && subjectCost.partial;
+  const partialSubject = !calibration && !effort.length && subjectCost.partial;
   const partialJudge = arms.some((a) => a.judgePartial);
   if ((required.has("cost_per_trial") || required.has("total_cost")) && partialSubject) {
     gap("Subject pricing is partial.");
@@ -660,6 +701,9 @@ export function evaluateQuestion(
   const headline = q.conclusion ?? gaps[0]?.text ?? criteria.map((c) => c.detail).join("; ");
   return {
     leaning,
+    referencedReviews: calibration
+      ? new Set(rows.map((r) => r.run + "/" + trialKey(r.trial))).size
+      : undefined,
     judgePolicy: q.judgePolicy,
     confidence: overall,
     question,
@@ -679,7 +723,10 @@ function gapBilling(gaps: QuestionDetail["gaps"]) {
 }
 export function summary(d: QuestionDetail) {
   const { id, title, area, purpose } = d.question;
-  const evidence = { runs: d.runs.length, trials: d.arms.reduce((n, a) => n + a.n, 0) };
+  const evidence = {
+    runs: d.runs.length,
+    trials: d.referencedReviews ?? d.arms.reduce((n, a) => n + a.n, 0),
+  };
   const estUsd = d.gaps.some((g) => g.estUsd === null)
     ? null
     : d.gaps.reduce((n, g) => n + (g.estUsd ?? 0), 0);
@@ -736,22 +783,44 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
     d.question.decision,
     d.question.body,
     "",
-    "Arm | Trials | Cases | Reps | Score | Recall | Alarms/clean | Wall ms | Subject USD | Judge USD",
-    "---|---|---|---|---|---|---|---|---|---",
-    ...d.arms.map((a) =>
-      [
-        a.displayName,
-        a.n,
-        a.cases,
-        a.reps,
-        ...[a.score, a.defectRecall, a.falseAlarmsPerClean].map((n) =>
-          n === null ? "not recorded" : n.toFixed(4),
-        ),
-        a.wallMsPerTrial?.toFixed(0) ?? "—",
-        usd(a.costPerTrial, a.billing, a.partial),
-        usd(a.judgeCostPerTrial, a.judgeBilling, a.judgePartial),
-      ].join(" | "),
-    ),
+    ...(d.question.references
+      ? [
+          "Judge | Reviews | Classification | Severity agreement | MAE | Drift | USD/vote | ms/vote",
+          "---|---|---|---|---|---|---|---",
+          ...d.arms.map((a) => {
+            const m = a.judgeMetrics;
+            return [
+              a.key,
+              a.n,
+              ...[
+                m?.classification,
+                m?.severityAgreement,
+                m?.consensusMae,
+                m?.repeatDrift,
+                m?.costPerVote,
+                m?.wallMsPerVote,
+              ].map((n) => n?.toFixed(4) ?? "—"),
+            ].join(" | ");
+          }),
+        ]
+      : [
+          "Arm | Trials | Cases | Reps | Score | Recall | Alarms/clean | Wall ms | Subject USD | Judge USD",
+          "---|---|---|---|---|---|---|---|---|---",
+          ...d.arms.map((a) =>
+            [
+              a.displayName,
+              a.n,
+              a.cases,
+              a.reps,
+              ...[a.score, a.defectRecall, a.falseAlarmsPerClean].map((n) =>
+                n === null ? "not recorded" : n.toFixed(4),
+              ),
+              a.wallMsPerTrial?.toFixed(0) ?? "—",
+              usd(a.costPerTrial, a.billing, a.partial),
+              usd(a.judgeCostPerTrial, a.judgeBilling, a.judgePartial),
+            ].join(" | "),
+          ),
+        ]),
     "",
     ...d.criteria.map(
       (c) =>

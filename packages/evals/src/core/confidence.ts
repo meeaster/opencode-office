@@ -78,6 +78,12 @@ function estimate(
     const sample = new Map<Id, Array<Row>>(required.map((k) => [k, []]));
     for (let n = 0; n < paired.length; n++) {
       const { strata } = draw(paired);
+      if (rule.kind === "judge_effort") {
+        for (const side of strata) {
+          sample.get(side[0].key)?.push(...side);
+        }
+        continue;
+      }
       for (const reps of strata) {
         for (let j = 0; j < reps.length; j++) {
           const r = draw(reps);
@@ -117,13 +123,18 @@ export function confidence(
     criterionId: rules[limit].id,
     factor: stability <= coverage ? ("stability" as const) : ("coverage" as const),
   };
-  const times = [
-    ...new Set(
-      rows
-        .flatMap((r) => [r.trial.createdAt, ...(r.billed ?? r.votes).map((v) => v.grade.createdAt)])
-        .filter((t): t is number => t !== undefined),
-    ),
-  ].sort((a, b) => a - b);
+  const times = q.references
+    ? []
+    : [
+        ...new Set(
+          rows
+            .flatMap((r) => [
+              r.trial.createdAt,
+              ...(r.billed ?? r.votes).map((v) => v.grade.createdAt),
+            ])
+            .filter((t): t is number => t !== undefined),
+        ),
+      ].sort((a, b) => a - b);
   const points =
     times.length <= 64
       ? times

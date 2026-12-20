@@ -501,6 +501,7 @@ async function main() {
     const [q] = questions(root, question);
     if (
       !q ||
+      q.references ||
       q.selector.suite !== suite ||
       select(variants, o.variant).some((v) => !matches(q, v)) ||
       select(cases, o.case).some((c) => !includesCase(q, c))
