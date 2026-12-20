@@ -1,6 +1,6 @@
 import { modelIdentity } from "../core/model-name.ts";
 import { staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
-import type { Job, JobEnd, JobPlan } from "../core/jobs.ts";
+import type { Job, JobEnd, JobPlan, WorkEnd } from "../core/jobs.ts";
 import { gradeKey } from "../core/blind.ts";
 import {
   yaml,
@@ -97,6 +97,11 @@ export function store(root: string, run: Id) {
       save("run", value);
     },
     spec: (): RunSpec => parseSpec(JSON.parse(readFileSync(spec, "utf8"))),
+    releaseUnstartedCells() {
+      const snapshot = this.spec();
+      const started = new Set(this.trials().map(trialKey));
+      save("run", { ...snapshot, cells: snapshot.cells.filter((c) => started.has(trialKey(c))) });
+    },
     saveTrial(t: Trial, checks: Array<Check>) {
       const key = trialKey(t);
       save(`checks/${key}`, checks);
@@ -195,6 +200,7 @@ function parseJob(value: unknown): Job {
     (state !== "running" &&
       state !== "completed" &&
       state !== "quota_exhausted" &&
+      state !== "budget_stopped" &&
       state !== "failed") ||
     typeof j.pid !== "number" ||
     !Number.isSafeInteger(j.pid) ||
@@ -258,7 +264,7 @@ export function startJob(root: string, kind: Job["kind"]) {
     start(item: { model: string; case: Id } & ({ variant: Id } | { judge: Id })) {
       const work = { ...item, ...modelIdentity(item.model), startedAt: Date.now() };
       publish({ work });
-      return (result: JobEnd, metrics?: SessionTreeMetrics) => publish({ work, result, metrics });
+      return (result: WorkEnd, metrics?: SessionTreeMetrics) => publish({ work, result, metrics });
     },
     end(end: JobEnd) {
       clearInterval(timer);

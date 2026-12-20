@@ -387,12 +387,21 @@ export function planIncrement(
   const cells = groups.reduce((n, g) => n + g.cells.length, 0);
   return { budget, cells, estUsd: !cells && choices.some((c) => c.unknown) ? null : total, groups };
 }
+export class BudgetStop extends Error {
+  readonly name = "BudgetStop";
+  static is(error: unknown) {
+    return Error.isError(error) && error.name === "BudgetStop";
+  }
+}
 export function spendingLimit(budget: number) {
   let spent = 0;
   return {
     before(estimate: number) {
-      if (!Number.isFinite(estimate) || estimate <= 0 || round(spent + estimate) > budget) {
-        throw Error(
+      if (!Number.isFinite(estimate) || estimate <= 0) {
+        throw Error("Missing request price");
+      }
+      if (round(spent + estimate) > budget) {
+        throw new BudgetStop(
           `Budget stop: $${spent.toFixed(4)} recorded; next request would exceed $${budget}.`,
         );
       }
@@ -400,10 +409,10 @@ export function spendingLimit(budget: number) {
     record(metrics: SessionTreeMetrics) {
       spent = round(spent + metrics.estimatedCost + metrics.reportedCost);
       if (metrics.partial) {
-        throw Error("Budget stop: incomplete cost capture. Inspect the run before continuing.");
+        throw Error("Budget error: incomplete cost capture. Inspect the run before continuing.");
       }
       if (spent > budget) {
-        throw Error(`Budget stop: measured $${spent.toFixed(4)} exceeds $${budget}.`);
+        throw new BudgetStop(`Budget stop: measured $${spent.toFixed(4)} exceeds $${budget}.`);
       }
     },
   };

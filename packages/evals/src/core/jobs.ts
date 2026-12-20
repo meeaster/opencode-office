@@ -1,6 +1,7 @@
 import type { SessionTreeMetrics, Id } from "./types.ts";
 
-export type JobEnd = "completed" | "failed" | "quota_exhausted";
+export type WorkEnd = "completed" | "failed" | "quota_exhausted";
+export type JobEnd = WorkEnd | "budget_stopped";
 type Identity = { model: string; displayName: string };
 type CellWork = Identity & { case: Id; variant: Id; startedAt: number };
 type VoteWork = Identity & { case: Id; judge: Id; startedAt: number };
@@ -53,7 +54,7 @@ export type JobPlan = Partial<
 export type Work = CellWork | VoteWork;
 type Change =
   | { plan: JobPlan }
-  | { work: Work; result?: JobEnd; metrics?: SessionTreeMetrics }
+  | { work: Work; result?: WorkEnd; metrics?: SessionTreeMetrics }
   | { end: JobEnd };
 export function progress(job: Job, now: number, change?: Change): Job {
   const next = { ...job, heartbeatAt: now };

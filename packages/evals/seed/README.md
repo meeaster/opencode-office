@@ -319,7 +319,11 @@ includes recorded API charges and subscription API equivalents; missing
 usage cannot be counted. Budget and estimate are null outside budgeted runs.
 
 The CLI publishes progress atomically at each transition and every ten seconds
-while active. A job ends as `completed`, `failed` or `quota_exhausted`.
+while active. A job ends as `completed`, `failed`, `budget_stopped` or `quota_exhausted`.
+`budget_stopped` (exit 4) means the next request would exceed the cap or a
+completed request took spending over it. Completed evidence stays on disk.
+Unstarted cells have no trial or reserved repetition. Preview the next increment
+with `--dry-run`. Missing cost capture is a failure (exit 1); quota is exit 3.
 If a process disappears without finalizing, the reader shows `stale` after
 60 seconds without a heartbeat. History stays on disk. Subscribe to
 `/api/events` and refetch `/api/jobs` on `jobs` events or `/api/runs` on

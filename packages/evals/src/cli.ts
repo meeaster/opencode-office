@@ -1,5 +1,5 @@
 import { judgePrices } from "./core/effort-pricing.ts";
-import { spendingLimit } from "./core/increment.ts";
+import { BudgetStop, spendingLimit } from "./core/increment.ts";
 import { increment, questionDetails, questions } from "./adapters/questions.ts";
 import {
   formatQuestions,
@@ -38,6 +38,7 @@ office-eval grade <run-id> --panel name [--process-ref path] [--seed N] [--dry-r
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
+Exit 4: budget_stopped. Completed work is retained. Preview the next increment before continuing.
 Exit 3: quota exhausted. Work for that provider stops. Only resume or regrade after owner approval.`;
 const office = resolve(process.env.OFFICE_DIR || process.cwd());
 const root = join(office, "evals");
@@ -181,6 +182,9 @@ async function run(
   );
   for (const r of results) {
     if (r.status === "rejected") {
+      if (BudgetStop.is(r.reason)) {
+        storage.releaseUnstartedCells();
+      }
       throw r.reason;
     }
   }
@@ -521,7 +525,7 @@ try {
   await main();
 } catch (error) {
   process.stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
-  process.exitCode = 1;
+  process.exitCode = BudgetStop.is(error) ? 4 : 1;
 } finally {
   for (const [provider, stop] of limits.stops) {
     const unit = process.argv[2] === "grade" ? "votes" : "cells";
@@ -530,5 +534,13 @@ try {
     );
     process.exitCode = 3;
   }
-  job?.end(limits.stops.size ? "quota_exhausted" : process.exitCode ? "failed" : "completed");
+  job?.end(
+    limits.stops.size
+      ? "quota_exhausted"
+      : process.exitCode === 4
+        ? "budget_stopped"
+        : process.exitCode
+          ? "failed"
+          : "completed",
+  );
 }

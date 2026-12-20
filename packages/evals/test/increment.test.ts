@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { planIncrement, spendingLimit } from "../src/core/increment.ts";
+import { BudgetStop, planIncrement, spendingLimit } from "../src/core/increment.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { parseSpec, id, parsePanel } from "../src/core/parse.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
@@ -182,79 +182,81 @@ test("next reps reserve planned and recorded indexes independently and resume ex
 test("measured spend blocks further calls and incomplete pricing fails closed", () => {
   const limit = spendingLimit(1);
   limit.record(usage(0.8));
-  expect(() => limit.before(0.21)).toThrow("Budget stop");
-  expect(() => limit.record(usage(0.21))).toThrow("exceeds");
+  expect(() => limit.before(0.21)).toThrow(BudgetStop);
+  expect(() => limit.record(usage(0.21))).toThrow(BudgetStop);
   expect(() => spendingLimit(1).record(summarizeSessionTree([], {}))).toThrow("incomplete");
 });
 
-test("dry run is read-only; execution records paired trials and one blind bundle, stops immediately on quota", () => {
-  const office = mkdtempSync(join(tmpdir(), "eval-budget-")),
-    root = join(office, "evals"),
-    bin = join(office, "fake"),
-    log = join(office, "calls");
-  try {
-    for (const dir of ["suites/demo/cases", "variants", "panels", "questions"]) {
-      mkdirSync(join(root, dir), { recursive: true });
-    }
-    for (const v of spec.variants) {
-      writeFileSync(join(root, `variants/${v.id}.yaml`), JSON.stringify(v));
-    }
-    for (const c of spec.cases) {
-      writeFileSync(join(root, `suites/demo/cases/${c.id}.yaml`), JSON.stringify(c));
-    }
-    const held = { id: id("held"), model: "unavailable/judge" };
-    writeFileSync(
-      join(root, "panels/pair.yaml"),
-      JSON.stringify({ ...panel, judges: [held, ...panel.judges] }),
-    );
-    writeFileSync(join(root, "questions/which.md"), raw);
-    const prior = store(root, snapshot.runId);
-    prior.create(spec);
-    for (const t of trials) {
-      prior.saveTrial(t, []);
-    }
-    prior.saveGrade(snapshot.grades[0]);
-    prior.saveGrade({
-      ...snapshot.grades[0],
-      judge: held,
-      model: held.model,
-      status: "quota_exhausted",
-      provider: "unavailable",
-      message: "quota",
-      wallMs: 1,
-      scores: [],
-    });
-    const cli = (...args: Array<string>) =>
-      Bun.spawnSync(
-        [
-          process.execPath,
-          "--no-env-file",
-          "--config=/dev/null",
-          join(import.meta.dir, "../src/cli.ts"),
-          ...args,
-        ],
-        {
-          cwd: office,
-          env: {
-            HOME: office,
-            OFFICE_DIR: office,
-            OFFICE_EVALS_OPENCODE_BIN: bin,
-            PATH: process.env.PATH,
-          },
-        },
+test.each([false, true])(
+  "CLI previews paired work and preserves completed evidence (budget stop: %s)",
+  (stop) => {
+    const office = mkdtempSync(join(tmpdir(), "eval-budget-")),
+      root = join(office, "evals"),
+      bin = join(office, "fake"),
+      log = join(office, "calls");
+    try {
+      for (const dir of ["suites/demo/cases", "variants", "panels", "questions"]) {
+        mkdirSync(join(root, dir), { recursive: true });
+      }
+      for (const v of spec.variants) {
+        writeFileSync(join(root, `variants/${v.id}.yaml`), JSON.stringify(v));
+      }
+      for (const c of spec.cases) {
+        writeFileSync(join(root, `suites/demo/cases/${c.id}.yaml`), JSON.stringify(c));
+      }
+      const held = { id: id("held"), model: "unavailable/judge" };
+      writeFileSync(
+        join(root, "panels/pair.yaml"),
+        JSON.stringify({ ...panel, judges: [held, ...panel.judges] }),
       );
-    const args = ["run", "--question", "which", "--budget", "0.34"];
-    expect(JSON.parse(cli(...args, "--dry-run").stdout.toString())).toMatchObject({
-      cells: 2,
-      estUsd: 0.34,
-    });
-    expect(
-      JSON.parse(cli("questions", "which", "--format", "json").stdout.toString()),
-    ).toMatchObject({ nextIncrement: { cells: 2, estUsd: 0.34 } });
-    expect(listRuns(root)).toHaveLength(1);
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env bun
+      writeFileSync(join(root, "questions/which.md"), raw);
+      const prior = store(root, snapshot.runId);
+      prior.create(spec);
+      for (const t of trials) {
+        prior.saveTrial(t, []);
+      }
+      prior.saveGrade(snapshot.grades[0]);
+      prior.saveGrade({
+        ...snapshot.grades[0],
+        judge: held,
+        model: held.model,
+        status: "quota_exhausted",
+        provider: "unavailable",
+        message: "quota",
+        wallMs: 1,
+        scores: [],
+      });
+      const cli = (...args: Array<string>) =>
+        Bun.spawnSync(
+          [
+            process.execPath,
+            "--no-env-file",
+            "--config=/dev/null",
+            join(import.meta.dir, "../src/cli.ts"),
+            ...args,
+          ],
+          {
+            cwd: office,
+            env: {
+              HOME: office,
+              OFFICE_DIR: office,
+              OFFICE_EVALS_OPENCODE_BIN: bin,
+              PATH: process.env.PATH,
+            },
+          },
+        );
+      const args = ["run", "--question", "which", "--budget", "0.34"];
+      expect(JSON.parse(cli(...args, "--dry-run").stdout.toString())).toMatchObject({
+        cells: 2,
+        estUsd: 0.34,
+      });
+      expect(
+        JSON.parse(cli("questions", "which", "--format", "json").stdout.toString()),
+      ).toMatchObject({ nextIncrement: { cells: 2, estUsd: 0.34 } });
+      expect(listRuns(root)).toHaveLength(1);
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env bun
 import {Database} from "bun:sqlite";
 import {appendFileSync} from "node:fs";
 const prompt=await Bun.stdin.text(),model=process.argv[process.argv.indexOf("--model")+1];
@@ -264,55 +266,88 @@ db.run("create table session_v2(id,parent_id)");
 db.run("create table session_message(id,session_id,type,data)");
 db.run("create table session_part(message_id,type,data)");
 db.run("insert into session_v2 values ('s',NULL)");
-db.run("insert into session_message values ('m','s','assistant',?)",[JSON.stringify({model:{providerID:"paid",id:"a"},cost:0.01,tokens:{input:1,output:0,reasoning:0,cache:{read:0,write:0}}})]);
+db.run("insert into session_message values ('m','s','assistant',?)",[JSON.stringify({model:{providerID:"paid",id:"a"},cost:${stop ? 0.25 : 0.01},tokens:{input:1,output:0,reasoning:0,cache:{read:0,write:0}}})]);
 db.close();
 const text=prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
 console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
-      { mode: 0o700 },
-    );
-    const result = cli(...args);
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString().indexOf('"budget"')).toBeLessThan(
-      result.stdout.toString().indexOf("Run "),
-    );
-    expect(readFileSync(log, "utf8")).toBe("paid/b\npaid/a\npaid/j\n");
-    const created = store(root, id(listRuns(root).find((v) => v !== "prior")));
-    expect(listJobs(root).recent).toMatchObject([
-      {
-        kind: "run",
-        state: "completed",
-        budgetUsd: 0.34,
-        estimatedUsd: 0.34,
-        spentUsd: 0.03,
-        questions: ["which"],
-        cells: { planned: 2, done: 2 },
-        votes: { planned: 1, done: 1 },
-      },
-    ]);
-    expect(created.grades()).toMatchObject([{ judge: { id: "j" }, draw: 1 }]);
-    expect(created.grades()[0].scores).toHaveLength(2);
-    expect(
-      cli("run", "--resume", listRuns(root).find((v) => v !== "prior") ?? "").stdout.toString(),
-    ).toContain("0 pending");
-    expect(
-      JSON.parse(
-        cli("run", "demo", "--variants", "a", "--case", "small", "--dry-run").stdout.toString(),
-      ),
-    ).toMatchObject([{ rep: 2 }]);
-    writeFileSync(join(root, "questions/which.md"), raw.replace("minCases: 2", "minCases: 3"));
-    writeFileSync(
-      bin,
-      `#!/usr/bin/env bun
+        { mode: 0o700 },
+      );
+      const result = cli(...args);
+      if (stop) {
+        expect(result.exitCode).toBe(4);
+        expect(result.stderr.toString()).toContain("next request would exceed");
+        const job = listJobs(root).recent[0];
+        expect(job).toMatchObject({
+          state: "budget_stopped",
+          spentUsd: 0.25,
+          cells: { planned: 2, done: 1, running: [] },
+          votes: { planned: 1, done: 0, running: [] },
+        });
+        const stopped = store(root, job.runIds[0]);
+        expect(stopped.trials().map((t) => t.variantId)).toEqual([id("b")]);
+        expect(stopped.spec().cells.map((c) => c.variantId)).toEqual([id("b")]);
+        expect(stopped.grades()).toHaveLength(0);
+        expect(readFileSync(log, "utf8")).toBe("paid/b\n");
+        writeFileSync(
+          join(root, "questions/which.md"),
+          raw.replace("cases: all", "cases: [done,small]"),
+        );
+        const next = JSON.parse(
+          cli("run", "--question", "which", "--budget", "2", "--dry-run").stdout.toString(),
+        );
+        expect(next).toMatchObject({
+          groups: [
+            {
+              caseId: "small",
+              cells: expect.arrayContaining([expect.objectContaining({ variantId: "a", rep: 1 })]),
+            },
+          ],
+        });
+        return;
+      }
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.toString().indexOf('"budget"')).toBeLessThan(
+        result.stdout.toString().indexOf("Run "),
+      );
+      expect(readFileSync(log, "utf8")).toBe("paid/b\npaid/a\npaid/j\n");
+      const created = store(root, id(listRuns(root).find((v) => v !== "prior")));
+      expect(listJobs(root).recent).toMatchObject([
+        {
+          kind: "run",
+          state: "completed",
+          budgetUsd: 0.34,
+          estimatedUsd: 0.34,
+          spentUsd: 0.03,
+          questions: ["which"],
+          cells: { planned: 2, done: 2 },
+          votes: { planned: 1, done: 1 },
+        },
+      ]);
+      expect(created.grades()).toMatchObject([{ judge: { id: "j" }, draw: 1 }]);
+      expect(created.grades()[0].scores).toHaveLength(2);
+      expect(
+        cli("run", "--resume", listRuns(root).find((v) => v !== "prior") ?? "").stdout.toString(),
+      ).toContain("0 pending");
+      expect(
+        JSON.parse(
+          cli("run", "demo", "--variants", "a", "--case", "small", "--dry-run").stdout.toString(),
+        ),
+      ).toMatchObject([{ rep: 2 }]);
+      writeFileSync(join(root, "questions/which.md"), raw.replace("minCases: 2", "minCases: 3"));
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env bun
 import {appendFileSync} from "node:fs";
 appendFileSync(${JSON.stringify(log)},"stop\\n");
 console.error("HTTP 429");`,
-    );
-    expect(cli("run", "--question", "which", "--budget", "2").exitCode).toBe(3);
-    expect(readFileSync(log, "utf8")).toBe("paid/b\npaid/a\npaid/j\nstop\n");
-  } finally {
-    rmSync(office, { recursive: true, force: true });
-  }
-});
+      );
+      expect(cli("run", "--question", "which", "--budget", "2").exitCode).toBe(3);
+      expect(readFileSync(log, "utf8")).toBe("paid/b\npaid/a\npaid/j\nstop\n");
+    } finally {
+      rmSync(office, { recursive: true, force: true });
+    }
+  },
+);
 
 test("the limiting alarm criterion outranks cheaper defects, including for ranking and provisional controls", () => {
   const cases = catalog.cases.map((c) => ({
