@@ -34,6 +34,7 @@ async function open(
   signals: Signals,
   stop: AbortSignal,
   command: string,
+  evict: () => void,
 ) {
   const root = temporaryRoot("server"),
     home = join(root, "home"),
@@ -50,6 +51,7 @@ async function open(
     if (lifetime.signal.aborted) {
       return;
     }
+    evict();
     lifetime.abort();
     terminate?.();
     ready.resolve();
@@ -344,6 +346,7 @@ export function judgeExecutor(
   command = process.env.OFFICE_EVALS_OPENCODE_BIN || "opencode",
 ) {
   const servers = new Map<string, ReturnType<typeof open>>();
+  const opened = new Set<ReturnType<typeof open>>();
   const dispose = new AbortController();
   const stop = signals.signal ? AbortSignal.any([dispose.signal, signals.signal]) : dispose.signal;
   const active = new Set<Promise<unknown>>();
@@ -356,7 +359,12 @@ export function judgeExecutor(
       const key = judgeKey(request.judge);
       let server = servers.get(key);
       if (!server) {
-        server = open(office, request.judge, signals, stop, command);
+        const evict = () => {
+          if (servers.get(key) === server) servers.delete(key);
+        };
+        server = open(office, request.judge, signals, stop, command, evict);
+        opened.add(server);
+        void server.catch(evict);
         servers.set(key, server);
       }
       const task = server.then((instance) => instance.run(request));
@@ -370,9 +378,7 @@ export function judgeExecutor(
     async [Symbol.asyncDispose]() {
       dispose.abort();
       await Promise.allSettled(active);
-      await Promise.all(
-        [...servers.values()].map(async (s) => (await s.catch(() => undefined))?.close()),
-      );
+      await Promise.all([...opened].map(async (s) => (await s.catch(() => undefined))?.close()));
     },
   };
 }

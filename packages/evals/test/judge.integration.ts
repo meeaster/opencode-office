@@ -127,6 +127,9 @@ test("real server isolates concurrent tool-free judges, attributes usage and dra
       const crashed = await pending;
       expect(crashed.map((r) => r.status)).toEqual(["interrupted", "interrupted"]);
       expect(crashed.every((r) => r.metrics.partial)).toBe(true);
+      expect((await run("next")).status).toBe("completed");
+      expect(roots()).toHaveLength(2);
+      expect(requests.filter((n) => n === "marker-hold")).toHaveLength(2);
       expect(observed.filter((o) => o.sessions[0].statusReason === "interrupted")).toHaveLength(2);
     }
     expect(roots().every(([, home]) => !existsSync(home))).toBe(true);
@@ -134,4 +137,4 @@ test("real server isolates concurrent tool-free judges, attributes usage and dra
     await provider.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 15000);

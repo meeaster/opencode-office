@@ -47,7 +47,7 @@ matrix needs a separate grading plan and its own price history.
 
 Judges use exact model IDs including effort. On a question or named panel,
 `--judges` filters dispatch. A question cannot start new work if a required judge is unavailable or omitted. Without a panel, grade uses the listed models
-with default agents. Resume skips completed trials, failures and timeouts.
+with default agents. Resume retries interrupted reviews and quota stops. Replaced interruptions retain usage in `runs/RUN_ID/review-attempts/`. Other failures and timeouts are skipped.
 Plans exclude providers on quota hold across all evals. Completed votes remain evidence.
 Only the owner can confirm `release-quota PROVIDER` in an interactive terminal.
 Exit 3 means quota exhausted, including a hold detected during planning. Stop and ask the

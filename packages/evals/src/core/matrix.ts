@@ -4,6 +4,12 @@ import type { Cell, Id, TrialOutcome } from "./types.ts";
 export function trialKey(c: Cell) {
   return `${c.caseId}__${c.variantId}__rep-${c.rep}`;
 }
+function resumable(outcome?: TrialOutcome) {
+  return (
+    outcome?.status === "quota_exhausted" ||
+    (outcome?.status === "failed" && outcome.reason === "interrupted")
+  );
+}
 export function planMatrix(
   cases: ReadonlyArray<{ id: Id }>,
   variants: ReadonlyArray<{ id: Id }>,
@@ -11,9 +17,7 @@ export function planMatrix(
   existingTrials: ReadonlyArray<Cell & { outcome?: TrialOutcome }>,
   filter: { caseId?: Id; variantId?: Id } = {},
 ) {
-  const done = new Set(
-    existingTrials.flatMap((t) => (t.outcome?.status === "quota_exhausted" ? [] : [trialKey(t)])),
-  );
+  const done = new Set(existingTrials.flatMap((t) => (resumable(t.outcome) ? [] : [trialKey(t)])));
   const cells: Array<Cell> = [];
   for (const { id: caseId } of cases) {
     for (let rep = 1; rep <= reps; rep++) {
@@ -49,9 +53,7 @@ export function pendingCells(
   existing: ReadonlyArray<Trial>,
   filter: { case?: string; variant?: string },
 ) {
-  const done = new Set(
-    existing.flatMap((t) => (t.outcome.status === "quota_exhausted" ? [] : [trialKey(t)])),
-  );
+  const done = new Set(existing.flatMap((t) => (resumable(t.outcome) ? [] : [trialKey(t)])));
   return spec.cells.filter(
     (c) =>
       (!filter.case || c.caseId === filter.case) &&

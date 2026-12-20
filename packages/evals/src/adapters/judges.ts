@@ -142,7 +142,7 @@ export async function grade(
     result = await executor.run({ judge, prompt, seconds: timeout, observe: finish?.observe });
   } catch {
     result = {
-      status: "failed" as const,
+      status: executor.cancelled ? ("interrupted" as const) : ("failed" as const),
       wallMs: Date.now() - started,
       metrics: summarizeSessionTree([], {}),
       sessionId: undefined,
@@ -166,8 +166,8 @@ export async function grade(
   if (result.status !== "completed") {
     store.saveAttempt(plan, result.status, result.wallMs, result.metrics, result.sessionId);
     finish?.("failed", result.metrics);
-    limit.recordFailure(result.metrics, request.usd);
-    return false;
+    if (result.sessionId) limit.recordFailure(result.metrics, request.usd);
+    return executor.cancelled ? undefined : false;
   }
   const completed = {
     ...plan,

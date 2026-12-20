@@ -131,6 +131,13 @@ export function store(root: string, run: Id) {
     },
     saveTrial(t: Trial, checks: Array<Check>) {
       const key = trialKey(t);
+      const previous = join(dir, "trials", key + ".json");
+      if (existsSync(previous)) {
+        const prior = parseTrial(JSON.parse(readFileSync(previous, "utf8")));
+        if (prior.outcome.status === "failed" && prior.outcome.reason === "interrupted") {
+          save(`review-attempts/${key}-${prior.createdAt}`, prior);
+        }
+      }
       save(`checks/${key}`, checks);
       // The trial is the commit marker, so an interrupted check is retried.
       save(`trials/${key}`, {

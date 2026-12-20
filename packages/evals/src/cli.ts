@@ -1,3 +1,4 @@
+import { summarizeSessionTree } from "./core/metrics.ts";
 import { createInterface } from "node:readline/promises";
 import { releaseQuota, quotaReleases } from "./adapters/store.ts";
 import { evidence, redact, safeOutput } from "./adapters/redaction.ts";
@@ -334,6 +335,7 @@ async function execute(
     limits: config,
     pressure: () => job?.pressure() ?? [],
     event: (b) => job?.backoff(b),
+    signal: lifetime?.signal,
     stopped: () => limits.stops.size > 0 || executor.cancelled,
   });
 
@@ -384,6 +386,8 @@ async function execute(
         votes.push({
           model: request.plan.judge.model,
           usd: request.usd,
+          onCancel: () =>
+            storage.saveAttempt(request.plan, "interrupted", 0, summarizeSessionTree([], {})),
           start: async () => {
             const recorded = await grade(
               executor,

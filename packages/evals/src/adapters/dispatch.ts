@@ -5,12 +5,13 @@ import { providerOf } from "../core/quota.ts";
 import { decide, transition } from "../core/dispatch.ts";
 import type { Backoff, Kind, Limits, Pool, Request } from "../core/dispatch.ts";
 
-export type Task = Request & { start: () => Promise<void> };
+export type Task = Request & { start: () => Promise<void>; onCancel?: () => void };
 export function dispatcher(
   limit: ReturnType<typeof spendingLimit>,
   options: {
     limits: Limits;
     stopped: () => boolean;
+    signal?: AbortSignal;
     pressure: () => Array<string>;
     event: (b: Backoff) => void;
     wait?: () => Promise<void>;
@@ -79,6 +80,7 @@ export function dispatcher(
       }
     } finally {
       await Promise.all(active);
+      if (options.signal?.aborted) for (const task of pending) task.onCancel?.();
     }
     if (error) {
       throw error;

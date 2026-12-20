@@ -1,8 +1,9 @@
+import { pendingCells } from "../src/core/matrix.ts";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { listJobs, store } from "../src/adapters/store.ts";
+import { listJobs, store, listRuns, files } from "../src/adapters/store.ts";
 import { id } from "../src/core/parse.ts";
 import { sweepOrphans, temporaryRoot } from "../src/adapters/lifecycle.ts";
 import { seedPrices, recordUsage } from "./prices.fixture.ts";
@@ -13,7 +14,10 @@ test("sweep deletes only marked orphaned homes and servers", () => {
     const live = temporaryRoot("home", base);
     const roots = [temporaryRoot("home", base), temporaryRoot("server", base)];
     for (const dir of roots) {
-      writeFileSync(join(dir, ".owner-pid"), "2147483647");
+      writeFileSync(
+        join(dir, ".owner-pid"),
+        dir === roots[0] ? "2147483647:0" : `${process.pid}:0`,
+      );
     }
     const untouched = mkdtempSync(join(base, "eval-home-"));
     sweepOrphans(base);
@@ -41,7 +45,7 @@ test.each(["review", "judge"])(
     });
     const ready = `await fetch("${gate.url}",{method:"POST",body:process.env.HOME})`;
     try {
-      seedPrices(root, "demo", ["fixture/review"], ["fixture/judge"]);
+      seedPrices(root, "demo", ["fixture/review"], ["fixture/judge", "fixture/queued"]);
       const prior = store(root, id("prices"));
       writeFileSync(prior.path("output"), "Review");
       mkdirSync(join(root, "definitions/demo/cases"), { recursive: true });
@@ -84,7 +88,7 @@ if(process.argv[2]==="run"){
       const args =
         kind === "review"
           ? ["run", "demo", "--variants", "a"]
-          : ["grade", "prices", "--judges", "fixture/judge", "--seed", "2"];
+          : ["grade", "prices", "--judges", "fixture/judge,fixture/queued", "--seed", "2"];
       const child = Bun.spawn(
         [
           process.execPath,
@@ -102,6 +106,7 @@ if(process.argv[2]==="run"){
             HOME: office,
             OFFICE_DIR: office,
             OFFICE_EVALS_OPENCODE_BIN: bin,
+            OFFICE_EVALS_PROVIDER_FIXTURE_CONCURRENCY: "1",
           },
           stderr: "pipe",
         },
@@ -114,10 +119,29 @@ if(process.argv[2]==="run"){
           }),
         ]);
         const dir = kind === "review" ? home : join(home, "..");
-        expect(readFileSync(join(dir, ".owner-pid"), "utf8")).toBe(String(child.pid));
+        expect(readFileSync(join(dir, ".owner-pid"), "utf8").split(":")[0]).toBe(String(child.pid));
         child.kill(kind === "review" ? "SIGTERM" : "SIGINT");
         expect(await child.exited).toBe(130);
         expect(existsSync(dir)).toBe(false);
+        if (kind === "review") {
+          const s = store(
+            root,
+            listRuns(root).find((r) => r !== "prices")!,
+          );
+          const [trial] = s.trials();
+          expect(pendingCells(s.spec(), [trial], {})).toHaveLength(1);
+          s.saveTrial({ ...trial, outcome: { status: "timed_out", wallMs: 1 } }, []);
+          const [record] = files(s.path("review-attempts"), ".json");
+          expect(
+            JSON.parse(readFileSync(s.path("review-attempts/" + record), "utf8")),
+          ).toMatchObject({
+            outcome: { reason: "interrupted", metrics: { tokens: { input: 1 } } },
+          });
+        } else
+          expect(prior.attempts()).toMatchObject([
+            { status: "interrupted" },
+            { status: "interrupted" },
+          ]);
         expect(listJobs(root).recent[0]).toMatchObject({
           state: "cancelled",
           spentUsd: 0.01,

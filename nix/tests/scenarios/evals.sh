@@ -30,6 +30,8 @@ pass "eval CLI, skills and seed files delivered"
 
 pinned=$(nix eval --no-update-lock-file --raw .#homeConfigurations.personal.config.office.tools.opencode.package.outPath)/bin/opencode
 test -x "$pinned"
+OFFICE_EVALS_OPENCODE_BIN="$pinned" bun --no-install --no-env-file --config=/dev/null test /src/packages/evals/test/judge.integration.ts
+pass "selected OpenCode serves isolated judges against the loopback fixture"
 bash -x "$(command -v office-eval)" --help 2>"$HOME/eval.trace"
 grep -Fx "+ export OFFICE_EVALS_OPENCODE_BIN=$pinned" "$HOME/eval.trace"
 grep -Fx '+ export OFFICE_EVALS_DEFAULT_TIMEOUT=600' "$HOME/eval.trace"
