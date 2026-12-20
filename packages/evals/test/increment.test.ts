@@ -230,7 +230,7 @@ test("measured spend blocks further calls and incomplete pricing fails closed", 
 });
 
 test.each([false, true])(
-  "CLI previews paired work, refuses stale pair keys and preserves completed evidence (budget stop: %s)",
+  "CLI binds unselected cases and refuses stale pair keys (budget stop: %s)",
   (stop) => {
     const office = mkdtempSync(join(tmpdir(), "eval-budget-")),
       root = join(office, "evals"),
@@ -308,6 +308,23 @@ test.each([false, true])(
         "--judges",
         "paid/j",
       ];
+      if (!stop) {
+        const preview = () => cli(...args, "--dry-run");
+        const before = preview();
+        const plan = /Plan ID: ([a-f0-9]{64})/.exec(before.stderr.toString())?.[1] ?? "";
+        expect(plan).toHaveLength(64);
+        const extra = join(root, "definitions/demo/cases/extra.yaml");
+        writeFileSync(extra, "id: extra\nprompt: unselected");
+        const after = preview();
+        expect(JSON.parse(after.stdout.toString()).groups).toEqual(
+          JSON.parse(before.stdout.toString()).groups,
+        );
+        expect(JSON.parse(after.stdout.toString()).caseOrder).not.toEqual(
+          JSON.parse(before.stdout.toString()).caseOrder,
+        );
+        expect(cli(...args, "--plan", plan).exitCode).toBe(6);
+        rmSync(extra);
+      }
       const narrow = [
         "run",
         "demo",

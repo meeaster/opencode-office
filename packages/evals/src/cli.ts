@@ -332,6 +332,7 @@ async function execute(
   action: {
     kind: "run" | "grade" | "reference";
     approved?: string;
+    caseOrder?: ReturnType<typeof questionPlan>["caseOrder"];
     priorRuns?: Array<Id>;
     pilot?: { pass: Id; folder: string; fingerprint: string; selection: string };
   },
@@ -381,6 +382,7 @@ async function execute(
       budget,
       bootstrap: work.filters.bootstrapUsd ?? null,
       limits: config,
+      caseOrder: action.caseOrder ?? [],
       cases: batches.map((b) =>
         b.spec.cases.map((c) => [caseRevision(c), c, promptVersion(c.rubric)]),
       ),
@@ -573,10 +575,9 @@ async function execute(
 }
 function questionBatches(
   evals: ReturnType<typeof questionInputs>,
-  work: ReturnType<typeof planner>,
+  plan: ReturnType<typeof questionPlan>,
   timeout: number,
 ) {
-  const plan = questionPlan(evals, work);
   print(JSON.stringify(plan, null, 2));
   if (plan.estUsd === null) {
     throw Error("Insufficient price history to budget a complete comparison.");
@@ -953,7 +954,13 @@ async function main() {
     if (!evals.length) {
       throw Error("No matching questions");
     }
-    return execute(questionBatches(evals, work, timeout), work, action, concurrency);
+    const plan = questionPlan(evals, work);
+    return execute(
+      questionBatches(evals, plan, timeout),
+      work,
+      { ...action, caseOrder: plan.caseOrder },
+      concurrency,
+    );
   }
   if (command === "grade" && o.pairwise) {
     if (!o.question || (!dry && budget === null)) {

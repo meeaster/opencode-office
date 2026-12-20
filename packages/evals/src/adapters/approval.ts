@@ -34,6 +34,7 @@ export function checkPlan(
     budget: number | null;
     bootstrap: number | null;
     limits: Limits;
+    caseOrder: Array<object>;
     cases: Array<object>;
     variants: Array<object>;
     requests: Array<object>;
