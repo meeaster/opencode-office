@@ -229,10 +229,7 @@ test.each([false, true])(
         writeFileSync(join(root, `definitions/demo/cases/${c.id}.yaml`), JSON.stringify(c));
       }
       const held = { id: id("held"), model: "unavailable/judge" };
-      writeFileSync(
-        join(root, "panels/pair.yaml"),
-        JSON.stringify({ ...panel, judges: [held, ...panel.judges] }),
-      );
+      writeFileSync(join(root, "panels/pair.yaml"), JSON.stringify(panel));
       writeFileSync(join(root, "questions/which.md"), raw);
       const prior = store(root, snapshot.runId);
       prior.create(spec);
@@ -304,6 +301,14 @@ test.each([false, true])(
         "paid/j",
         "--dry-run",
       ];
+      writeFileSync(
+        join(root, "panels/pair.yaml"),
+        JSON.stringify({ ...panel, judges: [held, ...panel.judges] }),
+      );
+      const blockedPlan = cli(...args.slice(0, -2), "--dry-run");
+      expect(blockedPlan.exitCode).toBe(3);
+      expect(JSON.parse(blockedPlan.stdout.toString()).cells).toBe(0);
+      writeFileSync(join(root, "panels/pair.yaml"), JSON.stringify(panel));
       const timePreview = cli(...narrow, "--budget", "0.46");
       expect(timePreview.stderr.toString()).toContain("basis:");
       expect(JSON.parse(timePreview.stdout.toString())).toMatchObject({
@@ -417,7 +422,7 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         "grade",
         listRuns(root).find((v) => v !== "prior") ?? "",
         "--judges",
-        "paid/j,unavailable/judge",
+        "paid/j",
         "--seed",
         "2",
         "--budget",
@@ -670,8 +675,10 @@ test("budget planning holds a quota-exhausted provider across panels despite lat
       {},
       2,
     );
-  expect(plan(1).groups[0].judges.map((j) => j.judge)).toEqual([id("j")]);
-  expect(plan(3).groups[0].judges.map((j) => j.judge)).toEqual([id("j")]);
+  for (const time of [1, 3]) {
+    expect(plan(time).groups).toEqual([]);
+    expect(plan(time).stops).toContain("quota_exhausted: other");
+  }
   const runs = [{ ...snapshot, grades: [{ ...stop, resetsAt: 50 }] }];
   expect(exhaustedProviders(runs, new Map(), 49).has("other")).toBe(true);
   expect(exhaustedProviders(runs, new Map(), 50).has("other")).toBe(false);

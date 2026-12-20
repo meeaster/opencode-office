@@ -23,6 +23,7 @@ description: Pre-register evaluation questions, compare models, efforts, skills 
 4. **Exit 3 (quota), 4 (budget) or 5 (reserve): stop and report** the reason,
    affected models, completed work, spend and gaps. Wait for the owner.
    Never raise the budget or bypass a reserve without explicit owner approval.
+   Never run `release-quota` unless the owner asks. It requires interactive terminal confirmation.
    Never retry automatically, substitute a provider or fall back to a paid API.
 5. Recheck `office-eval questions ID` and inspect `office-eval report RUN_ID
    --format json`. Compare check results, repetition spread, wall time and

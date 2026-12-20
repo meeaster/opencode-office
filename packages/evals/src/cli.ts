@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline/promises";
 import { releaseQuota, quotaReleases } from "./adapters/store.ts";
 import { evidence, redact, safeOutput } from "./adapters/redaction.ts";
 import { jobLifetime, sweepOrphans } from "./adapters/lifecycle.ts";
@@ -565,7 +566,17 @@ async function main() {
     job = startJob(root, command);
   }
   if (command === "release-quota") {
-    print(JSON.stringify(releaseQuota(root, id(target))));
+    const provider = id(target);
+    if (!process.stdin.isTTY || !process.stderr.isTTY)
+      throw Error("Quota release requires interactive terminal confirmation");
+    const terminal = createInterface({ input: process.stdin, output: process.stderr });
+    try {
+      const answer = await terminal.question(`Type ${provider} to release its quota hold: `);
+      if (answer !== provider) throw Error("Quota release cancelled");
+      print(JSON.stringify(releaseQuota(root, provider)));
+    } finally {
+      terminal.close();
+    }
     return;
   }
   if (command === "room") {
@@ -857,7 +868,9 @@ async function main() {
         ? panel(o.panel, o["process-ref"])
         : {
             value: direct,
-            reference: o["process-ref"] ? evidence(readFileSync(resolve(o["process-ref"]), "utf8")) : "",
+            reference: o["process-ref"]
+              ? evidence(readFileSync(resolve(o["process-ref"]), "utf8"))
+              : "",
           };
     if (!p.value) {
       throw Error("Expected --judges or --panel");
@@ -994,6 +1007,12 @@ try {
   }
   for (const stop of plannedStops ?? []) {
     diagnostic(stop + "\n");
+    if (stop.startsWith("Missing required judge")) process.exitCode ||= 1;
+    if (
+      stop.startsWith("quota_exhausted:") &&
+      (!process.exitCode || process.exitCode === 4 || process.exitCode === 5)
+    )
+      process.exitCode = 3;
     if (job && !process.exitCode && stop.startsWith("budget_stopped")) {
       process.exitCode = 4;
     }
@@ -1032,6 +1051,8 @@ try {
       ? "signal"
       : limits.stops.size
         ? "quota: " + [...limits.stops.keys()].join(", ")
-        : (reserveReason ?? (judgeFailures ? "partial_judge_failure" : undefined)),
+        : ([...(plannedStops ?? [])].find((s) => s.startsWith("quota_exhausted:")) ??
+          reserveReason ??
+          (judgeFailures ? "partial_judge_failure" : undefined)),
   );
 }

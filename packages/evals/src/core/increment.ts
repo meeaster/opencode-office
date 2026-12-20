@@ -222,9 +222,7 @@ function opportunities(input: EvalInput, work: Planner) {
       (v) => matches(q, v) && (!work.filters.variants || work.filters.variants.includes(v.id)),
     );
     const panels = [q.selector.panel].flat();
-    const judges = panels.flatMap(
-      (key) => catalog.panels.find((p) => p.id === key)?.judges.filter(work.judge) ?? [],
-    );
+    const judges = panels.flatMap((key) => catalog.panels.find((p) => p.id === key)?.judges ?? []);
     if (
       !judges.length ||
       variants.some((v) => !judges.some((j) => eligibleJudge(q, v.model, j.model)))
@@ -253,7 +251,6 @@ function opportunities(input: EvalInput, work: Planner) {
         const panel = catalog.panels.find((p) => p.id === key);
         return panel?.judges.every(
           (j) =>
-            !work.judge(j) ||
             !eligibleJudge(q, r.model, j.model) ||
             r.votes.some(
               (v) =>
@@ -284,6 +281,12 @@ function opportunities(input: EvalInput, work: Planner) {
       complete >= q.settle.minCases &&
       (binding === "all" || counts.some((c) => c.task.expect?.kind === binding && c.count > 0))
     ) {
+      return [];
+    }
+    const required = judges.filter((j) => variants.some((v) => eligibleJudge(q, v.model, j.model)));
+    if (required.some((j) => !work.judge(j))) {
+      if (work.filters.judges && required.some((j) => !work.filters.judges?.includes(j.model)))
+        work.stops.add("Missing required judge for " + q.id);
       return [];
     }
     return [

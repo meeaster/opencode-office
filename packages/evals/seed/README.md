@@ -46,10 +46,11 @@ include grading. Without registered questions, a standalone
 matrix needs a separate grading plan and its own price history.
 
 Judges use exact model IDs including effort. On a question or named panel,
-`--judges` narrows its members. Without a panel, grade uses the listed models
+`--judges` filters dispatch. A question cannot start new work if a required judge is unavailable or omitted. Without a panel, grade uses the listed models
 with default agents. Resume skips completed trials, failures and timeouts.
 Plans exclude providers on quota hold across all evals. Completed votes remain evidence.
-Exit 3 means quota exhausted. Stop and ask the
+Only the owner can confirm `release-quota PROVIDER` in an interactive terminal.
+Exit 3 means quota exhausted, including a hold detected during planning. Stop and ask the
 owner. Never automatically retry, substitute another model or fall back
 to a paid API. Selecting a model explicitly cannot clear a hold. A judge request can cover several votes.
 Run only one writer per run ID. Start a new

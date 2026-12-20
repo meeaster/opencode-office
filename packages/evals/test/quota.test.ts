@@ -10,7 +10,7 @@ import { redact, safeOutput } from "../src/adapters/redaction.ts";
 import { readdirSync } from "node:fs";
 import { quotaSignal } from "../src/adapters/opencode.ts";
 
-import { listJobs, listRuns, store, loadRuns } from "../src/adapters/store.ts";
+import { releaseQuota, listJobs, listRuns, store, loadRuns } from "../src/adapters/store.ts";
 import { planMatrix } from "../src/core/matrix.ts";
 import { id, parseTrial, parseGrade } from "../src/core/parse.ts";
 import { aggregateRun, formatMarkdownReport } from "../src/core/report.ts";
@@ -252,7 +252,9 @@ test("run interrupts a pending retry, stops dispatch, records quota and keeps he
     quotaExhaustedVotes: 0,
   });
   f.fake("ok");
-  expect(f.cli("run", "--resume", run).code).toBe(0);
+  expect(f.cli("run", "--resume", run, "--variants", "a").code).toBe(3);
+  expect(f.calls()).toEqual([]);
+  expect(f.cli("run", "--resume", run).code).toBe(3);
   expect(f.calls()).toEqual(["independent/c", "independent/c"]);
   expect(s.trials().filter((t) => t.outcome.status === "completed")).toHaveLength(2);
 });
@@ -298,12 +300,14 @@ test("judge stderr quota marks a whole bundle without scores; explicit grading s
     { judge: { model: "independent/judge" } },
     { judge: { model: "independent/judge" } },
   ]);
-  expect(f.cli(...selected).code).toBe(0);
+  expect(f.cli(...selected).code).toBe(3);
   expect(f.calls()).toEqual(["independent/judge", "independent/judge"]);
   expect(s.grades()).toHaveLength(3);
   expect(s.grades().flatMap((g) => g.scores)).toHaveLength(4);
   expect(f.cli(...args).err).toContain("quota_exhausted");
-  expect(f.cli("release-quota", "limited").code).toBe(0);
+  expect(f.cli("release-quota", "limited").err).toContain("interactive terminal");
+  expect(JSON.parse(f.cli(...args, "--dry-run").out)).toHaveLength(0);
+  releaseQuota(f.root, id("limited"));
   expect(JSON.parse(f.cli(...args, "--dry-run").out)).toHaveLength(4);
 });
 
