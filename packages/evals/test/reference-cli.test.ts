@@ -19,7 +19,7 @@ import { serveFixture } from "./judge-server.fixture.ts";
 import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { fixtureCli } from "./cli.fixture.ts";
 
-test("guarded dev reference dispatch stays private and reports both draws through the CLI", async () => {
+test("dev refuses replay of a checked pass and keeps both draws private", async () => {
   const officeDir = mkdtempSync(join(tmpdir(), "reference-")),
     root = join(officeDir, "evals"),
     bin = join(officeDir, "fake");
@@ -186,8 +186,13 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     assign("dev");
     expect(cli(...args, "--plan", "wrong").exitCode).toBe(6);
     expect(existsSync(join(dir, "results"))).toBe(false);
-    const live = cli(...args);
+    const plan =
+      /Plan ID: ([a-f0-9]{64})/.exec(cli(...args, "--dry-run").stderr.toString())?.[1] ?? "";
+    const live = cli(...args, "--plan", plan);
     expect(live.exitCode, live.stderr.toString()).toBe(0);
+    expect(cli(...args, "--plan", plan).exitCode).toBe(6);
+    expect(cli(...args, "--pass", "repeat", "--plan", plan).exitCode).toBe(6);
+    expect(readdirSync(join(dir, "results/dev/runs"))).toHaveLength(1);
     const jobs = JSON.parse(await get("jobs"));
     expect(jobs.recent[0]).toMatchObject({
       kind: "reference",
@@ -213,7 +218,7 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     expect(cli(...args, "--dry-run", "--split", "holdout").exitCode).toBe(1);
     expect(readdirSync(join(dir, "consultations"))).toHaveLength(1);
     atomic(join(officeDir, "quota"), "stop");
-    const stopped = cli(...args);
+    const stopped = cli(...args, "--pass", "repeat");
     expect(stopped.exitCode, stopped.stderr.toString()).toBe(3);
     const held = cli(...args, "--dry-run");
     expect(held.exitCode).toBe(3);

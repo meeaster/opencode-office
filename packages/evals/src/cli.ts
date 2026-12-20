@@ -4,7 +4,7 @@ import { reservation } from "./core/reservations.ts";
 import { referenceReport } from "./adapters/reference-report.ts";
 import { atomic, privateHolds } from "./adapters/store.ts";
 import { exclusion } from "./core/votes.ts";
-import { checkPlan, claimPlan, PlanMismatch } from "./adapters/approval.ts";
+import { claimReferencePass, checkPlan, claimPlan, PlanMismatch } from "./adapters/approval.ts";
 import { caseRevision, sha256 } from "./core/identity.ts";
 import { promptVersion } from "./core/blind.ts";
 import { jobOutcome } from "./core/jobs.ts";
@@ -68,7 +68,7 @@ office-eval grade --pairwise --question id,... [--panel name] [--case id] [--var
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
-office-eval reference <eval> [--split dev|holdout|all] --panel name [--budget USD] (--dry-run | --plan ID)\noffice-eval reference-report <eval> [--split dev|holdout|all] --result RUN
+office-eval reference <eval> [--pass ID] [--split dev|holdout|all] --panel name [--budget USD] (--dry-run | --plan ID)\noffice-eval reference-report <eval> [--split dev|holdout|all] --result RUN
 office-eval questions [id] [--format md|json]
 office-eval room
 office-eval release-quota <provider> (owner only)
@@ -332,7 +332,8 @@ async function execute(
   action: {
     kind: "run" | "grade" | "reference";
     approved?: string;
-    pilot?: { folder: string; fingerprint: string; selection: string };
+    priorRuns?: Array<Id>;
+    pilot?: { pass: Id; folder: string; fingerprint: string; selection: string };
   },
   concurrency: number,
 ) {
@@ -386,7 +387,10 @@ async function execute(
       variants: batches.map((b) => b.spec.variants.map((v) => [v, reviews.get(v)])),
       judgeConfig: [...judges],
       requests: batches.map((b) => [
-        ...(action.pilot ? [action.pilot.selection, action.pilot.fingerprint] : []),
+        ...(action.priorRuns ? [action.priorRuns] : []),
+        ...(action.pilot
+          ? [action.pilot.pass, action.pilot.selection, action.pilot.fingerprint]
+          : []),
         b.existing,
         b.spec.eval,
         b.spec.questions,
@@ -432,6 +436,12 @@ async function execute(
     }
   }
   using _claim = claimPlan(root, planId, locks);
+  if (action.priorRuns && JSON.stringify(action.priorRuns) !== JSON.stringify(listRuns(root))) {
+    throw new PlanMismatch("Run history changed. Check a new matrix preview.");
+  }
+  if (action.pilot && items.length) {
+    claimReferencePass(action.pilot.folder, action.pilot.pass, planId, planned[0].runId);
+  }
   const limit = spendingLimit(budget);
   sweepOrphans();
   job = startJob(root, action.kind);
@@ -474,6 +484,7 @@ async function execute(
         join(action.pilot.folder, "runs", runId, "pass.json"),
         JSON.stringify({
           planId,
+          pass: action.pilot.pass,
           fingerprint: action.pilot.fingerprint,
           panel: panels[0].value,
           split: action.pilot.selection,
@@ -612,6 +623,7 @@ async function main() {
     args: process.argv.slice(2),
     allowPositionals: true,
     options: {
+      pass: { type: "string" },
       split: { type: "string" },
       result: { type: "string" },
       group: { type: "string" },
@@ -666,7 +678,7 @@ async function main() {
       : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
     report: "panel format promote",
     audit: "eval runs format",
-    reference: "panel split budget dry-run plan",
+    reference: "pass panel split budget dry-run plan",
     "reference-report": "split result",
     serve: "host port base-path web-dir",
   };
@@ -873,6 +885,7 @@ async function main() {
       dry ? "preview" : "execution",
     );
     const cases = [...set.cases.values()];
+    const pass = id(o.pass ?? "baseline");
     const planned = referenceRequests(set, p.value, p.reference);
     const pending = work.requests(evalId, cases, planned);
     if (set.selection !== "dev") {
@@ -910,6 +923,7 @@ async function main() {
     print(
       JSON.stringify(
         {
+          pass,
           split: set.selection,
           fingerprint: set.fingerprint,
           draws: 2,
@@ -927,7 +941,11 @@ async function main() {
     return execute(
       [{ spec, panels: [{ ...p, charges: [] }], prices: new Map(), estUsd: work.total, pending }],
       work,
-      { kind: "reference", approved: o.plan, pilot: set },
+      {
+        kind: "reference",
+        approved: o.plan,
+        pilot: { pass, folder: set.folder, selection: set.selection, fingerprint: set.fingerprint },
+      },
       concurrency,
     );
   }
@@ -1216,7 +1234,7 @@ async function main() {
       },
     ],
     work,
-    action,
+    { ...action, priorRuns: existing ? undefined : history.map((r) => r.runId) },
     concurrency,
   );
 }

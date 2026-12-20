@@ -116,8 +116,11 @@ the same budget, split and panel. A mismatch exits 6. The usual run lock,
 quota and room checks, budget stops and tool-denied judge servers apply.
 `/api/jobs` shows a `reference` job and its run ID. Grades, pairs and
 attempts stay in `references/EVAL/results/SPLIT/runs/RUN/`. Only provider
-and hold timestamps are shared for quota enforcement. A new pass starts
-fresh; a partial pass is retained and is not resumed automatically.
+and hold timestamps are shared for quota enforcement. A pass ID (`--pass`, default `baseline`) is bound to the plan. An exclusive
+claim in the selected result directory consumes it before dispatch, even
+if interrupted. A repeat requires fresh authorization, a new pass ID and a
+new preview. Partial passes are retained. A fresh matrix run also requires
+a new preview after run history changes; use `run --resume` for pending cells.
 
 `office-eval reference-report EVAL --split dev --result RUN` reads one pass
 with its original split selection and verifies its fingerprint. For `all`,

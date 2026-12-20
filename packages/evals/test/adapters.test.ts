@@ -274,7 +274,23 @@ fi
   ).toHaveLength(2);
   expect(existsSync(join(root, "runs"))).toBe(false);
   seedPrices(root, "demo", ["test/model"], ["opencode-go/judge"]);
-  expect(cli("run", "demo", "--variants", "plain")).toContain("completed");
+  const matrix = fixtureCommand(
+    [
+      process.execPath,
+      "--preload",
+      preload,
+      join(import.meta.dir, "../src/cli.ts"),
+      "run",
+      "demo",
+      "--variants",
+      "plain",
+      "--budget",
+      "1",
+    ],
+    { cwd: office, env },
+  );
+  expect(Bun.spawnSync(matrix, { cwd: office, env }).stdout.toString()).toContain("completed");
+  expect(Bun.spawnSync(matrix, { cwd: office, env }).exitCode).toBe(6);
   const [run] = listRuns(root);
   expect(cli("run", "--resume", run)).toContain("0 pending");
   const stopped = fixtureCli(

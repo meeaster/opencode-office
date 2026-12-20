@@ -130,6 +130,25 @@ function claim(dir: string, run: string, planId: string) {
   }
 }
 
+export function claimReferencePass(folder: string, pass: string, planId: string, runId: string) {
+  const claims = join(folder, "claims");
+  mkdirSync(claims, { recursive: true, mode: 0o700 });
+  try {
+    writeFileSync(
+      join(claims, pass + ".json"),
+      JSON.stringify({ pass, planId, runId, at: Date.now() }),
+      { flag: "wx", mode: 0o600 },
+    );
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+      throw new PlanMismatch(
+        "Reference pass already claimed. A repeat requires a new --pass and checked plan.",
+      );
+    }
+    throw error;
+  }
+}
+
 export function claimPlan(root: string, planId: string, runs: ReadonlySet<string>) {
   const dir = join(root, "runs", ".locks");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
