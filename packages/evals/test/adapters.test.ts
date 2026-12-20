@@ -166,13 +166,22 @@ test("CLI validates, dry runs, isolates providers, resumes, grades and promotes"
     OPENCODE_CLAUDE_PATH: join(office, "fixture-claude"),
     XDG_DATA_HOME: join(home, "data"),
   };
+  const preload = join(office, "go.js");
+  write(
+    preload,
+    `globalThis.fetch=async()=>Response.json({usage:Object.fromEntries(["rolling","weekly","monthly"].map(key=>[key,{percent:10,resetsAt:new Date(Date.now()+60000).toISOString()}]))});`,
+  );
   function cli(...args: Array<string>) {
-    return execFileSync(process.execPath, [join(import.meta.dir, "../src/cli.ts"), ...args], {
-      cwd: office,
-      env,
-      encoding: "utf8",
-      stdio: "pipe",
-    });
+    return execFileSync(
+      process.execPath,
+      ["--preload", preload, join(import.meta.dir, "../src/cli.ts"), ...args],
+      {
+        cwd: office,
+        env,
+        encoding: "utf8",
+        stdio: "pipe",
+      },
+    );
   }
   write(
     join(root, "suites/demo/cases/one.yaml"),

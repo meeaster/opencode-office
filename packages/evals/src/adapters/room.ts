@@ -1,0 +1,131 @@
+import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { readGo, savedSignals, parseWindow } from "./signals.ts";
+import { atomic, files, listRuns, loadRuns } from "./store.ts";
+import { headroom, admission, ReserveStop } from "../core/room.ts";
+import type { Sample, Workload, WindowReading } from "../core/room.ts";
+import type { RunSnapshot } from "../core/audit.ts";
+import { list, object, positive, text } from "../core/parse.ts";
+
+function time(v: unknown) {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) {
+    throw Error("Invalid sample timestamp");
+  }
+  return v;
+}
+function history(root: string) {
+  const dir = join(root, "runs/.room");
+  return files(dir, ".json")
+    .map((file): Sample => {
+      const row = object(JSON.parse(readFileSync(join(dir, file), "utf8")));
+      const work = list(row.work, (v): Workload => {
+        const item = object(v);
+        if (item.role !== "review" && item.role !== "vote") {
+          throw Error("Invalid role");
+        }
+        return {
+          role: item.role,
+          model: text(item.model, "model"),
+          count: positive(item.count, "count"),
+        };
+      });
+      return {
+        work,
+        jobId: text(row.jobId, "jobId"),
+        startedAt: time(row.startedAt),
+        endedAt: time(row.endedAt),
+        complete: row.complete === true,
+        before: list(row.before, parseWindow),
+        after: list(row.after, parseWindow),
+      };
+    })
+    .sort((a, b) => a.startedAt - b.startedAt);
+}
+function known(runs: ReadonlyArray<RunSnapshot>, samples: Array<Sample>) {
+  const models = new Map<string, Workload>();
+  function add(model: string, role: Workload["role"]) {
+    models.set(model + role, { model, role, count: 1 });
+  }
+  for (const r of runs) {
+    for (const v of r.spec.variants) {
+      add(v.model, "review");
+    }
+    for (const g of [...r.grades, ...(r.pairs ?? [])]) {
+      add(g.judge.model, "vote");
+    }
+  }
+  for (const s of samples) {
+    for (const w of s.work) {
+      add(w.model, w.role);
+    }
+  }
+  return [...models.values()];
+}
+async function snapshot(root: string) {
+  return [...(await readGo()), ...savedSignals(root)];
+}
+export async function roomReport(root: string, runs = loadRuns(root, listRuns(root))) {
+  const samples = history(root);
+  return headroom(await snapshot(root), samples, known(runs, samples), Date.now());
+}
+export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, jobId?: string) {
+  const samples = history(root),
+    models = known(runs, samples),
+    startedAt = Date.now(),
+    before = await snapshot(root);
+  const work: Array<Workload> = [];
+  let current = before;
+  const room = headroom(before, samples, models, startedAt);
+  const guards = new Map<string, ReturnType<typeof admission>>();
+  return {
+    room,
+    async start(model: string, role: Workload["role"], count: number) {
+      const provider = model.split("/")[0];
+      if (!["opencode-go", "claude-agent", "openai"].includes(provider)) {
+        return;
+      }
+      const updated = provider === "opencode-go" ? await readGo() : savedSignals(root);
+      if (provider === "opencode-go" && updated.length !== 3) {
+        throw new ReserveStop("Go allowance unavailable");
+      }
+      current = [
+        ...current.filter(
+          (w) => !updated.some((v) => w.provider === v.provider && w.window === v.window),
+        ),
+        ...updated,
+      ];
+      const item = { model, role, count };
+      const key = JSON.stringify(
+        current.filter((w) => w.provider === provider).map((w) => [w.window, w.observedAt]),
+      );
+      const guard = guards.get(key) ?? admission(headroom(current, samples, models, Date.now()));
+      guards.set(key, guard);
+      const stop = guard([item]);
+      if (stop) {
+        throw new ReserveStop(stop);
+      }
+      const existing = work.find((w) => w.model === model && w.role === role);
+      if (existing) {
+        existing.count += count;
+      } else {
+        work.push(item);
+      }
+    },
+    async finish(complete: boolean) {
+      if (!jobId) {
+        return;
+      }
+      const after: Array<WindowReading> = await snapshot(root);
+      const sample: Sample = {
+        before,
+        after,
+        work,
+        jobId,
+        startedAt,
+        endedAt: Date.now(),
+        complete,
+      };
+      atomic(join(root, "runs/.room", jobId + ".json"), JSON.stringify(sample));
+    },
+  };
+}

@@ -1,3 +1,4 @@
+import type { Room } from "./room.ts";
 import { modelGrid } from "./profiles.ts";
 import { modelIdentity } from "./model-name.ts";
 import type { jobHistory } from "./jobs.ts";
@@ -12,6 +13,7 @@ import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
   decide?: (key: Id, value: unknown) => object;
+  room?: () => Promise<Room>;
   jobs?: () => ReturnType<typeof jobHistory>;
   questions?: (target?: Id) => Array<QuestionDetail>;
   version?: () => string | undefined;
@@ -202,6 +204,12 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "") {
     }
     if (request.method !== "GET") {
       return error("Method not allowed", 405);
+    }
+    if (path === "/api/room" && deps.room) {
+      return deps
+        .room()
+        .then((r) => json(r))
+        .catch(() => error("Room unavailable", 500));
     }
     try {
       return routes(path, searchParams, deps);

@@ -208,6 +208,7 @@ function parseJob(value: unknown): Job {
       state !== "completed" &&
       state !== "quota_exhausted" &&
       state !== "budget_stopped" &&
+      state !== "reserve_stopped" &&
       state !== "failed") ||
     typeof j.pid !== "number" ||
     !Number.isSafeInteger(j.pid) ||
@@ -267,6 +268,7 @@ export function startJob(root: string, kind: Job["kind"]) {
   publish();
   const timer = setInterval(() => publish(), 10_000);
   return {
+    jobId: current.jobId,
     plan: (plan: JobPlan) => publish({ plan }),
     start(item: { model: string; case: Id } & ({ variant: Id } | { judge: Id })) {
       const work = { ...item, ...modelIdentity(item.model), startedAt: Date.now() };
@@ -283,8 +285,9 @@ export type JobWriter = ReturnType<typeof startJob>;
 
 // Follow the nearest existing ancestor until the first writer creates the directory.
 // Invalidate on attachment too: atomic publication may already have finished.
-export function watchResults(root: string, kind: "jobs" | "runs", notify: () => void) {
-  const target = kind === "jobs" ? jobDir(root) : join(root, "runs");
+export function watchResults(root: string, kind: "jobs" | "runs" | "room", notify: () => void) {
+  const target =
+    kind === "jobs" ? jobDir(root) : join(root, kind === "room" ? "runs/.room" : "runs");
   let watcher: ReturnType<typeof watch> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -339,7 +342,7 @@ export function watchResults(root: string, kind: "jobs" | "runs", notify: () => 
       }
       if (
         !file ||
-        (kind === "jobs"
+        (kind !== "runs"
           ? file.endsWith(".json")
           : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs)\/[^/]+)\.json$/.test(file))
       ) {

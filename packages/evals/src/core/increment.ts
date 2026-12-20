@@ -1,3 +1,5 @@
+import { admission } from "./room.ts";
+import type { Room, Workload } from "./room.ts";
 import { exhaustedProviders, providerOf } from "./quota.ts";
 import { judgeKey } from "./votes.ts";
 import type { Estimate } from "./effort-pricing.ts";
@@ -39,12 +41,34 @@ export function planner(
   pricing: Pricing,
   budget: number | null,
   filters: Filters = {},
+  room?: Room,
 ) {
   if (budget !== null && (!Number.isFinite(budget) || budget <= 0)) {
     throw Error("Expected a positive USD budget");
   }
   const blocked = exhaustedProviders(history);
-  const available = (model: string) => !blocked.has(providerOf(model));
+  const check = room ? admission(room) : undefined;
+  const stops = new Set<string>();
+  function available(model: string) {
+    if (blocked.has(providerOf(model))) {
+      stops.add("quota_exhausted: " + providerOf(model));
+      return false;
+    }
+    return true;
+  }
+  let halted = false;
+  function admit(items: Array<Workload>) {
+    if (halted) {
+      return false;
+    }
+    const reason = check?.(items);
+    if (reason) {
+      halted = true;
+      stops.add("reserve_stopped: " + reason);
+      return false;
+    }
+    return true;
+  }
   const reviewer = (v: Variant) =>
     available(v.model) && (!filters.variants || filters.variants.includes(v.id));
   const judge = (j: { model: string }) =>
@@ -93,7 +117,15 @@ export function planner(
       if (!estimate && budget !== null) {
         throw Error("Insufficient price history for " + item.plan.judge.model);
       }
-      return reserve(estimate?.usd ?? null)
+      return fits(estimate?.usd ?? null) &&
+        admit([
+          {
+            model: item.plan.judge.model,
+            role: "vote",
+            count: item.pairPrompt ? 1 : (item.bundle?.candidates.length ?? 1),
+          },
+        ]) &&
+        reserve(estimate?.usd ?? null)
         ? [{ ...item, estimate, usd: estimate?.usd ?? null }]
         : [];
     });
@@ -118,13 +150,17 @@ export function planner(
       if (!subject && budget !== null) {
         throw Error("Insufficient price history for " + v.model);
       }
-      return reserve(subject?.usd ?? null)
+      return fits(subject?.usd ?? null) &&
+        admit([{ model: v.model, role: "review", count: 1 }]) &&
+        reserve(subject?.usd ?? null)
         ? [{ ...cell, subject, model: v.model, questions: spec.questions }]
         : [];
     });
   }
   return {
     matrix,
+    admit,
+    stops,
     requests,
     filters,
     cap,
@@ -471,6 +507,18 @@ export function questionPlan(inputs: Array<SuiteInput>, work: Planner) {
       break;
     }
     const { bundle, depth, targets } = best;
+    if (
+      !work.admit([
+        ...bundle.cells.map((c) => ({ model: c.model, role: "review" as const, count: 1 })),
+        ...bundle.judges.map((j) => ({
+          model: j.model,
+          role: "vote" as const,
+          count: j.variants.length,
+        })),
+      ])
+    ) {
+      break;
+    }
     groups.push(bundle);
     work.reserve(bundle.estUsd);
     progress.set(best.chain, depth + 1);
@@ -486,6 +534,7 @@ export function questionPlan(inputs: Array<SuiteInput>, work: Planner) {
   const cells = groups.reduce((n, g) => n + g.cells.length, 0);
   return {
     budget,
+    stops: [...work.stops],
     cells,
     estUsd: !cells && choices.some((c) => c.unknown) ? null : work.total,
     groups,

@@ -80,7 +80,7 @@ export function eventChannel(
         ),
       );
     }
-    for (const kind of ["runs", "jobs"] as const) {
+    for (const kind of ["runs", "jobs", "room"] as const) {
       stop.push(watchResults(root, kind, () => send(frame(kind, {}))));
     }
     const timer = setInterval(() => send(encoder.encode(": heartbeat\n\n")), heartbeatMs);

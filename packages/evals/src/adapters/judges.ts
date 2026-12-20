@@ -1,3 +1,4 @@
+import type { trackRoom } from "./room.ts";
 import { pairVerdict } from "../core/pairs.ts";
 import type { Case, GradePlan } from "../core/types.ts";
 import type { spendingLimit } from "../core/increment.ts";
@@ -110,6 +111,7 @@ export async function grade(
   limits: ReturnType<typeof providerLimits>,
   limit: ReturnType<typeof spendingLimit>,
   job?: JobWriter,
+  room?: Awaited<ReturnType<typeof trackRoom>>,
 ) {
   mkdirSync("/tmp/opencode", { recursive: true, mode: 0o700 });
   let count = 0;
@@ -119,6 +121,7 @@ export async function grade(
     const { judge, unblind } = plan;
 
     limit.before(usd);
+    await room?.start(judge.model, "vote", pair ? 1 : request.bundle.candidates.length);
     const bundle = pair ? undefined : request.bundle;
     const prompt = pair
       ? request.pairPrompt

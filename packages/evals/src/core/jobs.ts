@@ -1,7 +1,7 @@
 import type { SessionTreeMetrics, Id } from "./types.ts";
 
 export type WorkEnd = "completed" | "failed" | "quota_exhausted";
-export type JobEnd = WorkEnd | "budget_stopped";
+export type JobEnd = WorkEnd | "budget_stopped" | "reserve_stopped";
 type Identity = { model: string; displayName: string };
 type CellWork = Identity & { case: Id; variant: Id; startedAt: number };
 type VoteWork = Identity & { case: Id; judge: Id; startedAt: number };

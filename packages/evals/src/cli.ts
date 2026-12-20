@@ -1,3 +1,7 @@
+import { trackRoom, roomReport } from "./adapters/room.ts";
+import { ReserveStop } from "./core/room.ts";
+let tracker: Awaited<ReturnType<typeof trackRoom>> | undefined;
+let plannedStops: Set<string> | undefined;
 import { comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
 import { matchups } from "./core/quality.ts";
 import { select } from "./core/questions.ts";
@@ -37,7 +41,9 @@ office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]
 office-eval questions [id] [--format md|json]
 office-eval decide <question> --group model --setting personal|work --choice high|medium --note text
+office-eval room
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
+Exit 5: reserve_stopped. Subscription reserve protected.
 Exit 4: budget_stopped. Completed work is retained. Preview the next increment before continuing.
 Exit 3: quota exhausted. New requests stop. Only resume or regrade after owner approval.`;
 const office = resolve(process.env.OFFICE_DIR || process.cwd());
@@ -92,6 +98,7 @@ async function run(
         throw Error("Invalid matrix cell");
       }
       limit.before(prices.get(key) ?? null);
+      await tracker?.start(variant.model, "review", 1);
       const finish = job?.start({ case: c.id, model: variant.model, variant: variant.id });
       const start = performance.now();
       let outcome: TrialOutcome;
@@ -146,7 +153,7 @@ async function run(
   );
   for (const r of results) {
     if (r.status === "rejected") {
-      if (fresh && BudgetStop.is(r.reason)) {
+      if (fresh && (BudgetStop.is(r.reason) || ReserveStop.is(r.reason))) {
         storage.releaseUnstartedCells();
       }
       throw r.reason;
@@ -213,7 +220,16 @@ async function execute(
           const charge = charges.find((j) => j.judge === item.plan.judge.id);
           return charge ? [{ ...item, usd: charge.usd }] : [];
         });
-      const count = await grade(office, storage, requests, spec.timeout, limits, limit, job);
+      const count = await grade(
+        office,
+        storage,
+        requests,
+        spec.timeout,
+        limits,
+        limit,
+        job,
+        tracker,
+      );
       print(`Recorded ${count} grades for ${value.id}`);
       if (limits.stops.size) {
         return;
@@ -308,6 +324,7 @@ async function main() {
     return;
   }
   const allowed = {
+    room: "",
     decide: "group setting choice note",
     questions: "format",
     validate: "variants panel",
@@ -324,6 +341,7 @@ async function main() {
   };
   if (
     !(
+      command === "room" ||
       command === "decide" ||
       command === "questions" ||
       command === "serve" ||
@@ -337,7 +355,10 @@ async function main() {
     (command === "run"
       ? o.resume !== undefined && target !== undefined
       : command !== "questions" &&
-        (command === "serve" || command === "audit" || (command === "grade" && o.pairwise)
+        (command === "room" ||
+        command === "serve" ||
+        command === "audit" ||
+        (command === "grade" && o.pairwise)
           ? target !== undefined
           : !target))
   ) {
@@ -350,6 +371,10 @@ async function main() {
   }
   if ((command === "run" || command === "grade") && !o["dry-run"]) {
     job = startJob(root, command);
+  }
+  if (command === "room") {
+    print(JSON.stringify(await roomReport(root), null, 2));
+    return;
   }
   if (command === "decide") {
     print(
@@ -455,12 +480,22 @@ async function main() {
         ? Number(process.env.OFFICE_EVALS_INCREMENT_BUDGET ?? 2)
         : null;
   const history = command === "validate" ? [] : loadRuns(root, listRuns(root));
-  const work = planner(history, command === "validate" ? {} : pricingContext().pricing, budget, {
-    caseId,
-    variants: selected,
-    judges,
-    reps,
-  });
+  if (command !== "validate") {
+    tracker = await trackRoom(root, history, job?.jobId);
+  }
+  const work = planner(
+    history,
+    command === "validate" ? {} : pricingContext().pricing,
+    budget,
+    {
+      caseId,
+      variants: selected,
+      judges,
+      reps,
+    },
+    tracker?.room,
+  );
+  plannedStops = work.stops;
   if (byQuestion) {
     if (!suites.length) {
       throw Error("No matching questions");
@@ -560,6 +595,7 @@ async function main() {
         {
           budget,
           estUsd: work.total,
+          stops: [...work.stops],
           pairs: requests.length,
           votes: requests.reduce((sum, r) => sum + r.judges.length, 0),
           requests,
@@ -695,7 +731,7 @@ try {
   await main();
 } catch (error) {
   process.stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
-  process.exitCode = BudgetStop.is(error) ? 4 : 1;
+  process.exitCode = ReserveStop.is(error) ? 5 : BudgetStop.is(error) ? 4 : 1;
 } finally {
   for (const [provider, model] of limits.stops) {
     process.stderr.write(
@@ -703,13 +739,27 @@ try {
     );
     process.exitCode = 3;
   }
+  for (const stop of plannedStops ?? []) {
+    process.stderr.write(stop + "\n");
+    if (job && !process.exitCode && stop.startsWith("reserve_stopped")) {
+      process.exitCode = 5;
+    }
+  }
+  try {
+    await tracker?.finish(!process.exitCode);
+  } catch {
+    process.stderr.write("Could not record room snapshot\n");
+    process.exitCode ||= 1;
+  }
   job?.end(
     limits.stops.size
       ? "quota_exhausted"
-      : process.exitCode === 4
-        ? "budget_stopped"
-        : process.exitCode
-          ? "failed"
-          : "completed",
+      : process.exitCode === 5
+        ? "reserve_stopped"
+        : process.exitCode === 4
+          ? "budget_stopped"
+          : process.exitCode
+            ? "failed"
+            : "completed",
   );
 }

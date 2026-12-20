@@ -485,3 +485,40 @@ For a threshold question, register `ruleVersion: 2` and
 Only score, recall and false-alarm measures can be threshold or comparison
 criteria. Price, elapsed time and usage are context. Incomplete pricing is
 flagged on the arm and cannot veto quality. Request budgets still apply.
+
+## Subscription room
+
+`office-eval room` and `GET /api/room` return the same JSON. Refresh on
+SSE `room` after a job. No model is invoked to check room. Go uses its
+authenticated usage endpoint; Claude uses native step metadata. An isolated
+OpenAI session listens for `codex.rate_limits` frames and `x-codex-*`
+response headers. Only normalized counters and workload counts persist.
+Missing or expired readings have `windows: null` and a `reason`. A session
+reading can be old: display `observedAt`. Gemini has no usage signal.
+
+`{limit, providers: [{provider, reason, windows: [{provider, window,
+usedPercent, remainingPercent, availablePercent, resetsAt, observedAt,
+source, fits: [{model, role, jobs, status, percentPerUnit, count}]}] | null}],
+latest, deltas}`. Times are epoch milliseconds; percentages are points
+from 0 to 100. `remainingPercent` runs to 100; `availablePercent` runs to
+the configured ceiling. Window names: `5h`, `weekly`, `monthly`. Role
+`review` counts trials; `vote` counts scored candidates or one pair vote.
+For each model including effort take the smallest fit across windows;
+`insufficient` has null count. `latest` is the latest job snapshot with
+`jobId`, start/end times, `before`, `after`, `work`, `complete`. `deltas`
+shows its per-window changes with `usable`, `insufficient`, `rounded`,
+`reset` or `contaminated` status. Resets, zero movement, failed jobs,
+mixed workloads on a provider, stale baselines, known overlapping use and
+movement between jobs cannot train estimates. Concurrent owner use within
+a job can be indistinguishable. After three usable jobs, use the largest
+observed per-unit delta including one percentage point for rounding.
+
+`OFFICE_EVALS_ROOM_LIMIT` defaults to 70. Plans project consumption across
+requests. At dispatch check each available window, refreshing Go and
+using the latest session signals. Allow one point per request during
+cold start. Go dispatch requires a reading; providers with no session
+signal still rely on quota stops. This is predictive and cannot guarantee
+the limit when counters lag or a request is unusually large. Plan `stops`
+(or stderr for array plans) distinguishes `reserve_stopped` (exit 5)
+from `quota_exhausted` (exit 3 on live exhaustion). Dollar budget stops
+remain exit 4. Completed work is retained.

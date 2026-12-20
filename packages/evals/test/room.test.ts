@@ -1,3 +1,5 @@
+import { headroom, admission, deltas } from "../src/core/room.ts";
+import type { Sample, WindowReading } from "../src/core/room.ts";
 import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -64,4 +66,53 @@ test("Go selects only allowance counters; Claude selects latest native window pe
   } finally {
     rmSync(office, { recursive: true, force: true });
   }
+});
+
+const window = (usedPercent: number, observedAt: number): WindowReading => ({
+  provider: "opencode-go",
+  window: "5h",
+  observedAt,
+  resetsAt: 1000,
+  usedPercent,
+  source: "go.usage",
+});
+test("learning excludes rounded, reset, mixed and outside movement; conservative capacity honors all windows", () => {
+  const item = { model: "opencode-go/m#high", role: "vote" as const, count: 4 };
+  const sample = (i: number, a: number, b: number): Sample => ({
+    jobId: String(i),
+    work: [item],
+    startedAt: i * 10,
+    endedAt: i * 10 + 5,
+    before: [window(a, i * 10)],
+    after: [window(b, i * 10 + 5)],
+    complete: true,
+  });
+  const jobs = [sample(1, 1, 2), sample(2, 2, 3), sample(3, 3, 3), sample(4, 7, 8)];
+  expect(deltas(jobs).map((d) => d.status)).toEqual([
+    "usable",
+    "usable",
+    "rounded",
+    "contaminated",
+  ]);
+  expect(
+    headroom([window(10, 50)], jobs, [item], 51).providers[0].windows?.[0].fits[0].count,
+  ).toBeNull();
+  jobs.push(sample(5, 8, 9));
+  const report = headroom(
+    [window(60, 60), { ...window(69, 60), window: "weekly" }],
+    jobs,
+    [item],
+    61,
+  );
+  expect(report.providers[0].windows?.[0].fits[0]).toMatchObject({ count: 20, jobs: 3 });
+  const check = admission(report);
+  expect(check([item])).toBeNull();
+  expect(check([item])).toContain("weekly");
+  const reset = sample(6, 9, 1);
+  reset.after[0].resetsAt += 1000;
+  expect(deltas([reset])[0].status).toBe("reset");
+  const mixed = sample(7, 1, 2);
+  mixed.work.push({ ...item, role: "review" });
+  expect(deltas([mixed])[0].status).toBe("insufficient");
+  expect(headroom([window(68, 60)], jobs, [item], 1001).providers[0].windows).toBeNull();
 });

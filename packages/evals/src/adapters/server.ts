@@ -1,3 +1,4 @@
+import { roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
 import { questionDetails, recordDecision } from "./questions.ts";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -12,6 +13,7 @@ function dependencies(officeDir: string): EvalApiDeps {
   const root = join(officeDir, "evals");
   const cache: QuestionCache = new Map();
   return {
+    room: () => roomReport(root),
     jobs: () => listJobs(root),
     questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),
