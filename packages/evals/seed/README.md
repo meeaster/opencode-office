@@ -202,9 +202,14 @@ variant ID and model and expectations for the same case ID and prompt.
 Use `expect: {kind: defects, defects: [{id: bug, description: Trigger and impact}]}`
 or `expect: {kind: clean}` on review cases. Set `provisional: true` inside
 a clean expectation until verified. Judges record a boolean per defect and
-classify unsupported findings as `important` or `nit`. Old votes retain
-their scores; missing findings stay unknown. A fresh authorized grade needs
-a distinct seed or panel. Never infer findings from score or prose.
+classify unsupported findings as `important` or `nit`. Questions use only votes matching the current answer key for that case
+ID and prompt. A missing matching vote is unrecorded, including its score.
+New grades store an `answerKeyVersion` hash of the judge-facing key; legacy
+votes inherit the key in the run snapshot. Changes to provenance alone
+do not change the version. A corrected key can be graded with the original
+seed and panel without replacing prior grades. Stop on quota during a key
+correction. Run reports and the historical audit include all versions.
+Never infer findings from score or prose.
 
 `threshold` tests `gte` or `lte`. `compare` also accepts `gt`, a nonnegative
 `margin` and `scope: any_model`. `retain` takes `arm` and `against` and

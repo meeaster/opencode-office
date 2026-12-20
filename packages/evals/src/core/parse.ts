@@ -482,6 +482,8 @@ export function parseChecks(value: unknown): Array<Check> {
 export function parseGrade(value: unknown): GradeRecord {
   const g = object(value);
   const plan = {
+    answerKeyVersion:
+      g.answerKeyVersion === undefined ? undefined : text(g.answerKeyVersion, "answerKeyVersion"),
     createdAt: g.createdAt === undefined ? undefined : number(g.createdAt),
     panel: id(g.panel),
     judge: judge(g.judge),

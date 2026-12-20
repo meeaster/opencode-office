@@ -1,4 +1,27 @@
 import type { Expectation, Rubric, GradePlan, Panel } from "./types.ts";
+function blindKey(expect?: Expectation): Expectation | undefined {
+  if (!expect) {
+    return undefined;
+  }
+  const acceptable = expect.acceptable?.length
+    ? expect.acceptable.map(({ id, description, why }) => ({ id, description, why }))
+    : undefined;
+  return expect.kind === "clean"
+    ? { kind: expect.kind, acceptable }
+    : {
+        kind: expect.kind,
+        defects: expect.defects.map(({ id, description }) => ({ id, description })),
+        acceptable,
+      };
+}
+export function answerKeyVersion(expect?: Expectation) {
+  return new Bun.CryptoHasher("sha256")
+    .update(JSON.stringify(blindKey(expect) ?? null))
+    .digest("hex");
+}
+export function versionedGrade<T extends GradePlan>(grade: T, original?: Expectation) {
+  return { ...grade, answerKeyVersion: grade.answerKeyVersion ?? answerKeyVersion(original) };
+}
 export function buildBlindBundles(
   trials: ReadonlyArray<{ trialKey: string; output: string; diff?: string }>,
   rubric: Rubric | undefined,
@@ -25,15 +48,15 @@ export function buildBlindBundles(
     unblind[label] = trialKey;
     return { label, output, diff };
   });
-  const key =
-    expect?.kind === "defects"
-      ? { ...expect, defects: expect.defects.map(({ id, description }) => ({ id, description })) }
-      : expect;
-  return { bundle: { expect: key, rubric, processRef, candidates }, unblind };
+  return { bundle: { expect: blindKey(expect), rubric, processRef, candidates }, unblind };
 }
 
-export function gradeKey({ panel, judge, seed, processRef, unblind }: GradePlan) {
-  return JSON.stringify([panel, judge.id, judge.model, judge.agent, seed, processRef, unblind]);
+export function gradeKey({ answerKeyVersion, panel, judge, seed, processRef, unblind }: GradePlan) {
+  const parts = [panel, judge.id, judge.model, judge.agent, seed, processRef, unblind];
+  if (answerKeyVersion) {
+    parts.push(answerKeyVersion);
+  }
+  return JSON.stringify(parts);
 }
 
 export function* planGrades(
@@ -53,7 +76,10 @@ export function* planGrades(
       seed + index,
       expect,
     );
-    const plan = { panel: panel.id, judge, seed: seed + index, processRef, unblind };
+    const plan = versionedGrade(
+      { panel: panel.id, judge, seed: seed + index, processRef, unblind },
+      expect,
+    );
     if (!completed.has(gradeKey(plan))) {
       yield { plan, bundle };
     }

@@ -110,6 +110,7 @@ export type Check = {
   output: string;
 };
 export type GradePlan = {
+  answerKeyVersion?: string;
   panel: Id;
   judge: Judge;
   seed: number;

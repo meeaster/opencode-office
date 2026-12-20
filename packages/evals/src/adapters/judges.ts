@@ -4,7 +4,7 @@ import { suiteCases } from "./questions.ts";
 import { historicalCase } from "../core/questions.ts";
 import { join } from "node:path";
 import { readFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { gradeKey, planGrades } from "../core/blind.ts";
+import { answerKeyVersion, versionedGrade, gradeKey, planGrades } from "../core/blind.ts";
 import { object, findings } from "../core/parse.ts";
 import { trialKey } from "../core/matrix.ts";
 import type { Expectation, Panel, Trial, Score } from "../core/types.ts";
@@ -61,19 +61,13 @@ export async function grade(
   mkdirSync("/tmp/opencode", { recursive: true, mode: 0o700 });
   const spec = store.spec();
   const trials = store.trials();
-  const completed = new Set(
-    store
-      .grades()
-      .filter((g) => g.status !== "quota_exhausted")
-      .map(gradeKey),
-  );
+  const grades = store.grades().filter((g) => g.status !== "quota_exhausted");
   const read = (path: string) => readFileSync(store.path(path), "utf8");
   let count = 0;
-  const cases = spec.cases.some((c) => !c.expect)
-    ? suiteCases(join(office, "evals"), spec.suite)
-    : [];
+  const cases = suiteCases(join(office, "evals"), spec.suite);
   for (const task of spec.cases) {
     const c = historicalCase(task, cases);
+    const completed = new Set(grades.map((g) => gradeKey(versionedGrade(g, task.expect))));
     const candidates = trials
       .filter((t) => t.caseId === c.id && (!meter || meter.variants.has(t.variantId)))
       .flatMap((t: Trial) =>
@@ -126,7 +120,7 @@ export async function grade(
         );
         if (result.status === "quota_exhausted") {
           store.saveGrade({ ...plan, ...result, scores: [] as const });
-          if (meter) {
+          if (meter || answerKeyVersion(task.expect) !== plan.answerKeyVersion) {
             return count;
           }
           continue;

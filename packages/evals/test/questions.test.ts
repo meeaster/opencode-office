@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { startEvalServer } from "../src/adapters/server.ts";
 import { store } from "../src/adapters/store.ts";
 import { verdict } from "../src/adapters/judges.ts";
-import { buildBlindBundles } from "../src/core/blind.ts";
+import { answerKeyVersion, buildBlindBundles } from "../src/core/blind.ts";
 import {
   id,
   parseCase,
@@ -415,6 +415,29 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     expect(JSON.parse(cli("questions", "q", "--format", "json").stdout.toString())).toEqual(detail);
     expect(cli("questions", "q").stdout.toString()).toContain("Rule 0");
     expect((await get("questions/unknown")).status).toBe(404);
+    const previous = storage.grades();
+    const amended = {
+      ...spec.cases[1],
+      expect: { kind: "defects", defects: [{ id: "extra", description: "new key" }] },
+    };
+    writeFileSync(join(root, "suites/demo/cases/clean.yaml"), JSON.stringify(amended));
+    expect(await (await get("questions/q")).json()).toMatchObject({
+      arms: [{ falseAlarmsPerClean: null }, { falseAlarmsPerClean: null }],
+    });
+    expect(cli("grade", runId, "--panel", "p").stdout.toString()).toContain("Recorded 1 grades");
+    expect(cli("grade", runId, "--panel", "p").stdout.toString()).toContain("Recorded 0 grades");
+    const all = storage.grades();
+    expect(all).toHaveLength(3);
+    for (const old of previous) {
+      expect(all).toContainEqual(old);
+    }
+    expect(new Set(all.map((g) => g.answerKeyVersion)).size).toBe(3);
+    expect(await (await get("questions/q")).json()).toMatchObject({
+      arms: [
+        { defectRecall: 1, falseAlarmsPerClean: null },
+        { defectRecall: 1, falseAlarmsPerClean: null },
+      ],
+    });
     const reader = (await get("events")).body!.getReader();
     await reader.read();
     writeFileSync(file, documentFor([retain], { conclusion: "Keep" }));
@@ -569,7 +592,7 @@ test("answer key amendments keep provenance outside the blind prompt and preserv
   expect(
     evaluateQuestion(parseQuestion(raw), [run()], { ...catalog, cases: [revised, spec.cases[1]] })
       .arms[0].defectRecall,
-  ).toBe(0.5);
+  ).toBeNull();
   expect(() =>
     parseCase({
       ...original,
@@ -683,4 +706,35 @@ test("acceptable findings have distinct ids, stay neutral, and never reveal rela
     }
   }
   expect(evaluateQuestion(parseQuestion(raw), [first], catalog)).toEqual(before);
+});
+
+test("legacy votes inherit only the pinned key; provenance is neutral but acceptable findings change the version", () => {
+  const q = parseQuestion(raw);
+  const prior = run();
+  const current = {
+    ...catalog,
+    cases: [
+      spec.cases[0],
+      parseCase({
+        ...spec.cases[1],
+        expect: {
+          kind: "clean",
+          acceptable: [{ id: "valid", description: "issue", why: "reasonable" }],
+        },
+      }),
+    ],
+  };
+  const old = evaluateQuestion(q, [prior], current);
+  expect(old.arms[0].falseAlarmsPerClean).toBeNull();
+  expect(old.arms[0].defectRecall).toBe(0.5);
+  expect(answerKeyVersion({ kind: "clean", provisional: true })).toBe(
+    answerKeyVersion({ kind: "clean" }),
+  );
+  const updated = {
+    ...prior.grades[1],
+    answerKeyVersion: answerKeyVersion(current.cases[1].expect),
+  };
+  const matching = evaluateQuestion(q, [{ ...prior, grades: [...prior.grades, updated] }], current);
+  expect(matching.arms[0].falseAlarmsPerClean).toBe(2);
+  expect(matching.arms[0].judgeCostPerTrial).toBeCloseTo(0.02);
 });

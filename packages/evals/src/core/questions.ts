@@ -1,3 +1,4 @@
+import { answerKeyVersion, versionedGrade } from "./blind.ts";
 import { recallSaturated } from "./saturation.ts";
 import { confidence, compared } from "./confidence.ts";
 import { modelName } from "./model-name.ts";
@@ -34,13 +35,8 @@ export function includesCase(q: Question, task: Case) {
   );
 }
 export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
-  if (task.expect && task.size !== undefined) {
-    return task;
-  }
   const match = cases.find((c) => c.id === task.id && c.prompt === task.prompt);
-  return match
-    ? { ...task, expect: task.expect ?? match.expect, size: task.size ?? match.size }
-    : task;
+  return match ? { ...task, expect: match.expect, size: task.size ?? match.size } : task;
 }
 export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
   const rows: Array<Row> = [];
@@ -77,13 +73,16 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
       if (!matches(q, v) || !includesCase(q, enriched)) {
         continue;
       }
+      const version = answerKeyVersion(enriched.expect);
       rows.push({
         run: run.runId,
         trial,
         task: enriched,
         model: v.model,
         key: axis(v, q.compare.by),
-        votes: votes.get(trialKey(trial)) ?? [],
+        votes: (votes.get(trialKey(trial)) ?? []).filter(
+          (v) => versionedGrade(v.grade, task.expect).answerKeyVersion === version,
+        ),
       });
     }
   }
