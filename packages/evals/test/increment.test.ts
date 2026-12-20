@@ -1,3 +1,4 @@
+import { fixtureCli } from "./cli.fixture.ts";
 import { aggregateRun } from "../src/core/report.ts";
 import { sha256, packetDigest } from "../src/core/identity.ts";
 import { exhaustedProviders } from "../src/core/quota.ts";
@@ -266,7 +267,7 @@ test.each([false, true])(
         scores: [],
       });
       const cli = (...args: Array<string>) =>
-        Bun.spawnSync(
+        fixtureCli(
           [
             process.execPath,
             "--no-env-file",

@@ -15,12 +15,13 @@ description: Pre-register evaluation questions, compare models, efforts, skills 
    comparisons and includes grading. Check paired arms, effort, coverage,
    resource limits and prices. Stop on unpriced work or an empty plan.
 3. Show the owner the cases, exact candidate and judge IDs with effort,
-   estimates, reservations and proposed dollar budget. In-flight requests
+   estimates, reservations, proposed dollar budget and printed plan ID. In-flight requests
    can exceed reservations. Only explicit owner approval for these candidates
-   and this cap authorizes execution. Repeat the approved preview without
-   `--dry-run`; retain every run ID. For resume or separate grading, deduct
+   and this cap and plan ID authorizes execution. Never run a plan the owner did not approve. Replace `--dry-run` with `--plan APPROVED_ID`;
+   retain every run ID. For resume or separate grading, deduct
    previous spend, preview with a budget and obtain approval again.
-4. **Exit 3 (quota), 4 (budget) or 5 (reserve): stop and report** the reason,
+4. **Exit 6:** stop, show the diff and request fresh owner approval after a new preview. Never auto-accept a replacement ID.
+   **Exit 3 (quota), 4 (budget) or 5 (reserve): stop and report** the reason,
    affected models, completed work, spend and gaps. Wait for the owner.
    Never raise the budget or bypass a reserve without explicit owner approval.
    Never run `release-quota` unless the owner asks. It requires interactive terminal confirmation.

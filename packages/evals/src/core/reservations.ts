@@ -12,33 +12,44 @@ type Sample = { model: string; group: string; usd: number; current: boolean; at:
 function cost(m?: SessionTreeMetrics | null) {
   return !m || m.partial ? 0 : m.reportedCost + m.estimatedCost;
 }
-function ratio(group: Sample[]) {
-  if (!group.length) return 1;
+function ratio(group: Array<Sample>) {
+  if (!group.length) {
+    return 1;
+  }
   return (
     (Math.max(...group.map((s) => s.usd)) * group.length) / group.reduce((n, s) => n + s.usd, 0)
   );
 }
 
 export function quotes(runs: ReadonlyArray<RunSnapshot>) {
-  const reviews: Sample[] = [],
-    grades: Sample[] = [],
-    pairs: Sample[] = [];
+  const reviews: Array<Sample> = [],
+    grades: Array<Sample> = [],
+    pairs: Array<Sample> = [];
   const digests = new Map<string, string>();
-  for (const r of runs)
-    for (const t of r.trials)
-      if (t.reviewDigest) digests.set(`${r.runId}/${trialKey(t)}`, t.reviewDigest);
+  for (const r of runs) {
+    for (const t of r.trials) {
+      if (t.reviewDigest) {
+        digests.set(`${r.runId}/${trialKey(t)}`, t.reviewDigest);
+      }
+    }
+  }
   for (const r of runs) {
     const local = new Map<string, string>();
     for (const t of r.trials) {
-      if (t.reviewDigest) local.set(trialKey(t), t.reviewDigest);
+      if (t.reviewDigest) {
+        local.set(trialKey(t), t.reviewDigest);
+      }
       const model = r.spec.variants.find((v) => v.id === t.variantId)?.model;
       const usd = cost(t.outcome.metrics);
-      if (model && usd > 0 && t.outcome.status === "completed")
+      if (model && usd > 0 && t.outcome.status === "completed") {
         reviews.push({ model, group: t.caseId, usd, current: true, at: t.createdAt ?? 0 });
+      }
     }
     for (const g of [...r.grades, ...(r.pairs ?? [])]) {
       const usd = cost(g.metrics);
-      if (g.status !== "completed" || !usd) continue;
+      if (g.status !== "completed" || !usd) {
+        continue;
+      }
       const pair = "result" in g;
       const key = Object.values(g.unblind)[0]?.split("/").at(-1);
       const task = r.spec.cases.find((c) => key?.startsWith(c.id + "__"));
@@ -58,7 +69,7 @@ export function quotes(runs: ReadonlyArray<RunSnapshot>) {
     }
   }
   function quote(
-    samples: Sample[],
+    samples: Array<Sample>,
     model: string,
     group: string,
     base?: Estimate,
@@ -81,7 +92,9 @@ export function quotes(runs: ReadonlyArray<RunSnapshot>) {
             usd: observed.reduce((n, s) => n + s.usd, 0) / observed.length,
           }
         : base;
-    if (!point) return;
+    if (!point) {
+      return;
+    }
     const pool = recent.length ? recent : history;
     const factor =
       matched.length >= 5
@@ -100,7 +113,7 @@ export function quotes(runs: ReadonlyArray<RunSnapshot>) {
 }
 export type Charge = { kind: "review" | "judge"; model: string; quote: Quote };
 export type Capacity = { reviews: number; provider: (provider: string) => number };
-export function reservation(items: Charge[], capacity: Capacity) {
+export function reservation(items: Array<Charge>, capacity: Capacity) {
   const total = items.reduce((n, c) => n + c.quote.usd, 0);
   const extra = (c: Charge) => c.quote.reservedUsd - c.quote.usd;
   const groups = Map.groupBy(items, (c) => providerOf(c.model));

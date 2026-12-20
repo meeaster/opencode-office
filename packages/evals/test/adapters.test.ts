@@ -1,3 +1,4 @@
+import { fixtureCli, fixtureCommand } from "./cli.fixture.ts";
 import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
 import { expect, test, afterEach } from "bun:test";
@@ -14,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
-import { listRuns, store } from "../src/adapters/store.ts";
+import { listJobs, listRuns, store } from "../src/adapters/store.ts";
 import { pinCase, workspace } from "../src/adapters/workspace.ts";
 import { runChecks } from "../src/adapters/checks.ts";
 import { metrics } from "../src/adapters/session-db.ts";
@@ -197,7 +198,10 @@ test("CLI validates, dry runs, isolates providers, resumes, grades and promotes"
     }
     return execFileSync(
       process.execPath,
-      ["--preload", preload, join(import.meta.dir, "../src/cli.ts"), ...args],
+      fixtureCommand(
+        [process.execPath, "--preload", preload, join(import.meta.dir, "../src/cli.ts"), ...args],
+        { cwd: office, env },
+      ).slice(1),
       {
         cwd: office,
         env,
@@ -273,7 +277,7 @@ fi
   expect(cli("run", "demo", "--variants", "plain")).toContain("completed");
   const [run] = listRuns(root);
   expect(cli("run", "--resume", run)).toContain("0 pending");
-  const stopped = Bun.spawnSync(
+  const stopped = fixtureCli(
     [
       process.execPath,
       "--preload",
@@ -342,7 +346,7 @@ fi`,
   chmodSync(bin, 0o700);
   function cli(...args: Array<string>) {
     args.push("--budget", "1");
-    return Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), ...args], {
+    return fixtureCli([process.execPath, join(import.meta.dir, "../src/cli.ts"), ...args], {
       cwd: office,
       env: {
         HOME: office,
@@ -419,9 +423,9 @@ fi`,
   );
   chmodSync(bin, 0o700);
   seedPrices(root, "demo", ["claude-agent/opus#medium"]);
-  const result = execFileSync(
-    process.execPath,
+  const result = fixtureCli(
     [
+      process.execPath,
       join(import.meta.dir, "../src/cli.ts"),
       "run",
       "demo",
@@ -432,7 +436,6 @@ fi`,
     ],
     {
       cwd: office,
-      encoding: "utf8",
       env: {
         PATH: process.env.PATH,
         HOME: home,
@@ -443,7 +446,8 @@ fi`,
       },
     },
   );
-  expect(result).toContain("completed");
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toContain("completed");
   expect(readFileSync(join(source, ".credentials.json"), "utf8")).toBe("fixture-login");
 });
 
@@ -557,4 +561,73 @@ test("minimal skips unrelated providers and refuses credential-bearing endpoints
       providers: { example: { ...providers.example, models: { "org/model": {} } } },
     }),
   ).toThrow("Unsupported minimal provider endpoint");
+});
+
+test("only the approved bootstrap plan can dispatch and the job records its ID", () => {
+  const office = fixture(),
+    root = join(office, "evals"),
+    bin = join(office, "fixture");
+  const path = join(root, "definitions/demo/cases/one.yaml");
+  write(path, "id: one\nprompt: original");
+  write(
+    join(root, "variants/a.yaml"),
+    "id: a\nmodel: fixture/test\nenvironment: {kind: minimal, skills: [], instructions: [], mcps: [], projectConfig: disable}",
+  );
+  write(
+    bin,
+    `#!/usr/bin/env bun
+ await Bun.stdin.text();
+ process.argv.push("ses_trial");
+ ${recordUsage}
+ console.log(JSON.stringify({sessionID:"ses_trial",type:"text",part:{text:"answer"}}));`,
+  );
+  chmodSync(bin, 0o700);
+  const args = [
+    "run",
+    "demo",
+    "--case",
+    "one",
+    "--variants",
+    "a",
+    "--concurrency",
+    "8",
+    "--bootstrap-usd",
+    "0.1",
+    "--budget",
+    "1",
+  ];
+  function invoke(...flags: Array<string>) {
+    return Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), ...flags], {
+      cwd: office,
+      env: {
+        PATH: process.env.PATH,
+        HOME: office,
+        OFFICE_DIR: office,
+        OFFICE_EVALS_OPENCODE_BIN: bin,
+      },
+    });
+  }
+  const preview = invoke(...args, "--dry-run").stderr.toString();
+  const plan = /Plan ID: ([a-f0-9]{64})/.exec(preview)?.[1];
+  if (!plan) {
+    throw Error(preview);
+  }
+  expect(preview).toContain("bootstrap concurrency 1");
+  expect(invoke(...args).exitCode).toBe(6);
+  expect(invoke(...args.slice(0, -1), "2", "--plan", plan).stderr.toString()).toContain(
+    "changed: budget",
+  );
+  expect(invoke(...args.map((v) => (v === "0.1" ? "0.2" : v)), "--plan", plan).exitCode).toBe(6);
+  write(path, "id: one\nprompt: changed");
+  const stale = invoke(...args, "--plan", plan);
+  expect(stale.exitCode).toBe(6);
+  expect(stale.stderr.toString()).toContain("changed: cases");
+  expect(listRuns(root)).toEqual([]);
+  write(path, "id: one\nprompt: original");
+  const live = invoke(...args, "--plan", plan);
+  expect(live.exitCode, live.stderr.toString()).toBe(0);
+  expect(listJobs(root).recent[0]).toMatchObject({
+    planId: plan,
+    limits: { byKind: { review: 1, judge: 1 } },
+  });
 });

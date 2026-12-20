@@ -14,6 +14,7 @@ import { status, staleAfterMs, jobHistory, newJob, progress } from "../core/jobs
 import type { Job, JobEnd, JobPlan, WorkEnd } from "../core/jobs.ts";
 import { gradeKey } from "../core/blind.ts";
 import {
+  fingerprint,
   quotaTime,
   positive,
   yaml,
@@ -109,7 +110,7 @@ export function store(root: string, run: Id) {
   }
   const read = (path: string) => readFileSync(join(dir, path), "utf8");
   function saveSpec(value: RunSpec) {
-    const clean = parseSpec(JSON.parse(JSON.stringify(value)));
+    const clean = parseSpec(value);
     save("run", { ...clean, caseRevisions: clean.cases.map(caseRevision) });
   }
   return {
@@ -431,6 +432,7 @@ function parseJob(value: unknown): Job {
       };
     }),
     jobId: id(j.jobId),
+    planId: j.planId === null ? null : fingerprint(j.planId),
     elapsedS: nonnegative(j.elapsedS),
     overrun: j.overrun === true,
     basis: list(j.basis, (v) => text(v, "basis")),

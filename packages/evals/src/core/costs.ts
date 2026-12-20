@@ -120,7 +120,9 @@ export function runCosts(
       const shares = records.flatMap((g) => {
         // A cross-run pair belongs to its recording run. Split only among its local reviews.
         const all = g.keys.flatMap((k) => {
-          if (!k.includes("/")) return [k];
+          if (!k.includes("/")) {
+            return [k];
+          }
           const [owner, key] = k.split("/");
           return owner === history.runId ? [key] : [];
         });

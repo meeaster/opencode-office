@@ -1,3 +1,6 @@
+import { checkPlan, PlanMismatch } from "./adapters/approval.ts";
+import { caseRevision, sha256 } from "./core/identity.ts";
+import { promptVersion } from "./core/blind.ts";
 import { jobOutcome } from "./core/jobs.ts";
 import { summarizeSessionTree } from "./core/metrics.ts";
 import { createInterface } from "node:readline/promises";
@@ -20,6 +23,7 @@ import type { PendingGrade } from "./adapters/judges.ts";
 import { BudgetStop, spendingLimit } from "./core/budget.ts";
 import { planner, questionPlan } from "./core/increment.ts";
 import {
+  evalCases,
   reportRun,
   questionInputs,
   questionDetails,
@@ -56,10 +60,10 @@ const limits = providerLimits();
 let job: JobWriter | undefined;
 let lifetime: ReturnType<typeof jobLifetime> | undefined;
 const help = `office-eval validate <eval> [--variants v1,v2] [--panel name]
-office-eval run [eval] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--concurrency N] [--timeout S] [--dry-run]
-office-eval run --resume <run-id> [--case id] [--variants id,...] [--concurrency N] [--timeout S] [--budget USD] [--dry-run]
-office-eval grade --pairwise --question id,... [--panel name] [--case id] [--variants id,...] [--seed N] [--allow-peak-price] [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run]
-office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run]
+office-eval run [eval] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--concurrency N] [--timeout S] [--dry-run | --plan ID]
+office-eval run --resume <run-id> [--case id] [--variants id,...] [--concurrency N] [--timeout S] [--budget USD] [--dry-run | --plan ID]
+office-eval grade --pairwise --question id,... [--panel name] [--case id] [--variants id,...] [--seed N] [--allow-peak-price] [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run | --plan ID]
+office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
 office-eval questions [id] [--format md|json]
@@ -67,7 +71,7 @@ office-eval decide <question> --group model --setting personal|work --choice hig
 office-eval room
 office-eval release-quota <provider> (owner only)
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
-Live run and grade require --budget USD. Preview with --dry-run.
+Live run and grade require --budget USD and --plan ID. Preview with --dry-run.\nExit 6: absent or changed approval. Obtain owner approval for the new plan ID.
 First comparison: --bootstrap-usd USD per unpriced review or ordinary judge request
 requires --budget, --case and one repetition. Estimates are unobserved.
 Exit 5: reserve_stopped. Subscription reserve protected.
@@ -303,7 +307,7 @@ function previewTime(items: Array<TimedItem>) {
 async function execute(
   batches: Array<Batch>,
   work: ReturnType<typeof planner>,
-  dry: boolean,
+  action: { kind: "run" | "grade"; approved?: string },
   concurrency: number,
 ) {
   const { budget, guard } = work;
@@ -312,16 +316,10 @@ async function execute(
       `Budget $${budget}; ${guard.serial ? "bootstrap concurrency 1; " : ""}reserved $${guard.reservedUsd?.toFixed(6) ?? "unknown"}. ${guard.risk}\n`,
     );
   }
-  if (guard.serial) concurrency = 1;
+  if (guard.serial) {
+    concurrency = 1;
+  }
   const items = schedule(batches, concurrency);
-  if (dry) {
-    previewTime(items);
-    return;
-  }
-  if (budget === null) {
-    throw Error("Live execution requires --budget");
-  }
-  const limit = spendingLimit(budget);
   const config = {
     byKind: {
       review: concurrency,
@@ -336,6 +334,52 @@ async function execute(
       }),
     ),
   };
+  const planId = checkPlan(
+    {
+      command: action.kind,
+      budget,
+      bootstrap: work.filters.bootstrapUsd ?? null,
+      limits: config,
+      cases: batches.map((b) =>
+        b.spec.cases.map((c) => [caseRevision(c), c, promptVersion(c.rubric)]),
+      ),
+      variants: batches.map((b) => b.spec.variants),
+      requests: batches.map((b) => [
+        b.existing,
+        b.spec.eval,
+        b.spec.questions,
+        b.spec.timeout,
+        b.spec.cells,
+        b.pending?.map((r) => r.plan),
+      ]),
+      judges: batches.map((b) =>
+        b.panels.map((p) => [
+          p.value,
+          sha256(p.reference),
+          p.charges.map((c) => [c.judge, c.variants]),
+        ]),
+      ),
+      reservations: batches.map((b) => [
+        b.estUsd,
+        [...b.prices],
+        b.pending?.map((r) => r.reservedUsd),
+        b.panels.map((p) => p.charges.map((c) => [c.usd, c.reservedUsd])),
+      ]),
+    },
+    action.approved,
+  );
+  if (action.approved === undefined) {
+    process.stderr.write(`Plan ID: ${planId}\n`);
+    previewTime(items);
+    return;
+  }
+  if (budget === null) {
+    throw Error("Live execution requires --budget");
+  }
+  const limit = spendingLimit(budget);
+  sweepOrphans();
+  job = startJob(root, action.kind);
+  job.plan({ planId });
   await using executor = judgeExecutor(office, {
     quota: limits.block,
     rate: (model) => dispatch.halve(model),
@@ -384,7 +428,7 @@ async function execute(
       const requests =
         pending ??
         [
-          ...pendingGrades(office, storage, value, reference, 1, new Set(charges[0].variants)),
+          ...pendingGrades(spec.cases, storage, value, reference, 1, new Set(charges[0].variants)),
         ].flatMap((item) => {
           const charge = charges.find((j) => j.judge === item.plan.judge.id);
           return charge ? [{ ...item, reservedUsd: charge.reservedUsd }] : [];
@@ -490,6 +534,7 @@ async function main() {
       port: { type: "string" },
       "base-path": { type: "string" },
       "web-dir": { type: "string" },
+      plan: { type: "string" },
       budget: { type: "string" },
       "bootstrap-usd": { type: "string" },
       question: { type: "string" },
@@ -525,12 +570,12 @@ async function main() {
     validate: "variants panel",
     run:
       o.resume !== undefined
-        ? "resume case variants budget bootstrap-usd concurrency timeout dry-run"
-        : "question variants reps case judges budget bootstrap-usd concurrency timeout dry-run",
+        ? "resume case variants budget bootstrap-usd concurrency timeout dry-run plan"
+        : "question variants reps case judges budget bootstrap-usd concurrency timeout dry-run plan",
     "release-quota": "",
     grade: o.pairwise
-      ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run"
-      : "panel judges case variants budget bootstrap-usd process-ref seed dry-run",
+      ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run plan"
+      : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
     report: "panel format promote",
     audit: "eval runs format",
     serve: "host port base-path web-dir",
@@ -579,9 +624,15 @@ async function main() {
     if (!o.budget) {
       throw Error("Live run and grade require --budget USD");
     }
+    if (!o.plan) {
+      throw new PlanMismatch(
+        "Live run and grade require --plan ID from an owner-approved --dry-run",
+      );
+    }
     lifetime = jobLifetime();
-    sweepOrphans();
-    job = startJob(root, command);
+  }
+  if (o.plan !== undefined && o["dry-run"]) {
+    throw Error("Use --dry-run or --plan, not both");
   }
   if (command === "release-quota") {
     const provider = id(target);
@@ -703,7 +754,7 @@ async function main() {
         : null;
   const history = command === "validate" ? [] : loadRuns(root, listRuns(root));
   if (command !== "validate") {
-    tracker = await trackRoom(root, history, job?.jobId);
+    tracker = await trackRoom(root, history);
   }
   estimateTime = wallTime(history);
   const work = planner(
@@ -723,11 +774,15 @@ async function main() {
     !!o.pairwise && (dry || !!o["allow-peak-price"]),
   );
   plannedStops = work.stops;
+  const action = {
+    kind: command === "grade" ? ("grade" as const) : ("run" as const),
+    approved: o.plan,
+  };
   if (byQuestion) {
     if (!evals.length) {
       throw Error("No matching questions");
     }
-    return execute(questionBatches(evals, work, timeout), work, dry, concurrency);
+    return execute(questionBatches(evals, work, timeout), work, action, concurrency);
   }
   if (command === "grade" && o.pairwise) {
     if (!o.question || (!dry && budget === null)) {
@@ -871,16 +926,8 @@ async function main() {
       diagnostic(
         "Requested pair keys blocked; no requests dispatched: " + blockedKeys.join(", ") + "\n",
       );
-      if (!dry) {
-        process.exitCode = [...work.stops].some((s) => s.startsWith("quota_exhausted"))
-          ? 3
-          : [...work.stops].some((s) => s.startsWith("reserve_stopped"))
-            ? 5
-            : 4;
-      }
-      return;
     }
-    return execute(batches, work, dry, 1);
+    return execute(batches, work, action, 1);
   }
   if (command === "grade") {
     const runId = id(target),
@@ -903,7 +950,7 @@ async function main() {
     const pending = work.requests(
       spec.eval,
       pendingGrades(
-        office,
+        evalCases(root, spec.eval),
         storage,
         p.value,
         p.reference,
@@ -935,7 +982,7 @@ async function main() {
         },
       ],
       work,
-      dry,
+      action,
       concurrency,
     );
   }
@@ -987,13 +1034,10 @@ async function main() {
   const cells = work.matrix(spec, saved?.trials());
   print(JSON.stringify(cells, null, 2));
   if (!cells.length) {
-    if (work.stops.size) {
-      return execute([], work, dry, concurrency);
-    }
     if (!dry) {
       print("0 pending");
     }
-    return;
+    return execute([], work, action, concurrency);
   }
   return execute(
     [
@@ -1010,7 +1054,7 @@ async function main() {
       },
     ],
     work,
-    dry,
+    action,
     concurrency,
   );
 }
@@ -1026,14 +1070,23 @@ try {
   if (ReserveStop.is(error) && Error.isError(error)) {
     reserveReason = error.message;
   }
-  process.exitCode = ReserveStop.is(error) ? 5 : BudgetStop.is(error) ? 4 : 1;
+  process.exitCode =
+    Error.isError(error) && error.name === "PlanMismatch"
+      ? 6
+      : ReserveStop.is(error)
+        ? 5
+        : BudgetStop.is(error)
+          ? 4
+          : 1;
 } finally {
   for (const [provider, model] of limits.stops) {
     diagnostic(
       `Quota exhausted: provider ${provider}, model ${model}. New requests stopped. Await owner approval before resuming.\n`,
     );
   }
-  for (const stop of plannedStops ?? []) diagnostic(stop + "\n");
+  for (const stop of plannedStops ?? []) {
+    diagnostic(stop + "\n");
+  }
   const outcome = () =>
     jobOutcome({
       code: Number(process.exitCode ?? 0),
@@ -1045,7 +1098,7 @@ try {
       reserve: reserveReason,
     });
   try {
-    await tracker?.finish(!outcome().code);
+    await tracker?.finish(!outcome().code, job?.jobId);
   } catch {
     diagnostic("Could not record room snapshot\n");
     process.exitCode ||= 1;

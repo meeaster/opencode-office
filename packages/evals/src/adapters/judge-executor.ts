@@ -346,7 +346,9 @@ export function judgeExecutor(
   const users = new Map<ReturnType<typeof open>, number>();
   const closing = new Set<Promise<void>>();
   function reclaim(server: ReturnType<typeof open>) {
-    if (users.has(server)) return;
+    if (users.has(server)) {
+      return;
+    }
     const cleanup = server.then(
       (s) => s.close(),
       () => {},
@@ -389,10 +391,13 @@ export function judgeExecutor(
       } finally {
         active.delete(task);
         const remaining = (users.get(server) ?? 1) - 1;
-        if (remaining) users.set(server, remaining);
-        else {
+        if (remaining) {
+          users.set(server, remaining);
+        } else {
           users.delete(server);
-          if (servers.get(key) !== server) reclaim(server);
+          if (servers.get(key) !== server) {
+            reclaim(server);
+          }
         }
       }
     },

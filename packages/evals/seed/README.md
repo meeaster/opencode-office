@@ -31,10 +31,10 @@ prices take precedence. Use this flag only for initial calibration, with
 explicit approval of the estimate and budget. Bootstrap plans run one request at a time. A question preview with this flag selects one comparison. A budget limits dispatch; an in-flight request can
 still cost more than its reservation. Stop on a policy stop or empty plan.
 
-Only if the owner approves the exact preview, repeat it without `--dry-run`, keeping every other flag. For the original $2 plan with observed prices:
+Show the owner the plan ID printed on stderr. Only after explicit owner approval of that ID, replace `--dry-run` with `--plan APPROVED_ID`, keeping every other flag. Never execute an unapproved plan. This applies to every live run, resume and grade. Exit 6 means approval is missing or the resolved plan changed. Show the diff, preview again and request fresh approval. Never automatically substitute the new ID. The ID binds the work; it cannot authenticate the approver. For the original $2 plan with observed prices:
 
 ```sh
-office-eval run --question better --budget 2 --concurrency 1
+office-eval run --question better --budget 2 --concurrency 1 --plan APPROVED_ID
 office-eval questions better
 office-eval report RUN_ID --panel default
 ```
@@ -220,8 +220,8 @@ Before the minimum number of shared cases each has enough reps in every compared
 ### Budgeted increments
 
 Use `office-eval run --question first,second --budget 2 --dry-run` to
-preview paired cases with their subject and panel estimates. Only after owner approval, remove
-`--dry-run` to collect and grade each group in a separate run. Each review shows the rule used in `subject.basis`:
+preview paired cases with their subject and panel estimates. After the owner approves the printed ID, replace
+`--dry-run` with `--plan APPROVED_ID` to collect and grade each group in a separate run. Each review shows the rule used in `subject.basis`:
 
 1. `same-case`: average the same model and effort on this case, preferring the same skill.
 2. `case-effort`: multiply the nearest effort on this case by the matched effort uplift.
@@ -335,7 +335,7 @@ work twice. Preview all pending comparisons without a cap:
 office-eval grade --pairwise --question effort,skill,model --judges 'provider/a#medium,other/b#high' --dry-run
 ```
 
-Live pair grading needs a budget. `--case` and `--variants` narrow the
+Live pair grading needs a budget and approved plan ID. `--case` and `--variants` narrow the
 eligible pairs; both variants must be selected. `--seed` selects the draw.
 Identical requests are skipped across questions. `none` counts in the
 denominator. An arm wins only at the registered share with zero unique

@@ -1,3 +1,4 @@
+import { startFixture } from "./cli.fixture.ts";
 import { jobOutcome } from "../src/core/jobs.ts";
 import { pendingCells } from "../src/core/matrix.ts";
 import { expect, test } from "bun:test";
@@ -93,7 +94,7 @@ if(process.argv[2]==="run"){
         kind === "review"
           ? ["run", "demo", "--variants", "a"]
           : ["grade", "prices", "--judges", "fixture/judge,fixture/queued", "--seed", "2"];
-      const child = Bun.spawn(
+      const child = startFixture(
         [
           process.execPath,
           "--no-env-file",

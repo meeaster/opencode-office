@@ -104,27 +104,34 @@ export function planner(
     (!filters.judges || filters.judges.includes(j.model)) && available(j.model);
   const task = (key: Id) => !filters.caseId || filters.caseId === key;
   const cap = budget ?? Infinity;
-  const charges: Charge[] = [];
+  const charges: Array<Charge> = [];
   let unpriced = false;
-  function fits(items: Charge[], limit = cap, prior = charges) {
+  function fits(items: Array<Charge>, limit = cap, prior = charges) {
     return reservation([...prior, ...items], capacity) <= limit + Number.EPSILON * limit * 8;
   }
   function withinBudget(item: Charge | null, label: string) {
-    if (budget === null || (item && fits([item]))) return true;
+    if (budget === null || (item && fits([item]))) {
+      return true;
+    }
     stops.add(
       `budget_stopped: ${label} blocked; ${item ? `requires $${item.quote.reservedUsd.toFixed(6)} reserved` : "missing price"}`,
     );
     return false;
   }
-  function reserve(items: Charge[] | null) {
-    if (items) charges.push(...items);
-    else unpriced = true;
+  function reserve(items: Array<Charge> | null) {
+    if (items) {
+      charges.push(...items);
+    } else {
+      unpriced = true;
+    }
     return true;
   }
   const priceBooks = new Map<Id, ReturnType<typeof buildPrices>>();
   function evalPrices(evalId: Id) {
     const prior = priceBooks.get(evalId);
-    if (prior) return prior;
+    if (prior) {
+      return prior;
+    }
     const book = buildPrices(evalId);
     priceBooks.set(evalId, book);
     return book;
@@ -541,13 +548,13 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
   const options = choices.flatMap((c) => c.options);
   const groups: Array<Bundle> = [];
 
-  function charges(bundle: Bundle): Charge[] {
+  function charges(bundle: Bundle): Array<Charge> {
     return [
       ...bundle.cells.map((c) => ({ kind: "review" as const, model: c.model, quote: c.subject })),
       ...bundle.judges.map((j) => ({ kind: "judge" as const, model: j.model, quote: j })),
     ];
   }
-  const used = new Map<Id, Charge[]>();
+  const used = new Map<Id, Array<Charge>>();
   const progress = new Map<string, number>();
   while (options.length) {
     const eligible = options.filter(
@@ -609,7 +616,9 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
     }
     groups.push(bundle);
     work.reserve(charges(bundle));
-    if (work.filters.bootstrapUsd !== undefined) break;
+    if (work.filters.bootstrapUsd !== undefined) {
+      break;
+    }
     progress.set(best.chain, depth + 1);
     for (const a of targets) {
       a.coverage++;

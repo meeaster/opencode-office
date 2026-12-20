@@ -48,6 +48,7 @@ export type Job = Status & {
   overrun: boolean;
   basis: Array<string>;
   jobId: string;
+  planId: string | null;
   kind: "run" | "grade";
   pid: number;
   startedAt: number;
@@ -78,6 +79,7 @@ export function newJob(kind: Job["kind"], jobId: string, pid: number, now: numbe
     overrun: false,
     basis: [],
     jobId,
+    planId: null,
     pid,
     startedAt: now,
     heartbeatAt: now,
@@ -97,7 +99,7 @@ export function newJob(kind: Job["kind"], jobId: string, pid: number, now: numbe
   };
 }
 export type JobPlan = Partial<
-  Pick<Job, "eval" | "questions" | "panel" | "budgetUsd" | "estimatedUsd">
+  Pick<Job, "planId" | "eval" | "questions" | "panel" | "budgetUsd" | "estimatedUsd">
 > & { runId?: Id; cells?: number; votes?: number };
 export type Work = CellWork | VoteWork;
 type Change =
@@ -199,37 +201,49 @@ export function jobHistory(jobs: ReadonlyArray<Job>, now: number, alive: (pid: n
   return { running, recent: recent.slice(0, 10) };
 }
 
+type Outcome = { code: number; state: JobEnd; reason?: string };
 export function jobOutcome(input: {
   cancelled: boolean;
   code: number;
   failures: number;
-  quota: string[];
-  planned: string[];
+  quota: Array<string>;
+  planned: Array<string>;
   live: boolean;
   reserve?: string;
-}): { code: number; state: JobEnd; reason?: string } {
+}): Outcome {
   const { cancelled, code, failures, quota, planned, live, reserve } = input;
-  if (cancelled) return { code: 130, state: "cancelled", reason: "signal" };
+  if (cancelled) {
+    return { code: 130, state: "cancelled", reason: "signal" };
+  }
+  if (code === 6) {
+    return { code, state: "failed", reason: "plan_mismatch" };
+  }
   const hold = planned.find((s) => s.startsWith("quota_exhausted:"));
-  if (quota.length || hold || code === 3)
+  if (quota.length || hold || code === 3) {
     return {
       code: 3,
       state: "quota_stopped",
       reason: quota.length ? "quota: " + quota.join(", ") : hold,
     };
+  }
   const protection =
     reserve ??
     (live
       ? planned.find((s) => s.startsWith("reserve_stopped:"))?.slice("reserve_stopped: ".length)
       : undefined);
-  if (protection || code === 5) return { code: 5, state: "reserve_stopped", reason: protection };
+  if (protection || code === 5) {
+    return { code: 5, state: "reserve_stopped", reason: protection };
+  }
   const budget = live && planned.some((s) => s.startsWith("budget_stopped"));
-  if (code === 4 || budget) return { code: 4, state: "budget_stopped" };
-  if (code || failures || planned.some((s) => s.startsWith("Missing required judge")))
+  if (code === 4 || budget) {
+    return { code: 4, state: "budget_stopped" };
+  }
+  if (code || failures || planned.some((s) => s.startsWith("Missing required judge"))) {
     return {
       code: code || 1,
       state: "failed",
       reason: failures ? "partial_judge_failure" : undefined,
     };
+  }
   return { code: 0, state: "completed" };
 }

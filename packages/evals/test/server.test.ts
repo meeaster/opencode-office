@@ -824,3 +824,33 @@ test("an absent configured bundle leaves the API available; invalid viewer paths
   expect(() => startEvalServer({ officeDir, webDir, port: 0 })).toThrow("directory");
   expect(() => startEvalServer({ officeDir, webDir: join(webDir, "invalid"), port: 0 })).toThrow();
 });
+
+test("broken runs and missing references isolate only their own evidence", async () => {
+  const officeDir = fixture(),
+    root = join(officeDir, "evals");
+  seed(officeDir, "intact", "demo");
+  atomic(join(root, "runs/broken/run.json"), "{}");
+  atomic(join(root, "definitions/demo/eval.yaml"), "title: Demo");
+  atomic(
+    join(root, "panels/first.yaml"),
+    "id: first\nprocessReference: reference.md\njudges: [{id: judge, model: other/first#medium}]",
+  );
+  const server = startEvalServer({ officeDir, port: 0 });
+  const get = async (path: string) => (await fetch(new URL(path, server.url))).json();
+  try {
+    expect(await get("/api/runs")).toMatchObject([{ runId: "intact" }]);
+    expect(await get("/api/evals")).toMatchObject([{ runCount: 1 }]);
+    expect(await get("/api/runs/intact?panel=first")).toMatchObject({
+      variants: [{ meanScore: null }],
+    });
+    expect(await get("/api/runs/intact?panel=second")).toMatchObject({
+      variants: [{ meanScore: 3 }],
+    });
+    atomic(join(root, "reference.md"), "");
+    expect(await get("/api/runs/intact?panel=first")).toMatchObject({
+      variants: [{ meanScore: 8 }],
+    });
+  } finally {
+    await server.stop(true);
+  }
+});

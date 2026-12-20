@@ -154,7 +154,9 @@ export function reportRun(root: string, runId: Id) {
   const [run] = loadRuns(root, [runId]);
   const references = new Map<Id, string>();
   for (const p of run.panels) {
-    if (!p.processReference) continue;
+    if (!p.processReference) {
+      continue;
+    }
     try {
       references.set(p.id, readFileSync(join(root, p.processReference), "utf8"));
     } catch {

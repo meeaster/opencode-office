@@ -1,3 +1,4 @@
+import { fixtureCli, startFixture } from "./cli.fixture.ts";
 import { grade, pendingGrades } from "../src/adapters/judges.ts";
 import { judgeExecutor } from "../src/adapters/judge-executor.ts";
 import { spendingLimit } from "../src/core/budget.ts";
@@ -188,7 +189,7 @@ if(model==="limited/judge" && mode==="failed"){process.exit(1)}else if(model.sta
     chmodSync(bin, 0o700);
   }
   function cli(...args: Array<string>) {
-    const child = Bun.spawnSync(
+    const child = fixtureCli(
       [
         process.execPath,
         "--no-env-file",
@@ -347,7 +348,7 @@ ${serveFixture}
  }
  console.log(JSON.stringify({type:"text",sessionID:"ses_bad",part:{text:"private malformed response Bearer invalid-sentinel"}}));`,
   );
-  const child = Bun.spawn(
+  const child = startFixture(
     [
       process.execPath,
       "--no-env-file",
@@ -460,7 +461,7 @@ test("a judge that cannot start a session records a failed attempt without charg
   const office = join(f.root, ".."),
     s = store(f.root, f.runId());
   const panel = { id: id("p"), judges: [{ id: id("first"), model: "limited/judge" }] };
-  const [request] = pendingGrades(office, s, panel, "", 1);
+  const [request] = pendingGrades(s.spec().cases, s, panel, "", 1);
   const limit = spendingLimit(1);
   await using executor = judgeExecutor(
     office,

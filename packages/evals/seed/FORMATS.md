@@ -79,3 +79,12 @@ judge attempts, without counting them as evidence. Cross-run pair costs
 belong to the run storing the request. Unreadable runs are omitted from
 indexes. A missing process reference makes current votes unavailable for
 that panel; an empty file is a valid reference.
+
+## Approval
+
+Each preview prints a SHA-256 plan ID on stderr. The digest binds the
+resolved requests, pinned inputs, judges, process references, reservations,
+concurrency, bootstrap estimate and cap. Only section hashes are cached
+under the user cache directory for mismatch explanations. Every live run
+and grade requires the owner-approved ID. The job records `planId`; null
+means no plan was recorded (including jobs predating plan approval).

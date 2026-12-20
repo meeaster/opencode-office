@@ -1,3 +1,4 @@
+import { fixtureCli } from "./cli.fixture.ts";
 import { sha256, packetDigest } from "../src/core/identity.ts";
 import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
@@ -415,7 +416,7 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     if (["run", "grade"].includes(args[0]) && !args.includes("--dry-run")) {
       args.push("--budget", "1");
     }
-    return Bun.spawnSync(
+    return fixtureCli(
       [
         process.execPath,
         "--no-env-file",

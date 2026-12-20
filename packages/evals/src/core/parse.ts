@@ -519,7 +519,7 @@ export function parseChecks(value: unknown): Array<Check> {
     };
   });
 }
-function fingerprint(value: unknown) {
+export function fingerprint(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) {
     fail("Expected SHA-256 digest");
   }

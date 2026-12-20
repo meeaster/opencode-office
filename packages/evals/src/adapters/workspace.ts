@@ -44,30 +44,32 @@ function packetDigest(path: string): string {
 // Only new work seals definition prose. Historical corrections and stored
 // snapshots must never be rewritten by the credentials of a later reader.
 export function sealCase(c: Case): Case {
+  const source: unknown =
+    c.source === undefined
+      ? undefined
+      : JSON.parse(
+          JSON.stringify(c.source, (_, value: unknown) =>
+            typeof value === "string" ? evidence(value) : value,
+          ),
+        );
+  const expect: unknown =
+    c.expect &&
+    JSON.parse(
+      JSON.stringify(c.expect, (key, value: unknown) =>
+        typeof value === "string" && ["description", "why", "evidence", "reason"].includes(key)
+          ? evidence(value)
+          : value,
+      ),
+    );
   return parseCase({
     ...c,
+    source,
+    expect,
     prompt: evidence(c.prompt),
-    source:
-      c.source === undefined
-        ? undefined
-        : JSON.parse(
-            JSON.stringify(c.source, (_, value: unknown) =>
-              typeof value === "string" ? evidence(value) : value,
-            ),
-          ),
     rubric: c.rubric && {
       criteria: c.rubric.criteria.map(evidence),
       notes: c.rubric.notes && evidence(c.rubric.notes),
     },
-    expect:
-      c.expect &&
-      JSON.parse(
-        JSON.stringify(c.expect, (key, value: unknown) =>
-          typeof value === "string" && ["description", "why", "evidence", "reason"].includes(key)
-            ? evidence(value)
-            : value,
-        ),
-      ),
   });
 }
 export function pinCase(office: string, definitionDir: string, c: Case): Case {

@@ -28,8 +28,9 @@ test("credential formats leave documentation and ordinary Git URLs intact", () =
     `Bearer ${value}`,
     `https://${value}@example.org/`,
     `?sig=${value}`,
-  ])
+  ]) {
     expect(filterText(example)).toContain("[redacted]");
+  }
 });
 test("typed identity and commands survive an exact credential collision", () => {
   const name = "fixture-config-value";

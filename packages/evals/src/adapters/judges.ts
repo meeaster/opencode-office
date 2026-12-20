@@ -5,9 +5,7 @@ import { pairKey, parsePairResponse } from "../core/pairs.ts";
 import type { Case, GradePlan } from "../core/types.ts";
 import type { spendingLimit } from "../core/budget.ts";
 import type { Id } from "../core/types.ts";
-import { evalCases } from "./questions.ts";
 import { historicalCase, reviewDigests } from "../core/questions.ts";
-import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { creditRule, planGrades } from "../core/blind.ts";
 import { object, findings } from "../core/parse.ts";
@@ -68,7 +66,7 @@ export function verdict(
   });
 }
 export function* pendingGrades(
-  office: string,
+  cases: ReadonlyArray<Case>,
   store: Store,
   panel: Panel,
   processRef: string,
@@ -80,7 +78,6 @@ export function* pendingGrades(
   const grades = store.grades();
   const read = (path: string) => readFileSync(store.path(path), "utf8");
 
-  const cases = evalCases(join(office, "evals"), spec.eval);
   for (const task of spec.cases) {
     const c = historicalCase(task, cases);
     const candidates = trials

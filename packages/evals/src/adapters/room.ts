@@ -98,7 +98,7 @@ export function machineReport(root: string) {
     jobs = listJobs(root);
   return { ...s, fits: fits(s, [...jobs.running, ...jobs.recent]) };
 }
-export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, jobId?: string) {
+export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>) {
   const samples = history(root),
     models = known(runs, samples),
     startedAt = Date.now(),
@@ -161,7 +161,7 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
         },
       };
     },
-    async finish(complete: boolean) {
+    async finish(complete: boolean, jobId?: string) {
       if (!jobId) {
         return;
       }
