@@ -588,6 +588,7 @@ async function main() {
       reps,
     },
     tracker?.room,
+    dry && !!o.pairwise,
   );
   plannedStops = work.stops;
   if (byQuestion) {

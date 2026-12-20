@@ -470,6 +470,12 @@ sees only the task, sanitized key, rubric, process reference and A/B artifacts.
 The order depends on both run-qualified trials, judge, agent and draw.
 The vote key also includes the resulting label map and prompt/key versions.
 Pair records live in the first arm's run under `pairs/`, separate from scores.
+For a pairwise dry run with no judge price history or ordinary proxy,
+`pair-uncached-peak` reprices the most expensive complete, single-session
+pair workload from the same eval, provider and effort at the target
+catalog rates, assuming uncached input. This estimate is for planning
+only. Live dispatch still requires price history.
+
 `pair-proxy` prices a two-review grading request until the judge has
 fully priced pair requests (`pair-request`). This is an estimate of a new prompt.
 

@@ -42,6 +42,7 @@ export function planner(
   budget: number | null,
   filters: Filters = {},
   room?: Room,
+  previewPairs = false,
 ) {
   if (budget !== null && (!Number.isFinite(budget) || budget <= 0)) {
     throw Error("Expected a positive USD budget");
@@ -91,7 +92,7 @@ export function planner(
     return {
       runs,
       review: reviewerPrices(runs, pricing),
-      grade: judgePrices(runs),
+      grade: judgePrices(runs, "usd", previewPairs ? pricing : undefined),
       next: nextReps(runs),
     };
   }

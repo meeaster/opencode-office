@@ -22,6 +22,7 @@ export type Estimate = {
     | "case-model"
     | "case-size"
     | "global"
+    | "pair-uncached-peak"
     | "pair-proxy"
     | "pair-request"
     | "request"
@@ -103,7 +104,63 @@ function extrapolate(
   };
 }
 
-export function judgePrices(runs: ReadonlyArray<RunSnapshot>, measure: "usd" | "seconds" = "usd") {
+// Preview only: assume a cold cache and retain the most expensive peer workload.
+function coldPairEstimate(
+  runs: ReadonlyArray<RunSnapshot>,
+  model: string,
+  pricing: Pricing,
+): Estimate | undefined {
+  const [name, effort] = model.split("#");
+  if (!effort || !pricing[name]) {
+    return;
+  }
+  const provider = name.split("/")[0];
+  let peak = 0;
+  for (const run of runs) {
+    for (const p of run.pairs ?? []) {
+      if (
+        p.status !== "completed" ||
+        p.metrics.partial ||
+        p.metrics.subagents ||
+        !p.judge.model.startsWith(provider + "/") ||
+        p.judge.model.split("#")[1] !== effort
+      ) {
+        continue;
+      }
+      const { input, cacheRead, cacheWrite, output, reasoning } = p.metrics.tokens;
+      const cost = summarizeSessionTree(
+        [
+          {
+            model,
+            session: p.sessionId,
+            toolCalls: 0,
+            errors: 0,
+            tokens: {
+              input: input + cacheRead + cacheWrite,
+              cacheRead: 0,
+              cacheWrite: 0,
+              output,
+              reasoning,
+            },
+          },
+        ],
+        pricing,
+      );
+      if (cost.partial) {
+        return;
+      }
+      peak = Math.max(peak, cost.estimatedCost);
+    }
+  }
+  return peak > 0
+    ? { usd: peak, source: "unobserved", basis: "pair-uncached-peak", repriced: true }
+    : undefined;
+}
+export function judgePrices(
+  runs: ReadonlyArray<RunSnapshot>,
+  measure: "usd" | "seconds" = "usd",
+  previewRates?: Pricing,
+) {
   const samples = runs.flatMap((r) =>
     r.grades.flatMap((g) => {
       const cost =
@@ -154,7 +211,12 @@ export function judgePrices(runs: ReadonlyArray<RunSnapshot>, measure: "usd" | "
         return { usd: mean(observed), source: "observed", basis: "pair-request" };
       }
       const proxy = quote(model, 2);
-      return proxy && { ...proxy, source: "unobserved", basis: "pair-proxy" };
+      if (proxy) {
+        return { ...proxy, source: "unobserved", basis: "pair-proxy" };
+      }
+      return measure === "usd" && previewRates
+        ? coldPairEstimate(runs, model, previewRates)
+        : undefined;
     }
     if (!Number.isSafeInteger(count) || count < 1) {
       throw Error("Expected a nonempty judge bundle");

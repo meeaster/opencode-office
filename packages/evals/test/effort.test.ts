@@ -531,7 +531,7 @@ test("review prices use same-case evidence before scaling or averaging", () => {
   expect(quote(anchor, other)(medium, { id: clean.id })).toMatchObject({ basis: "global", usd: 3 });
 });
 
-test("blind preference, not cost or score, settles each model with paired confidence", () => {
+function pairedSample() {
   const r = sample(8);
   const rows = select(q, [r], catalog);
   const groups = matchups(q, rows, catalog);
@@ -557,6 +557,37 @@ test("blind preference, not cost or score, settles each model with paired confid
       };
     }),
   );
+  return { r, records };
+}
+test("cold pair preview reprices peak same-provider and effort usage without authorizing dispatch", () => {
+  const { r, records } = pairedSample();
+  const pairs = records
+    .slice(0, 4)
+    .map((p, i) => ({
+      ...p,
+      judge: {
+        ...p.judge,
+        model: ["peer/j#medium", "peer/j#medium", "other/j#medium", "peer/j#high"][i],
+      },
+      metrics: {
+        ...p.metrics,
+        partial: false,
+        tokens: { input: 10, cacheRead: i * 100, cacheWrite: 5, output: 20, reasoning: 10 },
+      },
+    }));
+  const runs = [{ ...r, pairs }];
+  const target = "peer/new#medium";
+  expect(judgePrices(runs)(target, 2, true)).toBeUndefined();
+  expect(judgePrices(runs, "usd", { "peer/new": { input: 2 } })(target, 2, true)).toBeUndefined();
+  const quote = judgePrices(runs, "usd", { "peer/new": { input: 2, output: 5 } });
+  expect(quote(target, 2, true)).toMatchObject({
+    basis: "pair-uncached-peak",
+    usd: expect.closeTo(380 / 1e6, 9),
+  });
+  expect(quote(target, 2)).toBeUndefined();
+});
+test("blind preference, not cost or score, settles each model with paired confidence", () => {
+  const { r, records } = pairedSample();
   const detail = evaluateQuestion(q, [{ ...r, pairs: records }], catalog);
   expect(detail.status).toBe("met");
   expect(detail.quality?.groups[0]).toMatchObject({
