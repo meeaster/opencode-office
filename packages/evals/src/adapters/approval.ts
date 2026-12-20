@@ -1,6 +1,6 @@
 import type { Limits } from "../core/dispatch.ts";
 import { object } from "../core/parse.ts";
-import { readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { sha256 } from "../core/identity.ts";
@@ -65,4 +65,31 @@ export function checkPlan(
     );
   }
   return id;
+}
+
+export function claimPlan(root: string, planId: string, runs: Set<string | undefined>) {
+  const dir = join(root, "runs", ".locks");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const owned: Array<string> = [];
+  function release() {
+    for (const path of owned) {
+      rmSync(path, { force: true });
+    }
+  }
+  try {
+    for (const run of runs) {
+      const path = join(dir, `${run ?? "_new"}-${planId}.lock`);
+      writeFileSync(path, String(process.pid), { flag: "wx", mode: 0o600 });
+      owned.push(path);
+    }
+  } catch (error) {
+    release();
+    if (Error.isError(error) && "code" in error && error.code === "EEXIST") {
+      throw new PlanMismatch(
+        `Plan ${planId} already running or left a lock in runs/.locks. Check the owning PID before recovery.`,
+      );
+    }
+    throw error;
+  }
+  return { [Symbol.dispose]: release };
 }

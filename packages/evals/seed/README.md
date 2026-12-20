@@ -61,6 +61,10 @@ Only the owner can confirm `release-quota PROVIDER` in an interactive terminal.
 Exit 3 means quota exhausted, including a hold detected during planning. Stop and ask the
 owner. Never automatically retry, substitute another model or fall back
 to a paid API. Selecting a model explicitly cannot clear a hold. A judge request can cover several votes.
+Queued requests recheck provider holds and completed work at dispatch.
+Concurrent copies of the same plan are refused with exit 6. A crash can
+leave a PID file under `runs/.locks/`; verify the owner has exited before
+removing its lock. Different plans do not exclude each other.
 Run only one writer per run ID. Start a new
 run after changing inputs. Case and variant definitions and resolved commits
 are saved; keep packet files, checks, instructions and skills unchanged between

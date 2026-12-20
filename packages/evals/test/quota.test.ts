@@ -1,4 +1,4 @@
-import { fixtureCli, startFixture } from "./cli.fixture.ts";
+import { fixtureCommand, fixtureCli, startFixture } from "./cli.fixture.ts";
 import { grade, pendingGrades } from "../src/adapters/judges.ts";
 import { judgeExecutor } from "../src/adapters/judge-executor.ts";
 import { spendingLimit } from "../src/core/budget.ts";
@@ -17,7 +17,7 @@ import { quotaSignal } from "../src/adapters/opencode.ts";
 
 import { releaseQuota, listJobs, listRuns, store, loadRuns } from "../src/adapters/store.ts";
 import { planMatrix } from "../src/core/matrix.ts";
-import { id, parseTrial, parseGrade } from "../src/core/parse.ts";
+import { parseSpec, id, parseTrial, parseGrade } from "../src/core/parse.ts";
 import { aggregateRun, formatMarkdownReport } from "../src/core/report.ts";
 import { audit, formatAuditMarkdown } from "../src/core/audit.ts";
 import { createEvalApi } from "../src/core/web-api.ts";
@@ -474,3 +474,134 @@ test("a judge that cannot start a session records a failed attempt without charg
   expect(limit.balance().spent).toBe(0);
   expect(s.attempts()).toMatchObject([{ status: "failed" }]);
 });
+
+test.each(["hold", "completed", "duplicate"])(
+  "approved resume rechecks shared state: %s",
+  async (change) => {
+    const f = fixture(),
+      office = join(f.root, ".."),
+      run = id("pending"),
+      s = store(f.root, run);
+    const spec = parseSpec({
+      eval: "demo",
+      reps: 1,
+      questions: [],
+      timeout: 5,
+      cases: ["one", "two"].map((id) => ({ id, prompt: "answer" })),
+      variants: [
+        {
+          id: "a",
+          model: "limited/a#low",
+          environment: {
+            kind: "minimal",
+            skills: [],
+            instructions: [],
+            mcps: [],
+            projectConfig: "disable",
+          },
+        },
+      ],
+      cells: ["one", "two"].map((caseId) => ({ caseId, variantId: "a", rep: 1 })),
+    });
+    s.create(spec);
+    f.fake("ok");
+    const started = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    const gate = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch() {
+        started.resolve();
+        await release.promise;
+        return new Response("ok");
+      },
+    });
+    const bin = join(office, "fake"),
+      preload = join(office, "room.ts");
+    if (change === "hold") {
+      writeFileSync(
+        preload,
+        `import {mock} from "bun:test";
+  mock.module(${JSON.stringify(join(import.meta.dir, "../src/adapters/signals.ts"))},()=>({parseWindow:()=>{},readGo:async()=>{await fetch("${gate.url}");return []},savedSignals:()=>[],captureWindows:()=>{},installHook:()=>{}}));`,
+      );
+    } else {
+      writeFileSync(
+        bin,
+        readFileSync(bin, "utf8").replace(
+          "const prompt=await Bun.stdin.text();",
+          `const prompt=await Bun.stdin.text();await fetch("${gate.url}");`,
+        ),
+      );
+    }
+    const options = {
+      cwd: office,
+      env: {
+        HOME: office,
+        OFFICE_DIR: office,
+        OFFICE_EVALS_OPENCODE_BIN: bin,
+        PATH: process.env.PATH,
+      },
+    };
+    const args = fixtureCommand(
+      [
+        process.execPath,
+        join(import.meta.dir, "../src/cli.ts"),
+        "run",
+        "--resume",
+        run,
+        "--concurrency",
+        "1",
+        "--budget",
+        "1",
+      ],
+      options,
+    );
+    const child = Bun.spawn(
+      change === "hold" ? [process.execPath, "--preload", preload, ...args.slice(1)] : args,
+      { ...options, stderr: "pipe" },
+    );
+    try {
+      await Promise.race([started.promise, child.exited]);
+      if (child.exitCode !== null) {
+        throw Error(await child.stderr.text());
+      }
+      if (change === "hold") {
+        const other = store(f.root, id("other"));
+        other.create(spec);
+        other.saveTrial(
+          {
+            ...spec.cells[0],
+            outcome: {
+              status: "quota_exhausted",
+              provider: "limited",
+              model: "limited/a#low",
+              wallMs: 1,
+              message: "hold",
+            },
+          },
+          [],
+        );
+      } else if (change === "completed") {
+        const previous = store(f.root, id("prices")).trials()[0];
+        s.saveTrial({ ...spec.cells[1], outcome: previous.outcome }, []);
+      } else {
+        const second = Bun.spawnSync(args, { ...options, timeout: 1500 });
+        expect(second.stderr.toString()).toContain("already running");
+        expect(second.exitCode).toBe(6);
+      }
+      release.resolve();
+      const code = await child.exited;
+      expect(code, await child.stderr.text()).toBe(change === "hold" ? 3 : 0);
+      if (change === "hold") {
+        expect(s.trials()).toEqual([]);
+      } else {
+        expect(f.calls()).toHaveLength(change === "completed" ? 1 : 2);
+        expect(s.trials()).toHaveLength(2);
+      }
+    } finally {
+      release.resolve();
+      await child.exited;
+      await gate.stop(true);
+    }
+  },
+);

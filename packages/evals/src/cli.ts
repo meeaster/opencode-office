@@ -1,4 +1,5 @@
-import { checkPlan, PlanMismatch } from "./adapters/approval.ts";
+import { exclusion } from "./core/votes.ts";
+import { checkPlan, claimPlan, PlanMismatch } from "./adapters/approval.ts";
 import { caseRevision, sha256 } from "./core/identity.ts";
 import { promptVersion } from "./core/blind.ts";
 import { jobOutcome } from "./core/jobs.ts";
@@ -30,12 +31,12 @@ import {
   recordDecision,
 } from "./adapters/questions.ts";
 import { formatQuestions, summary as questionSummary } from "./core/questions.ts";
-import { providerOf, providerLimits } from "./core/quota.ts";
+import { exhaustedProviders, providerOf, providerLimits } from "./core/quota.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { id, parseCase, parsePanel, parseVariant, positive, unique, yaml } from "./core/parse.ts";
-import { trialKey } from "./core/matrix.ts";
+import { pendingCells, trialKey } from "./core/matrix.ts";
 import type { RunSpec, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
 import { audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
@@ -106,6 +107,16 @@ function panel(name: string | undefined, override?: string) {
     : value.processReference && join(root, value.processReference);
   return { value, reference: path ? readFileSync(path, "utf8") : "" };
 }
+// Room checks may await the network. Refresh shared state afterwards, at the queue boundary.
+function dispatchHistory(model: string) {
+  const runs = loadRuns(root, listRuns(root));
+  if (exhaustedProviders(runs, quotaReleases(root)).has(providerOf(model))) {
+    limits.block(model);
+  }
+  if (!limits.stops.size && !lifetime?.signal.aborted) {
+    return runs;
+  }
+}
 async function run(
   storage: Store,
   runId: Id,
@@ -131,7 +142,11 @@ async function run(
       reservedUsd: prices.get(key) ?? null,
       start: async () => {
         using _reservation = await tracker?.start(variant.model, "review", 1);
-        if (limits.stops.size || lifetime?.signal.aborted) {
+        const current = dispatchHistory(variant.model)?.find((r) => r.runId === runId);
+        if (
+          !current ||
+          !pendingCells(current.spec, current.trials, {}).some((c) => trialKey(c) === key)
+        ) {
           return;
         }
         const finish = job?.start({ case: c.id, model: variant.model, variant: variant.id });
@@ -395,6 +410,7 @@ async function execute(
   if (budget === null) {
     throw Error("Live execution requires --budget");
   }
+  using _claim = claimPlan(root, planId, new Set(batches.map((b) => b.existing)));
   const limit = spendingLimit(budget);
   sweepOrphans();
   job = startJob(root, action.kind);
@@ -460,6 +476,27 @@ async function execute(
           onCancel: () =>
             storage.saveAttempt(request.plan, "interrupted", 0, summarizeSessionTree([], {})),
           start: async () => {
+            const { plan } = request;
+            const pair = "pairPrompt" in request;
+            using _reservation = await tracker?.start(
+              plan.judge.model,
+              "vote",
+              pair ? 1 : request.bundle.candidates.length,
+            );
+            const history = dispatchHistory(plan.judge.model);
+            if (!history) {
+              return;
+            }
+            const done = pair
+              ? history.some((r) =>
+                  r.pairs.some((p) => !exclusion(p, plan) && pairKey(p) === pairKey(plan)),
+                )
+              : history
+                  .find((r) => r.runId === runId)
+                  ?.grades.some((g) => g.draw === plan.draw && !exclusion(g, plan));
+            if (done) {
+              return;
+            }
             const recorded = await grade(
               executor,
               storage,
@@ -468,7 +505,6 @@ async function execute(
               limits,
               limit,
               job,
-              tracker,
             );
             if (recorded === false) {
               judgeFailures++;

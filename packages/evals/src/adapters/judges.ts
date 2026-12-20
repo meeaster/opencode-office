@@ -1,6 +1,5 @@
 import { summarizeSessionTree } from "../core/metrics.ts";
 import { evidence, redact, safeJson } from "./redaction.ts";
-import type { trackRoom } from "./room.ts";
 import { pairKey, parsePairResponse } from "../core/pairs.ts";
 import type { Case, GradePlan } from "../core/types.ts";
 import type { spendingLimit } from "../core/budget.ts";
@@ -123,17 +122,11 @@ export async function grade(
   limits: ReturnType<typeof providerLimits>,
   limit: ReturnType<typeof spendingLimit>,
   job?: JobWriter,
-  room?: Awaited<ReturnType<typeof trackRoom>>,
 ) {
   const { plan, c } = request;
   const pair = "pairPrompt" in request;
   const { judge, unblind } = plan;
 
-  using _reservation = await room?.start(
-    judge.model,
-    "vote",
-    pair ? 1 : request.bundle.candidates.length,
-  );
   if (limits.stops.size) {
     return;
   }
