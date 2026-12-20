@@ -270,7 +270,7 @@ function customModel(provider: string, model: string) {
 async function isolated(
   home: string,
   office: string,
-  e: Minimal,
+  e: Minimal & { judge?: true },
   modelRef: string,
   command: string,
   cwd: string,
@@ -300,7 +300,12 @@ async function isolated(
   });
   writeFileSync(
     join(dir, "opencode.json"),
-    JSON.stringify({ instructions: files, mcp: { servers }, ...customModel(provider, model) }),
+    JSON.stringify({
+      instructions: files,
+      mcp: { servers },
+      ...customModel(provider, model),
+      permissions: e.judge ? [{ action: "*", resource: "*", effect: "deny" }] : undefined,
+    }),
     { mode: 0o600 },
   );
   // OpenCode Go and Zen share the console integration and device login.
@@ -430,7 +435,7 @@ export function quotaSignal(source: "stdout" | "stderr", line: string) {
 export async function invoke(
   office: string,
   cwd: string,
-  v: Variant,
+  v: Variant & { environment: Environment & { judge?: true } },
   prompt: string,
   seconds: number,
   onQuota?: (model: string) => void,
@@ -451,6 +456,7 @@ export async function invoke(
       "--format",
       "json",
       "--archived",
+      ...(e.judge ? ["--title", "Judge"] : []),
       "--model",
       v.model,
       ...(v.agent ? ["--agent", v.agent] : []),

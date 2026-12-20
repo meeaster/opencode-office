@@ -154,6 +154,7 @@ export async function grade(
         ...judge,
         environment: {
           kind: "minimal",
+          judge: true,
           skills: [],
           instructions: [],
           mcps: [],

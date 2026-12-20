@@ -1,5 +1,6 @@
 import {
   creditRule,
+  judgeRevision,
   answerKeyVersion,
   buildBlindBundles,
   gradeKey,
@@ -202,7 +203,10 @@ export function comparisonPlan(
     draw,
     seed,
     answerKeyVersion: answerKeyVersion(left.task.expect),
-    promptVersion: promptVersion(left.task.rubric, digest(["pair-v3", instruction, change(left)])),
+    promptVersion: promptVersion(
+      left.task.rubric,
+      judgeRevision(digest(["pair-v3", instruction, change(left)])),
+    ),
     unblind: { A: unblind["Candidate A"], B: unblind["Candidate B"] },
   };
 }
@@ -211,6 +215,7 @@ export function previousPairKeys(pair: Pair, plan: GradePlan) {
   return [
     [originalInstruction, target],
     ["pair-v2", secondInstruction, target],
+    ["pair-v3", instruction, target],
   ].map((revision) =>
     pairKey({ ...plan, promptVersion: promptVersion(pair.left.task.rubric, digest(revision)) }),
   );

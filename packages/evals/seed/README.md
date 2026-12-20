@@ -698,3 +698,8 @@ the latest running observation. Missing or inverted bounds yield null.
 Use wallMs for elapsed time and footprint.cpuSeconds for CPU consumption.
 Historical root start times were reconstructed from recorded pair wall time
 and completion timestamps.
+
+Ordinary and pairwise judges use a fixed session title and deny all tools
+in their isolated OpenCode configuration. Reviews keep their configured tools.
+The judge-no-tools-v1 process revision is part of the prompt hash. Historical
+votes retain their original hashes and still count toward completed draws.

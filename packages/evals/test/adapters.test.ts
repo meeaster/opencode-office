@@ -219,12 +219,14 @@ if grep -q other "$XDG_DATA_HOME/opencode/auth.json"; then exit 6; fi
 prompt=$(cat)
 if [ "$prompt" = hello ]; then
  grep -q demo "$OPENCODE_CONFIG_DIR/skills/demo/SKILL.md"
+ if grep -q '"permissions"' "$OPENCODE_CONFIG_DIR/opencode.json"; then exit 10; fi
  grep -q rules "$OPENCODE_CONFIG_DIR/instruction-0.md"
  grep -q safe "$OPENCODE_CONFIG_DIR/opencode.json"
  if grep -q hidden "$OPENCODE_CONFIG_DIR/opencode.json"; then exit 7; fi
  echo '{"sessionID":"ses_trial","type":"text","part":{"text":"answer"}}'
 else
  test ! -e "$OPENCODE_CONFIG_DIR/skills/demo"
+ grep -Fq '"permissions":[{"action":"*","resource":"*","effect":"deny"}]' "$OPENCODE_CONFIG_DIR/opencode.json" || exit 9
  printf '%s' "$prompt" | grep -q 'Candidate A'
  if printf '%s' "$prompt" | grep -q plain; then exit 8; fi
  grep -q '"opencode":' "$XDG_DATA_HOME/opencode/auth.json"

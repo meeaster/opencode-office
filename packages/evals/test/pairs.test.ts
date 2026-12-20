@@ -49,7 +49,7 @@ test("prefer shared runs, pair each repetition once, never cross changes", () =>
 });
 test("pair identity covers run, draw, judge, process and order; prompt contains only blinded evidence", () => {
   const plan = comparisonPlan(pair, judge, id("panel"), "reference", 1);
-  expect(new Set([...previousPairKeys(pair, plan), pairKey(plan)]).size).toBe(3);
+  expect(new Set([...previousPairKeys(pair, plan), pairKey(plan)]).size).toBe(4);
   const prompt = comparisonPrompt(pair, plan, (r) => ({
     output: r === pair.left ? "alpha" : "beta",
   }));

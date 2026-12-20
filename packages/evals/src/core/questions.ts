@@ -8,7 +8,7 @@ import { exhaustedProviders, providerOf } from "./quota.ts";
 import { byJudge, judgeSet, judgeKey, trialVotes, findingsByJudge } from "./votes.ts";
 import type { Vote } from "./votes.ts";
 import { family } from "./audit.ts";
-import { answerKeyVersion, promptVersion } from "./blind.ts";
+import { answerKeyVersion, promptVersion, previousOrdinaryVersions } from "./blind.ts";
 import { recallSaturated } from "./saturation.ts";
 import { confidence, compared } from "./confidence.ts";
 import { modelName, modelIdentity } from "./model-name.ts";
@@ -97,7 +97,7 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
         const grade = v.grade;
         return (
           grade.answerKeyVersion === version &&
-          [promptVersion(task.rubric), promptVersion(task.rubric, "v1")].includes(
+          [promptVersion(task.rubric), ...previousOrdinaryVersions(task.rubric)].includes(
             grade.promptVersion,
           )
         );

@@ -22,7 +22,14 @@ export function answerKeyVersion(expect?: Expectation) {
 }
 export const creditRule =
   "Give additional content credit only when it is useful and supported. Length or thoroughness alone earns nothing. Reward more real defects caught, fewer false alarms and clearer actionable fixes.";
-export function promptVersion(rubric?: Rubric, revision = "ordinary-v2:" + creditRule) {
+const ordinary = "ordinary-v2:" + creditRule;
+export function judgeRevision(revision: string) {
+  return "judge-no-tools-v1:" + revision;
+}
+export function previousOrdinaryVersions(rubric?: Rubric) {
+  return [promptVersion(rubric, ordinary), promptVersion(rubric, "v1")];
+}
+export function promptVersion(rubric?: Rubric, revision = judgeRevision(ordinary)) {
   return new Bun.CryptoHasher("sha256")
     .update(JSON.stringify([revision, rubric?.criteria, rubric?.notes]))
     .digest("hex");
@@ -122,7 +129,9 @@ export function* planGrades(
     };
     if (
       !completed.has(gradeKey(plan)) &&
-      !completed.has(gradeKey({ ...plan, promptVersion: promptVersion(rubric, "v1") }))
+      !previousOrdinaryVersions(rubric).some((version) =>
+        completed.has(gradeKey({ ...plan, promptVersion: version })),
+      )
     ) {
       yield { plan, bundle };
     }
