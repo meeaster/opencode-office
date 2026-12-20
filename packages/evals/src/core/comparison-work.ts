@@ -54,11 +54,6 @@ export function comparisonWork(
         (v) => matches(q, v) && axis(v, q.compare.by) === key && sameModel(v.model),
       ),
     );
-    const judges = pairJudges(
-      q,
-      panel,
-      variants.flatMap((v) => (v ? [v.model] : [])),
-    );
     // Keep complete pairs first, then reuse the most evidence within the coverage cap.
     const used = new Set(g.pairs.flatMap((p) => [p.left, p.right]));
     const ranked = caseOrder(q.selector.eval, cases)
@@ -116,15 +111,22 @@ export function comparisonWork(
       }
       for (let rep = c?.pairs.length ?? 0; rep < minReps; rep++) {
         future++;
-        if (!judges.length || variants.includes(undefined)) {
+        const sides = variants.map((variant, side) => ({
+          variant,
+          row: c?.singles[side][rep - c.pairs.length],
+        }));
+        const models = sides.flatMap(({ variant, row }) =>
+          row ? [row.model] : variant ? [variant.model] : [],
+        );
+        const judges = pairJudges(q, panel, models);
+        if (!judges.length || models.length !== 2) {
           blocked = true;
         } else {
           for (const j of judges) {
             votes.push(grade(j.model, 2, true)?.usd);
           }
         }
-        for (const [side, v] of variants.entries()) {
-          const row = c?.singles[side][rep - c.pairs.length];
+        for (const [side, { variant: v, row }] of sides.entries()) {
           if (row) {
             ordinary(link(row), row.model, row);
             continue;
