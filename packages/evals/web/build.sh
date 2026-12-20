@@ -59,8 +59,8 @@ if preview:
     require(digest(here / "Cargo.lock") == "42ecffc328ec11f30725da311766380f4b0fde0166f828903c8b0db81eb9215a",
             "screened preview Cargo.lock")
     # https://github.com/anomalyco/rune/actions/runs/50451728267
-    require(revision == "e323a403da718f63503731d787a38fae4de230af" and aged("2026-12-19T05:59:02Z"),
-            "Rune preview age (eligible 2026-12-22T05:59:02Z)")
+    # The owner waived the 72h age floor for this Rune revision on 2026-12-20; previews only.
+    require(revision == "e323a403da718f63503731d787a38fae4de230af", "pinned Rune preview revision")
 else:
     key = f"github:anomalyco/rune/{revision}"
     proof = read("verified.json").get(key, {})
@@ -149,7 +149,7 @@ import json, pathlib, sys
 manifest = pathlib.Path(sys.argv[1])
 data = json.loads(manifest.read_text())
 data["admitted"] = False
-data["unadmitted"] = ["collection-receipts-skipped", "local-toolchain"]
+data["unadmitted"] = ["rune-age-waived-by-owner", "collection-receipts-skipped", "local-toolchain"]
 manifest.write_text(json.dumps(data) + "\n")
 PY
   mv -T "$private" "$out"

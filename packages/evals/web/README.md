@@ -132,8 +132,8 @@ appearance. Browsers without a WebGPU adapter use Rune's CPU canvas.
 
 `OFFICE_EVALS_VIEWER_LOCAL_PREVIEW=1` uses the local Cargo cache and
 `wasm-bindgen` 0.2.129 on PATH, and skips collection receipts. It still
-checks the pinned Rune revision, its 72-hour age (eligible December 22,
-2026 at 05:59:02 UTC), the screened lock and each crate checksum. Missing
+checks the pinned Rune revision, the screened lock and each crate checksum.
+The 72-hour age floor is waived for the pinned Rune revision in previews only. Missing
 local inputs stop the build. No dependencies are fetched. Use Bash, GNU
 tools, gzip, flock, Python 3.11+ and Rust 1.100.1 with the WASM target.
 
@@ -147,7 +147,7 @@ office-eval serve --port 8789 --web-dir "$dir/viewer" --base-path /evals
 
 Open `http://127.0.0.1:8789/evals/`. Keep it private: reports may contain
 sensitive material. A preview requires a new output directory and records
-`"admitted": false` and `"unadmitted": ["collection-receipts-skipped", "local-toolchain"]`
+`"admitted": false` and `"unadmitted": ["rune-age-waived-by-owner", "collection-receipts-skipped", "local-toolchain"]`
 in `build.json`. Run `bash test-preview.sh` with the same local inputs to check
 the refusal paths and compile a temporary preview. Exit 77 means compilation
 is pending Rune eligibility. Never deploy a preview to the held service,

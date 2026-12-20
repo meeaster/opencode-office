@@ -25,19 +25,13 @@ refuse "outside CI" CI=1
 refuse "outside CI" OFFICE_EVALS_VIEWER_RELEASE=1
 refuse "outside CI" NIX_BUILD_TOP="$tmp"
 
-if (( $(date -u +%s) < $(date -ud '2026-12-22T05:59:02Z' +%s) )); then
-  refuse "Rune preview age"
-  echo "Preview compilation pending Rune eligibility" >&2
-  exit 77
-fi
-
 bash "$here/build.sh" "$tmp/viewer"
 python3 - "$tmp/viewer" <<'PY'
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 data = json.loads((root / "build.json").read_text())
 assert data["admitted"] is False
-assert set(data["unadmitted"]) == {"collection-receipts-skipped", "local-toolchain"}
+assert set(data["unadmitted"]) == {"rune-age-waived-by-owner", "collection-receipts-skipped", "local-toolchain"}
 key = data["buildId"]
 assert (root / "assets" / key / f"app.{key}.wasm").read_bytes().startswith(b"\0asm")
 PY
