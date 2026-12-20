@@ -1,3 +1,4 @@
+import { installHook, captureWindows } from "./signals.ts";
 import { providerOf } from "../core/quota.ts";
 import { object } from "../core/parse.ts";
 import { Database } from "bun:sqlite";
@@ -278,6 +279,9 @@ async function isolated(
   const model = modelRef.slice(provider.length + 1).split("#")[0];
   const { skills, instructions, servers } = resources(office, e);
   mkdirSync(dir, { recursive: true });
+  if (provider === "openai") {
+    installHook(dir);
+  }
   for (const skill of skills) {
     const target = join(dir, "skills", skill.name);
     if (skill.file !== undefined) {
@@ -474,6 +478,15 @@ export async function invoke(
       detect("stdout", pending);
     }
     if (message) {
+      captureWindows(
+        office,
+        provider,
+        home,
+        env.OPENCODE_DB || hostDb,
+        result.stdout.match(/"sessionID"\s*:\s*"(ses_[\w-]+)"/)?.[1],
+      );
+    }
+    if (message) {
       return {
         status: "quota_exhausted" as const,
         provider,
@@ -508,6 +521,7 @@ export async function invoke(
         error = "Invalid OpenCode JSON stream";
       }
     }
+    captureWindows(office, provider, home, env.OPENCODE_DB || hostDb, sessionId);
     const { wallMs, exitCode } = result;
     if (result.timedOut) {
       return { status: "timed_out" as const, sessionId, output, wallMs };
