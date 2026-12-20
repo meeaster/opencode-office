@@ -92,5 +92,5 @@ snapshot rule for model settings. Authentication is provisioned separately.
 Personal mode delegates to the normal launcher; its running service and
 ambient settings remain external, as do inherited project settings. Only section hashes are cached
 under the user cache directory for mismatch explanations. Every live run
-and grade requires the owner-approved ID. The job records `planId`; null
+and grade requires the ID the agent checked against the owner-approved intent, candidates and cap. The job records `planId`; null
 means no plan was recorded (including jobs predating plan approval).

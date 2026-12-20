@@ -70,7 +70,7 @@ export function checkPlan(
       }
     }
     throw new PlanMismatch(
-      `Plan mismatch (${changed}). Resolved ${id}. Preview again and obtain fresh owner approval.`,
+      `Plan mismatch (${changed}). Resolved ${id}. Stop and check a fresh preview against the authorized work.`,
     );
   }
   return id;

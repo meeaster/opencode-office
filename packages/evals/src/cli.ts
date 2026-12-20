@@ -67,7 +67,7 @@ office-eval questions [id] [--format md|json]
 office-eval room
 office-eval release-quota <provider> (owner only)
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
-Live run and grade require --budget USD and --plan ID. Preview with --dry-run.\nExit 6: absent or changed approval. Obtain owner approval for the new plan ID.
+Live run and grade require --budget USD and --plan ID. Preview with --dry-run.\nExit 6: absent or changed plan. Stop and compare a fresh preview with the authorized work.
 First comparison: --bootstrap-usd USD per unpriced review or ordinary judge request
 requires --budget, --case and one repetition. Estimates are unobserved.
 Exit 5: reserve_stopped. Subscription reserve protected.
@@ -682,7 +682,7 @@ async function main() {
     }
     if (!o.plan) {
       throw new PlanMismatch(
-        "Live run and grade require --plan ID from an owner-approved --dry-run",
+        "Live run and grade require --plan ID from a checked --dry-run",
       );
     }
     lifetime = jobLifetime();
@@ -945,7 +945,7 @@ async function main() {
         : "Unmatched pair request exclusion";
       if (!dry) {
         throw new PlanMismatch(
-          "Plan mismatch: " + message + ". Preview again and request fresh approval.",
+          "Plan mismatch: " + message + ". Stop and check a fresh preview against the authorized work.",
         );
       }
       throw Error(message);

@@ -14,13 +14,18 @@ description: Pre-register evaluation questions, compare models, efforts, skills 
    `office-eval run --question ID --budget USD --dry-run`. It selects missing
    comparisons and includes grading. Check paired arms, effort, coverage,
    resource limits and prices. Stop on unpriced work or an empty plan.
-3. Show the owner the cases, exact candidate and judge IDs with effort,
-   estimates, reservations, proposed dollar budget and printed plan ID. In-flight requests
-   can exceed reservations. Only explicit owner approval for these candidates
-   and this cap and plan ID authorizes execution. Never run a plan the owner did not approve. Replace `--dry-run` with `--plan APPROVED_ID`;
-   retain every run ID. For resume or separate grading, deduct
-   previous spend, preview with a budget and obtain approval again.
-4. **Exit 6:** stop, show the diff and request fresh owner approval after a new preview. Never auto-accept a replacement ID.
+3. Obtain owner approval for the intent, named candidates and dollar cap.
+   Show expected cases, judges and efforts, estimates and reservations;
+   in-flight requests can exceed them. Only the lead relays authorization.
+   The worker checks the dry run against that brief, including cases, judges,
+   candidates and cap. Stop and report any mismatch. Plan IDs are internal:
+   never ask the owner to approve one. On a match replace `--dry-run` with
+   `--plan ID` from that preview. Keep all other arguments and retain run IDs.
+   For resume or separate grading deduct prior spend and check authorization
+   and the new preview before dispatch.
+4. **Exit 6:** stop and report the difference. Recheck a fresh preview against
+   the brief; obtain owner approval for any changed scope or cap. Never
+   auto-accept a replacement ID.
    **Exit 3 (quota), 4 (budget) or 5 (reserve): stop and report** the reason,
    affected models, completed work, spend and gaps. Wait for the owner.
    Never raise the budget or bypass a reserve without explicit owner approval.
@@ -31,4 +36,4 @@ description: Pre-register evaluation questions, compare models, efforts, skills 
    reported versus estimated costs. Flag failures, timeouts, gaps and ties.
    For grading, check answer key and prompt versions, process reference,
    seed and unblinding; flag identity clues, self-grading and disagreement.
-   Promote snapshots only on request.
+   Report what ran and what it cost. Promote snapshots only on request.
