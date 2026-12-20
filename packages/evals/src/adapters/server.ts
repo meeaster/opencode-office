@@ -3,7 +3,7 @@ import { evidence } from "./redaction.ts";
 import { evalCatalog } from "./catalog.ts";
 import { cachedUsage, machineReport, roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
-import { questionDetails, recordDecision } from "./questions.ts";
+import { questionDetails } from "./questions.ts";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
@@ -193,7 +193,6 @@ export function startEvalServer({
     deps.version = version;
   }
   deps.events = eventChannel(root, join(officeDir, "evals"), () => deps.version?.()).connect;
-  deps.decide = (key, value) => recordDecision(join(officeDir, "evals"), key, value);
   const handler = createEvalApi(deps, prefix, serveHost);
   return Bun.serve({
     hostname: host,

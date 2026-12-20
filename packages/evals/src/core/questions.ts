@@ -1,3 +1,4 @@
+import { answer, measures, preferenceReport, scoresByJudge } from "./question-report.ts";
 import { caseRevision, packetDigest, sha256 } from "./identity.ts";
 import { qualityEvidence } from "./quality.ts";
 import { judgePrices, reviewerPrices } from "./effort-pricing.ts";
@@ -34,6 +35,7 @@ export type Catalog = {
 };
 export type Row = {
   calibration?: Calibration;
+  characters?: number;
   run: Id;
   trial: Trial;
   model: string;
@@ -147,6 +149,7 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
       );
       rows.push({
         run: run.runId,
+        characters: run.characters?.get(trialKey(trial)),
         trial,
         task: enriched,
         model: variant.model,
@@ -263,7 +266,7 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
     const outcome: Result = pass === null ? "insufficient" : pass ? "met" : "not_met";
     return { id: c.id, text: c.text, result: outcome, detail, winner };
   }
-  const missing = result(null, "Not recorded for all required arms.");
+  const missing = result(null, "Unscored");
   if (c.kind === "judge_effort") {
     const d = judgeDecision(c, groups);
     return d ? result(d.pass, d.detail) : missing;
@@ -491,6 +494,7 @@ export function evaluateQuestion(
         arm.judgeCostPerTrial = metrics.costPerVote;
       }
       return {
+        measures: calibration || q.quality ? undefined : measures(items),
         judgeMetrics: metrics,
         ...arm,
         displayName:
@@ -580,6 +584,9 @@ export function evaluateQuestion(
       estUsd: !count ? 0 : rate === null ? null : count * rate,
     });
   }
+  let missingReviews = 0,
+    unconfirmed = 0,
+    gradeCount = 0;
   if (calibration) {
     gaps.push(...calibration.gaps);
   } else if (effort.length) {
@@ -634,6 +641,7 @@ export function evaluateQuestion(
             : Math.max(0, minReps - items.filter((r) => r.task.id === k).length)),
         0,
       );
+      missingReviews += missing;
       if (!items.length) {
         gap(`Missing arm: ${display(key)}.`, missing);
       } else if (missing) {
@@ -658,6 +666,7 @@ export function evaluateQuestion(
       }
       for (const task of tasks) {
         if (needsClean && task?.expect?.kind === "clean" && task.expect.provisional) {
+          unconfirmed++;
           gap(`Confirm provisional clean case: ${task.id}.`);
         }
       }
@@ -689,6 +698,7 @@ export function evaluateQuestion(
           missingVotes += missing;
         }
       }
+      gradeCount = missingVotes + neutralSlots;
       if (missingNeutral) {
         gap(
           `Each trial without an eligible vote needs a neutral judge (${missingNeutral} affected).`,
@@ -759,33 +769,53 @@ export function evaluateQuestion(
       }
     }
   }
-  const status = q.conclusion
-    ? "answered"
-    : (quality ? criteria.some((c) => c.result === "insufficient") : gaps.length)
-      ? "insufficient"
-      : quality && q.compare.by === "model"
-        ? quality.winner
-          ? "met"
-          : "not_met"
-        : criteria.every((c) => c.result === "met")
-          ? "met"
-          : criteria.every((c) => c.result === "not_met")
-            ? "not_met"
-            : "mixed";
+  const status = (quality ? criteria.some((c) => c.result === "insufficient") : gaps.length)
+    ? "insufficient"
+    : quality && q.compare.by === "model"
+      ? quality.winner
+        ? "met"
+        : "not_met"
+      : criteria.every((c) => c.result === "met")
+        ? "met"
+        : criteria.every((c) => c.result === "not_met")
+          ? "not_met"
+          : "mixed";
   const directions = new Set(
     criteria.flatMap((c) => ("leaning" in c && c.leaning ? [c.leaning] : [])),
   );
   const leaning =
     directions.size > 1 ? ("mixed" as const) : (directions.values().next().value ?? null);
-  const headline =
-    q.conclusion ??
-    (quality
-      ? quality.winner
-        ? `Quality leader: ${display(quality.winner)}`
-        : quality.criteria.map((c) => c.detail).join("; ")
-      : gaps[0]?.text) ??
-    criteria.map((c) => c.detail).join("; ");
+  const votes = arms.reduce((n, a) => n + a.eligibleVotes, 0);
+  const trials = arms.reduce((n, a) => n + a.n, 0);
+  const passed = criteria.filter((c) => c.result === "met").length;
+  const needs = [
+    missingReviews && `${missingReviews} more reviews`,
+    gradeCount && `${gradeCount} judge votes`,
+    unconfirmed && `${unconfirmed} clean cases to confirm`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const report = quality
+    ? preferenceReport(q, quality, reviews, display)
+    : {
+        quality: null,
+        state:
+          status === "mixed" && calibration
+            ? "Varies by judge"
+            : answer({ result: status === "mixed" ? "not_met" : status, leaning }),
+        headline: calibration
+          ? `${q.referenceStatus === "draft" ? "Draft key · " : ""}${calibration.paired.length ? `${calibration.paired.length} matched grades` : "No paired grades yet"}`
+          : votes
+            ? `${passed} of ${criteria.length} targets met · ${votes} grades`
+            : `${trials} reviews · no eligible grades yet`,
+        missing: !gaps.length
+          ? null
+          : calibration
+            ? "More matched grades needed."
+            : needs || gaps[0].text,
+      };
   return {
+    ...report,
     ...effortData(
       q,
       catalog,
@@ -796,23 +826,20 @@ export function evaluateQuestion(
       arms,
       new Map(coverage.map((c) => [c.rule.id, c.need])),
     ),
-    quality,
     evidence: evidence(rows),
     leaning,
     referencedReviews: calibration
       ? new Set(rows.map((r) => r.run + "/" + trialKey(r.trial))).size
       : undefined,
-    judges: slots.map((j) => ({ id: j.id, ...modelIdentity(j.model) })),
+    byJudge: quality ? undefined : scoresByJudge(rows, slots, reviews),
     judgePolicy: q.judgePolicy,
     confidence: overall,
     question,
-    headline,
     arms,
     criteria,
     status,
     gaps,
     runs,
-    conclusion: q.conclusion,
   };
 }
 export type QuestionDetail = ReturnType<typeof evaluateQuestion>;
@@ -834,18 +861,9 @@ export function summary(d: QuestionDetail) {
     title,
     area,
     purpose,
-    confidence: { value: d.confidence.value, limitedBy: d.confidence.limitedBy },
-    models: [
-      ...new Map(d.arms.flatMap((a) => a.models.map((m) => [m.model, m] as const))).values(),
-    ],
-    judges: d.judges,
+    confidence: d.confidence,
     role: d.role,
-    referenceSetId: d.referenceSetId,
-    referenceStatus: d.referenceStatus,
-    ruleVersion: d.question.ruleVersion,
-    qualityWinner: d.quality?.winner,
-    decisions: d.decisions,
-    groups: d.groups,
+    state: d.state,
     leaning: d.leaning,
     status: d.status,
     headline: d.headline,
@@ -876,7 +894,7 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
         const s = summary(d);
         return [
           s.id,
-          s.status,
+          s.state,
           `${s.confidence.value}/100`,
           s.evidence.runs,
           s.evidence.trials,
@@ -888,7 +906,7 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
   }
   const d = details[0];
   return [
-    `# ${d.question.title} — ${d.status}`,
+    `# ${d.question.title} — ${d.state}`,
     `Confidence: ${d.confidence.value}/100 · ${d.confidence.limitedBy.criterionId} (${d.confidence.limitedBy.factor})`,
     d.question.decision,
     d.question.body,
@@ -933,12 +951,11 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
           ),
         ]),
     "",
-    ...d.criteria.map(
-      (c) =>
-        `- ${c.result}${"leaning" in c ? ` (${c.leaning})` : ""} · ${c.confidence.value}/100: ${c.text} — ${c.detail}`,
-    ),
+    ...d.criteria.map((c, i) => {
+      const state = d.quality?.groups[i].state ?? d.comparisons[i]?.decision.state ?? answer(c);
+      return `- ${state} · ${c.confidence.value}/100: ${c.text} — ${c.detail}`;
+    }),
     ...d.gaps.map((g) => `- Gap: ${g.text} (${usd(g.estUsd, g.billing)})`),
     `Runs: ${d.runs.join(", ")}`,
-    `Conclusion: ${d.conclusion ?? "pending"}`,
   ].join("\n");
 }

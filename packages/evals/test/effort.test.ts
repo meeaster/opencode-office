@@ -1,8 +1,5 @@
+import { votesByJudge } from "../src/core/question-report.ts";
 import { sha256, packetDigest } from "../src/core/identity.ts";
-import { decide, decisionHistory } from "../src/adapters/decisions.ts";
-import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { matchups } from "../src/core/quality.ts";
 import { comparisonPlan, link } from "../src/core/pairs.ts";
 import { judgePrices, reviewerPrices } from "../src/core/effort-pricing.ts";
@@ -395,13 +392,13 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
   expect((await get("/unknown?role=judge")).status).toBe(404);
   expect((await rows("?role=judge&eval=other")).rows).toHaveLength(0);
   const settled = evaluateQuestion(q, [r], catalog);
-  expect(settled.decisions[0]).toMatchObject({
+  expect(settled.comparisons[0].decision).toMatchObject({
     group: "One",
     verdict: "pending",
     provisional: true,
     reason: { extraDefectCases: 2, costRatio: 2, timeDelta: 0 },
   });
-  expect(settled.paired[0].changedCases).toEqual([id("a"), id("b")]);
+  expect(settled.comparisons[0].paired.changedCases).toEqual([id("a"), id("b")]);
 });
 
 test("unseen reviewer effort learns only from matched case and skill pairs", () => {
@@ -490,8 +487,8 @@ test("reviewer coverage excludes stale votes but keeps measured costs and eligib
     bugsCaught: null,
   });
   const matched = evaluateQuestion(q, [r], catalog);
-  expect(matched.paired[0].blockers).not.toContain("pricing");
-  expect(matched.paired[0].costRatio).toBeNull();
+  expect(matched.comparisons[0].paired.blockers).not.toContain("pricing");
+  expect(matched.comparisons[0].paired.costRatio).toBeNull();
 });
 
 test("each blind request has one price, matched by judge and number of reviews", () => {
@@ -617,12 +614,14 @@ test("blind preference, not cost or score, settles each model with paired confid
   const detail = evaluateQuestion(q, [{ ...r, pairs: records }], catalog);
   expect(detail.status).toBe("met");
   expect(detail.quality?.groups[0]).toMatchObject({
-    arm: { share: 1, interval95: [1, 1], differences: { meaningful: 6 } },
+    state: "Yes",
+    byJudge: [{ arm: 6, against: 0, ties: 0, comparable: 0 }],
+    arm: { defectRecall: 1, n: 6, share: 1, interval95: [1, 1], differences: { meaningful: 6 } },
     against: { share: 0 },
     total: 6,
   });
   expect(detail.confidence.value).toBe(100);
-  expect(detail.decisions[0]).toMatchObject({
+  expect(detail.comparisons[0].decision).toMatchObject({
     verdict: "switch",
     reasonCode: "preference",
     provisional: false,
@@ -636,51 +635,8 @@ test("blind preference, not cost or score, settles each model with paired confid
   records[0].answerKeyVersion = "stale";
   const partial = evaluateQuestion(q, [{ ...r, pairs: records }], catalog);
   expect(partial.criteria[0].result).toBe("insufficient");
-  expect(partial.quality?.groups[0].total).toBe(5);
+  expect(partial.quality?.groups[0]).toMatchObject({ state: "Too early · leaning high", total: 5 });
   expect(partial.confidence.value).toBe(83);
-});
-
-test("local decisions preserve independent settings and the evidence at write time", async () => {
-  const root = mkdtempSync(join(tmpdir(), "choices-"));
-  try {
-    const detail = evaluateQuestion(q, [sample()], catalog);
-    const api = createEvalApi({
-      listRuns: () => [],
-      loadRun() {
-        throw Error();
-      },
-      loadAllRuns: () => [],
-      decide: (key, data) => decide(root, key, data, detail),
-    });
-    const post = (setting: string, choice: string, origin = "http://localhost") =>
-      api(
-        new Request("http://localhost/api/questions/effort/decisions", {
-          method: "POST",
-          headers: { origin, "content-type": "application/json" },
-          body: JSON.stringify({ group: "test/one", setting, choice, note: "fixture" }),
-        }),
-      );
-    expect((await post("personal", "medium", "https://example.com")).status).toBe(403);
-    expect((await post("personal", "maximum")).status).toBe(400);
-    for (const [setting, choice] of [
-      ["personal", "medium"],
-      ["work", "high"],
-    ]) {
-      expect((await post(setting, choice)).status).toBe(201);
-    }
-    const { records } = decisionHistory(root, q.id);
-    expect(records).toHaveLength(2);
-    expect(records).toContainEqual(
-      expect.objectContaining({
-        group: "one",
-        version: 2,
-        ownerDecision: expect.objectContaining({ setting: "work", choice: "high" }),
-        evidence: expect.objectContaining({ status: detail.status }),
-      }),
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test("a quota hold cannot turn a partly judged comparison into a settled decision", () => {
@@ -700,4 +656,81 @@ test("a quota hold cannot turn a partly judged comparison into a settled decisio
   });
   expect(detail.criteria[0]).toMatchObject({ result: "insufficient", confidence: { coverage: 0 } });
   expect(detail.quality?.groups[0].pairs[0].missing).toEqual([judge]);
+});
+
+test("peer agreement excludes the judge itself, split peers and other draws", () => {
+  const { r, records } = pairedSample();
+  const pair = evaluateQuestion(q, [{ ...r, pairs: records }], catalog).quality?.groups[0].pairs[0];
+  if (!pair) {
+    throw Error("Missing pair");
+  }
+  const vote = pair.votes[0];
+  const ballot = (model: string, preferred: typeof vote.preferred, draw = 1) => ({
+    ...vote,
+    judge: { ...vote.judge, model },
+    preferred,
+    draw,
+    voteId: model + draw,
+  });
+  const report = votesByJudge([
+    {
+      ...pair,
+      votes: [
+        ballot("x/a#high", "arm"),
+        ballot("x/b#high", "arm"),
+        ballot("x/c#high", "none"),
+        ballot("x/a#high", "against", 2),
+      ],
+    },
+  ]);
+  expect(report).toMatchObject([
+    { arm: 1, against: 1, ties: 0, comparable: 0, agreements: 0 },
+    { arm: 1, comparable: 0 },
+    { ties: 1, comparable: 1, agreements: 0 },
+  ]);
+});
+
+test("skill prices, durations and review lengths stay within each model and pair", () => {
+  const variants = spec.variants.map((v) => ({
+    ...v,
+    model: v.model.split("#")[0] + "#medium",
+    axes: { skill: id(v.axes?.effort === "high" ? "new" : "none") },
+  }));
+  const skill = doc({
+    ...base,
+    selector: { ...base.selector, variants: variants.map((v) => v.id) },
+    compare: { by: "skill" },
+    settle: {
+      ...base.settle,
+      criteria: ["one", "two"].map((name) => ({
+        id: name,
+        text: name,
+        kind: "preference",
+        model: `test/${name}#medium`,
+        arm: "new",
+        against: "none",
+      })),
+    },
+  });
+  const run = sample();
+  const trials = run.trials.filter((t) => !(t.variantId === "two-medium" && t.rep === 2));
+  for (const t of trials) {
+    if (t.outcome.status === "completed" && t.variantId === "two-high") {
+      t.outcome.metrics = metrics(t.rep === 2 ? 100 : 5);
+      t.outcome.wallMs = 200;
+    }
+  }
+  const characters = new Map(trials.map((t) => [trialKey(t), t.rep === 1 ? 30 : 50]));
+  const detail = evaluateQuestion(
+    skill,
+    [{ ...run, trials, characters, spec: { ...spec, variants } }],
+    { ...catalog, variants },
+  );
+  expect(detail.quality?.groups).toMatchObject([
+    {
+      state: "Too early · no lean",
+      arm: { n: 6, cost: 2, wallMs: 123, characters: 40, alarms: null },
+    },
+    { arm: { n: 3, cost: 5, wallMs: 200, characters: 30 }, against: { n: 3, cost: 1 } },
+  ]);
 });

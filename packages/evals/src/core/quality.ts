@@ -247,30 +247,6 @@ export function qualityEvidence(
     };
   });
   const limiting = groups.reduce((a, b) => (a.confidence.value <= b.confidence.value ? a : b));
-  const times = [
-    ...new Set(groups.flatMap((g) => g.pairs.flatMap((p) => p.votes.map((v) => v.createdAt)))),
-  ].sort((a, b) => a - b);
-  const history = times
-    .filter((_, i) => i === times.length - 1 || i % Math.ceil(times.length / 32) === 0)
-    .map((at) => ({
-      at,
-      confidence: Math.min(
-        ...groups.map((g) => {
-          const items = g.pairs.map((p) => ({
-            ...p,
-            votes: p.votes.filter((v) => v.createdAt <= at),
-            complete:
-              p.complete &&
-              p.votes.every(
-                (v) =>
-                  v.createdAt <= at ||
-                  p.votes.some((x) => judgeKey(x.judge) === judgeKey(v.judge) && x.createdAt <= at),
-              ),
-          }));
-          return estimate(items, q, config.minShare).confidence.value;
-        }),
-      ),
-    }));
   const overall = {
     value: limiting.confidence.value,
     limitedBy: {
@@ -280,11 +256,10 @@ export function qualityEvidence(
           ? ("stability" as const)
           : ("coverage" as const),
     },
-    history,
   };
   const models = [...new Set(groups.flatMap((g) => [g.armKey, g.againstKey]))];
-  const winner =
-    q.compare.by === "model" && groups.every((g) => g.rating.result !== "insufficient")
+  const leader =
+    q.compare.by === "model"
       ? (models.find((m) =>
           models.every(
             (other) =>
@@ -295,7 +270,8 @@ export function qualityEvidence(
       : null;
   return {
     groups,
-    winner,
+    leader,
+    winner: groups.every((g) => g.rating.result !== "insufficient") ? leader : null,
     overall,
     version: q.ruleVersion,
     criteria: groups.map((g) => g.rating),

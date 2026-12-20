@@ -1,7 +1,4 @@
 import { pinCase } from "./workspace.ts";
-import { decisionHistory, decide } from "./decisions.ts";
-import { planIncrement } from "../core/increment.ts";
-import { pricingContext } from "./pricing.ts";
 import type { Question } from "../core/question-schema.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +6,7 @@ import { InputError, yaml, parseCase, parseVariant, parsePanel } from "../core/p
 import type { Case, Id } from "../core/types.ts";
 import { parseQuestion } from "../core/question-schema.ts";
 import { evaluateQuestion, matches } from "../core/questions.ts";
-import { quotaReleases, listRuns, loadRuns, definitions, files } from "./store.ts";
+import { listRuns, loadAuditRuns, loadRuns, definitions, files } from "./store.ts";
 
 export function evalCases(root: string, evalId: Id) {
   const dir = join(root, "definitions", evalId);
@@ -106,9 +103,7 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
   if (!selected.length) {
     return [];
   }
-  const runs = loadRuns(root, listRuns(root));
-  const budget = Number(process.env.OFFICE_EVALS_INCREMENT_BUDGET ?? 2);
-  const { pricing } = pricingContext();
+  const runs = loadAuditRuns(root, listRuns(root));
   return inputs(root, selected).flatMap(({ questions: group, catalog }) =>
     group.map((q) => {
       const fingerprint = cache
@@ -120,34 +115,9 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
       const detail =
         prior?.fingerprint === fingerprint ? prior.detail : evaluateQuestion(q, runs, catalog);
       cache?.set(q.id, { fingerprint, detail });
-      const { cells, estUsd } = planIncrement(
-        [{ questions: [q], catalog, details: new Map([[q.id, detail]]) }],
-        runs,
-        pricing,
-        budget,
-        quotaReleases(root),
-      );
-      const { previous, records } = decisionHistory(root, q.id);
-      const latest = new Map(
-        records.flatMap(({ group, version, ownerDecision }) =>
-          version === q.ruleVersion
-            ? [[group + "/" + ownerDecision.setting, { group, version, ownerDecision }] as const]
-            : [],
-        ),
-      );
-      return {
-        ...detail,
-        ruleHistory: previous,
-        ownerDecisions: [...latest.values()],
-        decisionHistory: records,
-        nextIncrement: { cells, estUsd },
-      };
+      return detail;
     }),
   );
-}
-
-export function recordDecision(root: string, key: Id, value: unknown) {
-  return decide(root, key, value, questionDetails(root, key)[0]);
 }
 
 export function reportRun(root: string, runId: Id) {

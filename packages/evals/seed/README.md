@@ -163,9 +163,7 @@ totals include both; check the model breakdown before comparing spend.
 
 Before collecting or inspecting results, write `questions/<id>.md` with YAML
 front matter and a Markdown background. Freeze the decision, trusted panels,
-coverage, criteria and budget. Use a new ID to change the bar. Only the owner
-fills in `conclusion`; it marks the question answered while preserving the
-computed checks and gaps.
+coverage, criteria and budget. Use a new ID to change the bar.
 
 ```yaml
 ---
@@ -183,7 +181,6 @@ settle:
   criteria:
     - {id: gain, text: Raise mean score., kind: compare, arm: alternative, against: baseline, measure: score, op: gt}
 budget: {maxUsd: 10}
-conclusion: null
 ---
 ```
 
@@ -428,7 +425,7 @@ judge averages. Defect counts cover cases with recorded findings. Observed
 cost includes partial estimates; check `partial`, `costReason` and `scoreReason`.
 Both the gap and paired `missing` count reviews still needed after crediting
 current-key structured reviews with the available panel, capped per arm and
-case. Partial prices cannot settle a paired comparison. Judge `repeatDrift`
+case. Partial prices never veto quality. Judge `repeatDrift`
 is null with `repeatDriftReason: "no repeat votes"` until exact repeats exist.
 A provisional choice is not settled. Judge questions use referenceStatus:
 draft or approved. Draft keys cannot select a final effort.
@@ -454,20 +451,29 @@ configured panel contribute to its verdict.
 `pair-proxy` prices a two-review grading request until the judge has
 fully priced pair requests (`pair-request`). This is an estimate of a new prompt.
 
-### Owner decisions and rule history
+### Reading the report
 
-`office-eval decide code-review-effort --group sol --setting personal --choice high --note "Worth the extra time"` records a value choice with the current evidence.
-For judge effort, use the registered judge group and either effort. For skill choose `new` or `none`; for best model use `--group overall` and
-the winning or preferred arm key. Use `work` for the other setting.
-A loopback server accepts the same four fields as JSON at
-`POST /api/questions/:id/decisions`. Writes never change the quality verdict.
-Question detail exposes `ownerDecisions` (latest per group and setting for
-this version), `decisionHistory` (all records with evidence), and `ruleHistory`.
-Before replacing a rule, save its definition, dated verdict and evidence in
-`questions/<id>.history.json` as an array of snapshots with `version`, `at`,
-`rule`, `status` and `criteria`. Increment the registered version.
-For a threshold question, register `ruleVersion: 2` and
-`ownerChoices: [routine, opt-in]`. Use `--group overall` with either choice.
+The viewer is read-only. `GET /api/questions` and `GET /api/questions/:id`
+return the same `state`, `headline` and confidence. **Too early** means the
+evidence requirement is unmet. A blind comparison leans toward a side if
+it currently clears both the preference and false-alarm bars. A narrow
+vote lead can still be **no lean**. A final **No** means the challenger
+failed its test. A best model must beat every rival.
+
+Tap a matchup for the vote split, then **How each judge voted** or
+**The numbers**. Open a judge to inspect votes by case, differences and
+full reasons. Judge effort lives under **Models → Judges**. For ordinary
+grades, use **How each judge scored** and **The numbers**.
+
+Agreement compares each vote with a strict majority of other judges on the
+same pair and draw. Ties count as choices. Skip missing majorities. For each
+side, average reviewer price, elapsed time and output characters over matched
+reviews. Count meaningful or critical unsupported differences per vote,
+then average within each pair and across judged pairs. The defect column
+averages the fraction of known bugs caught by judge majority per scored
+defect review. Missing values remain null. Ordinary grades average repeated
+scores within a review first. Use CLI dry runs for planning.
+
 Only score, recall and false-alarm measures can be threshold or comparison
 criteria. Price, elapsed time and usage are context. Incomplete pricing is
 flagged on the arm and cannot veto quality. Request budgets still apply.

@@ -47,7 +47,7 @@ export function filteredJson(value: unknown, known: Iterable<string> = [], space
     value,
     (key, item: unknown) =>
       typeof item === "string" &&
-      /^(source|note|body|description|why|prompt|reason|text|output|message|title|decision|conclusion|detail|whatsDifferent|reasons)$/.test(
+      /^(source|note|body|description|why|prompt|reason|text|output|message|title|decision|detail|whatsDifferent|reasons)$/.test(
         key,
       )
         ? filterText(item, known)

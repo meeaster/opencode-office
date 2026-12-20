@@ -1,0 +1,228 @@
+import { sha256 } from "./identity.ts";
+import { byJudge, judgeKey } from "./votes.ts";
+import { link } from "./pairs.ts";
+import { caughtDefects } from "./effort.ts";
+import type { Judge } from "./types.ts";
+import { subjectCosts } from "./costs.ts";
+import { modelName } from "./model-name.ts";
+import type { Row } from "./questions.ts";
+import type { Question } from "./question-schema.ts";
+import type { qualityEvidence } from "./quality.ts";
+
+type Rating = {
+  result: string;
+  leaning?: string | null;
+};
+
+export function answer({ result, leaning }: Rating, yes = "yes", no = "no") {
+  if (result === "met") {
+    return "Yes";
+  }
+  if (result === "not_met") {
+    return "No";
+  }
+  const direction = leaning === "toward_met" ? yes : leaning === "toward_not_met" ? no : null;
+  return `Too early · ${direction ? `leaning ${direction}` : "no lean"}`;
+}
+
+function average(values: Array<number>) {
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+}
+
+export function measures(rows: Array<Row>) {
+  const { cost, costPerTrial } = subjectCosts(rows.map((r) => r.trial));
+  const defects = rows.flatMap((r) => {
+    const known = r.task.expect;
+    if (known?.kind !== "defects" || !known.defects.length) {
+      return [];
+    }
+    const found = caughtDefects([r]).get(r.task.id);
+    return found ? [found.size / known.defects.length] : [];
+  });
+  const lengths = rows.flatMap((r) => (r.characters === undefined ? [] : [r.characters]));
+  return {
+    n: rows.length,
+    defectRecall: average(defects),
+    defectReviews: defects.length,
+    characters: average(lengths),
+    lengths: lengths.length,
+    cost: costPerTrial,
+    billing: cost.billing,
+    partial: cost.partial,
+    wallMs: average(rows.map((r) => r.trial.outcome.wallMs)),
+  };
+}
+
+export function scoresByJudge(rows: Array<Row>, slots: Array<Judge>, reviews: Array<Row>) {
+  const subjects = new Map(reviews.map((r) => [link(r), r.model]));
+  const scores = rows.flatMap((r) =>
+    byJudge(r.votes).map(({ key, group, score }) => ({
+      key,
+      caseId: r.task.id,
+      model: modelName(subjects.get(link(r)) ?? r.model),
+      score,
+      reasons: group.map((v) => v.score.reason),
+    })),
+  );
+  return slots.map((judge) => {
+    const grades = scores.filter((v) => v.key === judgeKey(judge));
+    return {
+      id: sha256(judgeKey(judge)),
+      displayName: modelName(judge.model),
+      score: average(grades.map((g) => g.score)),
+      grades: grades.map(({ caseId, model, score, reasons }) => ({
+        caseId,
+        model,
+        score,
+        reasons,
+      })),
+    };
+  });
+}
+
+type Quality = NonNullable<ReturnType<typeof qualityEvidence>>;
+type Pairs = Quality["groups"][number]["pairs"];
+
+export function votesByJudge(pairs: Pairs) {
+  const ballots = pairs.flatMap(({ votes }) =>
+    votes.map((vote) => {
+      const key = judgeKey(vote.judge);
+      const peers = votes.filter((v) => judgeKey(v.judge) !== key && v.draw === vote.draw);
+      const majority = [...Map.groupBy(peers, (v) => v.preferred)].find(
+        ([, group]) => group.length * 2 > peers.length,
+      )?.[0];
+      return { key, vote, majority };
+    }),
+  );
+  return [...Map.groupBy(ballots, (b) => b.key).values()].map((group) => {
+    const comparable = group.filter((b) => b.majority !== undefined);
+    const count = (side: string) => group.filter((b) => b.vote.preferred === side).length;
+    return {
+      id: sha256(group[0].key),
+      displayName: modelName(group[0].vote.judge.model),
+      arm: count("arm"),
+      against: count("against"),
+      ties: count("none"),
+      agreements: comparable.filter((b) => b.vote.preferred === b.majority).length,
+      comparable: comparable.length,
+      voteIds: group.map((b) => b.vote.voteId),
+    };
+  });
+}
+export function preferenceReport(
+  q: Question,
+  quality: Quality,
+  rows: Array<Row>,
+  display: (key: string) => string,
+) {
+  const best = q.compare.by === "model";
+  const skill = q.compare.by === "skill";
+  const reviews = new Map(rows.map((r) => [link(r), r]));
+  const groups = quality.groups.map((g) => {
+    const side = (key: string, position: "left" | "right") => {
+      const items = g.pairs.map((p) => {
+        const item = reviews.get(p[position]);
+        if (!item) {
+          throw Error("Missing review in paired evidence");
+        }
+        return item;
+      });
+      const alarms = g.pairs.flatMap((p) => {
+        const counts = p.votes.map(
+          (v) =>
+            v.differences.filter(
+              (d) =>
+                d.side === (position === "left" ? "arm" : "against") &&
+                d.falseAlarm &&
+                (d.importance === "meaningful" || d.importance === "critical"),
+            ).length,
+        );
+        return average(counts) ?? [];
+      });
+      const name = display(key);
+      const label = skill
+        ? key === "none"
+          ? "No skill"
+          : key === "new"
+            ? "Skill"
+            : key
+        : best
+          ? name
+          : (name.split(" · ")[1] ?? name);
+      return { label, ...measures(items), alarms: average(alarms), judgedPairs: alarms.length };
+    };
+    const arm = side(g.armKey, "left");
+    const against = side(g.againstKey, "right");
+    const name = skill && g.model ? modelName(g.model) : display(g.armKey);
+    const title = best
+      ? `${arm.label} vs ${against.label}`
+      : skill
+        ? name
+        : `${name} vs ${against.label}`;
+    // Not clearing the challenger bar does not imply a preference for the baseline.
+    const lean =
+      g.winner === g.armKey ? arm.label : g.winner === g.againstKey ? against.label : null;
+    const state =
+      g.rating.result === "insufficient"
+        ? `Too early · ${lean ? `leaning ${lean}` : "no lean"}`
+        : best
+          ? (lean ?? "No clear winner")
+          : answer(g.rating);
+    return {
+      ...g,
+      title,
+      state,
+      partialPairs: g.pairs.some((p) => !p.complete),
+      byJudge: votesByJudge(g.pairs),
+      arm: { ...g.arm, ...arm },
+      against: { ...g.against, ...against },
+    };
+  });
+  const early = groups.filter((g) => g.rating.result === "insufficient").length;
+  const required = q.settle.minCases * q.settle.minReps;
+  const counts = groups.map((g) => Math.round((g.confidence.coverage * required) / 100));
+  const range =
+    Math.min(...counts) === Math.max(...counts)
+      ? `${counts[0]}`
+      : `${Math.min(...counts)}–${Math.max(...counts)}`;
+  const missing = early ? `${range} of ${required} required pairs fully judged per matchup.` : null;
+  const qualityReport = { ...quality, groups };
+  if (best) {
+    const leader = quality.leader;
+    const state = quality.winner
+      ? display(quality.winner)
+      : early
+        ? `Too early · ${leader ? `leaning ${display(leader)}` : "no lean"}`
+        : "No clear winner";
+    const headline = leader
+      ? `${display(leader)} clears the bar against each rival`
+      : groups.some((g) => g.total)
+        ? "No model clears the bar against every rival"
+        : "No judge votes yet";
+    return { quality: qualityReport, state, headline, missing };
+  }
+  const yes = groups.filter((g) => g.rating.result === "met").length;
+  const no = groups.length - yes - early;
+  const settled = [
+    [yes, "Yes"],
+    [no, "No"],
+    [early, "Too early"],
+  ].filter(([n]) => n);
+  const state = groups.every((g) => g.state === groups[0].state)
+    ? groups[0].state
+    : early === groups.length
+      ? "Too early · varies by model"
+      : settled.map(([n, label]) => `${label}: ${n}`).join(" · ");
+  const strongest = groups.reduce((a, b) => {
+    if (Boolean(a.winner) !== Boolean(b.winner)) {
+      return a.winner ? a : b;
+    }
+    return a.total >= b.total ? a : b;
+  });
+  const side = strongest.winner === strongest.againstKey ? strongest.against : strongest.arm;
+  const model = skill ? strongest.title : strongest.title.split(" · ")[0];
+  const headline = strongest.total
+    ? `${model} · ${side.label}: ${side.wins} of ${strongest.total} votes`
+    : "No judge votes yet";
+  return { state, headline, missing, quality: qualityReport };
+}

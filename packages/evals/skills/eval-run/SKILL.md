@@ -31,5 +31,4 @@ description: Pre-register evaluation questions, compare models, efforts, skills 
    reported versus estimated costs. Flag failures, timeouts, gaps and ties.
    For grading, check answer key and prompt versions, process reference,
    seed and unblinding; flag identity clues, self-grading and disagreement.
-   Promote snapshots only on request. Never run `office-eval decide` unless
-   the owner explicitly asks and supplies the decision.
+   Promote snapshots only on request.

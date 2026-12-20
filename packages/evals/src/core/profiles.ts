@@ -1,3 +1,4 @@
+import { answer } from "./question-report.ts";
 import { answerKeyVersion } from "./blind.ts";
 import { judgeMetrics } from "./calibration.ts";
 import { judgeCosts, subjectCosts } from "./costs.ts";
@@ -253,6 +254,7 @@ export function effortData(
               ? "mae"
               : "drift";
     const decision = {
+      state: judge ? answer(rating, candidate.effort, base.effort) : undefined,
       criterionId: rule.id,
       group: base.displayName.split(" · ")[0],
       modelId: base.modelId,
@@ -286,29 +288,12 @@ export function effortData(
       },
     ];
   });
-  const decisions = comparisons.map((c) => c.decision);
-  const groups = decisions.map((d) => ({
-    name: d.group,
-    base: d.baseEffort,
-    candidate: d.candidateEffort,
-    verdict: d.chosen ?? "pending",
-    draft: d.provisional,
-    confidence: d.confidence,
-    reason: judge
-      ? d.reason.costRatio === null
-        ? "—"
-        : `${d.reason.costRatio.toFixed(2)}×`
-      : (ratings.find((r) => r.id === d.criterionId)?.detail ?? "Pending"),
-  }));
   return {
     role,
     referenceSetId,
     referenceStatus,
     evidenceSetId,
-    decisions,
-    groups,
     comparisons,
-    paired: comparisons.map((c) => c.paired),
   };
 }
 

@@ -728,7 +728,7 @@ test("session detail distinguishes a captured tool-less judge from pre-capture h
   }
 });
 
-test("private reports bind only to loopback; proxy headers disable decision writes even with local Host", async () => {
+test("private reports bind only to loopback and reject writes", async () => {
   const officeDir = fixture();
   const server = startEvalServer({ officeDir, port: 0, serveHost: "viewer.example" });
   try {
@@ -749,33 +749,14 @@ test("private reports bind only to loopback; proxy headers disable decision writ
   for (const host of ["0.0.0.0", "::", "192.0.2.1", "example.org"]) {
     expect(() => startEvalServer({ officeDir, host, port: 0 })).toThrow("loopback");
   }
-  let writes = 0;
   const api = createEvalApi({
     listRuns: fail,
     loadRun: fail,
     loadAllRuns: fail,
-    decide: () => ({ writes: ++writes }),
   });
-  const post = (extra: Record<string, string>) =>
-    api(
-      new Request("http://localhost/api/questions/demo/decisions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...extra },
-        body: "{}",
-      }),
-    );
-  for (const name of [
-    "Forwarded",
-    "X-Forwarded-Host",
-    "X-Forwarded-For",
-    "X-Forwarded-Proto",
-    "Tailscale-User-Login",
-    "Via",
-  ]) {
-    expect((await post({ [name]: "localhost" })).status).toBe(403);
-  }
-  expect((await post({})).status).toBe(201);
-  expect(writes).toBe(1);
+  expect(
+    (await api(new Request("http://localhost/api/questions", { method: "POST" }))).status,
+  ).toBe(405);
 });
 test("machine samples need no provider access; room viewers share one Go reading per minute", async () => {
   let now = 0,

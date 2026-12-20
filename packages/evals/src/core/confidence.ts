@@ -117,50 +117,5 @@ export function confidence(
     criterionId: rules[limit].id,
     factor: stability <= coverage ? ("stability" as const) : ("coverage" as const),
   };
-  const times = q.references
-    ? []
-    : [
-        ...new Set(
-          rows
-            .flatMap((r) => [
-              r.trial.createdAt,
-              ...(r.billed ?? r.votes).map((v) => v.grade.createdAt),
-            ])
-            .filter((t): t is number => typeof t === "number"),
-        ),
-      ].sort((a, b) => a - b);
-  const points =
-    times.length <= 64
-      ? times
-      : Array.from({ length: 64 }, (_, i) => times[Math.round((i * (times.length - 1)) / 63)]);
-  const history = points.map((at) => {
-    if (
-      at === times.at(-1) &&
-      rows.every(
-        (r) =>
-          typeof r.trial.createdAt === "number" &&
-          (r.billed ?? r.votes).every((v) => typeof v.grade.createdAt === "number"),
-      )
-    ) {
-      return { at, confidence: value };
-    }
-    const past = rows
-      .values()
-      .filter((r) => (r.trial.createdAt ?? Infinity) <= at)
-      .map((r) => ({
-        ...r,
-        billed: r.billed?.filter((v) => (v.grade.createdAt ?? Infinity) <= at),
-        votes: r.votes.filter((v) => (v.grade.createdAt ?? Infinity) <= at),
-      }))
-      .toArray();
-    let score = 100;
-    for (const rule of rules) {
-      score = Math.min(score, estimate(q, rule, keys, past, verdict, B).value);
-      if (!score) {
-        break;
-      }
-    }
-    return { at, confidence: score };
-  });
-  return { criteria, overall: { value, limitedBy, history } };
+  return { criteria, overall: { value, limitedBy } };
 }

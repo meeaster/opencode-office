@@ -276,9 +276,6 @@ function opportunities(input: EvalInput, work: Planner) {
   const evalId = questions[0].selector.eval;
   const { runs, review, grade, next } = work.evalPrices(evalId, catalog.cases);
   const active = questions.flatMap((q) => {
-    if (q.conclusion) {
-      return [];
-    }
     const variants = catalog.variants.filter(
       (v) => matches(q, v) && (!work.filters.variants || work.filters.variants.includes(v.id)),
     );

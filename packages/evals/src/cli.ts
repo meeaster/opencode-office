@@ -28,7 +28,6 @@ import {
   reportRun,
   questionInputs,
   questionDetails,
-  recordDecision,
 } from "./adapters/questions.ts";
 import { formatQuestions, summary as questionSummary } from "./core/questions.ts";
 import { exhaustedProviders, providerOf, providerLimits } from "./core/quota.ts";
@@ -70,7 +69,6 @@ office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
 office-eval questions [id] [--format md|json]
-office-eval decide <question> --group model --setting personal|work --choice high|medium --note text
 office-eval room
 office-eval release-quota <provider> (owner only)
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
@@ -630,7 +628,6 @@ async function main() {
   }
   const allowed = {
     room: "",
-    decide: "group setting choice note",
     questions: "format",
     validate: "variants panel",
     run:
@@ -649,7 +646,6 @@ async function main() {
     !(
       command === "release-quota" ||
       command === "room" ||
-      command === "decide" ||
       command === "questions" ||
       command === "serve" ||
       command === "audit" ||
@@ -718,19 +714,6 @@ async function main() {
   }
   if (command === "room") {
     print(JSON.stringify(await roomReport(root), null, 2));
-    return;
-  }
-  if (command === "decide") {
-    print(
-      JSON.stringify(
-        recordDecision(root, id(target), {
-          group: o.group,
-          setting: o.setting,
-          choice: o.choice,
-          note: o.note,
-        }),
-      ),
-    );
     return;
   }
   if (command === "serve") {

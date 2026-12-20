@@ -5,7 +5,7 @@ description: Check pre-registered questions and audit historical office-eval run
 
 1. Start with `office-eval questions` and inspect each relevant ID. Report gaps,
    partial estimates and missing defect votes. Keep pre-registered thresholds
-   fixed and leave conclusions to the owner. Register follow-up questions before
+   fixed. Register follow-up questions before
    examining new evidence.
    Run `office-eval audit --format json` and `office-eval audit --format md` from
    the office root. Record the run IDs, coverage and missing evidence. Use
@@ -30,6 +30,6 @@ description: Check pre-registered questions and audit historical office-eval run
    `evals/models/README.md` and `models` in the audit JSON. Cite exact run IDs for
    each claim, preserve contrary evidence and use the reported confidence per
    role. Mark missing evidence explicitly. Keep raw logs and private answers out.
-5. End with the decision needed from the owner. Never auto-edit skills or evals
+5. End with what the evidence supports. Never auto-edit skills or evals
    without owner approval. Never mutate existing panels or rubrics in place;
    propose versioned IDs and preserve the originals even after approval.

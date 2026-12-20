@@ -2,7 +2,6 @@ import { fixtureCli } from "./cli.fixture.ts";
 import { sha256, packetDigest } from "../src/core/identity.ts";
 import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
-import { decide, decisionHistory } from "../src/adapters/decisions.ts";
 import { audit } from "../src/core/audit.ts";
 import { modelName } from "../src/core/model-name.ts";
 import type { Json } from "../src/core/types.ts";
@@ -197,7 +196,7 @@ function run(runId = "r", swap = false, unstructured = false): RunSnapshot {
   return { spec, trials, grades, checks: [], runId: id(runId) };
 }
 test("question front matter, axes, expectations and closed criterion schema reject ambiguous inputs", () => {
-  expect(parseQuestion(raw)).toMatchObject({ body: "Background", conclusion: null });
+  expect(parseQuestion(raw)).toMatchObject({ body: "Background" });
   for (const input of [
     raw.slice(4),
     documentFor([]),
@@ -275,6 +274,8 @@ test("arms combine matching runs without trial-key collisions, respect cases, ax
     catalog,
   );
   expect(d.runs).toEqual([id("r"), id("second")]);
+  expect(d.byJudge).toMatchObject([{ score: 8 }]);
+  expect(d.byJudge?.[0].grades).toHaveLength(4);
   expect(d.arms).toHaveLength(1);
   expect(d.arms[0]).toMatchObject({
     key: "new",
@@ -319,7 +320,7 @@ test("size ranges are inclusive and use snapshot sizes", () => {
   ).toThrow();
   expect(() => parseCase({ id: "zero", prompt: "p", size: -1 })).toThrow();
 });
-test("retain compares defect identities even at equal recall; mixed, not_met and owner conclusion", () => {
+test("retain compares defect identities even at equal recall; mixed and not_met", () => {
   const q = parseQuestion(raw);
   expect(evaluateQuestion(q, [run()], catalog).status).toBe("met");
   const bad = run("r", true);
@@ -331,13 +332,6 @@ test("retain compares defect identities even at equal recall; mixed, not_met and
     documentFor([retain, { ...compare, margin: 0.5 }, { ...threshold, value: 0 }]),
   );
   expect(evaluateQuestion(strict, [bad], catalog).status).toBe("not_met");
-  expect(
-    evaluateQuestion({ ...strict, conclusion: "Owner decision" }, [bad], catalog),
-  ).toMatchObject({
-    status: "answered",
-    conclusion: "Owner decision",
-    criteria: [{ result: "not_met" }, { result: "not_met" }, { result: "not_met" }],
-  });
 });
 test("retired cost tie-break rules are rejected", () => {
   expect(() => parseQuestion(documentFor([rank]))).toThrow();
@@ -507,12 +501,11 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     });
     const reader = (await get("events")).body!.getReader();
     await reader.read();
-    writeFileSync(file, documentFor([retain], { conclusion: "Keep" }));
+    writeFileSync(file, documentFor([retain], { title: "Keep" }));
     expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: questions");
     await reader.cancel();
     expect(await (await get("questions/q")).json()).toMatchObject({
-      status: "answered",
-      conclusion: "Keep",
+      question: { title: "Keep" },
     });
     expect(readFileSync(storage.path("run.json"), "utf8")).toBe(before);
   } finally {
@@ -612,7 +605,6 @@ test("the lowest criterion limits confidence and absent findings have a reason",
     value: 0,
     limitedBy: { criterionId: "c1", factor: "stability" },
   });
-  expect(summary(d).confidence).not.toHaveProperty("history");
   expect(evaluateQuestion(q, [], catalog).confidence.value).toBe(0);
 });
 test("stored votes require identity, versions and reasons for missing evidence", () => {
@@ -626,35 +618,6 @@ test("stored votes require identity, versions and reasons for missing evidence",
     parseGrade({ ...g, scores: [{ ...g.scores[0], defects: null, falseAlarms: null }] }),
   ).toThrow();
 });
-test("history groups simultaneous evidence, sorts by creation and excludes future votes", () => {
-  const q = parseQuestion(documentFor([compare]));
-  const r = run();
-  for (const t of r.trials) {
-    t.createdAt = t.caseId === "bug" ? 10 : 30;
-  }
-  r.grades[0].createdAt = 20;
-  r.grades[1].createdAt = 40;
-  const d = evaluateQuestion(q, [{ ...r, grades: [...r.grades].reverse() }], catalog);
-  expect(d.confidence.history.map((p) => p.at)).toEqual([10, 20, 30, 40]);
-  expect(d.confidence.history.slice(0, 2)).toEqual([
-    { at: 10, confidence: 0 },
-    { at: 20, confidence: 50 },
-  ]);
-  expect(d.confidence.history.at(-1)).toEqual({ at: 40, confidence: 100 });
-  r.grades[1].createdAt = null;
-  const undated = evaluateQuestion(q, [r], catalog).confidence;
-  expect(undated.value).toBe(100);
-  expect(undated.history).toEqual(d.confidence.history.slice(0, -1));
-  const many = Array.from({ length: 70 }, (_, i) => ({
-    ...r,
-    trials: r.trials.map((t) => ({ ...t, createdAt: i + 1 })),
-    grades: [],
-  }));
-  const history = evaluateQuestion(q, many, catalog).confidence.history;
-  expect(history).toHaveLength(64);
-  expect(history.at(-1)?.at).toBe(70);
-});
-
 test("answer key amendments keep provenance outside the blind prompt and preserve prior keys", () => {
   const original = spec.cases[0];
   const amendment = {
@@ -975,7 +938,7 @@ test("a missing neutral judge blocks verdicts and paired coverage, including wit
   expect(partial.arms[0].eligibleVotes).toBe(1);
 });
 
-test("routine review quality survives partial and expensive pricing; value stays per setting", () => {
+test("routine review quality survives partial and expensive pricing", () => {
   for (const measure of [
     "total_cost",
     "cost_per_trial",
@@ -989,7 +952,6 @@ test("routine review quality survives partial and expensive pricing; value stays
   const q = parseQuestion(
     documentFor([threshold, { ...threshold, measure: "defect_recall", op: "gte", value: 0.5 }], {
       ruleVersion: 2,
-      ownerChoices: ["routine", "opt-in"],
       selector: { eval: "demo", cases: "all", variants: ["a"], panel: "p" },
       measures: ["total_cost", "wall_ms_per_trial", "defect_recall", "important_false_alarms"],
     }),
@@ -1003,32 +965,6 @@ test("routine review quality survives partial and expensive pricing; value stays
   const d = evaluateQuestion(q, [r], catalog);
   expect(d.status).toBe("met");
   expect(d.arms[0]).toMatchObject({ partial: true, costPerTrial: 10, usageWindowShare: null });
-  const root = mkdtempSync(join(tmpdir(), "routine-"));
-  try {
-    for (const setting of ["personal", "work"]) {
-      decide(
-        root,
-        q.id,
-        {
-          group: "overall",
-          setting,
-          choice: setting === "work" ? "routine" : "opt-in",
-          note: "fixture",
-        },
-        d,
-      );
-    }
-    expect(
-      decisionHistory(root, q.id)
-        .records.map((r) => r.ownerDecision.choice)
-        .sort(),
-    ).toEqual(["opt-in", "routine"]);
-    expect(() =>
-      decide(root, q.id, { group: "overall", setting: "work", choice: "high", note: "fixture" }, d),
-    ).toThrow();
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test("all-judge questions ignore empty rows, stale revisions and duplicate draws", () => {

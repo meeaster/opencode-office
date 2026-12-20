@@ -17,7 +17,6 @@ import type { Id } from "./types.ts";
 export interface EvalApiDeps {
   filterMetadata?: (value: string) => string;
   evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
-  decide?: (key: Id, value: unknown) => object;
   machine?: () => object;
   room?: () => Promise<Room>;
   sessions?: (key: Id) => Array<JobSession>;
@@ -267,7 +266,7 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "", serveHost?: stri
         ) {
           return value;
         }
-        return /^(source|note|body|description|why|prompt|reason|text|message|title|decision|conclusion|detail)$/.test(
+        return /^(source|note|body|description|why|prompt|reason|text|message|title|decision|detail)$/.test(
           key,
         )
           ? filterMetadata(value)
@@ -292,31 +291,6 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "", serveHost?: stri
     const path = pathname.slice(prefix.length);
     if (path !== "/api" && !path.startsWith("/api/")) {
       return serveAsset?.(path) ?? error("Not found", 404);
-    }
-    const decision = /^\/api\/questions\/([^/]+)\/decisions$/.exec(path);
-    if (request.method === "POST" && decision && deps.decide) {
-      const origin = request.headers.get("origin");
-      if (
-        [...request.headers.keys()].some((name) =>
-          /^(?:forwarded$|x-forwarded-|tailscale-|via$|x-real-ip$)/i.test(name),
-        ) ||
-        !loopback.has(url.hostname) ||
-        (origin !== null && origin !== url.origin) ||
-        request.headers.get("content-type")?.split(";")[0] !== "application/json"
-      ) {
-        return error("Local JSON request required", 403);
-      }
-      const write = deps.decide;
-      return request
-        .json()
-        .then((body) => json(write(id(decodeURIComponent(decision[1])), body), 201))
-        .catch((error_: unknown) =>
-          error_ instanceof InputError ||
-          error_ instanceof SyntaxError ||
-          error_ instanceof URIError
-            ? error("Invalid decision", 400)
-            : error("Unable to save decision", 500),
-        );
     }
     if (request.method !== "GET") {
       return error("Method not allowed", 405);

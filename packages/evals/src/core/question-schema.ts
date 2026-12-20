@@ -162,7 +162,7 @@ export function parseQuestion(raw: string) {
   return yaml(parts[1], (value) => {
     const q = object(
       value,
-      "id title area purpose decision selector compare measures settle budget conclusion judgePolicy references referenceStatus quality ruleVersion ownerChoices",
+      "id title area purpose decision selector compare measures settle budget judgePolicy references referenceStatus quality ruleVersion",
     );
     const s = object(q.selector, "eval cases variants panel size changeKind");
     const range = s.size === undefined ? undefined : object(s.size, "min max");
@@ -211,10 +211,6 @@ export function parseQuestion(raw: string) {
       }
     }
     const judge = c.by === "judge";
-    const ownerChoices = q.ownerChoices === undefined ? null : ids(q.ownerChoices);
-    if (ownerChoices && (ownerChoices.length < 2 || criteria.some((r) => r.kind !== "threshold"))) {
-      throw new InputError("Expected at least two owner choices for a threshold question");
-    }
     if (
       criteria.some((v) => (v.kind === "judge_effort") !== judge) ||
       (!judge && q.references !== undefined)
@@ -246,9 +242,8 @@ export function parseQuestion(raw: string) {
     }
     return {
       quality,
-      ownerChoices,
       ruleVersion:
-        judge || quality || ownerChoices || q.ruleVersion !== undefined
+        judge || quality || q.ruleVersion !== undefined
           ? positive(q.ruleVersion, "rule version")
           : null,
       id: id(q.id),
@@ -283,10 +278,6 @@ export function parseQuestion(raw: string) {
       },
       budget:
         q.budget === undefined ? undefined : { maxUsd: amount(object(q.budget, "maxUsd").maxUsd) },
-      conclusion:
-        q.conclusion === null || q.conclusion === undefined
-          ? null
-          : text(q.conclusion, "conclusion"),
       body: parts[2].trim(),
     };
   });

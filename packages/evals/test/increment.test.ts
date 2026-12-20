@@ -152,14 +152,6 @@ test("budget includes judges, prices size, pairs arms, and deduplicates shared c
   });
   expect(shared.groups).toHaveLength(1);
   expect(planIncrement([input], [], {}, 2).estUsd).toBeNull();
-  expect(
-    planIncrement(
-      [{ ...input, questions: [{ ...question, conclusion: "Done" }] }],
-      [snapshot],
-      {},
-      2,
-    ).cells,
-  ).toBe(0);
   expect(() => planIncrement([input], [], {}, -1)).toThrow();
 });
 test("cold arms use measured tokens at their own rate; unknown prices never produce a half pair", () => {
@@ -349,9 +341,6 @@ test.each([false, true])(
         cells: 2,
         estUsd: 0.34,
       });
-      expect(
-        JSON.parse(cli("questions", "which", "--format", "json").stdout.toString()),
-      ).toMatchObject({ nextIncrement: { cells: 2, estUsd: 0.34 } });
       expect(listRuns(root)).toHaveLength(1);
       writeFileSync(
         bin,
