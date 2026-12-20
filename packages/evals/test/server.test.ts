@@ -613,3 +613,37 @@ test("WAL snapshots isolate live tools, post-compaction context and retained chi
     await server.stop(true);
   }
 });
+
+test("session detail distinguishes a captured tool-less judge from pre-capture history", async () => {
+  const officeDir = fixture(),
+    root = join(officeDir, "evals"),
+    path = join(officeDir, "judge.db");
+  const db = new Database(path),
+    server = startEvalServer({ officeDir, port: 0 }),
+    job = startJob(root, "grade");
+  try {
+    db.exec(`CREATE TABLE session_v2(id,parent_id);
+ CREATE TABLE session_message(id,session_id,type,data);
+ CREATE TABLE session_part(message_id,type,data);
+ INSERT INTO session_v2 VALUES('ses_j',NULL);
+ INSERT INTO session_message VALUES(1,'ses_j','assistant','{"cost":1}');`);
+    const finish = job.start({ case: id("example"), judge: id("j"), model: "p/m" });
+    const url = new URL("/api/jobs/" + job.jobId + "/sessions/ses_j", server.url);
+    const detail = async () => await (await fetch(url)).json();
+    finish.observe(snapshot(path, "ses_j", "running", 0, {})!);
+    expect(await detail()).toMatchObject({ role: "judge", tools: [], metrics: { toolCalls: 0 } });
+    const final = snapshot(path, "ses_j", "completed", 1, {})!;
+    finish.observe(final);
+    finish("completed", final.metrics);
+    job.end("completed");
+    expect(await detail()).toMatchObject({ status: "completed", tools: [] });
+    const [stored] = listJobs(root).recent;
+    stored.sessions[0].tools = null;
+    atomic(join(root, "runs/.jobs", job.jobId + ".json"), JSON.stringify(stored));
+    expect(await detail()).toMatchObject({ tools: null });
+  } finally {
+    job.end("completed");
+    db.close();
+    await server.stop(true);
+  }
+});
