@@ -543,6 +543,18 @@ test("WAL snapshots isolate live tools, post-compaction context and retained chi
     db.exec("BEGIN IMMEDIATE;DELETE FROM session_part");
     const live = snapshot(path, "ses_a", "running", 2, { "p/m": { context: 80 } })!;
     expect(live.metrics.reportedCost).toBe(5);
+    const stopped = snapshot(
+      path,
+      "ses_a",
+      "timed_out",
+      2,
+      { "p/m": { context: 80 } },
+      { model: "p/other", limit: 800 },
+    )!;
+    expect(stopped.sessions[0]).toMatchObject({
+      metrics: { partial: true },
+      context: { limit: 80 },
+    });
     const finish = job.start({ case: id("one"), variant: id("v"), model: "p/m#high" });
     finish.observe(live);
     const get = async () =>
@@ -559,7 +571,10 @@ test("WAL snapshots isolate live tools, post-compaction context and retained chi
     db.exec(
       `COMMIT;UPDATE session_v2 SET time_idle=5;INSERT INTO session_message VALUES('e','ses_a','compaction','{"status":"completed"}',4)`,
     );
-    finish.observe(snapshot(path, "ses_a", "completed", 2, {})!);
+    const final = snapshot(path, "ses_a", "completed", 2, {})!;
+    db.run("UPDATE session_message SET data='{' WHERE id='c'");
+    expect(snapshot(path, "ses_a", "running", 2, {})).toBeUndefined();
+    finish.observe(final);
     finish("completed", live.metrics);
     job.end("completed");
     expect(await get()).toMatchObject({

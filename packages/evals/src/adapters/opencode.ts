@@ -462,7 +462,10 @@ export async function invoke(
     const steps = new Set<string>();
     const name = v.model.split("/").slice(1).join("/").split("#")[0];
     const configLimit = customModel(provider, name).providers?.[provider]?.models[name]?.limit;
-    const custom = configLimit ? configLimit.context : undefined;
+    const custom =
+      configLimit && configLimit.context
+        ? { model: v.model.split("#")[0], limit: configLimit.context }
+        : undefined;
     function sample(status: string) {
       if (!sessionId && home) {
         sessionId = isolatedRoot(env.OPENCODE_DB || "");

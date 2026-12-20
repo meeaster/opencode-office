@@ -72,24 +72,26 @@ function read(path: string, session: string) {
     db.close();
   }
 }
-export function snapshot(
+export function snapshot(...args: Parameters<typeof readSnapshot>) {
+  try {
+    return readSnapshot(...args);
+  } catch {
+    return undefined;
+  }
+}
+function readSnapshot(
   path: string,
   session: string,
   status: string,
   steps: number,
   rates?: Pricing,
-  custom?: number,
+  custom?: { model: string; limit: number },
 ) {
   const { pricing, subscriptions } = rates
     ? { pricing: rates, subscriptions: new Set<string>() }
     : pricingContext();
   const all: Array<UsageRow> = [];
-  let rows: Array<Row>;
-  try {
-    rows = read(path, session);
-  } catch {
-    return undefined;
-  }
+  const rows = read(path, session);
   if (!rows.length) {
     return undefined;
   }
@@ -101,7 +103,7 @@ export function snapshot(
     const items: Array<UsageRow> = [];
     let latest: UsageRow | undefined,
       tool: string | null = null,
-      after = false;
+      after = !!first.boundary && !records.some((r) => r.id === first.boundary);
     for (const r of records) {
       if (r.boundary && r.id === r.boundary) {
         after = true;
@@ -132,7 +134,7 @@ export function snapshot(
     const model = items.at(-1)?.model ?? null;
     const contextModel = latest?.model ?? null;
     const limit =
-      (root && contextModel === model ? custom : undefined) ??
+      (custom && contextModel?.split("#")[0] === custom.model ? custom.limit : undefined) ??
       pricing[contextModel?.split("#")[0] ?? ""]?.context ??
       null;
     const total = latest?.tokens
@@ -141,6 +143,11 @@ export function snapshot(
     const used = Number.isFinite(total) ? total : null;
     const pct = limit && used !== null ? Math.round((100 * used) / limit) : null;
     const currentTool = state === "running" ? tool : null;
+    const metrics = summarizeSessionTree(items, pricing, subscriptions);
+    if (root && status !== "running" && status !== "completed") {
+      metrics.partial = true;
+      metrics.partialReasons.push("Interrupted request");
+    }
     return {
       sessionId: sid,
       parentId: root ? null : first.parent,
@@ -164,7 +171,7 @@ export function snapshot(
       toolReason: currentTool ? null : "No running tool projected",
       statusReason: state ? null : "No busy timestamp",
       modelReason: model ? null : "No assistant model",
-      metrics: summarizeSessionTree(items, pricing, subscriptions),
+      metrics,
     };
   });
   const details = sessions.map((s) => {
