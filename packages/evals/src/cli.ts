@@ -1,7 +1,7 @@
 import { summarizeSessionTree } from "./core/metrics.ts";
 import { createInterface } from "node:readline/promises";
 import { releaseQuota, quotaReleases } from "./adapters/store.ts";
-import { evidence, redact, safeOutput } from "./adapters/redaction.ts";
+import { redact, safeOutput } from "./adapters/redaction.ts";
 import { jobLifetime, sweepOrphans } from "./adapters/lifecycle.ts";
 import { reviewLimit, providerLimit } from "./adapters/machine.ts";
 import type { Task } from "./adapters/dispatch.ts";
@@ -39,7 +39,7 @@ import { forecast, wallTime } from "./core/timing.ts";
 import type { TimedItem } from "./core/timing.ts";
 import { loadAuditRuns, startJob, listRuns, loadRuns, store } from "./adapters/store.ts";
 import type { JobWriter, Store } from "./adapters/store.ts";
-import { pinCase, workspace } from "./adapters/workspace.ts";
+import { pinCase, sealCase, workspace } from "./adapters/workspace.ts";
 import { capture, invoke, validateEnvironment } from "./adapters/opencode.ts";
 import { runChecks } from "./adapters/checks.ts";
 import { judgeExecutor } from "./adapters/judge-executor.ts";
@@ -97,7 +97,7 @@ function panel(name: string | undefined, override?: string) {
   const path = override
     ? resolve(override)
     : value.processReference && join(root, value.processReference);
-  return { value, reference: path ? evidence(readFileSync(path, "utf8")) : "" };
+  return { value, reference: path ? readFileSync(path, "utf8") : "" };
 }
 async function run(
   storage: Store,
@@ -454,7 +454,7 @@ function questionBatches(
     const spec: RunSpec = {
       eval: group.eval,
       questions: [...new Set(group.cells.flatMap((c) => c.questions))],
-      cases: [c],
+      cases: [sealCase(c)],
       variants,
       cells: group.cells.map(({ caseId, variantId, rep }) => ({ caseId, variantId, rep })),
       reps: 1,
@@ -788,7 +788,7 @@ async function main() {
                     throw Error("Missing review");
                   }
                   const read = (path: string) =>
-                    evidence(readFileSync(store(root, row.run).path(path), "utf8"));
+                    readFileSync(store(root, row.run).path(path), "utf8");
                   return {
                     output: read(t.outputPath),
                     diff: t.diffPath ? read(t.diffPath) : undefined,
@@ -885,9 +885,7 @@ async function main() {
         ? panel(o.panel, o["process-ref"])
         : {
             value: direct,
-            reference: o["process-ref"]
-              ? evidence(readFileSync(resolve(o["process-ref"]), "utf8"))
-              : "",
+            reference: o["process-ref"] ? readFileSync(resolve(o["process-ref"]), "utf8") : "",
           };
     if (!p.value) {
       throw Error("Expected --judges or --panel");
@@ -959,7 +957,7 @@ async function main() {
     for (const v of variants) {
       validateEnvironment(office, v.environment);
     }
-    return { eval: evalId, cases, variants, questions: [], cells: [], timeout, reps: reps ?? 1 };
+    return { eval: evalId, cases: cases.map(sealCase), variants, questions: [], cells: [], timeout, reps: reps ?? 1 };
   }
   const spec = saved?.spec() ?? evalSpec();
   if (command === "validate") {

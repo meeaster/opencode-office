@@ -1,3 +1,11 @@
+const token =
+  /\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA|AIza|glpat-|npm_|hf_|sk_live_)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/;
+export function tokenLike(value: string) {
+  return token.test(value);
+}
+function opaque(value: string) {
+  return value.length >= 20 && /\d/.test(value) && /[a-z]/i.test(value);
+}
 const hidden = "[redacted]";
 export function filterText(value: string, known: Iterable<string> = []) {
   for (const secret of known) {
@@ -8,16 +16,21 @@ export function filterText(value: string, known: Iterable<string> = []) {
       /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w ]*PRIVATE KEY-----|$)/g,
       hidden,
     )
-    .replaceAll(/\bBearer\s+[\w.+/=-]{20,}/gi, hidden)
-    .replaceAll(
-      /([?&](?:X-Amz-Signature|X-Goog-Signature|Signature|sig)=)[^&#\s"']+/gi,
-      "$1" + hidden,
+    .replaceAll(/\bBearer\s+([\w.+/=-]+)/gi, (match, value: string) =>
+      opaque(value) ? hidden : match,
     )
-    .replaceAll(/(https?:\/\/)[^/?#\s@"']+@/gi, "$1" + hidden + "@")
+    .replaceAll(/\bBasic\s+([A-Za-z0-9+/]+=*)/gi, (match, value: string) =>
+      Buffer.from(value, "base64").includes(58) ? hidden : match,
+    )
     .replaceAll(
-      /\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,
-      hidden,
-    );
+      /([?&](?:X-Amz-Signature|X-Goog-Signature|Signature|sig)=)([^&#\s"']+)/gi,
+      (match, key: string, value: string) =>
+        value.length >= 20 || /^.[xX]-/.test(key) ? key + hidden : match,
+    )
+    .replaceAll(/(https?:\/\/)([^/?#\s@"']+)@/gi, (match, scheme: string, user: string) =>
+      user.includes(":") || opaque(user) ? scheme + hidden + "@" : match,
+    )
+    .replaceAll(new RegExp(token, "g"), hidden);
 }
 export function diagnosticText(value: string, known: Iterable<string> = []) {
   return filterText(value, known)
@@ -31,7 +44,13 @@ export function diagnosticText(value: string, known: Iterable<string> = []) {
 export function filteredJson(value: unknown, known: Iterable<string> = [], space?: number) {
   return JSON.stringify(
     value,
-    (_, item: unknown) => (typeof item === "string" ? filterText(item, known) : item),
+    (key, item: unknown) =>
+      typeof item === "string" &&
+      /^(source|note|body|description|why|prompt|reason|text|output|message|title|decision|conclusion|detail|whatsDifferent|reasons)$/.test(
+        key,
+      )
+        ? filterText(item, known)
+        : item,
     space,
   );
 }

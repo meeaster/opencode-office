@@ -1,5 +1,5 @@
 import { caseRevision, reviewDigest } from "../core/identity.ts";
-import { safeJson, evidence, safeOutput } from "./redaction.ts";
+import { evidence, safeOutput } from "./redaction.ts";
 import { forecast } from "../core/timing.ts";
 import type { TimedItem } from "../core/timing.ts";
 import { toolEntry } from "./session-db.ts";
@@ -93,7 +93,7 @@ export function store(root: string, run: Id) {
   const dir = join(root, "runs", run);
   const spec = specPath(root, run);
   function save(path: string, data: unknown) {
-    atomic(join(dir, path + ".json"), safeJson(data, 2));
+    atomic(join(dir, path + ".json"), JSON.stringify(data, null, 2));
   }
   function records<T>(name: string, parse: (v: unknown) => T): Array<T> {
     const folder = join(dir, name);
@@ -107,9 +107,9 @@ export function store(root: string, run: Id) {
           })
       : [];
   }
-  const read = (path: string) => evidence(readFileSync(join(dir, path), "utf8"));
+  const read = (path: string) => readFileSync(join(dir, path), "utf8");
   function saveSpec(value: RunSpec) {
-    const clean = parseSpec(JSON.parse(safeJson(value)));
+    const clean = parseSpec(JSON.parse(JSON.stringify(value)));
     save("run", { ...clean, caseRevisions: clean.cases.map(caseRevision) });
   }
   return {
@@ -192,7 +192,7 @@ export function store(root: string, run: Id) {
     ) {
       atomic(
         join(dir, "attempts", crypto.randomUUID() + ".json"),
-        safeJson({
+        JSON.stringify({
           ...plan,
           status,
           wallMs,
@@ -484,7 +484,7 @@ export function startJob(root: string, kind: Job["kind"]) {
   const path = join(jobDir(root), current.jobId + ".json");
   function publish(change?: Parameters<typeof progress>[2]) {
     current = progress(current, Date.now(), change);
-    atomic(path, safeJson(current));
+    atomic(path, JSON.stringify(current));
   }
   publish();
   let queue: Array<TimedItem> = [];

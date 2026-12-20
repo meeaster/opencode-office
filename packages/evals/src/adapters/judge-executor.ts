@@ -1,5 +1,5 @@
 import { captureWindows } from "./signals.ts";
-import { protect, evidence, safeOutput } from "./redaction.ts";
+import { protect, evidence } from "./redaction.ts";
 import { supervised } from "./process.ts";
 import { temporaryRoot } from "./lifecycle.ts";
 import { createInterface } from "node:readline";
@@ -171,12 +171,7 @@ async function open(
     const [id, variant] = judge.model.slice(provider.length + 1).split("#");
     const model = { providerID: provider, id, variant };
     async function run({ prompt, seconds, observe }: Request) {
-      const split = prompt.indexOf("\n");
-      const filtered =
-        split < 0
-          ? safeOutput(prompt)
-          : evidence(prompt.slice(0, split)) + "\n" + safeOutput(prompt.slice(split + 1));
-      if (filtered !== prompt) {
+      if (evidence(prompt) !== prompt) {
         throw Error("Judge packet changed during credential setup");
       }
       stop.throwIfAborted();
@@ -304,7 +299,7 @@ async function open(
       let status: End;
       try {
         publish("running");
-        await (await api(path + "/prompt", { text: filtered, delivery: "steer" }, signal)).text();
+        await (await api(path + "/prompt", { text: prompt, delivery: "steer" }, signal)).text();
         status = await ended.promise;
       } catch {
         status = deadline.aborted ? "timed_out" : "interrupted";

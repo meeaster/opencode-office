@@ -649,7 +649,6 @@ export async function invoke(
     if (home && !sessionId) {
       sessionId = isolatedRoot(env.OPENCODE_DB || "");
     }
-    output = evidence(output);
     captureWindows(office, provider, home, env.OPENCODE_DB || hostDb, sessionId);
     const { wallMs, exitCode } = result;
     sample(

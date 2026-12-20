@@ -57,7 +57,7 @@ test("store refuses spec replacement and publishes only explicit snapshots", () 
   const diff = s.artifact(
     "k",
     "diff",
-    "+Authorization: Bearer long-secret-diff-sentinel\n+password=placeholder",
+    "+Authorization: Bearer long-Secret91-diff-sentinel\n+password=placeholder",
   );
   expect(readFileSync(s.path(diff), "utf8")).not.toContain("sentinel");
   s.promote("md", "hello");
@@ -133,7 +133,7 @@ test("hidden checks run outside scripts with workspace cwd and enforce deadline"
       {
         id: id("fail"),
         command:
-          "echo GH_TOKEN: gh auth token; echo Bearer check-output-sentinel; echo password=check-error-sentinel >&2; exit 1",
+          "echo GH_TOKEN: gh auth token; echo Bearer check91-Output-sentinel; echo password=check-error-sentinel >&2; exit 1",
       },
       { id: id("slow"), command: "sleep 15", timeoutSeconds: 1 },
     ],
@@ -248,7 +248,7 @@ if [ "$prompt" = hello ]; then
  grep -q safe "$OPENCODE_CONFIG_DIR/opencode.json"
  if grep -q hidden "$OPENCODE_CONFIG_DIR/opencode.json"; then exit 7; fi
  bun -e '${recordUsage}' ses_trial
- echo '{"sessionID":"ses_trial","type":"text","part":{"text":"answer GH_TOKEN: gh auth token fixture-opaque-review Bearer long-secret-review-sentinel"}}'
+ echo '{"sessionID":"ses_trial","type":"text","part":{"text":"answer GH_TOKEN: gh auth token fixture-opaque-review Bearer long-Secret91-review-sentinel"}}'
 else
  test ! -e "$OPENCODE_CONFIG_DIR/skills/demo"
  grep -Fq '"permissions":[{"action":"*","resource":"*","effect":"deny"}]' "$OPENCODE_CONFIG_DIR/opencode.json" || exit 9
@@ -258,7 +258,7 @@ else
  grep -q '"opencode":' "$XDG_DATA_HOME/opencode/auth.json"
  grep -q from-db-fixture "$XDG_DATA_HOME/opencode/auth.json"
  bun -e '${recordUsage}' ses_judge
- echo '{"sessionID":"ses_judge","type":"text","part":{"text":"[{\\\\"label\\\\":\\\\"Candidate A\\\\",\\\\"score\\\\":8,\\\\"reason\\\\":\\\\"ok from-db-fixture Bearer long-secret-judge-sentinel\\\\"}]"}}'
+ echo '{"sessionID":"ses_judge","type":"text","part":{"text":"[{\\\\"label\\\\":\\\\"Candidate A\\\\",\\\\"score\\\\":8,\\\\"reason\\\\":\\\\"ok from-db-fixture Bearer long-Secret91-judge-sentinel\\\\"}]"}}'
 fi
 `,
   );

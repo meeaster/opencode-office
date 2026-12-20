@@ -67,3 +67,9 @@ process reference and the original blinded mapping with review and diff
 digests. Changed evidence retires the whole affected vote bundle. Ordinary
 grading bundles only pending candidates, so a later bundle may have fewer
 peers. The historical mapping remains attached to every request.
+
+New review artifacts and verdict prose are filtered for known secrets and
+credential formats when captured. Stored review bytes define the packet
+and are read verbatim. A newly detected credential blocks dispatch. Check
+evidence contains stdout only; stderr is diagnostic. Keep secrets out of
+IDs, models and commands: these fields must retain their exact meaning.

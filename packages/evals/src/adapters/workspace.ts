@@ -1,5 +1,5 @@
 import { parseCase } from "../core/parse.ts";
-import { safeJson } from "./redaction.ts";
+import { evidence } from "./redaction.ts";
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
@@ -42,30 +42,55 @@ function packetDigest(path: string): string {
     .map((name) => [name, packetDigest(join(path, name))]);
   return new Bun.CryptoHasher("sha256").update("tree:" + JSON.stringify(tree)).digest("hex");
 }
+// Only new work seals definition prose. Historical corrections and stored
+// snapshots must never be rewritten by the credentials of a later reader.
+export function sealCase(c: Case): Case {
+  return parseCase({
+    ...c,
+    prompt: evidence(c.prompt),
+    source:
+      c.source === undefined
+        ? undefined
+        : JSON.parse(
+            JSON.stringify(c.source, (_, value: unknown) =>
+              typeof value === "string" ? evidence(value) : value,
+            ),
+          ),
+    rubric: c.rubric && {
+      criteria: c.rubric.criteria.map(evidence),
+      notes: c.rubric.notes && evidence(c.rubric.notes),
+    },
+    expect:
+      c.expect &&
+      JSON.parse(
+        JSON.stringify(c.expect, (key, value: unknown) =>
+          typeof value === "string" && ["description", "why", "evidence", "reason"].includes(key)
+            ? evidence(value)
+            : value,
+        ),
+      ),
+  });
+}
 export function pinCase(office: string, definitionDir: string, c: Case): Case {
-  return parseCase(
-    JSON.parse(
-      safeJson({
-        ...c,
-        packets: c.packets.map((p) => ({
-          ...p,
-          sha256: packetDigest(packet(join(definitionDir, "packets"), p.from)),
-        })),
-        workspace: c.workspace.map(({ repo, ref }) => ({
-          repo,
-          ref: /^[a-f0-9]{40}$/.test(ref)
-            ? ref
-            : git(
-                resolve(office, "repos", repo),
-                "rev-parse",
-                "--verify",
-                "--end-of-options",
-                `${ref}^{commit}`,
-              ).trim(),
-        })),
-      }),
-    ),
-  );
+  return parseCase({
+    ...c,
+    packets: c.packets.map((p) => ({
+      ...p,
+      sha256: packetDigest(packet(join(definitionDir, "packets"), p.from)),
+    })),
+    workspace: c.workspace.map(({ repo, ref }) => ({
+      repo,
+      ref: /^[a-f0-9]{40}$/.test(ref)
+        ? ref
+        : git(
+            resolve(office, "repos", repo),
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            `${ref}^{commit}`,
+          ).trim(),
+    })),
+  });
 }
 // A separate index keeps the agent's staging area intact for hidden checks.
 function snapshot(cwd: string, ref: string) {

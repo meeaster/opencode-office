@@ -366,7 +366,7 @@ db.run("create table session_part(message_id,type,data)");
 db.run("insert into session_v2 values ('s',NULL)");
 db.run("insert into session_message values ('m','s','assistant',?)",[JSON.stringify({model:{providerID:"paid",id:"a"},cost:${stop ? 0.32 : 0.01},tokens:{input:1,output:0,reasoning:0,cache:{read:0,write:0}}})]);
 db.close();
-const text=prompt.startsWith("Compare")?"\\x60\\x60\\x60json\\n"+JSON.stringify({winner:"none",differences:[],summary:"No difference. Bearer long-secret-pair-sentinel"})+"\\n\\x60\\x60\\x60":prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
+const text=prompt.startsWith("Compare")?"\\x60\\x60\\x60json\\n"+JSON.stringify({winner:"none",differences:[],summary:"No difference. Bearer long-Secret91-pair-sentinel"})+"\\n\\x60\\x60\\x60":prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
 console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         { mode: 0o700 },
       );

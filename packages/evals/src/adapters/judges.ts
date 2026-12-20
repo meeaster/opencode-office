@@ -16,8 +16,17 @@ import type { Expectation, Panel, Trial, Score } from "../core/types.ts";
 import type { providerLimits } from "../core/quota.ts";
 import type { JobWriter, Store } from "./store.ts";
 import type { judgeExecutor } from "./judge-executor.ts";
-function redactField(_key: string, value: unknown) {
-  return typeof value === "string" ? evidence(value) : value;
+function redactField(key: string, value: unknown) {
+  return typeof value === "string" && ["reason", "text", "summary"].includes(key)
+    ? evidence(value)
+    : value;
+}
+function cleanPair(output: string) {
+  const result = parsePairResponse(JSON.parse(judgeJson(output), redactField));
+  for (const finding of result.differences) {
+    finding.text = evidence(finding.text);
+  }
+  return result;
 }
 function judgeJson(output: string) {
   return output
@@ -69,7 +78,7 @@ export function* pendingGrades(
   const spec = store.spec();
   const trials = store.trials();
   const grades = store.grades();
-  const read = (path: string) => evidence(readFileSync(store.path(path), "utf8"));
+  const read = (path: string) => readFileSync(store.path(path), "utf8");
 
   const cases = evalCases(join(office, "evals"), spec.eval);
   for (const task of spec.cases) {
@@ -181,7 +190,7 @@ export async function grade(
   let response: { result: ReturnType<typeof parsePairResponse> } | { scores: Array<Score> };
   try {
     response = pair
-      ? { result: parsePairResponse(JSON.parse(judgeJson(result.output), redactField)) }
+      ? { result: cleanPair(result.output) }
       : { scores: verdict(result.output, unblind, c.expect) };
   } catch (error) {
     const validationError = redact(Error.isError(error) ? error.message : String(error));

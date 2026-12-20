@@ -24,7 +24,7 @@ export async function runChecks(
       id: check.id,
       status: result.timedOut ? "timed_out" : result.exitCode === 0 ? "passed" : "failed",
       wallMs: result.wallMs,
-      output: (evidence(result.stdout) + "\n" + result.stderr).trimEnd().slice(-4096),
+      output: evidence(result.stdout).trimEnd().slice(-4096),
     });
   }
   return results;

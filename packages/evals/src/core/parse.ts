@@ -1,3 +1,4 @@
+import { tokenLike } from "./redact.ts";
 import { failureReasons } from "./types.ts";
 import type {
   SessionTreeMetrics,
@@ -36,8 +37,8 @@ function isId(s: string): s is Id {
 }
 export function id(x: unknown): Id {
   const s = text(x, "id");
-  if (!isId(s)) {
-    fail(`Invalid id: ${s}`);
+  if (!isId(s) || tokenLike(s)) {
+    fail("Invalid id");
   }
   return s;
 }
@@ -306,8 +307,8 @@ function environment(x: unknown): Environment {
 function judge(x: unknown, variant = false): Judge {
   const j = object(x, variant ? "id model agent environment axes" : "id model agent");
   const model = text(j.model, "model");
-  if (!/^[\w.-]+\/[^\s#]+(#[^\s#]+)?$/.test(model)) {
-    fail(`Expected provider/model: ${model}`);
+  if (tokenLike(model) || !/^[\w.-]+\/[^\s#]+(#[^\s#]+)?$/.test(model)) {
+    fail("Expected provider/model");
   }
   return { id: id(j.id), model, agent: j.agent === undefined ? undefined : text(j.agent, "agent") };
 }
