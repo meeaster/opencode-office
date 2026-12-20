@@ -26,58 +26,52 @@ export function ceiling() {
 }
 export function reservePolicy(provider: string) {
   const name = "OFFICE_EVALS_RESERVE_" + provider.toUpperCase().replaceAll("-", "_");
-  const policy = process.env[name] ?? (provider === "opencode-go" ? "none" : "pace");
-  if (policy !== "none" && policy !== "pace") {
-    throw Error("Expected pace or none for " + name);
+  const policy = process.env[name] ?? (provider === "opencode-go" ? "none" : "daily");
+  if (policy !== "none" && policy !== "daily") {
+    throw Error("Expected daily or none for " + name);
   }
   return policy;
 }
 const day = 86_400_000;
-function previousMonth(reset: number) {
-  const start = new Date(reset);
-  const date = start.getUTCDate();
-  start.setUTCDate(1);
-  start.setUTCMonth(start.getUTCMonth() - 1);
-  const last = new Date(reset);
-  last.setUTCDate(0);
-  start.setUTCDate(Math.min(date, last.getUTCDate()));
-  return start.getTime();
-}
 export function allowance(w: WindowReading, now: number, points: number, limit = ceiling()) {
   const reset = w.resetsAt;
+  const required = w.usedPercent + points;
   if (reservePolicy(w.provider) === "none") {
     return {
       rule: "quota",
       ceilingPercent: 100,
       availablePercent: 100 - w.usedPercent,
-      nextFitsAt: w.usedPercent + points <= 100 ? now : reset,
+      nextStepAt: null,
+      nextFitsAt: required <= 100 ? now : reset,
     };
   }
-  const start =
-    reset === null || w.window === "5h"
-      ? null
-      : w.window === "weekly"
-        ? reset - 7 * day
-        : previousMonth(reset);
-  const ceilingPercent =
-    start === null || reset === null
-      ? limit
-      : Math.min(100, Math.max(0, (100 * (now - start)) / (reset - start)));
-  const availablePercent = Math.max(0, ceilingPercent - w.usedPercent);
-  const required = w.usedPercent + points;
-  const nextFitsAt =
-    required <= ceilingPercent
-      ? now
-      : reset === null
-        ? null
-        : start === null
-          ? points <= limit
-            ? reset
-            : null
-          : required < 100
-            ? Math.ceil(start + ((reset - start) * required) / 100)
-            : null;
-  return { rule: start === null ? "flat" : "pace", ceilingPercent, availablePercent, nextFitsAt };
+  if (reset === null || w.window === "5h") {
+    return {
+      rule: "flat",
+      ceilingPercent: limit,
+      availablePercent: Math.max(0, limit - w.usedPercent),
+      nextStepAt: null,
+      nextFitsAt: required <= limit ? now : points <= limit ? reset : null,
+    };
+  }
+  const days = w.window === "weekly" ? 7 : 30;
+  const start = reset - days * day;
+  const k = Math.min(days, Math.max(1, Math.floor((now - start) / day) + 1));
+  const ceilingPercent = (100 * k) / days;
+  const nextStepAt = k < days ? start + k * day : null;
+  // Use the same comparison as admission, including exact fractional boundaries.
+  let fitDay = k;
+  while (fitDay <= days && (100 * fitDay) / days < required) {
+    fitDay++;
+  }
+  const nextFitsAt = fitDay === k ? now : fitDay <= days ? start + (fitDay - 1) * day : null;
+  return {
+    rule: "daily",
+    ceilingPercent,
+    availablePercent: Math.max(0, ceilingPercent - w.usedPercent),
+    nextStepAt,
+    nextFitsAt,
+  };
 }
 export function deltas(samples: Array<Sample>) {
   return samples.flatMap((s, i) =>
@@ -187,6 +181,7 @@ export function headroom(
   });
   return {
     limit,
+    asOf: now,
     providers,
     latest: samples.at(-1) ?? null,
     deltas: changes.filter((d) => d.jobId === samples.at(-1)?.jobId),
@@ -201,7 +196,7 @@ export class ReserveStop extends Error {
 }
 export function admission(room: Room) {
   const projected = new Map<string, number>();
-  return (work: Array<Workload>, commit = true) => {
+  return (work: Array<Workload>, commit = true, now = room.asOf) => {
     const next = new Map(projected);
     for (const item of work) {
       const { model, role, count } = item;
@@ -215,8 +210,9 @@ export function admission(room: Room) {
         const used =
           (next.get(key) ?? w.usedPercent) +
           (rate === null || rate === undefined ? 1 : rate * count);
-        if (used > w.ceilingPercent) {
-          return `${w.rule}: ${model} ${w.window}: ${w.usedPercent}% used, projected ${used.toFixed(2)}% exceeds ${w.ceilingPercent.toFixed(2)}%, nextFitsAt=${allowance(w, Date.now(), used - w.usedPercent, room.limit).nextFitsAt}`;
+        const forecast = allowance(w, now, used - w.usedPercent, room.limit);
+        if (used > forecast.ceilingPercent) {
+          return `${w.rule}: ${model} ${w.window}: ${w.usedPercent}% used, projected ${used.toFixed(2)}% exceeds ${forecast.ceilingPercent.toFixed(2)}%, nextStepAt=${forecast.nextStepAt}, nextFitsAt=${forecast.nextFitsAt}`;
         }
         next.set(key, used);
       }

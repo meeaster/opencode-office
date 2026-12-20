@@ -87,7 +87,7 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
       const updated = provider === "opencode-go" ? await readGo() : savedSignals(root);
       if (
         provider === "opencode-go" &&
-        reservePolicy(provider) === "pace" &&
+        reservePolicy(provider) === "daily" &&
         updated.length !== 3
       ) {
         throw new ReserveStop("Go allowance unavailable");
@@ -104,7 +104,7 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
       );
       const guard = guards.get(key) ?? admission(headroom(current, samples, models, Date.now()));
       guards.set(key, guard);
-      const stop = guard([item]);
+      const stop = guard([item], true, Date.now());
       if (stop) {
         throw new ReserveStop(stop);
       }

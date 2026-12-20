@@ -117,31 +117,59 @@ test("learning excludes rounded, reset, mixed and outside movement; conservative
   expect(headroom([window(68, 60)], jobs, [item], 1001).providers[2].windows).toBeNull();
 });
 
-test("pace lines grant elapsed share, handle calendar boundaries, and forecast the next point", () => {
+test("daily shares roll forward at the reset hour and stop rising on the last day", () => {
   const day = 86_400_000,
-    reset = Date.UTC(2026, 2, 1);
-  const weekly = { ...window(86, 0), window: "weekly" as const, resetsAt: reset };
-  expect(allowance(weekly, reset - day, 1).ceilingPercent).toBeCloseTo(85.714);
-  expect(allowance(weekly, reset - day, 1).nextFitsAt).toBe(reset - 7 * day * 0.13);
-  expect(allowance(weekly, reset - 7 * day, 1)).toMatchObject({
-    ceilingPercent: 0,
-    availablePercent: 0,
-    rule: "pace",
+    start = Date.UTC(2026, 1, 22, 23, 29, 9),
+    reset = start + 7 * day;
+  const weekly = { ...window(8, start), window: "weekly" as const, resetsAt: reset };
+  const first = allowance(weekly, start, 1);
+  expect(first).toMatchObject({ rule: "daily", nextStepAt: start + day, nextFitsAt: start });
+  expect(first.ceilingPercent).toBeCloseTo(14.286);
+  expect(first.availablePercent).toBeCloseTo(6.286);
+  expect(allowance(weekly, start + day - 1, 1).ceilingPercent).toBe(100 / 7);
+  for (const now of [start + day, start + day + 1]) {
+    expect(allowance(weekly, now, 1)).toMatchObject({
+      ceilingPercent: 200 / 7,
+      nextStepAt: start + 2 * day,
+    });
+  }
+  expect(allowance(weekly, reset - day, 1)).toMatchObject({
+    ceilingPercent: 100,
+    nextStepAt: null,
   });
-  expect(allowance({ ...weekly, window: "monthly" }, reset - 14 * day, 1).ceilingPercent).toBe(50);
-  expect(allowance({ ...weekly, resetsAt: null }, reset - day, 1)).toMatchObject({
+  expect(allowance(weekly, start, 92).nextFitsAt).toBe(reset - day);
+  expect(allowance(weekly, start, 93).nextFitsAt).toBeNull();
+  expect(allowance({ ...weekly, window: "monthly" }, reset - 30 * day, 1)).toMatchObject({
+    ceilingPercent: 100 / 30,
+    nextStepAt: reset - 29 * day,
+  });
+  expect(allowance({ ...weekly, window: "monthly" }, reset - 16 * day, 1).ceilingPercent).toBe(50);
+  expect(allowance({ ...weekly, usedPercent: 86, resetsAt: null }, start, 1)).toMatchObject({
     rule: "flat",
     ceilingPercent: 70,
+    nextStepAt: null,
     nextFitsAt: null,
   });
-  expect(allowance({ ...weekly, window: "5h" }, reset - day, 1).nextFitsAt).toBe(reset);
-  expect(
-    admission(headroom([weekly], [], [], reset - day))([
-      { model: "openai/a", role: "vote", count: 1 },
-    ]),
-  ).toContain("pace");
+  expect(allowance({ ...weekly, usedPercent: 86, window: "5h" }, start, 1)).toMatchObject({
+    rule: "flat",
+    ceilingPercent: 70,
+    nextStepAt: null,
+    nextFitsAt: reset,
+  });
 });
-
+test("dispatch refreshes a daily step without forgetting projected work", () => {
+  const day = 86_400_000,
+    start = Date.UTC(2026, 1, 22, 23, 29, 9);
+  const weekly = { ...window(13, start), window: "weekly" as const, resetsAt: start + 7 * day };
+  const report = headroom([weekly], [], [], start);
+  const guard = admission(report),
+    work = [{ model: "openai/a", role: "vote" as const, count: 1 }];
+  expect(guard(work)).toBeNull();
+  expect(guard(work)).toContain("daily:");
+  expect(guard(work)).toContain(`nextFitsAt=${start + day}`);
+  expect(guard(work, true, start + day)).toBeNull();
+  expect(guard(Array(14).fill(work[0]), true, start + day)).toContain("daily:");
+});
 test("Go has no reserve on any window, including just after reset", () => {
   const windows = (["5h", "weekly", "monthly"] as const).map((name) => ({
     ...window(99, 1),

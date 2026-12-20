@@ -255,7 +255,7 @@ fi
     ],
     {
       cwd: office,
-      env: { ...env, OFFICE_EVALS_RESERVE_OPENCODE_GO: "pace", OFFICE_EVALS_ROOM_LIMIT: "10" },
+      env: { ...env, OFFICE_EVALS_RESERVE_OPENCODE_GO: "daily", OFFICE_EVALS_ROOM_LIMIT: "10" },
     },
   );
   expect(stopped.exitCode).toBe(5);
@@ -266,7 +266,7 @@ fi
       expect.objectContaining({
         provider: "opencode-go",
         windows: expect.arrayContaining([
-          expect.objectContaining({ remainingPercent: 90, availablePercent: 90 }),
+          expect.objectContaining({ remainingPercent: 90, availablePercent: 90, nextStepAt: null }),
         ]),
       }),
     ]),

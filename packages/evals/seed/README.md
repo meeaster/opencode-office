@@ -516,7 +516,7 @@ observed per-unit delta including one percentage point for rounding.
 `OFFICE_EVALS_ROOM_LIMIT` sets the flat ceiling (default 70). Plans project consumption across
 requests. At dispatch check each available window, refreshing Go and
 using the latest session signals. Allow one point per request during
-cold start. With Go pacing enabled a missing reading blocks dispatch; providers with no session
+cold start. With daily limits enabled for Go a missing reading blocks dispatch; providers with no session
 signal still rely on quota stops. This is predictive and cannot guarantee
 the limit when counters lag or a request is unusually large. Plan `stops`
 (or stderr for array plans) distinguishes `reserve_stopped` (exit 5)
@@ -533,20 +533,25 @@ contributes no evidence. The job finishes with failure after processing
 independent requests; quota, reserve and budget stops still halt dispatch.
 There is no automatic retry.
 
-D16: Per window, `rule` is `pace` for weekly (7 days) and monthly (previous
-UTC calendar month, clamped to month end), `flat` for 5h or unknown reset.
-`ceilingPercent` is the elapsed percentage for pace, and `availablePercent`
-is the positive remainder above current use. `nextFitsAt` is epoch ms for
-a one-point request; each fit also supplies it for its estimated unit.
-Now means it fits; null means no forecast in this window. A flat window
-may list its reset. Forecasts assume unchanged use. Plans and job
-`lastEvent` identify pace, flat or quota stops.
-
-Each provider exposes `reserve: "pace" | "none"`. Go defaults to none
-(`rule: "quota"`, ceiling 100 on all windows; provider quota still stops).
-Claude and OpenAI default to pace. Override via
+D16: Each provider exposes `reserve: "daily" | "none"`. Go defaults to
+`none` (`rule: "quota"`, ceiling 100; provider quota still stops).
+Claude and OpenAI default to `daily`. Configure both server and CLI with
 `OFFICE_EVALS_RESERVE_OPENCODE_GO`, `OFFICE_EVALS_RESERVE_CLAUDE_AGENT`
-or `OFFICE_EVALS_RESERVE_OPENAI` with `pace` or `none` in both server and CLI.
+or `OFFICE_EVALS_RESERVE_OPENAI` set to `daily` or `none`.
+
+With `rule: "daily"`, a weekly window has 7 days and a monthly window
+has 30. Count 24-hour days from `resetsAt` minus the window length.
+Day k grants `ceilingPercent = 100 × k / days`, starting at day 1.
+Unused shares roll forward. Owner and eval usage both reduce
+`availablePercent = max(0, ceilingPercent − usedPercent)`. Five-hour
+windows and unknown resets use `rule: "flat"` (default 70).
+
+`nextStepAt` is the next increase in this window (epoch ms), null on
+the last day or for flat and quota rules. `nextFitsAt` forecasts a
+one-point request assuming unchanged use; each fit also forecasts its
+estimated unit. Now means it fits, null means no forecast. Flat and quota
+windows may give their reset. Plans and job `lastEvent` identify daily,
+flat or quota stops.
 
 ### Eval definitions
 
