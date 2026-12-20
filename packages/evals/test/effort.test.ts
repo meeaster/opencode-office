@@ -1,3 +1,5 @@
+import { matchups } from "../src/core/quality.ts";
+import { comparisonPlan, link } from "../src/core/pairs.ts";
 import { judgePrices, reviewerPrices } from "../src/core/effort-pricing.ts";
 import { createEvalApi } from "../src/core/web-api.ts";
 import { promptVersion, answerKeyVersion } from "../src/core/blind.ts";
@@ -5,7 +7,7 @@ import { test, expect } from "bun:test";
 import { id, parsePanel, parseSpec } from "../src/core/parse.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { trialKey } from "../src/core/matrix.ts";
-import { evaluateQuestion } from "../src/core/questions.ts";
+import { evaluateQuestion, select } from "../src/core/questions.ts";
 import { planIncrement, planner, questionPlan } from "../src/core/increment.ts";
 import type { RunSnapshot } from "../src/core/audit.ts";
 import type { Trial } from "../src/core/types.ts";
@@ -38,6 +40,7 @@ const spec = parseSpec({
 const catalog = { ...spec, panels: [panel] };
 const base = {
   id: "effort",
+  quality: { version: 2, panel: "p", minShare: 0.7 },
   area: "demo",
   purpose: "choose",
   title: "Effort",
@@ -60,9 +63,6 @@ const base = {
       kind: "reviewer_effort",
       arm: name + "-high",
       against: name + "-medium",
-      extraCases: 2,
-      scoreGain: 0.5,
-      costRatio: 2,
     })),
   },
 };
@@ -133,23 +133,13 @@ function sample(cost = 2, alarm = false): RunSnapshot {
     })),
   };
 }
-test("effort applies the two independent gains and both guards separately per model", () => {
-  const decision = (r: RunSnapshot) =>
-    evaluateQuestion(q, [r], catalog).criteria.map((c) => c.result);
-  expect(decision(sample())).toEqual(["met", "met"]);
-  expect(decision(sample(2.01))).toEqual(["not_met", "not_met"]);
-  expect(decision(sample(2, true))).toEqual(["not_met", "not_met"]);
-  const r = sample();
-  for (const score of r.grades[1].scores) {
-    if (score.trialKey.startsWith("b__")) {
-      for (const d of score.defects ?? []) {
-        d.found = false;
-      }
-    }
+test("scores and costs alone never settle preference", () => {
+  for (const r of [sample(), sample(2.01), sample(2, true)]) {
+    expect(evaluateQuestion(q, [r], catalog).criteria.map((c) => c.result)).toEqual([
+      "insufficient",
+      "insufficient",
+    ]);
   }
-  expect(decision(r)).toEqual(["not_met", "met"]);
-  expect(decision({ ...r, trials: r.trials.slice(1) })).toEqual(["insufficient", "met"]);
-  expect(evaluateQuestion(q, [r], catalog).arms[0].wallMsPerTrial).toBe(123);
 });
 test("reuse priced medium votes, balance groups and charge only missing reps", () => {
   const r = sample();
@@ -220,6 +210,7 @@ function calibrationSample() {
   }));
   const data = {
     ...base,
+    quality: undefined,
     purpose: "calibrate",
     referenceStatus: "draft",
     compare: { by: "judge" },
@@ -376,8 +367,8 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
   const settled = evaluateQuestion(q, [r], catalog);
   expect(settled.decisions[0]).toMatchObject({
     group: "One",
-    verdict: "switch",
-    provisional: false,
+    verdict: "pending",
+    provisional: true,
     reason: { extraDefectCases: 2, costRatio: 2, timeDelta: 0 },
   });
   expect(settled.paired[0].changedCases).toEqual([id("a"), id("b")]);
@@ -467,7 +458,7 @@ test("reviewer coverage excludes stale votes but keeps measured costs and eligib
     bugsCaught: null,
   });
   const matched = evaluateQuestion(q, [r], catalog);
-  expect(matched.paired[0].blockers).toContain("pricing");
+  expect(matched.paired[0].blockers).not.toContain("pricing");
   expect(matched.paired[0].costRatio).toBeNull();
 });
 
@@ -534,4 +525,56 @@ test("review prices use same-case evidence before scaling or averaging", () => {
   });
   expect(quote(anchor, other)(medium, clean)).toMatchObject({ basis: "case-size", usd: 6 });
   expect(quote(anchor, other)(medium, { id: clean.id })).toMatchObject({ basis: "global", usd: 3 });
+});
+
+test("blind preference, not cost or score, settles each model with paired confidence", () => {
+  const r = sample(8);
+  const rows = select(q, [r], catalog);
+  const groups = matchups(q, rows, catalog);
+  const records = groups.flatMap((group) =>
+    group.pairs.map(({ pair, judges }, i) => {
+      const plan = comparisonPlan(pair, judges[0], panel.id, "", 1);
+      const side = plan.unblind.A === link(pair.left) ? ("A" as const) : ("B" as const);
+      return {
+        ...plan,
+        status: "completed" as const,
+        voteId: crypto.randomUUID(),
+        createdAt: 10 + i,
+        sessionId: "fixture",
+        metrics: metrics(0.1),
+        wallMs: 10,
+        result: {
+          preference: side,
+          reasons: "more precise",
+          whatsDifferent: "One specific finding.",
+          differences: [{ text: "finding", presentIn: side, importance: "meaningful" as const }],
+          falseAlarmIndexes: Array<number>(),
+        },
+      };
+    }),
+  );
+  const detail = evaluateQuestion(q, [{ ...r, pairs: records }], catalog);
+  expect(detail.status).toBe("met");
+  expect(detail.quality?.groups[0]).toMatchObject({
+    arm: { share: 1, interval95: [1, 1], differences: { meaningful: 6 } },
+    against: { share: 0 },
+    total: 6,
+  });
+  expect(detail.confidence.value).toBe(100);
+  expect(detail.decisions[0]).toMatchObject({
+    verdict: "switch",
+    reasonCode: "preference",
+    provisional: false,
+  });
+  const flagged = records[0].result;
+  flagged.falseAlarmIndexes.push(0);
+  const bad = evaluateQuestion(q, [{ ...r, pairs: records }], catalog);
+  expect(bad.criteria.map((c) => c.result)).toEqual(["not_met", "met"]);
+  expect(bad.quality?.groups[0].arm.seriousFalseAlarms).toBe(1);
+  expect(bad.confidence.value).toBeLessThan(100);
+  records[0].answerKeyVersion = "stale";
+  const partial = evaluateQuestion(q, [{ ...r, pairs: records }], catalog);
+  expect(partial.criteria[0].result).toBe("insufficient");
+  expect(partial.quality?.groups[0].total).toBe(5);
+  expect(partial.confidence.value).toBe(83);
 });

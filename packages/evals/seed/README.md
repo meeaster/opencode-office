@@ -242,10 +242,7 @@ Never infer findings from score or prose.
 
 `threshold` tests `gte` or `lte`. `compare` also accepts `gt`, a nonnegative
 `margin` and `scope: any_model`. `retain` takes `arm` and `against` and
-checks each model/case/defect caught at least once by the baseline. `rank`
-orders by recall, then fewest false alarms, then score; among those tied on
-the first two measures within `tiePoints` of the highest score, lowest total
-cost wins. Recall averages recorded defect votes; `false_alarms` counts all
+checks each model/case/defect caught at least once by the baseline. Recall averages recorded defect votes; `false_alarms` counts all
 severities per clean review vote, `important_false_alarms` counts only important
 ones. `cost_per_trial` covers subjects, `judge_cost_per_trial` covers judges
 and `total_cost` adds both. Gap estimates use observed rates; overlapping
@@ -355,18 +352,44 @@ If a process disappears without finalizing, the reader shows `stale` after
 60 seconds without a heartbeat. History stays on disk. Subscribe to
 `/api/events` and refetch `/api/jobs` on `jobs` events or `/api/runs` on
 `runs` events. Both streams work before the first run.
+### Preference rules
+
+Register `quality: {version: 2, panel: comparisons, minShare: 0.7}` and
+`settle.minCases` and `settle.minReps` before collecting votes. The comparison
+panel may differ from the independent scoring panel. Use one criterion per
+matchup. A `preference` criterion names `arm` and `against` axis values;
+for `compare.by: skill` also specify the exact `model` including effort.
+For `compare.by: model` register each unordered matchup once. Cross-family
+comparisons exclude judges related to either reviewer. A model must win
+against every rival. Without such a winner the result is inconclusive.
+
+Collect pair judgments separately from the individual scores, including
+when the two reviews came from different runs. This avoids scoring saved
+work twice. Preview all pending comparisons without a cap:
+
+```sh
+office-eval grade --pairwise --question effort,skill,model --judges 'provider/a#medium,other/b#high' --dry-run
+```
+
+Live pair grading needs a budget. `--case` and `--variants` narrow the
+eligible pairs; both variants must be selected. `--seed` selects the draw.
+Identical requests are skipped across questions. `none` counts in the
+denominator. An arm wins only at the registered share with zero unique
+meaningful or critical false alarms attributed to that arm. Judges mark
+unsupported differences by zero-based index in `falseAlarmIndexes`.
+Counts by level are judge annotations. Resample cases, repetitions and
+judge clusters 1,000 times; `interval95` is the preference share percentile
+interval. Confidence is the smaller of verdict stability and coverage.
+Only pairs with the available eligible panel count toward minimum coverage.
+Cost, time and usage are context. Missing provider window measurements
+have null share and an explicit reason.
+
 ### Reviewer effort
 
 Use `compare: {by: variant}` with one `reviewer_effort` criterion per model:
 `arm` and `against` name high and medium variants of the same model and skill.
-Set `extraCases`, `scoreGain` and `costRatio`. Pair equal counts within each
-case, preferring shared runs. Require structured grades from available judges.
-A strict judge majority credits a defect. Count a case once if high catches
-any defect that medium never catches in its paired reviews. Either the extra
-case count or the mean score gain must reach its bar. Both guards apply:
-no increase in important false alarms per clean review, and mean subject
-cost within the ratio. Read each criterion separately. `wall_ms_per_trial`
-is elapsed time per review. The budget planner can buy one model pair at
+Apply the quality rule above to high. Count a defect when a strict majority
+credits it. `wall_ms_per_trial` is elapsed time per review. The budget planner can buy one model pair at
 a time. It reuses graded, current-key cells, charges only missing reviews and
 their votes, and prefers one-review completions. Among equally sized effort
 options it favors the model with fewer completed or planned pairs. Dry runs mark prices for unseen efforts `unobserved`. The `uplift` field

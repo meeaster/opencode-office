@@ -6,12 +6,8 @@ import type { Id } from "./types.ts";
 type Verdict = (rule: Criterion, groups: Map<Id, Array<Row>>) => string | null;
 type Confidence = { value: number; stability: number; coverage: number; reason?: string };
 
-export function compared(rule: Criterion, keys: Set<Id>) {
-  return rule.kind === "rank"
-    ? [...keys]
-    : "against" in rule
-      ? [rule.arm, rule.against]
-      : [rule.arm];
+export function compared(rule: Criterion, _keys: Set<Id>) {
+  return "against" in rule ? [rule.arm, rule.against] : [rule.arm];
 }
 export function sampler() {
   let state = 5_370_206;

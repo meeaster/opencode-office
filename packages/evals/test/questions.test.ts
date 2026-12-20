@@ -329,15 +329,8 @@ test("retain compares defect identities even at equal recall; mixed, not_met and
     criteria: [{ result: "not_met" }, { result: "not_met" }, { result: "not_met" }],
   });
 });
-test("ranking breaks a half-point tie by combined cost and thresholds include judge vote shares", () => {
-  const q = parseQuestion(
-    documentFor([rank, { ...threshold, measure: "total_cost", value: 0.22 }]),
-  );
-  const d = evaluateQuestion(q, [run()], catalog);
-  expect(d.status).toBe("met");
-  expect(d.criteria[0].detail).toContain("Winner: none");
-  const narrow = parseQuestion(documentFor([{ ...rank, tiePoints: 0.49 }]));
-  expect(evaluateQuestion(narrow, [run()], catalog).criteria[0].detail).toContain("Winner: new");
+test("retired cost tie-break rules are rejected", () => {
+  expect(() => parseQuestion(documentFor([rank]))).toThrow();
 });
 test("missing cases, reps, arms and historical votes are priced separately; absent prices remain unknown", () => {
   const q = parseQuestion(raw);
@@ -539,7 +532,7 @@ test("model labels preserve the model version and effort without exposing provid
     model: "openai/gpt-6.3-astra#medium",
     axes: { model: id("astra") },
   }));
-  const q = parseQuestion(documentFor([rank], { compare: { by: "model" } }));
+  const q = parseQuestion(documentFor([threshold], { compare: { by: "model" } }));
   expect(
     evaluateQuestion(q, [{ ...data, spec: { ...spec, variants } }], catalog).arms[0].displayName,
   ).toBe("Astra 6.3 · medium");

@@ -10,6 +10,7 @@ import type { Id, Judge } from "./types.ts";
 import { byJudge } from "./votes.ts";
 
 type Rating = {
+  detail?: string;
   id: Id;
   result: string;
   leaning?: string;
@@ -151,6 +152,7 @@ export function effortData(
   const referenceStatus = q.referenceStatus ?? null;
   const evidenceSetId = hash([
     q.id,
+    q.quality,
     q.selector,
     q.judgePolicy,
     slots.map((j) => [j.model, j.agent]),
@@ -226,24 +228,26 @@ export function effortData(
       throw Error("Missing reviewer coverage");
     }
     const blockers = [
-      ...(missing ? ["coverage"] : []),
+      ...(judge
+        ? missing
+          ? ["coverage"]
+          : []
+        : rating.confidence.coverage < 100
+          ? ["preference coverage"]
+          : []),
       ...(referenceStatus === "draft" ? ["draft"] : []),
-      ...(a.partial || b.partial ? ["pricing"] : []),
+      ...(judge && (a.partial || b.partial) ? ["pricing"] : []),
       ...(judge && !missing && direction === "pending" && reason.driftRatio === null
         ? ["repeats"]
         : []),
     ];
     const reasonCode =
-      reason.costRatio !== null && reason.costRatio > rule.costRatio
+      rule.kind === "judge_effort" && reason.costRatio !== null && reason.costRatio > rule.costRatio
         ? "cost"
         : direction === "pending"
           ? (blockers.find((v) => v !== "draft") ?? "evidence")
           : rule.kind === "reviewer_effort"
-            ? (reason.alarmDelta ?? 0) > 0
-              ? "alarms"
-              : (reason.extraDefectCases ?? 0) >= rule.extraCases
-                ? "defects"
-                : "score"
+            ? "preference"
             : (reason.classificationDelta ?? 0) > 0
               ? "classification"
               : (reason.maeDelta ?? 0) <= -rule.maeGain
@@ -291,7 +295,11 @@ export function effortData(
     verdict: d.chosen ?? "pending",
     draft: d.provisional,
     confidence: d.confidence,
-    reason: d.reason.costRatio === null ? "—" : `${d.reason.costRatio.toFixed(2)}×`,
+    reason: judge
+      ? d.reason.costRatio === null
+        ? "—"
+        : `${d.reason.costRatio.toFixed(2)}×`
+      : (ratings.find((r) => r.id === d.criterionId)?.detail ?? "Pending"),
   }));
   return {
     role,

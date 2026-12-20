@@ -1,8 +1,9 @@
+import { qualityEvidence } from "./quality.ts";
 import { judgePrices, reviewerPrices } from "./effort-pricing.ts";
 import { effortData, evidence } from "./profiles.ts";
 import { calibrate, judgeDecision, judgeMetrics } from "./calibration.ts";
 import type { Calibration } from "./calibration.ts";
-import { pairedReviews, reviewDecision } from "./effort.ts";
+import { pairedReviews } from "./effort.ts";
 import { exhaustedProviders, providerOf } from "./quota.ts";
 import { byJudge, judgeSet, judgeKey, trialVotes, findingsByJudge } from "./votes.ts";
 import type { Vote } from "./votes.ts";
@@ -17,7 +18,12 @@ import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
 import type { Case, Variant, Id, Panel, Score, Trial } from "./types.ts";
 
-export type Catalog = { cases: Array<Case>; variants: Array<Variant>; panels: Array<Panel> };
+export type Catalog = {
+  references?: Map<Id, string>;
+  cases: Array<Case>;
+  variants: Array<Variant>;
+  panels: Array<Panel>;
+};
 export type Row = {
   calibration?: Calibration;
   run: Id;
@@ -162,6 +168,8 @@ function summarize(key: Id, rows: Array<Row>) {
   });
   return {
     key,
+    usageWindowShare: null,
+    usageWindowShareReason: "Provider usage window not captured",
     n: rows.length,
     wallMsPerTrial: mean(rows.map((r) => r.trial.outcome.wallMs)),
     importantFalseAlarmsPerClean: alarms(rows, true),
@@ -224,41 +232,6 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
     const d = judgeDecision(c, groups);
     return d ? result(d.pass, d.detail) : missing;
   }
-  if (c.kind === "rank") {
-    const arms = [...groups].map(([k, rows]) => ({
-      ...summarize(k, rows),
-      cost: measure(rows, "total_cost"),
-    }));
-    if (
-      arms.length < 2 ||
-      arms.some((a) => [a.defectRecall, a.falseAlarmsPerClean, a.score, a.cost].includes(null))
-    ) {
-      return missing;
-    }
-    arms.sort(
-      (a, b) =>
-        Number(b.defectRecall) - Number(a.defectRecall) ||
-        Number(a.falseAlarmsPerClean) - Number(b.falseAlarmsPerClean) ||
-        Number(b.score) - Number(a.score),
-    );
-    const top = arms[0];
-    const tied = arms
-      .filter(
-        (a) =>
-          a.defectRecall === top.defectRecall &&
-          a.falseAlarmsPerClean === top.falseAlarmsPerClean &&
-          Number(top.score) - Number(a.score) <= c.tiePoints,
-      )
-      .sort((a, b) => Number(a.cost) - Number(b.cost));
-    if (tied.length > 1 && tied[0].cost === tied[1].cost) {
-      return result(false, "No unique winner.");
-    }
-    return result(
-      true,
-      `Winner: ${tied[0].key} (${tied.length > 1 ? "cost tie-break" : "quality"}).`,
-      tied[0].key,
-    );
-  }
   const left = groups.get(c.arm) ?? [];
   if (c.kind === "threshold") {
     const value = measure(left, c.measure);
@@ -273,9 +246,8 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
   if (!left.length || !right.length) {
     return missing;
   }
-  if (c.kind === "reviewer_effort") {
-    const decision = reviewDecision(c, groups);
-    return decision ? result(decision.pass, decision.detail) : missing;
+  if (c.kind === "reviewer_effort" || c.kind === "preference") {
+    return missing;
   }
   if (c.kind === "retain") {
     const catches = (rows: Array<Row>) =>
@@ -327,9 +299,7 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
 
 function sufficient(q: Question, rule: Criterion, groups: Map<Id, Array<Row>>, keys: Set<Id>) {
   const required = compared(rule, keys);
-  if (rule.kind === "rank" && required.length < 2) {
-    return false;
-  }
+
   const byArm = required.map((key) => groups.get(key) ?? []);
   const byModel = rule.kind === "compare" && rule.scope === "any_model";
   const models = byModel ? [...new Set(byArm.flat().map((r) => r.model))] : [undefined];
@@ -531,12 +501,6 @@ export function evaluateQuestion(
     if (rule.kind === "retain") {
       required.add("defect_recall");
     }
-    if (rule.kind === "rank") {
-      required.add("score");
-      required.add("false_alarms");
-      required.add("defect_recall");
-      required.add("total_cost");
-    }
   }
   const needsBugs = required.has("defect_recall"),
     needsClean = required.has("false_alarms") || required.has("important_false_alarms");
@@ -611,7 +575,7 @@ export function evaluateQuestion(
       }
     }
   } else {
-    const minArms = rules.some((r) => r.kind === "rank") ? 2 : 1;
+    const minArms = q.quality ? 2 : 1;
     const totalArms = Math.max(keys.size, minArms);
     const missingCases = Math.max(0, minCases - cases.size);
     if (missingCases) {
@@ -718,62 +682,94 @@ export function evaluateQuestion(
   ) {
     gap("Judge pricing is partial.");
   }
-  const { criteria: ratings, overall } = confidence(q, paired, keys, (rule, sample) => {
-    const { result, winner } = check(rule, sample);
-    return result === "insufficient" ? null : (winner ?? result);
-  });
-  const criteria = rules.map((rule, i) => {
-    const { id, text, result, detail: raw, winner } = check(rule, groups);
-    const named =
-      winner && q.compare.by === "model" ? arms.find((a) => a.key === winner) : undefined;
-    const detail = named ? raw.replace(named.key, () => named.displayName) : raw;
-    const item = { id, text, result, detail, confidence: ratings[i] };
-    if (!sufficient(q, rule, groups, keys)) {
-      if (!gaps.length) {
-        gap(`Need ${minCases} matched cases × ${minReps} reps for ${rule.id}.`);
+  const quality = qualityEvidence(q, reviews, catalog, snapshots);
+  const { criteria: ratings, overall } =
+    (quality
+      ? { criteria: quality.criteria.map((c) => c.confidence), overall: quality.overall }
+      : null) ??
+    confidence(q, paired, keys, (rule, sample) => {
+      const { result, winner } = check(rule, sample);
+      return result === "insufficient" ? null : (winner ?? result);
+    });
+  const criteria =
+    quality?.criteria ??
+    rules.map((rule, i) => {
+      const { id, text, result, detail: raw, winner } = check(rule, groups);
+      const named =
+        winner && q.compare.by === "model" ? arms.find((a) => a.key === winner) : undefined;
+      const detail = named ? raw.replace(named.key, () => named.displayName) : raw;
+      const item = { id, text, result, detail, confidence: ratings[i] };
+      if (!sufficient(q, rule, groups, keys)) {
+        if (!gaps.length) {
+          gap(`Need ${minCases} matched cases × ${minReps} reps for ${rule.id}.`);
+        }
+        if (item.result === "insufficient") {
+          return item;
+        }
+        return {
+          ...item,
+          result: "insufficient" as const,
+          leaning: item.result === "met" ? ("toward_met" as const) : ("toward_not_met" as const),
+        };
       }
-      if (item.result === "insufficient") {
-        return item;
+      const costMeasure = "measure" in rule ? rule.measure : undefined;
+      if (
+        (partialSubject && (costMeasure === "total_cost" || costMeasure === "cost_per_trial")) ||
+        (partialJudge && (costMeasure === "total_cost" || costMeasure === "judge_cost_per_trial"))
+      ) {
+        return {
+          ...item,
+          result: "insufficient" as const,
+          detail: "Incomplete pricing. " + item.detail,
+        };
       }
-      return {
-        ...item,
-        result: "insufficient" as const,
-        leaning: item.result === "met" ? ("toward_met" as const) : ("toward_not_met" as const),
-      };
+      if (item.result === "insufficient" && !gaps.length) {
+        gap(`Missing matched evidence: ${rule.id}.`);
+      }
+      return item;
+    });
+  if (quality) {
+    const pairPrice = judgePrices(history);
+    for (const g of quality.groups) {
+      if (g.rating.result === "insufficient") {
+        const prices = g.pairs.flatMap((p) =>
+          p.missing.map((j) => pairPrice(j.model, 2, true)?.usd),
+        );
+        gap(
+          `${g.id}: need ${minCases} cases × ${minReps} fully judged pairs; ${prices.length} missing judge requests on existing pairs.`,
+          prices.length ? 1 : 0,
+          prices.includes(undefined) ? null : prices.reduce<number>((n, p) => n + (p ?? 0), 0),
+          "unknown",
+        );
+      }
     }
-    const costMeasure =
-      rule.kind === "rank" ? "total_cost" : "measure" in rule ? rule.measure : undefined;
-    if (
-      (partialSubject && (costMeasure === "total_cost" || costMeasure === "cost_per_trial")) ||
-      (partialJudge && (costMeasure === "total_cost" || costMeasure === "judge_cost_per_trial"))
-    ) {
-      return {
-        ...item,
-        result: "insufficient" as const,
-        detail: "Incomplete pricing. " + item.detail,
-      };
-    }
-    if (item.result === "insufficient" && !gaps.length) {
-      gap(`Missing matched evidence: ${rule.id}.`);
-    }
-    return item;
-  });
-  if (effort.length && !gaps.length && criteria.some((c) => c.result === "insufficient")) {
-    gap("Need priced, structured pairs on defect and clean cases.");
   }
   const status = q.conclusion
     ? "answered"
-    : gaps.length
+    : (quality ? criteria.some((c) => c.result === "insufficient") : gaps.length)
       ? "insufficient"
-      : criteria.every((c) => c.result === "met")
-        ? "met"
-        : criteria.every((c) => c.result === "not_met")
-          ? "not_met"
-          : "mixed";
-  const directions = new Set(criteria.flatMap((c) => ("leaning" in c ? [c.leaning] : [])));
+      : quality && q.compare.by === "model"
+        ? quality.winner
+          ? "met"
+          : "not_met"
+        : criteria.every((c) => c.result === "met")
+          ? "met"
+          : criteria.every((c) => c.result === "not_met")
+            ? "not_met"
+            : "mixed";
+  const directions = new Set(
+    criteria.flatMap((c) => ("leaning" in c && c.leaning ? [c.leaning] : [])),
+  );
   const leaning =
     directions.size > 1 ? ("mixed" as const) : (directions.values().next().value ?? null);
-  const headline = q.conclusion ?? gaps[0]?.text ?? criteria.map((c) => c.detail).join("; ");
+  const headline =
+    q.conclusion ??
+    (quality
+      ? quality.winner
+        ? `Quality leader: ${quality.winner}`
+        : quality.criteria.map((c) => c.detail).join("; ")
+      : gaps[0]?.text) ??
+    criteria.map((c) => c.detail).join("; ");
   return {
     ...effortData(
       q,
@@ -785,6 +781,7 @@ export function evaluateQuestion(
       arms,
       new Map(coverage.map((c) => [c.rule.id, c.need])),
     ),
+    quality,
     evidence: evidence(rows),
     leaning,
     referencedReviews: calibration
@@ -830,6 +827,8 @@ export function summary(d: QuestionDetail) {
     role: d.role,
     referenceSetId: d.referenceSetId,
     referenceStatus: d.referenceStatus,
+    ruleVersion: d.quality?.version,
+    qualityWinner: d.quality?.winner,
     decisions: d.decisions,
     groups: d.groups,
     leaning: d.leaning,

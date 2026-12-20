@@ -76,30 +76,3 @@ export function extraDefects(a: Map<Id, Set<Id>>, b: Map<Id, Set<Id>>) {
     [...found].some((d) => !b.get(key)?.has(d)) ? [key] : [],
   );
 }
-export function reviewDecision(rule: Rule, groups: Map<Id, Array<Row>>) {
-  const a = reviewStats(groups.get(rule.arm) ?? []),
-    b = reviewStats(groups.get(rule.against) ?? []);
-  if (
-    a.score === null ||
-    b.score === null ||
-    a.cost === null ||
-    b.cost === null ||
-    b.cost <= 0 ||
-    a.alarms === null ||
-    b.alarms === null ||
-    !a.found.size ||
-    !b.found.size
-  ) {
-    return null;
-  }
-  const extraCases = extraDefects(a.found, b.found).length;
-  const delta = a.score - b.score;
-  const pass =
-    (extraCases >= rule.extraCases || delta + 1e-10 >= rule.scoreGain) &&
-    a.alarms <= b.alarms &&
-    a.cost <= b.cost * rule.costRatio;
-  return {
-    pass,
-    detail: `${extraCases} extra defect cases; score Δ ${delta.toFixed(2)}; important alarms/clean ${a.alarms.toFixed(2)} vs ${b.alarms.toFixed(2)}; cost ${(a.cost / b.cost).toFixed(2)}×.`,
-  };
-}

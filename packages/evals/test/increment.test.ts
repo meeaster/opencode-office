@@ -430,7 +430,7 @@ console.error("HTTP 429");`,
   },
 );
 
-test("the limiting alarm criterion outranks cheaper defects, including for ranking and provisional controls", () => {
+test("the limiting alarm criterion outranks cheaper defects, including provisional controls", () => {
   const cases = catalog.cases.map((c) => ({
     ...c,
     expect:
@@ -457,10 +457,8 @@ test("the limiting alarm criterion outranks cheaper defects, including for ranki
   const alarms = parseQuestion(
     raw.replace("measure: score", "measure: false_alarms").replace("op: gt", "op: lte"),
   );
-  const rank = parseQuestion(
-    raw.replace(/- \{id: score.*$/m, "- {id: rank, kind: rank, text: Winner, tiePoints: 0.5}"),
-  );
-  for (const q of [alarms, rank]) {
+  {
+    const q = alarms;
     const suite = { questions: [q], catalog: { ...catalog, cases } };
     const plan = planIncrement([suite], [graded], {}, 1);
     expect(plan.groups.map((g) => g.caseId)).toEqual([id("big")]);

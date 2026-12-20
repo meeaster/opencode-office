@@ -146,13 +146,6 @@ function bindingCases(q: Question, detail: QuestionDetail) {
   if (!rule) {
     throw Error("Missing limiting criterion");
   }
-  if (rule.kind === "rank") {
-    const clean = detail.arms.some((a) => a.falseAlarmsPerClean === null);
-    const defects = detail.arms.some((a) => a.defectRecall === null);
-    if (clean !== defects) {
-      return clean ? "clean" : "defects";
-    }
-  }
   if (rule.kind === "retain" || ("measure" in rule && rule.measure === "defect_recall")) {
     return "defects";
   }
@@ -190,7 +183,7 @@ function opportunities(input: SuiteInput, work: Planner) {
           c.kind === "judge_effort" ||
           c.kind === "reviewer_effort" ||
           c.kind === "retain" ||
-          c.kind === "rank" ||
+          c.kind === "preference" ||
           c.measure.includes("alarm") ||
           c.measure === "defect_recall",
       );
@@ -199,7 +192,7 @@ function opportunities(input: SuiteInput, work: Planner) {
     }
     const rows = select(q, runs, catalog);
     const effort = q.settle.criteria.some((c) => c.kind === "reviewer_effort");
-    const saturated = wantsFindings && !effort ? saturatedCases(rows) : new Set<Id>();
+    const saturated = wantsFindings && !q.quality ? saturatedCases(rows) : new Set<Id>();
     const usable = rows.filter((r) =>
       panels.every((key) => {
         const panel = catalog.panels.find((p) => p.id === key);

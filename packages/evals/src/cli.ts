@@ -1,3 +1,6 @@
+import { comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
+import { matchups } from "./core/quality.ts";
+import { select } from "./core/questions.ts";
 import { pricingContext } from "./adapters/pricing.ts";
 import type { PendingGrade } from "./adapters/judges.ts";
 import { BudgetStop, spendingLimit, planner, questionPlan } from "./core/increment.ts";
@@ -28,6 +31,7 @@ let job: JobWriter | undefined;
 const help = `office-eval validate <suite> [--variants v1,v2] [--panel name]
 office-eval run [suite] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--budget USD] [--dry-run]
+office-eval grade --pairwise --question id,... [--judges provider/model#effort,...] [--budget USD] [--dry-run]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]
@@ -279,6 +283,7 @@ async function main() {
       suite: { type: "string" },
       runs: { type: "string" },
       judges: { type: "string" },
+      pairwise: { type: "boolean" },
       panel: { type: "string" },
       case: { type: "string" },
       reps: { type: "string" },
@@ -303,7 +308,9 @@ async function main() {
       o.resume !== undefined
         ? "resume case variants budget concurrency timeout dry-run"
         : "question variants reps case judges budget concurrency timeout dry-run",
-    grade: "panel judges case variants budget process-ref seed dry-run",
+    grade: o.pairwise
+      ? "pairwise question judges case variants budget seed dry-run"
+      : "panel judges case variants budget process-ref seed dry-run",
     report: "panel format promote",
     audit: "suite runs format",
     serve: "host port base-path web-dir",
@@ -322,7 +329,9 @@ async function main() {
     (command === "run"
       ? o.resume !== undefined && target !== undefined
       : command !== "questions" &&
-        (command === "serve" || command === "audit" ? target !== undefined : !target))
+        (command === "serve" || command === "audit" || (command === "grade" && o.pairwise)
+          ? target !== undefined
+          : !target))
   ) {
     throw Error(help);
   }
@@ -424,22 +433,121 @@ async function main() {
       : byQuestion || process.env.OFFICE_EVALS_INCREMENT_BUDGET !== undefined
         ? Number(process.env.OFFICE_EVALS_INCREMENT_BUDGET ?? 2)
         : null;
-  const work = planner(
-    command === "validate" ? [] : loadRuns(root, listRuns(root)),
-    command === "validate" ? {} : pricingContext().pricing,
-    budget,
-    {
-      caseId,
-      variants: selected,
-      judges,
-      reps,
-    },
-  );
+  const history = command === "validate" ? [] : loadRuns(root, listRuns(root));
+  const work = planner(history, command === "validate" ? {} : pricingContext().pricing, budget, {
+    caseId,
+    variants: selected,
+    judges,
+    reps,
+  });
   if (byQuestion) {
     if (!suites.length) {
       throw Error("No matching questions");
     }
     return execute(questionBatches(suites, work, timeout), budget, dry, concurrency);
+  }
+  if (command === "grade" && o.pairwise) {
+    if (!o.question || (!dry && budget === null)) {
+      throw Error("Pair grading requires --question and a live --budget");
+    }
+    const draw = Number(o.seed ?? 1);
+    if (!Number.isSafeInteger(draw)) {
+      throw Error("Expected integer seed");
+    }
+    const seen = new Set(
+      history
+        .flatMap((r) => r.pairs ?? [])
+        .filter((p) => p.status === "completed")
+        .map(pairKey),
+    );
+    const batches: Array<Batch> = [];
+    const requests = [];
+    for (const { questions, catalog } of questionInputs(
+      root,
+      unique(o.question.split(",").map(id), (v) => v),
+    )) {
+      for (const q of questions) {
+        if (!q.quality) {
+          throw Error("Expected a preference question");
+        }
+        const groups = matchups(q, select(q, history, catalog), catalog);
+        for (const { rule, panel: value, reference, pairs } of groups) {
+          for (const { pair, judges: members } of pairs) {
+            const { left, right } = pair;
+            if (
+              !work.task(left.task.id) ||
+              (selected && ![left, right].every((r) => selected.includes(r.trial.variantId)))
+            ) {
+              continue;
+            }
+            const planned = members.filter(work.judge).flatMap((judge) => {
+              const plan = comparisonPlan(pair, judge, value.id, reference, draw);
+              const key = pairKey(plan);
+              if (seen.has(key)) {
+                return [];
+              }
+              seen.add(key);
+              const pairPrompt = comparisonPrompt(pair, plan, (row) => {
+                const t = row.trial.outcome;
+                if (t.status !== "completed") {
+                  throw Error("Missing review");
+                }
+                const read = (path: string) =>
+                  readFileSync(store(root, row.run).path(path), "utf8");
+                return {
+                  output: read(t.outputPath),
+                  diff: t.diffPath ? read(t.diffPath) : undefined,
+                };
+              });
+              return [{ plan, pairPrompt, c: left.task }];
+            });
+            const pending = work.requests(q.selector.suite, planned);
+            if (!pending.length) {
+              continue;
+            }
+            const spec = store(root, left.run).spec();
+            const estUsd = pending.some((p) => p.usd === null)
+              ? null
+              : pending.reduce((n, p) => n + (p.usd ?? 0), 0);
+            batches.push({
+              spec: { ...spec, cells: [], questions: [q.id], timeout },
+              existing: left.run,
+              prices: new Map(),
+              pending,
+              estUsd,
+              panels: [{ value, reference, charges: [] }],
+            });
+            requests.push({
+              question: q.id,
+              group: rule.id,
+              caseId: left.task.id,
+              left: link(left),
+              right: link(right),
+              estUsd,
+              judges: pending.map((p) => ({
+                model: p.plan.judge.model,
+                estimate: p.estimate,
+                key: pairKey(p.plan),
+              })),
+            });
+          }
+        }
+      }
+    }
+    print(
+      JSON.stringify(
+        {
+          budget,
+          estUsd: work.total,
+          pairs: requests.length,
+          votes: requests.reduce((sum, r) => sum + r.judges.length, 0),
+          requests,
+        },
+        null,
+        2,
+      ),
+    );
+    return execute(batches, budget, dry, 1);
   }
   if (command === "grade") {
     const runId = id(target),

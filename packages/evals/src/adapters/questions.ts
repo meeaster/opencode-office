@@ -28,9 +28,16 @@ export function questions(root: string, target?: Id) {
 function inputs(root: string, selected: Array<Question>) {
   const variants = definitions(join(root, "variants"), parseVariant);
   const panels = definitions(join(root, "panels"), parsePanel);
+  const references = new Map(
+    panels.flatMap((p) =>
+      p.processReference && selected.some((q) => q.quality?.panel === p.id)
+        ? [[p.id, readFileSync(join(root, p.processReference), "utf8")] as const]
+        : [],
+    ),
+  );
   return [...Map.groupBy(selected, (q) => q.selector.suite)].map(([suite, group]) => ({
     questions: group,
-    catalog: { variants, panels, cases: suiteCases(root, suite) },
+    catalog: { variants, panels, references, cases: suiteCases(root, suite) },
   }));
 }
 export function questionInputs(root: string, ids: Array<Id>, suite?: Id) {
@@ -78,7 +85,9 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
   return inputs(root, selected).flatMap(({ questions: group, catalog }) =>
     group.map((q) => {
       const fingerprint = cache
-        ? new Bun.CryptoHasher("sha256").update(JSON.stringify([q, runs, catalog])).digest("hex")
+        ? new Bun.CryptoHasher("sha256")
+            .update(JSON.stringify([q, runs, catalog, [...catalog.references]]))
+            .digest("hex")
         : "";
       const prior = cache?.get(q.id);
       const detail =

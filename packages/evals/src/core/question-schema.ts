@@ -55,9 +55,6 @@ type Criterion = { id: Id; text: string } & (
       kind: "reviewer_effort";
       arm: Id;
       against: Id;
-      extraCases: number;
-      scoreGain: number;
-      costRatio: number;
     }
   | {
       kind: "judge_effort";
@@ -68,7 +65,7 @@ type Criterion = { id: Id; text: string } & (
       costRatio: number;
     }
   | { kind: "retain"; arm: Id; against: Id }
-  | { kind: "rank"; tiePoints: number }
+  | { kind: "preference"; arm: Id; against: Id; model?: string }
 );
 function choice<T extends string>(value: unknown, options: ReadonlyArray<T>): T {
   const match = options.find((o) => o === value);
@@ -97,9 +94,6 @@ function criterion(x: unknown): Criterion {
   const c = object(x);
   const base = { id: id(c.id), text: text(c.text, "criterion") };
   switch (c.kind) {
-    case "rank":
-      object(c, "id text kind tiePoints");
-      return { ...base, kind: c.kind, tiePoints: amount(c.tiePoints) };
     case "threshold":
       object(c, "id text kind arm measure op value");
       return {
@@ -111,6 +105,7 @@ function criterion(x: unknown): Criterion {
         value: amount(c.value),
       };
     case "judge_effort":
+    case "preference":
     case "reviewer_effort":
     case "retain":
     case "compare": {
@@ -128,15 +123,17 @@ function criterion(x: unknown): Criterion {
           costRatio: amount(c.costRatio),
         };
       }
-      if (c.kind === "reviewer_effort") {
-        object(c, "id text kind arm against extraCases scoreGain costRatio");
+      if (c.kind === "preference") {
+        object(c, "id text kind arm against model");
         return {
           ...pair,
           kind: c.kind,
-          extraCases: positive(c.extraCases, "extraCases"),
-          scoreGain: amount(c.scoreGain),
-          costRatio: amount(c.costRatio),
+          model: c.model === undefined ? undefined : text(c.model, "model"),
         };
+      }
+      if (c.kind === "reviewer_effort") {
+        object(c, "id text kind arm against");
+        return { ...pair, kind: c.kind };
       }
       if (c.kind === "retain") {
         object(c, "id text kind arm against");
@@ -164,7 +161,7 @@ export function parseQuestion(raw: string) {
   return yaml(parts[1], (value) => {
     const q = object(
       value,
-      "id title area purpose decision selector compare measures settle budget conclusion judgePolicy references referenceStatus",
+      "id title area purpose decision selector compare measures settle budget conclusion judgePolicy references referenceStatus quality",
     );
     const s = object(q.selector, "suite cases variants panel size changeKind");
     const range = s.size === undefined ? undefined : object(s.size, "min max");
@@ -187,6 +184,32 @@ export function parseQuestion(raw: string) {
       throw new InputError("Too few selected cases for minCases");
     }
     const criteria = items(settle.criteria, criterion, (v) => v.id);
+    const pairwise = criteria.filter(
+      (v) => v.kind === "preference" || v.kind === "reviewer_effort",
+    );
+    const config = q.quality === undefined ? null : object(q.quality, "version panel minShare");
+    const quality = config
+      ? {
+          version: positive(config.version, "rule version"),
+          panel: id(config.panel),
+          minShare: amount(config.minShare),
+        }
+      : null;
+    if (
+      quality
+        ? quality.minShare <= 0.5 || quality.minShare > 1 || pairwise.length !== criteria.length
+        : pairwise.length > 0
+    ) {
+      throw new InputError("Expected a versioned majority preference rule");
+    }
+    for (const rule of pairwise) {
+      if (
+        rule.kind === "preference" &&
+        !((c.by === "model" && !rule.model) || (c.by === "skill" && rule.model))
+      ) {
+        throw new InputError("Expected skill within one model or a model matchup");
+      }
+    }
     const judge = c.by === "judge";
     if (
       criteria.some((v) => (v.kind === "judge_effort") !== judge) ||
@@ -218,6 +241,7 @@ export function parseQuestion(raw: string) {
       );
     }
     return {
+      quality,
       id: id(q.id),
       judgePolicy: choice(q.judgePolicy === undefined ? "all" : q.judgePolicy, [
         "all",
