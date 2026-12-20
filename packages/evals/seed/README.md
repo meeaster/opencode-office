@@ -522,3 +522,8 @@ the limit when counters lag or a request is unusually large. Plan `stops`
 (or stderr for array plans) distinguishes `reserve_stopped` (exit 5)
 from `quota_exhausted` (exit 3 on live exhaustion). Dollar budget stops
 remain exit 4. Completed work is retained.
+To exclude an already attempted pair request with no usable verdict, pass
+`--skip-keys` with the comma-separated exact judge request keys from the
+original pair plan. An unmatched exclusion aborts before dispatch. Always
+deduct previous spending from the remaining budget. Both judge formats
+accept a JSON code fence around the response.

@@ -35,7 +35,7 @@ let job: JobWriter | undefined;
 const help = `office-eval validate <suite> [--variants v1,v2] [--panel name]
 office-eval run [suite] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--budget USD] [--dry-run]
-office-eval grade --pairwise --question id,... [--judges provider/model#effort,...] [--budget USD] [--dry-run]
+office-eval grade --pairwise --question id,... [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]
@@ -314,6 +314,7 @@ async function main() {
       "dry-run": { type: "boolean" },
       resume: { type: "string" },
       "process-ref": { type: "string" },
+      "skip-keys": { type: "string" },
       seed: { type: "string" },
       format: { type: "string" },
       promote: { type: "boolean" },
@@ -333,7 +334,7 @@ async function main() {
         ? "resume case variants budget concurrency timeout dry-run"
         : "question variants reps case judges budget concurrency timeout dry-run",
     grade: o.pairwise
-      ? "pairwise question judges case variants budget seed dry-run"
+      ? "pairwise question judges case variants budget seed skip-keys dry-run"
       : "panel judges case variants budget process-ref seed dry-run",
     report: "panel format promote",
     audit: "suite runs format",
@@ -516,6 +517,7 @@ async function main() {
         .filter((p) => p.status === "completed")
         .map(pairKey),
     );
+    const skip = new Set(o["skip-keys"]?.split(",") ?? []);
     const batches: Array<Batch> = [];
     const requests = [];
     for (const { questions, catalog } of questionInputs(
@@ -539,7 +541,7 @@ async function main() {
             const planned = members.filter(work.judge).flatMap((judge) => {
               const plan = comparisonPlan(pair, judge, value.id, reference, draw);
               const key = pairKey(plan);
-              if (seen.has(key)) {
+              if (skip.delete(key) || seen.has(key)) {
                 return [];
               }
               seen.add(key);
@@ -589,6 +591,9 @@ async function main() {
           }
         }
       }
+    }
+    if (skip.size) {
+      throw Error("Unmatched pair request exclusion");
     }
     print(
       JSON.stringify(

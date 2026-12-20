@@ -14,17 +14,18 @@ import type { Expectation, Panel, Trial, Score } from "../core/types.ts";
 import type { providerLimits } from "../core/quota.ts";
 import type { JobWriter, Store } from "./store.ts";
 import { invoke } from "./opencode.ts";
+function judgeJson(output: string) {
+  return output
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "");
+}
 export function verdict(
   output: string,
   map: Record<string, string>,
   expect?: Expectation,
 ): Array<Score> {
-  const scores: unknown = JSON.parse(
-    output
-      .trim()
-      .replace(/^```(?:json)?\s*/, "")
-      .replace(/\s*```$/, ""),
-  );
+  const scores: unknown = JSON.parse(judgeJson(output));
   const remaining = new Set(Object.keys(map));
   if (!Array.isArray(scores) || scores.length !== remaining.size) {
     throw Error("Expected one score per candidate");
@@ -178,7 +179,7 @@ export async function grade(
             ...completed,
             createdAt: Date.now(),
             voteId: crypto.randomUUID(),
-            result: pairVerdict(JSON.parse(result.output)),
+            result: pairVerdict(JSON.parse(judgeJson(result.output))),
           });
         } else {
           store.saveGrade({ ...completed, scores: verdict(result.output, unblind, c.expect) });

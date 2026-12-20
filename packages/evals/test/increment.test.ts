@@ -329,7 +329,7 @@ db.run("create table session_part(message_id,type,data)");
 db.run("insert into session_v2 values ('s',NULL)");
 db.run("insert into session_message values ('m','s','assistant',?)",[JSON.stringify({model:{providerID:"paid",id:"a"},cost:${stop ? 0.25 : 0.01},tokens:{input:1,output:0,reasoning:0,cache:{read:0,write:0}}})]);
 db.close();
-const text=prompt.startsWith("Compare")?JSON.stringify({preference:"none",differences:[],falseAlarmIndexes:[],reasons:"same",whatsDifferent:"No difference."}):prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
+const text=prompt.startsWith("Compare")?"\\x60\\x60\\x60json\\n"+JSON.stringify({preference:"none",differences:[],falseAlarmIndexes:[],reasons:"same",whatsDifferent:"No difference."})+"\\n\\x60\\x60\\x60":prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
 console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         { mode: 0o700 },
       );
@@ -436,6 +436,20 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         pairs: 1,
         votes: 1,
       });
+      const preview: { requests: Array<{ judges: Array<{ key: string }> }> } = JSON.parse(
+        cli(...compare, "--dry-run").stdout.toString(),
+      );
+      expect(
+        JSON.parse(
+          cli(
+            ...compare,
+            "--skip-keys",
+            preview.requests[0].judges[0].key,
+            "--dry-run",
+          ).stdout.toString(),
+        ),
+      ).toMatchObject({ votes: 0 });
+      expect(cli(...compare, "--skip-keys", "typo", "--dry-run").exitCode).toBe(1);
       expect(cli(...compare).exitCode).toBe(0);
       expect(created.pairs()).toMatchObject([
         { status: "completed", result: { preference: "none" } },
