@@ -143,7 +143,11 @@ test("cold arms use measured tokens at their own rate; unknown prices never prod
     },
   };
   const plan = planIncrement([cold], [snapshot], { "paid/c": { input: 500 } }, 1);
-  expect(plan.groups[0].cells[1].subject).toEqual({ source: "repriced", usd: 0.5 });
+  expect(plan.groups[0]).toMatchObject({
+    caseId: "done",
+    estUsd: 0.52,
+    cells: [{ variantId: "a", subject: { source: "repriced", usd: 0.5 } }],
+  });
   expect(planIncrement([cold], [snapshot], {}, 2).cells).toBe(0);
 });
 test("next reps reserve planned and recorded indexes independently and resume exactly the snapshot", () => {

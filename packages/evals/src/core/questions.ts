@@ -526,14 +526,25 @@ export function evaluateQuestion(
       ) {
         throw Error("Expected same-model high and medium arms with matching skill");
       }
-      const counts = [...Map.groupBy(groups.get(rule.arm) ?? [], (r) => r.task.id).values()]
-        .map((items) => Math.min(minReps, items.length))
+      const existing = ready.filter(
+        (r) =>
+          [high, medium].some((v) => r.key === v.id && r.model === v.model) &&
+          r.votes.length &&
+          r.votes.every((v) => recorded(r, v.score)),
+      );
+      const counts = [...Map.groupBy(existing, (r) => r.task.id).values()]
+        .map((items) =>
+          [rule.arm, rule.against].reduce(
+            (sum, key) => sum + Math.min(minReps, items.filter((r) => r.key === key).length),
+            0,
+          ),
+        )
         .sort((a, b) => b - a);
-      const need = minCases * minReps - counts.slice(0, minCases).reduce((a, b) => a + b, 0);
+      const need = 2 * minCases * minReps - counts.slice(0, minCases).reduce((a, b) => a + b, 0);
       if (need) {
         gap(
-          `${rule.id}: need ${need} more paired reviews across ${minCases} cases.`,
-          need * 2,
+          `${rule.id}: need ${need} more reviews to complete pairs across ${minCases} cases.`,
+          need,
           subject === null || vote === null ? null : subject + vote * roster.length,
         );
       }

@@ -338,7 +338,9 @@ case count or the mean score gain must reach its bar. Both guards apply:
 no increase in important false alarms per clean review, and mean subject
 cost within the ratio. Read each criterion separately. `wall_ms_per_trial`
 is elapsed time per review. The budget planner can buy one model pair at
-a time. Prices labeled `sibling` use observed costs for another effort of the
+a time. It reuses graded, current-key cells, charges only missing reviews and
+their votes, and prefers one-review completions. Among equally sized effort
+options it favors the model with fewer completed or planned pairs. Prices labeled `sibling` use observed costs for another effort of the
 same model and skill until that arm has history.
 
 ### Judge effort

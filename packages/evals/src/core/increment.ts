@@ -200,12 +200,15 @@ function opportunities(
       if (!includesCase(q, task) || !variants.length) {
         return [];
       }
-      const count = Math.min(
-        ...variants.map(
-          (v) => usable.filter((r) => r.task.id === task.id && r.trial.variantId === v.id).length,
-        ),
+      const have = new Map(
+        variants.map((v) => [
+          v.id,
+          usable.filter(
+            (r) => r.task.id === task.id && r.trial.variantId === v.id && r.model === v.model,
+          ).length,
+        ]),
       );
-      return [{ task, count }];
+      return [{ task, count: Math.min(...have.values()), have }];
     });
     const binding = effort
       ? "all"
@@ -223,6 +226,8 @@ function opportunities(
         variants,
         panels,
         counts,
+        effort,
+        coverage: counts.reduce((sum, c) => sum + Math.min(c.count, q.settle.minReps), 0),
         seen: new Set(rows.map((r) => r.task.id)),
         saturated,
         binding,
@@ -232,6 +237,7 @@ function opportunities(
   });
   const options: Array<{
     bundle: Bundle;
+    chain: string;
     shared: number;
     closing: number;
     binding: number;
@@ -256,73 +262,99 @@ function opportunities(
     ) {
       continue;
     }
-    const variants = catalog.variants.filter((v) => involved.some((a) => a.variants.includes(v)));
-    const cells: Array<PlannedCell> = [];
-    const judges: Bundle["judges"] = [];
-    let missing = false;
-    for (const variant of variants) {
-      const subject = costs.subject(variant, task);
-      if (!subject || subject.usd <= 0) {
-        missing = true;
-        break;
-      }
-      cells.push({
-        caseId: task.id,
-        variantId: variant.id,
-        model: variant.model,
-        rep: next(task.id, variant.id),
-        questions: involved.flatMap((a) => (a.variants.includes(variant) ? [a.q.id] : [])),
-        subject,
-      });
-    }
-    const requests = new Set<string>();
-    for (const key of new Set(involved.flatMap((a) => a.panels))) {
-      const panel = catalog.panels.find((p) => p.id === key);
-      if (!panel) {
-        missing = true;
-        break;
-      }
-      const ids = variants.flatMap((v) =>
-        involved.some((a) => a.panels.includes(key) && a.variants.includes(v)) ? [v.id] : [],
-      );
-      for (const [index, judge] of panel.judges.entries()) {
-        if (!available(judge)) {
-          continue;
-        }
-        const request = JSON.stringify([
-          judgeKey(judge),
-          judge.seedOffset ?? index,
-          panel.processReference,
-          ids,
-        ]);
-        if (requests.has(request)) {
-          continue;
-        }
-        requests.add(request);
-        const vote = costs.vote(judge.model);
-        if (vote === null || vote <= 0) {
-          missing = true;
-          break;
-        }
-        judges.push({ panel: key, judge: judge.id, variants: ids, usd: round(vote * ids.length) });
-      }
-    }
-    if (missing) {
-      unknown = true;
-      continue;
-    }
-    cells.sort((a, b) => a.subject.usd - b.subject.usd || a.variantId.localeCompare(b.variantId));
-    const estUsd = round(
-      cells.reduce((s, c) => s + c.subject.usd, 0) + judges.reduce((s, j) => s + j.usd, 0),
-    );
-    if (!estUsd) {
-      continue;
-    }
     const remaining = (a: (typeof active)[number]) =>
       a.q.settle.minReps - (a.counts.find((c) => c.task === task)?.count ?? 0);
     const max = Math.max(...involved.map(remaining));
-    for (let depth = 0; depth < Math.min(max, Math.floor(budget / estUsd)); depth++) {
+    const chain = JSON.stringify([
+      suite,
+      task.id,
+      involved.map((a) => [a.q.id, a.variants.map((v) => v.id)]),
+    ]);
+    const planned = new Map<Id, number>();
+    let cumulative = 0;
+    for (let depth = 0; depth < max; depth++) {
       const targets = involved.filter((a) => remaining(a) > depth);
+      const needs = (a: (typeof active)[number], v: Variant) => {
+        if (!a.variants.includes(v)) {
+          return false;
+        }
+        const c = a.counts.find((c) => c.task === task);
+        return !c || (c.have.get(v.id) ?? 0) <= c.count + depth;
+      };
+      const variants = catalog.variants.filter((v) => targets.some((a) => needs(a, v)));
+      const cells: Array<PlannedCell> = [];
+      const judges: Bundle["judges"] = [];
+      let missing = false;
+      for (const variant of variants) {
+        const subject = costs.subject(variant, task);
+        if (!subject || subject.usd <= 0) {
+          missing = true;
+          break;
+        }
+        cells.push({
+          caseId: task.id,
+          variantId: variant.id,
+          model: variant.model,
+          rep: next(task.id, variant.id) + (planned.get(variant.id) ?? 0),
+          questions: targets.flatMap((a) => (needs(a, variant) ? [a.q.id] : [])),
+          subject,
+        });
+      }
+      const requests = new Set<string>();
+      for (const key of new Set(targets.flatMap((a) => a.panels))) {
+        const panel = catalog.panels.find((p) => p.id === key);
+        if (!panel) {
+          missing = true;
+          break;
+        }
+        const ids = variants.flatMap((v) =>
+          targets.some((a) => a.panels.includes(key) && needs(a, v)) ? [v.id] : [],
+        );
+        if (!ids.length) {
+          continue;
+        }
+        for (const [index, judge] of panel.judges.entries()) {
+          if (!available(judge)) {
+            continue;
+          }
+          const request = JSON.stringify([
+            judgeKey(judge),
+            judge.seedOffset ?? index,
+            panel.processReference,
+            ids,
+          ]);
+          if (requests.has(request)) {
+            continue;
+          }
+          requests.add(request);
+          const vote = costs.vote(judge.model);
+          if (vote === null || vote <= 0) {
+            missing = true;
+            break;
+          }
+          judges.push({
+            panel: key,
+            judge: judge.id,
+            variants: ids,
+            usd: round(vote * ids.length),
+          });
+        }
+      }
+      if (missing) {
+        unknown = true;
+        break;
+      }
+      cells.sort((a, b) => a.subject.usd - b.subject.usd || a.variantId.localeCompare(b.variantId));
+      const estUsd = round(
+        cells.reduce((s, c) => s + c.subject.usd, 0) + judges.reduce((s, j) => s + j.usd, 0),
+      );
+      cumulative = round(cumulative + estUsd);
+      if (!estUsd || cumulative > budget) {
+        break;
+      }
+      for (const c of cells) {
+        planned.set(c.variantId, (planned.get(c.variantId) ?? 0) + 1);
+      }
       const shared = cells.filter(
         (c) => targets.filter((a) => c.questions.includes(a.q.id)).length > 1,
       ).length;
@@ -330,12 +362,13 @@ function opportunities(
       const bundle = {
         suite,
         caseId: task.id,
-        cells: cells.map((c) => ({ ...c, rep: c.rep + depth })),
+        cells,
         judges,
         estUsd,
       };
       options.push({
         bundle,
+        chain,
         shared,
         closing,
         depth,
@@ -386,12 +419,10 @@ export function planIncrement(
   let total = 0;
   const used = new Map<Id, number>();
   const progress = new Map<string, number>();
-  const groupKey = (b: Bundle) =>
-    JSON.stringify([b.suite, b.caseId, b.cells.map((c) => c.variantId)]);
   while (options.length) {
     const eligible = options.filter(
-      ({ bundle: b, depth, targets }) =>
-        depth === (progress.get(groupKey(b)) ?? 0) &&
+      ({ bundle: b, depth, targets, chain }) =>
+        depth === (progress.get(chain) ?? 0) &&
         !groups.some(
           (g) =>
             g.suite === b.suite &&
@@ -409,6 +440,12 @@ export function planIncrement(
     eligible.sort(
       (a, b) =>
         b.binding - a.binding ||
+        Number(b.bundle.cells.length === 1 && b.targets[0].variants.length > 1) -
+          Number(a.bundle.cells.length === 1 && a.targets[0].variants.length > 1) ||
+        (a.targets[0].effort && b.targets[0].effort
+          ? a.targets[0].coverage - b.targets[0].coverage
+          : 0) ||
+        a.depth - b.depth ||
         Number(a.seen) - Number(b.seen) ||
         Number(a.provisional) - Number(b.provisional) ||
         b.shared - a.shared ||
@@ -423,8 +460,9 @@ export function planIncrement(
     const { bundle, depth, targets } = best;
     groups.push(bundle);
     total = round(total + bundle.estUsd);
-    progress.set(groupKey(bundle), depth + 1);
+    progress.set(best.chain, depth + 1);
     for (const a of targets) {
+      a.coverage++;
       used.set(a.q.id, round((used.get(a.q.id) ?? 0) + bundle.estUsd));
       const before = a.counts.find((c) => c.task.id === bundle.caseId)?.count ?? 0;
       if (before + depth + 1 === a.q.settle.minReps) {

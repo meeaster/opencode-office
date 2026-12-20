@@ -143,15 +143,30 @@ test("effort applies the two independent gains and both guards separately per mo
   expect(decision({ ...r, trials: r.trials.slice(1) })).toEqual(["insufficient", "met"]);
   expect(evaluateQuestion(q, [r], catalog).arms[0].wallMsPerTrial).toBe(123);
 });
-test("a small effort budget buys complete within-model pairs, never an unpaired arm", () => {
+test("reuse priced medium votes, balance groups and charge only missing reps", () => {
   const r = sample();
-  const prior = { ...r, trials: r.trials.filter((t) => t.variantId.endsWith("medium")) };
-  const plan = planIncrement([{ questions: [q], catalog }], [prior], {}, 2.1);
-  expect(plan.cells).toBe(2);
-  expect(plan.groups[0].cells.map((c) => c.variantId).sort()).toEqual([
-    id("one-high"),
-    id("one-medium"),
-  ]);
+  const prior = {
+    ...r,
+    trials: r.trials.filter(
+      (t) => t.variantId.endsWith("medium") && t.rep === 1 && t.caseId !== "clean",
+    ),
+  };
+  const plan = (budget: number) =>
+    planIncrement([{ questions: [q], catalog }], [prior], {}, budget);
+  const small = plan(2.1);
+  expect(small.cells).toBe(2);
+  expect(small.groups.map((g) => g.cells[0].variantId)).toEqual([id("one-high"), id("two-high")]);
+  expect(small.groups.every((g) => g.judges[0].variants.length === 1 && g.caseId !== "clean")).toBe(
+    true,
+  );
+  expect(small.estUsd).toBeCloseTo(2 + 2 / 24);
+  const full = plan(40);
+  expect(full.cells).toBe(20);
+  const pair = full.groups.filter(
+    (g) => g.caseId === "a" && g.cells.some((c) => c.variantId === "one-high"),
+  );
+  expect(pair.map((g) => g.cells.length)).toEqual([1, 2]);
+  expect(pair[1].cells.map((c) => c.rep)).toEqual([2, 2]);
 });
 
 const judges = parsePanel({
