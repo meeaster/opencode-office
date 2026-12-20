@@ -183,7 +183,7 @@ async function execute(
   }
   for (const { spec, existing, prices, panels, pending, estUsd } of batches) {
     if (estUsd !== 0) {
-      limit.before(estUsd);
+      limit.before(estUsd, "bundle");
     }
     const runId = existing ?? id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
     const storage = store(root, runId);

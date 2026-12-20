@@ -202,7 +202,8 @@ test("next reps reserve planned and recorded indexes independently and resume ex
 test("measured spend blocks further calls and incomplete pricing fails closed", () => {
   const limit = spendingLimit(1);
   limit.record(usage(0.8));
-  expect(() => limit.before(0.21)).toThrow(BudgetStop);
+  expect(() => limit.before(0.15)).not.toThrow();
+  expect(() => limit.before(0.16)).toThrow(BudgetStop);
   expect(() => limit.record(usage(0.21))).toThrow(BudgetStop);
   expect(() => spendingLimit(1).record(summarizeSessionTree([], {}))).toThrow("incomplete");
 });
@@ -404,9 +405,11 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       ]);
       expect(cli(...gradeArgs, "0.024").exitCode).toBe(0);
       expect(created.grades()).toHaveLength(1);
-      expect(cli(...gradeArgs, "0.025").exitCode).toBe(0);
+      expect(cli(...gradeArgs, "0.025").exitCode).toBe(4);
+      expect(created.grades()).toHaveLength(1);
+      expect(cli(...gradeArgs, "0.0325").exitCode).toBe(0);
       expect(listJobs(root).recent[0]).toMatchObject({
-        budgetUsd: 0.025,
+        budgetUsd: 0.0325,
         spentUsd: 0.01,
         votes: { planned: 1, done: 1 },
       });

@@ -274,8 +274,8 @@ matching count, `scaled-request` treats half the mean request cost as fixed
 and scales the rest by candidate count relative to the observed mean.
 Effort uplifts compare matching bundles. Per-vote costs in reports allocate
 actual charges and are not used as request prices. Unknown prices block a group. The CLI checks
-remaining funds before each request and stops on incomplete usage, overspend
-or quota. A single request can exceed its estimate. Each invocation has its own meter.
+remaining funds against 1.3× each request estimate immediately before dispatch and stops on incomplete usage, overspend
+or quota. Dry-run totals and bundle admission use point estimates. A plan can stop at dispatch if the reserve no longer fits. A single request can still exceed the cap. Each invocation has its own meter.
 Question plans default to $2. Set `OFFICE_EVALS_INCREMENT_BUDGET` to set
 a default for all commands. Without a default or explicit cap, standalone
 matrices, resume and grade record spend and allow unknown prices. With a
