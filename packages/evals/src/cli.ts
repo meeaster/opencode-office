@@ -857,7 +857,7 @@ async function main() {
                 });
                 return [{ plan, pairPrompt, c: left.task }];
               });
-            const pending = work.requests(q.selector.eval, planned);
+            const pending = work.requests(q.selector.eval, catalog.cases, planned);
             for (const item of planned) {
               const key = pairKey(item.plan);
               if (only?.delete(key) && !pending.some((p) => p.plan === item.plan)) {
@@ -947,10 +947,12 @@ async function main() {
     if (!Number.isSafeInteger(seed)) {
       throw Error("Expected integer seed");
     }
+    const cases = evalCases(root, spec.eval);
     const pending = work.requests(
       spec.eval,
+      cases,
       pendingGrades(
-        evalCases(root, spec.eval),
+        cases,
         storage,
         p.value,
         p.reference,

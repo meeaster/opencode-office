@@ -767,3 +767,32 @@ test("costs include archived attempts without adding trials or votes", () => {
   expect(report.trials).toHaveLength(1);
   expect(report.variants[0].meanScore).toBeNull();
 });
+
+test("current corrected packets set prices without retired or tool-using observations", () => {
+  const corrected = { ...spec.cases[0], rubric: { criteria: ["correctness"] } };
+  const unblind = { "Candidate A": trialKey(trials[0]) };
+  const revision = {
+    processRef: sha256(""),
+    answerKeyVersion: answerKeyVersion(corrected.expect),
+    promptVersion: promptVersion(corrected.rubric),
+  };
+  const grade = {
+    ...snapshot.grades[0],
+    ...revision,
+    unblind,
+    packetDigest: packetDigest(corrected, unblind, new Map(), revision),
+  };
+  const history = {
+    ...snapshot,
+    grades: [
+      ...Array.from({ length: 5 }, () => ({ ...grade, metrics: usage(0.02) })),
+      { ...grade, metrics: { ...usage(2), toolCalls: 1 } },
+      { ...grade, packetDigest: sha256("retired"), metrics: usage(4) },
+    ],
+  };
+  const quote = planner([history], {}, 1)
+    .evalPrices(spec.eval, [corrected])
+    .grade(grade.judge.model, 1, grade.promptVersion);
+  expect(quote?.usd).toBeCloseTo(0.02);
+  expect(quote?.reservedUsd).toBeCloseTo(0.02);
+});

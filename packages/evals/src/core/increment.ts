@@ -127,18 +127,18 @@ export function planner(
     return true;
   }
   const priceBooks = new Map<Id, ReturnType<typeof buildPrices>>();
-  function evalPrices(evalId: Id) {
+  function evalPrices(evalId: Id, cases: RunSpec["cases"]) {
     const prior = priceBooks.get(evalId);
     if (prior) {
       return prior;
     }
-    const book = buildPrices(evalId);
+    const book = buildPrices(evalId, cases);
     priceBooks.set(evalId, book);
     return book;
   }
-  function buildPrices(evalId: Id) {
+  function buildPrices(evalId: Id, cases: RunSpec["cases"]) {
     const runs = history.filter((r) => r.spec.eval === evalId);
-    const seal = quotes(runs);
+    const seal = quotes(runs, cases);
     const review = reviewerPrices(runs, pricing),
       grade = judgePrices(runs, "usd", allowPeakPrice ? pricing : undefined);
     return {
@@ -163,8 +163,8 @@ export function planner(
       pairPrompt?: string;
       c: { id: Id };
     },
-  >(evalId: Id, pending: Iterable<T>) {
-    const { grade } = evalPrices(evalId);
+  >(evalId: Id, cases: RunSpec["cases"], pending: Iterable<T>) {
+    const { grade } = evalPrices(evalId, cases);
     return [...pending].flatMap((item) => {
       if (!task(item.c.id) || !judge(item.plan.judge)) {
         return [];
@@ -200,7 +200,7 @@ export function planner(
     });
   }
   function matrix(spec: RunSpec, prior?: Array<Trial>) {
-    const { review, next } = evalPrices(spec.eval);
+    const { review, next } = evalPrices(spec.eval, spec.cases);
     const variants = spec.variants.filter(
       (v) => !filters.variants || filters.variants.includes(v.id),
     );
@@ -274,7 +274,7 @@ function bindingCases(q: Question, detail: QuestionDetail) {
 function opportunities(input: EvalInput, work: Planner) {
   const { questions, catalog } = input;
   const evalId = questions[0].selector.eval;
-  const { runs, review, grade, next } = work.evalPrices(evalId);
+  const { runs, review, grade, next } = work.evalPrices(evalId, catalog.cases);
   const active = questions.flatMap((q) => {
     if (q.conclusion) {
       return [];

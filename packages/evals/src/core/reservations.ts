@@ -2,6 +2,7 @@ import type { RunSnapshot } from "./audit.ts";
 import type { Estimate } from "./effort-pricing.ts";
 import type { Case, SessionTreeMetrics } from "./types.ts";
 import { answerKeyVersion, promptVersion } from "./blind.ts";
+import { historicalCase } from "./questions.ts";
 import { pairVersion } from "./pairs.ts";
 import { trialKey } from "./matrix.ts";
 import { packetDigest } from "./identity.ts";
@@ -21,7 +22,7 @@ function ratio(group: Array<Sample>) {
   );
 }
 
-export function quotes(runs: ReadonlyArray<RunSnapshot>) {
+export function quotes(runs: ReadonlyArray<RunSnapshot>, cases: ReadonlyArray<Case>) {
   const reviews: Array<Sample> = [],
     grades: Array<Sample> = [],
     pairs: Array<Sample> = [];
@@ -52,7 +53,8 @@ export function quotes(runs: ReadonlyArray<RunSnapshot>) {
       }
       const pair = "result" in g;
       const key = Object.values(g.unblind)[0]?.split("/").at(-1);
-      const task = r.spec.cases.find((c) => key?.startsWith(c.id + "__"));
+      const original = r.spec.cases.find((c) => key?.startsWith(c.id + "__"));
+      const task = original && historicalCase(original, cases);
       const current =
         !!task &&
         !g.metrics?.toolCalls &&
