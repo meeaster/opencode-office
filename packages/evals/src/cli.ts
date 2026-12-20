@@ -1,3 +1,4 @@
+import { jobLifetime, sweepOrphans } from "./adapters/lifecycle.ts";
 import { reviewLimit, providerLimit } from "./adapters/machine.ts";
 import type { Task } from "./adapters/dispatch.ts";
 import { dispatcher } from "./adapters/dispatch.ts";
@@ -39,7 +40,7 @@ function print(line: string) {
 }
 const limits = providerLimits();
 let job: JobWriter | undefined;
-let cancelled = false;
+let lifetime: ReturnType<typeof jobLifetime> | undefined;
 const help = `office-eval validate <eval> [--variants v1,v2] [--panel name]
 office-eval run [eval] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--budget USD] [--dry-run]
@@ -106,7 +107,7 @@ async function run(
       usd: prices.get(key) ?? null,
       start: async () => {
         await tracker?.start(variant.model, "review", 1);
-        if (limits.stops.size) {
+        if (limits.stops.size || lifetime?.signal.aborted) {
           return;
         }
         const finish = job?.start({ case: c.id, model: variant.model, variant: variant.id });
@@ -126,6 +127,7 @@ async function run(
               limits.block,
               finish?.observe,
               dispatch.halve,
+              lifetime?.signal,
             );
             usage = result.metrics;
             outcome = capture(result, (body) => storage.artifact(key, "output", body));
@@ -140,6 +142,7 @@ async function run(
                 w.dir,
                 storage.path(outcome.outputPath),
                 join(definitionDir, "checks"),
+                lifetime?.signal,
               );
             }
           } finally {
@@ -309,9 +312,7 @@ async function execute(
   await using executor = judgeExecutor(office, {
     quota: limits.block,
     rate: (model) => dispatch.halve(model),
-    cancel: () => {
-      cancelled = true;
-    },
+    signal: lifetime?.signal,
   });
   const dispatch = dispatcher(limit, {
     limits: config,
@@ -347,7 +348,7 @@ async function execute(
         storage.create(spec);
       }
       await run(storage, runId, spec, limit, prices, !existing, dispatch);
-      if (limits.stops.size || process.exitCode) {
+      if (executor.cancelled || limits.stops.size || process.exitCode) {
         return;
       }
     }
@@ -535,6 +536,8 @@ async function main() {
   }
   if ((command === "run" || command === "grade") && !o["dry-run"]) {
     if (!o.budget) throw Error("Live run and grade require --budget USD");
+    lifetime = jobLifetime();
+    sweepOrphans();
     job = startJob(root, command);
   }
   if (command === "room") {
@@ -964,12 +967,16 @@ try {
       process.exitCode = 5;
     }
   }
+  if (lifetime?.signal.aborted) process.exitCode = 130;
   try {
     await tracker?.finish(!process.exitCode);
   } catch {
     process.stderr.write("Could not record room snapshot\n");
     process.exitCode ||= 1;
   }
+  const cancelled = lifetime?.signal.aborted;
+  if (cancelled) process.exitCode = 130;
+  lifetime?.dispose();
   job?.end(
     cancelled
       ? "cancelled"

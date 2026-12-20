@@ -6,6 +6,7 @@ export async function runChecks(
   cwd: string,
   output: string,
   checkDir: string,
+  stop?: AbortSignal,
 ) {
   const results: Array<Check> = [];
   for (const check of checks) {
@@ -15,6 +16,7 @@ export async function runChecks(
       cwd,
       { ...process.env, EVAL_OUTPUT: output, EVAL_CHECKS: checkDir },
       check.timeoutSeconds ?? 60,
+      stop,
     );
     results.push({
       trialKey,

@@ -1,16 +1,53 @@
+import { join } from "node:path";
 import { spawn } from "node:child_process";
+export function supervised(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
+  const child = spawn(
+    process.execPath,
+    [
+      "--no-env-file",
+      "--config=/dev/null",
+      join(import.meta.dir, "supervisor.ts"),
+      String(process.pid),
+      command,
+      ...args,
+    ],
+    { cwd, env, detached: true, stdio: "pipe" },
+  );
+  function signal(name: NodeJS.Signals) {
+    if (!child.pid) return;
+    try {
+      process.kill(-child.pid, name);
+    } catch {
+      // The group may already have exited.
+    }
+  }
+  let escalation: ReturnType<typeof setTimeout> | undefined;
+  function interrupt() {
+    if (escalation) return;
+    signal("SIGINT");
+    escalation = setTimeout(() => signal("SIGKILL"), 1000);
+  }
+  child.once("exit", () => {
+    clearTimeout(escalation);
+    signal("SIGKILL");
+  });
+  return { child, interrupt };
+}
 export async function execute(
   command: string,
   args: Array<string>,
   cwd: string,
   env: NodeJS.ProcessEnv,
   seconds: number,
+  stop?: AbortSignal,
   input = "",
   shouldInterrupt?: (stream: "stdout" | "stderr", chunk: string) => boolean,
   track?: (pid: number) => () => void,
 ) {
   const start = performance.now();
-  const child = spawn(command, args, { cwd, env, detached: true, stdio: "pipe" });
+  stop?.throwIfAborted();
+  const { child, interrupt } = supervised(command, args, cwd, env);
+  stop?.addEventListener("abort", interrupt, { once: true });
   const release = child.pid ? track?.(child.pid) : undefined;
   let stdout = "",
     stderr = "",
@@ -28,24 +65,6 @@ export async function execute(
     }
   });
   child.stdin.on("error", () => {}).end(input);
-  let escalation: ReturnType<typeof setTimeout> | undefined;
-  function signal(name: NodeJS.Signals) {
-    if (child.pid) {
-      try {
-        process.kill(-child.pid, name);
-      } catch {
-        child.kill(name);
-      }
-    }
-  }
-  function interrupt() {
-    if (escalation) {
-      return;
-    }
-    // The personal CLI needs a chance to interrupt its session on the shared server.
-    signal("SIGINT");
-    escalation = setTimeout(() => signal("SIGKILL"), 1000);
-  }
   const timer = setTimeout(() => {
     timedOut = true;
     interrupt();
@@ -59,6 +78,6 @@ export async function execute(
   } finally {
     release?.();
     clearTimeout(timer);
-    clearTimeout(escalation);
+    stop?.removeEventListener("abort", interrupt);
   }
 }

@@ -4,18 +4,11 @@ import { providerOf } from "../core/quota.ts";
 import { object } from "../core/parse.ts";
 import { monitor } from "./machine.ts";
 import { Database } from "bun:sqlite";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { homedir } from "node:os";
 import type { Environment, Json, Variant, TrialOutcome } from "../core/types.ts";
+import { temporaryRoot } from "./lifecycle.ts";
 import { execute } from "./process.ts";
 import { hostDb, claudeModelsKey } from "./pricing.ts";
 import { isolatedRoot, snapshot, metrics } from "./session-db.ts";
@@ -275,6 +268,7 @@ async function isolated(
   command: string,
   cwd: string,
   seconds: number,
+  stop?: AbortSignal,
 ): Promise<NodeJS.ProcessEnv> {
   const dir = join(home, "config/opencode");
   const provider = providerOf(modelRef);
@@ -354,6 +348,7 @@ async function isolated(
       cwd,
       env,
       Math.min(seconds, 60),
+      stop,
     );
     if (login.exitCode !== 0 || login.timedOut) {
       throw Error("Claude subscription login failed in the isolated home");
@@ -438,6 +433,7 @@ export function judgeEnvironment(
   model: string,
   command: string,
   cwd: string,
+  stop?: AbortSignal,
 ) {
   return isolated(
     home,
@@ -454,6 +450,7 @@ export function judgeEnvironment(
     command,
     cwd,
     60,
+    stop,
   );
 }
 export async function invoke(
@@ -465,15 +462,16 @@ export async function invoke(
   onQuota?: (model: string) => void,
   observe?: (data: Snapshot) => void,
   onRate?: (model: string) => void,
+  stop?: AbortSignal,
 ) {
   const e = v.environment;
   let timer: ReturnType<typeof setInterval> | undefined;
-  const home = e.kind === "minimal" ? mkdtempSync("/tmp/opencode/eval-home-") : undefined;
+  const home = e.kind === "minimal" ? temporaryRoot("home") : undefined;
   try {
     const command = home ? process.env.OFFICE_EVALS_OPENCODE_BIN || "opencode" : "opencode";
     const env =
       home && e.kind === "minimal"
-        ? await isolated(home, office, e, v.model, command, cwd, seconds)
+        ? await isolated(home, office, e, v.model, command, cwd, seconds, stop)
         : process.env;
     const args = [
       "run",
@@ -576,6 +574,7 @@ export async function invoke(
       cwd,
       env,
       seconds,
+      stop,
       prompt,
       (source, chunk) => {
         if (source === "stderr") {
@@ -627,7 +626,7 @@ export async function invoke(
         ? "quota_exhausted"
         : result.timedOut
           ? "timed_out"
-          : exitCode !== 0 || error
+          : stop?.aborted || exitCode !== 0 || error
             ? "failed"
             : "completed",
     );
@@ -653,7 +652,7 @@ export async function invoke(
     if (result.timedOut) {
       return { status: "timed_out" as const, ...partial, output, wallMs };
     }
-    if (exitCode !== 0 || !sessionId || error) {
+    if (stop?.aborted || exitCode !== 0 || !sessionId || error) {
       return {
         ...partial,
         status: "failed" as const,

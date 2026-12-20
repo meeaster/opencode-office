@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
+import { supervised } from "./process.ts";
+import { temporaryRoot } from "./lifecycle.ts";
 import { createInterface } from "node:readline";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { judgeKey } from "../core/votes.ts";
 import { providerOf } from "../core/quota.ts";
@@ -20,7 +21,7 @@ type Request = {
   observe?: (data: Snapshot) => void;
 };
 type Signals = {
-  cancel?: () => void;
+  signal?: AbortSignal;
   quota: (model: string) => void;
   rate: (model: string) => void;
 };
@@ -32,7 +33,7 @@ async function open(
   stop: AbortSignal,
   command: string,
 ) {
-  const root = mkdtempSync("/tmp/opencode/eval-server-"),
+  const root = temporaryRoot("server"),
     home = join(root, "home"),
     cwd = join(root, "work");
   const serverId = crypto.randomUUID();
@@ -64,7 +65,7 @@ async function open(
   try {
     mkdirSync(cwd);
     mkdirSync(home);
-    const env = await judgeEnvironment(home, office, judge.model, command, cwd);
+    const env = await judgeEnvironment(home, office, judge.model, command, cwd, stop);
     stop.throwIfAborted();
     const password = crypto.randomUUID();
     const headers = {
@@ -72,12 +73,14 @@ async function open(
       "Content-Type": "application/json",
       "x-opencode-directory": cwd,
     };
-    const child = spawn(command, ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
-      env: { ...env, OPENCODE_SERVER_PASSWORD: password },
+    const { child, interrupt } = supervised(
+      command,
+      ["serve", "--hostname", "127.0.0.1", "--port", "0"],
       cwd,
-      detached: true,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+      { ...env, OPENCODE_SERVER_PASSWORD: password },
+    );
+    child.stdin.end();
+    child.stderr.resume();
     const address = Promise.withResolvers<string>();
     exited = new Promise<void>((resolve) => {
       const finish = () => {
@@ -88,15 +91,7 @@ async function open(
       child.once("error", finish);
       child.once("exit", finish);
     });
-    terminate = () => {
-      if (child.pid && child.exitCode === null && !child.signalCode) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          child.kill("SIGKILL");
-        }
-      }
-    };
+    terminate = interrupt;
     stop.addEventListener("abort", lost, { once: true });
     if (child.pid) {
       release = monitor(child.pid, [root], footprint);
@@ -157,13 +152,15 @@ async function open(
     if (lifetime.signal.aborted) {
       throw Error("Judge server failed its startup check");
     }
+    stop.removeEventListener("abort", lost);
     const provider = providerOf(judge.model);
     const [id, variant] = judge.model.slice(provider.length + 1).split("#");
     const model = { providerID: provider, id, variant };
     async function run({ prompt, seconds, observe }: Request) {
+      stop.throwIfAborted();
       const started = Date.now(),
         deadline = AbortSignal.timeout(seconds * 1000);
-      const signal = AbortSignal.any([deadline, lifetime.signal]);
+      const signal = AbortSignal.any([deadline, lifetime.signal, stop]);
       let created;
       try {
         created = object(
@@ -287,7 +284,6 @@ async function open(
       } catch {
         status = deadline.aborted ? "timed_out" : "interrupted";
       } finally {
-        listeners.delete(sid);
         signal.removeEventListener("abort", abort);
       }
       if (
@@ -298,6 +294,7 @@ async function open(
           .then((r) => r.text())
           .catch(lost);
       }
+      listeners.delete(sid);
       const metrics = publish(status);
       const common = { sessionId: sid, wallMs: Date.now() - started, metrics };
       if (status === "completed") {
@@ -321,27 +318,19 @@ export function judgeExecutor(
   command = process.env.OFFICE_EVALS_OPENCODE_BIN || "opencode",
 ) {
   const servers = new Map<string, ReturnType<typeof open>>();
-  const stop = new AbortController();
-  const cancel = () => {
-    signals.cancel?.();
-    stop.abort();
-  };
+  const dispose = new AbortController();
+  const stop = signals.signal ? AbortSignal.any([dispose.signal, signals.signal]) : dispose.signal;
   const active = new Set<Promise<unknown>>();
   return {
     get cancelled() {
-      return stop.signal.aborted;
+      return stop.aborted;
     },
     async run(request: Request) {
-      stop.signal.throwIfAborted();
+      stop.throwIfAborted();
       const key = judgeKey(request.judge);
       let server = servers.get(key);
       if (!server) {
-        if (!servers.size) {
-          process.on("SIGINT", cancel);
-          process.on("SIGTERM", cancel);
-        }
-        mkdirSync("/tmp/opencode", { recursive: true, mode: 0o700 });
-        server = open(office, request.judge, signals, stop.signal, command);
+        server = open(office, request.judge, signals, stop, command);
         servers.set(key, server);
       }
       const task = server.then((instance) => instance.run(request));
@@ -353,16 +342,11 @@ export function judgeExecutor(
       }
     },
     async [Symbol.asyncDispose]() {
-      stop.abort();
-      try {
-        await Promise.allSettled(active);
-        await Promise.all(
-          [...servers.values()].map(async (s) => (await s.catch(() => undefined))?.close()),
-        );
-      } finally {
-        process.off("SIGINT", cancel);
-        process.off("SIGTERM", cancel);
-      }
+      dispose.abort();
+      await Promise.allSettled(active);
+      await Promise.all(
+        [...servers.values()].map(async (s) => (await s.catch(() => undefined))?.close()),
+      );
     },
   };
 }
