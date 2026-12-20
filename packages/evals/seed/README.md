@@ -468,3 +468,16 @@ The vote key also includes the resulting label map and prompt/key versions.
 Pair records live in the first arm's run under `pairs/`, separate from scores.
 `pair-proxy` prices a two-review grading request until the judge has
 fully priced pair requests (`pair-request`). This is an estimate of a new prompt.
+
+### Owner decisions and rule history
+
+`office-eval decide code-review-effort --group sol --setting personal --choice high --note "Worth the extra time"` records a value choice with the current evidence.
+For skill choose `new` or `none`; for best model use `--group overall` and
+the winning or preferred arm key. Use `work` for the other setting.
+A loopback server accepts the same four fields as JSON at
+`POST /api/questions/:id/decisions`. Writes never change the quality verdict.
+Question detail exposes `ownerDecisions` (latest per group and setting for
+this version), `decisionHistory` (all records with evidence), and `ruleHistory`.
+Before replacing a rule, save its definition, dated verdict and evidence in
+`questions/<id>.history.json` as an array of snapshots with `version`, `at`,
+`rule`, `status` and `criteria`. Increment the registered version.

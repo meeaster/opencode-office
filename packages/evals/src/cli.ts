@@ -4,7 +4,7 @@ import { select } from "./core/questions.ts";
 import { pricingContext } from "./adapters/pricing.ts";
 import type { PendingGrade } from "./adapters/judges.ts";
 import { BudgetStop, spendingLimit, planner, questionPlan } from "./core/increment.ts";
-import { questionInputs, questionDetails } from "./adapters/questions.ts";
+import { questionInputs, questionDetails, recordDecision } from "./adapters/questions.ts";
 import { formatQuestions, summary as questionSummary } from "./core/questions.ts";
 import { providerLimits } from "./core/quota.ts";
 import { readFileSync, readdirSync } from "node:fs";
@@ -35,6 +35,8 @@ office-eval grade --pairwise --question id,... [--judges provider/model#effort,.
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]
+office-eval questions [id] [--format md|json]
+office-eval decide <question> --group model --setting personal|work --choice high|medium --note text
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
 Exit 4: budget_stopped. Completed work is retained. Preview the next increment before continuing.
 Exit 3: quota exhausted. New requests stop. Only resume or regrade after owner approval.`;
@@ -272,6 +274,10 @@ async function main() {
     args: process.argv.slice(2),
     allowPositionals: true,
     options: {
+      group: { type: "string" },
+      setting: { type: "string" },
+      choice: { type: "string" },
+      note: { type: "string" },
       help: { type: "boolean", short: "h" },
       host: { type: "string" },
       port: { type: "string" },
@@ -302,6 +308,7 @@ async function main() {
     return;
   }
   const allowed = {
+    decide: "group setting choice note",
     questions: "format",
     validate: "variants panel",
     run:
@@ -317,6 +324,7 @@ async function main() {
   };
   if (
     !(
+      command === "decide" ||
       command === "questions" ||
       command === "serve" ||
       command === "audit" ||
@@ -342,6 +350,19 @@ async function main() {
   }
   if ((command === "run" || command === "grade") && !o["dry-run"]) {
     job = startJob(root, command);
+  }
+  if (command === "decide") {
+    print(
+      JSON.stringify(
+        recordDecision(root, id(target), {
+          group: o.group,
+          setting: o.setting,
+          choice: o.choice,
+          note: o.note,
+        }),
+      ),
+    );
+    return;
   }
   if (command === "serve") {
     const port = o.port ?? process.env.OFFICE_EVALS_PORT;

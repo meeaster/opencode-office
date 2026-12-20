@@ -1,3 +1,7 @@
+import { decide, decisionHistory } from "../src/adapters/decisions.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { matchups } from "../src/core/quality.ts";
 import { comparisonPlan, link } from "../src/core/pairs.ts";
 import { judgePrices, reviewerPrices } from "../src/core/effort-pricing.ts";
@@ -577,4 +581,47 @@ test("blind preference, not cost or score, settles each model with paired confid
   expect(partial.criteria[0].result).toBe("insufficient");
   expect(partial.quality?.groups[0].total).toBe(5);
   expect(partial.confidence.value).toBe(83);
+});
+
+test("local decisions preserve independent settings and the evidence at write time", async () => {
+  const root = mkdtempSync(join(tmpdir(), "choices-"));
+  try {
+    const detail = evaluateQuestion(q, [sample()], catalog);
+    const api = createEvalApi({
+      listRuns: () => [],
+      loadRun() {
+        throw Error();
+      },
+      loadAllRuns: () => [],
+      decide: (key, data) => decide(root, key, data, detail),
+    });
+    const post = (setting: string, choice: string, origin = "http://localhost") =>
+      api(
+        new Request("http://localhost/api/questions/effort/decisions", {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({ group: "test/one", setting, choice, note: "fixture" }),
+        }),
+      );
+    expect((await post("personal", "medium", "https://example.com")).status).toBe(403);
+    expect((await post("personal", "maximum")).status).toBe(400);
+    for (const [setting, choice] of [
+      ["personal", "medium"],
+      ["work", "high"],
+    ]) {
+      expect((await post(setting, choice)).status).toBe(201);
+    }
+    const { records } = decisionHistory(root, q.id);
+    expect(records).toHaveLength(2);
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        group: "one",
+        version: 2,
+        ownerDecision: expect.objectContaining({ setting: "work", choice: "high" }),
+        evidence: expect.objectContaining({ status: detail.status }),
+      }),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

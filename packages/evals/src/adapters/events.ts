@@ -75,7 +75,7 @@ export function eventChannel(
         subscribe(
           questions,
           false,
-          (file) => file.endsWith(".md"),
+          (file) => file.endsWith(".md") || file.endsWith(".json"),
           () => send(frame("questions", {})),
         ),
       );

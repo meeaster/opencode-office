@@ -1,5 +1,5 @@
 import type { QuestionCache } from "./questions.ts";
-import { questionDetails } from "./questions.ts";
+import { questionDetails, recordDecision } from "./questions.ts";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
@@ -164,6 +164,9 @@ export function startEvalServer({
     deps.version = version;
   }
   deps.events = eventChannel(root, join(officeDir, "evals"), () => deps.version?.()).connect;
+  if (["127.0.0.1", "localhost", "::1"].includes(host)) {
+    deps.decide = (key, value) => recordDecision(join(officeDir, "evals"), key, value);
+  }
   const handler = createEvalApi(deps, prefix);
   return Bun.serve({
     hostname: host,

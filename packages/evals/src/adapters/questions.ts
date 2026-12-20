@@ -1,3 +1,4 @@
+import { decisionHistory, decide } from "./decisions.ts";
 import { planIncrement } from "../core/increment.ts";
 import { pricingContext } from "./pricing.ts";
 import type { Question } from "../core/question-schema.ts";
@@ -99,7 +100,25 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
         pricing,
         budget,
       );
-      return { ...detail, nextIncrement: { cells, estUsd } };
+      const { previous, records } = decisionHistory(root, q.id);
+      const latest = new Map(
+        records.flatMap(({ group, version, ownerDecision }) =>
+          version === q.quality?.version
+            ? [[group + "/" + ownerDecision.setting, { group, version, ownerDecision }] as const]
+            : [],
+        ),
+      );
+      return {
+        ...detail,
+        ruleHistory: previous,
+        ownerDecisions: [...latest.values()],
+        decisionHistory: records,
+        nextIncrement: { cells, estUsd },
+      };
     }),
   );
+}
+
+export function recordDecision(root: string, key: Id, value: unknown) {
+  return decide(root, key, value, questionDetails(root, key)[0]);
 }

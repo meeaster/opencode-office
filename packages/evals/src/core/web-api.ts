@@ -11,6 +11,7 @@ import { aggregateRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
+  decide?: (key: Id, value: unknown) => object;
   jobs?: () => ReturnType<typeof jobHistory>;
   questions?: (target?: Id) => Array<QuestionDetail>;
   version?: () => string | undefined;
@@ -175,6 +176,29 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "") {
     const path = pathname.slice(prefix.length);
     if (path !== "/api" && !path.startsWith("/api/")) {
       return serveAsset?.(path) ?? error("Not found", 404);
+    }
+    const decision = /^\/api\/questions\/([^/]+)\/decisions$/.exec(path);
+    if (request.method === "POST" && decision && deps.decide) {
+      const url = new URL(request.url);
+      const origin = request.headers.get("origin");
+      if (
+        !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+        (origin !== null && origin !== url.origin) ||
+        request.headers.get("content-type")?.split(";")[0] !== "application/json"
+      ) {
+        return error("Local JSON request required", 403);
+      }
+      const write = deps.decide;
+      return request
+        .json()
+        .then((body) => json(write(id(decodeURIComponent(decision[1])), body), 201))
+        .catch((error_: unknown) =>
+          error_ instanceof InputError ||
+          error_ instanceof SyntaxError ||
+          error_ instanceof URIError
+            ? error("Invalid decision", 400)
+            : error("Unable to save decision", 500),
+        );
     }
     if (request.method !== "GET") {
       return error("Method not allowed", 405);
