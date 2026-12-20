@@ -35,3 +35,10 @@ assert set(data["unadmitted"]) == {"rune-age-waived-by-owner", "collection-recei
 key = data["buildId"]
 assert (root / "assets" / key / f"app.{key}.wasm").read_bytes().startswith(b"\0asm")
 PY
+
+bash "$here/publish.sh" --local-preview "$tmp/viewer" "$tmp/preview"
+diff -r "$tmp/viewer" "$tmp/preview"
+if OFFICE_EVALS_VIEWER_RELEASE=1 bash "$here/publish.sh" --local-preview "$tmp/viewer" "$tmp/preview"; then
+  echo "Release accepted a local preview" >&2
+  exit 1
+fi

@@ -33,7 +33,15 @@ addEventListener("touchend", event => {
   const dx = touch.clientX - start.x;
   if (dx > 72 && dx > 2 * Math.abs(touch.clientY - start.y)) history.back();
 }, true);
-globalThis.watchEvalBuild = (notify, refresh, jobs) => {
+globalThis.watchEvalBuild = (notify, refresh, jobs, preview) => {
+  fetch("./build.json", {cache: "no-store"})
+    .then(response => response.ok ? response.json() : null)
+    .then(build => {
+      if (build?.buildId === buildId && build.admitted === false) {
+        document.title += " · Unadmitted preview";
+        preview();
+      }
+    }).catch(() => {});
   addEventListener("hashchange", refresh);
 
   let notified = false;

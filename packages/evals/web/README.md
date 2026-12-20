@@ -149,11 +149,19 @@ Open `http://127.0.0.1:8789/evals/`. Keep it private: reports may contain
 sensitive material. A preview requires a new output directory and records
 `"admitted": false` and `"unadmitted": ["rune-age-waived-by-owner", "collection-receipts-skipped", "local-toolchain"]`
 in `build.json`. Run `bash test-preview.sh` with the same local inputs to check
-the refusal paths and compile a temporary preview. Exit 77 means compilation
-is pending Rune eligibility. Never deploy a preview to the held service,
+the refusal paths, compile a temporary preview and verify its publication.
+Never deploy a preview to the held service,
 Nix packages or releases. The switch is rejected under CI and Nix builds;
 release automation must set `OFFICE_EVALS_VIEWER_RELEASE=1`. Start a new
-directory for each preview. The in-place updates below apply to admitted builds.
+directory for each preview build. To update a dedicated private preview
+server, publish that complete directory with its original manifest:
+
+```sh
+OFFICE_EVALS_VIEWER_LOCAL_PREVIEW=1 bash publish.sh --local-preview "$dir/viewer" "$preview_root"
+```
+
+The tab title identifies an unadmitted preview when the manifest matches
+the loaded build. Tap **Preview** in the header for the same status.
 
 ## Updating an open viewer
 

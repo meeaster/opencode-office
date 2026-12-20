@@ -19,7 +19,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_name = watchEvalBuild)]
-    fn watch_build(notify: JsValue, refresh: JsValue, jobs: JsValue);
+    fn watch_build(notify: JsValue, refresh: JsValue, jobs: JsValue, preview: JsValue);
     #[wasm_bindgen(js_name = evalNavigate)]
     fn navigate(route: &str, back: bool);
 }
@@ -34,6 +34,7 @@ struct State {
     panel: String,
     choosing: bool,
     update_available: bool,
+    preview: bool,
     pending_refresh: bool,
     detail: Option<String>,
     info: bool,
@@ -465,7 +466,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
         }
     }
-    bar = bar.child(el().grow(1.)).child(
+    bar = bar.child(el().grow(1.));
+    if s.preview && (w >= 335. || s.route.contains('/')) {
+        bar = bar.child(
+            button("Unadmitted local preview")
+                .w(58.)
+                .child(label("Preview", 12., 520., c.text_base))
+                .on_press(|s: &mut State| s.show_detail("Unadmitted local preview")),
+        );
+    }
+    bar = bar.child(
         button("Refresh")
             .w(44.)
             .disabled(s.busy)
@@ -658,6 +668,7 @@ pub fn start() {
         panel: String::new(),
         choosing: false,
         update_available: false,
+        preview: false,
         pending_refresh: false,
         detail: None,
         info: false,
@@ -676,6 +687,7 @@ pub fn start() {
         clock: 0,
     })
     .on_ready(move |_| {
+        let preview = handle.clone();
         let updates = handle.clone();
         let runs = handle.clone();
         let jobs = handle.clone();
@@ -706,6 +718,12 @@ pub fn start() {
                 })
             })
             .into_js_value(),
+            Closure::once_into_js(move || {
+                preview.update(|s, tx| {
+                    tx.instant();
+                    s.preview = true;
+                });
+            }),
         );
         handle.update(|s, tx| {
             tx.instant();
