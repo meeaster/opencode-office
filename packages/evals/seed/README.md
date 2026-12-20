@@ -353,16 +353,19 @@ and agent but different efforts. Use the same `seedOffset` within a pair.
 authorizing any grading. Grades cover whole bundles.
 
 Pin `references` by `run`, `trial` (trial key), and `version` (answer-key
-hash). Record `defects` and `acceptable` as lists of IDs actually raised by
-the review, and `falseAlarm` as a boolean for any unsupported finding. These
-are independent annotations; a case key alone cannot tell what a reviewer
-reported. Stale references cannot settle the question. `minReps` counts
+hash). Keep any review annotations in the Markdown body for reference only.
+Legacy per-review labels are discarded on input. Stale references cannot settle the question. `minReps` counts
 distinct referenced reviews per case. Each effort must cover every reference.
 
 Judge measures are a closed set:
 
-- `classification`: fraction correct over binary decisions for each known
-  defect, each acceptable finding and any false alarm per review.
+- `classification`: fraction of positive finding IDs assigned to their
+  case-key category (defect or acceptable), weighting repeats equally per
+  review. No matches means no classification evidence. The grade schema
+  already enforces category membership, so this measures consistency only.
+  Whether a review actually mentions a finding needs independent evidence.
+- `false_alarm_agreement`: agreement on any alarm with a strict majority
+  of other judges, omitting ties. Neither alarm metric enters the verdict.
 - `severity_agreement`: agreement on whether a review contains an important
   false alarm with a strict majority of other judges. Omit ties.
 - `consensus_mae`: mean absolute distance from the other judges' mean score.

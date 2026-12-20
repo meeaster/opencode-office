@@ -245,7 +245,9 @@ test("judge effort compares pinned reviews, excludes self and omits severity tie
   const detail = evaluateQuestion(question, [r], calibrationCatalog);
   expect(detail.criteria[0].result).toBe("met");
   expect(detail.arms.find((a) => a.key === "low")?.judgeMetrics).toMatchObject({
-    classification: 0,
+    classification: null,
+    classifiedFindings: 0,
+    falseAlarmAgreement: 0,
     severityAgreement: 0,
     consensusMae: 4,
     repeatDrift: null,
@@ -254,12 +256,22 @@ test("judge effort compares pinned reviews, excludes self and omits severity tie
   });
   expect(detail.arms.find((a) => a.key === "high")?.judgeMetrics).toMatchObject({
     classification: 1,
+    classifiedFindings: 1,
+    falseAlarmAgreement: null,
     severityAgreement: null,
     consensusMae: 2,
   });
   expect(
     planIncrement([{ questions: [question], catalog: calibrationCatalog }], [r], {}, 10).cells,
   ).toBe(0);
+  const edited = doc({
+    ...data,
+    references: [
+      { ...data.references[0], defects: [], acceptable: ["unrelated"], falseAlarm: true },
+    ],
+  });
+  expect(edited).toEqual(question);
+  expect(evaluateQuestion(edited, [r], calibrationCatalog)).toEqual(detail);
   expect(() => doc({ ...data, measures: ["score"] })).toThrow();
   r.grades[1].metrics = metrics(2.01);
   expect(evaluateQuestion(question, [r], calibrationCatalog).criteria[0].result).toBe("not_met");

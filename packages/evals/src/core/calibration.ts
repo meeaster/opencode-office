@@ -25,61 +25,50 @@ function assess(row: Row, ref: Reference, judge: Judge) {
   }
   const defects = key.kind === "clean" ? [] : key.defects;
   const acceptable = key.acceptable ?? [];
-  if (
-    ref.defects.some((id) => !defects.some((d) => d.id === id)) ||
-    ref.acceptable.some((id) => !acceptable.some((d) => d.id === id))
-  ) {
-    throw Error("Unknown reference finding for " + ref.trial);
-  }
   const peers = panel.filter((j) => j !== own);
   const delta = consensusDelta(
     own.score,
     peers.map((p) => p.score),
   );
-  const severity = (j: typeof own) =>
-    majority(
-      j.group.flatMap(({ score }) =>
-        score.falseAlarms
-          ? [Number(score.falseAlarms.some((a) => a.severity === "important"))]
-          : [],
-      ),
-    );
-  const others = majority(
+  const agreement = (important: boolean) => {
+    const call = (j: (typeof panel)[number]) =>
+      majority(
+        j.group.flatMap(({ score }) =>
+          score.falseAlarms
+            ? [Number(score.falseAlarms.some((a) => !important || a.severity === "important"))]
+            : [],
+        ),
+      );
+    const others = majority(
       peers
         .values()
-        .map(severity)
+        .map(call)
         .filter((v) => v !== null)
         .toArray(),
-    ),
-    self = severity(own);
-  const checks = own.group.map(({ score }) => {
-    if (
-      !score.falseAlarms ||
-      !score.defects ||
-      defects.some((d) => !score.defects?.some((x) => x.id === d.id)) ||
-      (acceptable.length && !score.acceptable)
-    ) {
-      return null;
-    }
-    return {
-      defects: defects.map((d) =>
-        Number(score.defects?.find((x) => x.id === d.id)?.found === ref.defects.includes(d.id)),
-      ),
-      acceptable: acceptable.map((d) =>
-        Number(score.acceptable?.includes(d.id) === ref.acceptable.includes(d.id)),
-      ),
-      alarm: Number(Boolean(score.falseAlarms.length) === ref.falseAlarm),
-    };
-  });
-  if (checks.some((c) => c === null)) {
+    );
+    const self = call(own);
+    return others === null || self === null ? null : Number(others === self);
+  };
+  if (
+    own.group.some(
+      ({ score }) =>
+        !score.defects || !score.falseAlarms || (acceptable.length && !score.acceptable),
+    )
+  ) {
     return [];
   }
-  const valid = checks.filter((c) => c !== null);
-  const classification = [
-    ...defects.map((_, i) => mean(valid.map((v) => v.defects[i])) ?? 0),
-    ...acceptable.map((_, i) => mean(valid.map((v) => v.acceptable[i])) ?? 0),
-    mean(valid.map((v) => v.alarm)) ?? 0,
-  ];
+  // The key labels finding IDs, not which reviews mention them. An omitted
+  // finding supplies no evidence about how the judge would classify it.
+  const defectIds = new Set(defects.map((d) => d.id));
+  const acceptableIds = new Set(acceptable.map((d) => d.id));
+  const defect = own.group.flatMap(
+    ({ score }) =>
+      score.defects?.flatMap((d) => (d.found ? [Number(defectIds.has(d.id))] : [])) ?? [],
+  );
+  const accepted = own.group.flatMap(
+    ({ score }) => score.acceptable?.map((id) => Number(acceptableIds.has(id))) ?? [],
+  );
+  const weight = 1 / own.group.length;
   return [
     {
       ...row,
@@ -87,11 +76,11 @@ function assess(row: Row, ref: Reference, judge: Judge) {
       model: judge.model,
       votes: own.group,
       calibration: {
-        classification,
-        defect: classification.slice(0, defects.length),
-        acceptable: classification.slice(defects.length, -1),
-        alarm: classification.slice(-1),
-        severity: others === null || self === null ? null : Number(others === self),
+        defect,
+        accepted,
+        weight,
+        alarm: agreement(false),
+        severity: agreement(true),
         error: delta === null ? null : Math.abs(delta),
         drift: mean(repeatDrift(own.group, row.task)),
       },
@@ -111,12 +100,29 @@ export function judgeMetrics(rows: Array<Row>) {
   );
   const drift = cells.flatMap((c) => (c.drift === null ? [] : [c.drift]));
   const errors = cells.flatMap((c) => (c.error === null ? [] : [c.error]));
+  const alarms = cells.flatMap((c) => (c.alarm === null ? [] : [c.alarm]));
+  function accuracy(kinds: Array<"defect" | "accepted">) {
+    let n = 0,
+      correct = 0;
+    for (const c of cells) {
+      for (const kind of kinds) {
+        for (const value of c[kind]) {
+          n += c.weight;
+          correct += value * c.weight;
+        }
+      }
+    }
+    return { n, value: n ? correct / n : null };
+  }
+  const classification = accuracy(["defect", "accepted"]);
   const severity = cells.flatMap((c) => (c.severity === null ? [] : [c.severity]));
   return {
-    classification: mean(cells.flatMap((c) => c.classification)),
-    defectAgreement: mean(cells.flatMap((c) => c.defect)),
-    acceptableAgreement: mean(cells.flatMap((c) => c.acceptable)),
-    falseAlarmAgreement: mean(cells.flatMap((c) => c.alarm)),
+    classification: classification.value,
+    classifiedFindings: classification.n,
+    defectAgreement: accuracy(["defect"]).value,
+    acceptableAgreement: accuracy(["accepted"]).value,
+    falseAlarmAgreement: mean(alarms),
+    falseAlarmReviews: alarms.length,
     severityAgreement: mean(severity),
     severityReviews: severity.length,
     consensusMae: mean(errors),
@@ -137,8 +143,6 @@ export function judgeDecision(rule: Rule, groups: Map<Id, Array<Row>>) {
     a.costPerVote === null ||
     b.costPerVote === null ||
     b.costPerVote <= 0 ||
-    a.classification === null ||
-    b.classification === null ||
     a.consensusMae === null ||
     b.consensusMae === null ||
     a.sharedReviews !== high.length ||
@@ -155,11 +159,15 @@ export function judgeDecision(rule: Rule, groups: Map<Id, Array<Row>>) {
     b.repeatDrift !== null &&
     b.repeatDrift > 0 &&
     a.repeatDrift <= rule.driftRatio * b.repeatDrift;
-  const gain = a.classification > b.classification || mae + 1e-10 >= rule.maeGain || drift;
+  const change =
+    a.classification === null || b.classification === null
+      ? null
+      : a.classification - b.classification;
+  const gain = (change !== null && change > 0) || mae + 1e-10 >= rule.maeGain || drift;
   const pass = ratio > rule.costRatio ? false : gain ? true : repeats ? false : null;
   return {
     pass,
-    detail: `Classification Δ ${(a.classification - b.classification).toFixed(3)}, MAE reduction ${mae.toFixed(3)}, cost ${ratio.toFixed(2)}×. ${repeats ? "Drift measured." : "Drift pending exact repeats."}`,
+    detail: `Classification Δ ${change?.toFixed(3) ?? "unavailable"}, MAE reduction ${mae.toFixed(3)}, cost ${ratio.toFixed(2)}×. ${repeats ? "Drift measured." : "Drift pending exact repeats."}`,
   };
 }
 export function calibrate(q: Question, reviews: Array<Row>, judges: Array<Judge>) {

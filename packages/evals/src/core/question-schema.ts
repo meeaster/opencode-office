@@ -14,6 +14,7 @@ import type { Id } from "./types.ts";
 
 const judgeMeasures = [
   "classification",
+  "false_alarm_agreement",
   "severity_agreement",
   "consensus_mae",
   "repeat_drift",
@@ -22,16 +23,11 @@ const judgeMeasures = [
 ] as const;
 function reference(x: unknown) {
   const r = object(x, "run trial version defects acceptable falseAlarm");
-  if (typeof r.falseAlarm !== "boolean") {
-    throw new InputError("Expected falseAlarm boolean");
-  }
+  // Legacy annotations are deliberately discarded at the input boundary.
   return {
     run: id(r.run),
     trial: text(r.trial, "trial"),
     version: text(r.version, "version"),
-    defects: unique(list(r.defects, id), (v) => v),
-    acceptable: unique(list(r.acceptable, id), (v) => v),
-    falseAlarm: r.falseAlarm,
   };
 }
 const measures = [

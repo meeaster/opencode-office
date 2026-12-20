@@ -796,8 +796,8 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
     "",
     ...(d.question.references
       ? [
-          "Judge | Reviews | Classification | Severity agreement | MAE | Drift | USD/vote | ms/vote",
-          "---|---|---|---|---|---|---|---",
+          "Judge | Reviews | Classification | Alarm agreement | Severity agreement | MAE | Drift | USD/vote | ms/vote",
+          "---|---|---|---|---|---|---|---|---",
           ...d.arms.map((a) => {
             const m = a.judgeMetrics;
             return [
@@ -805,6 +805,7 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
               a.n,
               ...[
                 m?.classification,
+                m?.falseAlarmAgreement,
                 m?.severityAgreement,
                 m?.consensusMae,
                 m?.repeatDrift,
