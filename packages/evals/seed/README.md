@@ -393,5 +393,13 @@ Use GET /api/models?role=reviewer or ?role=judge, optionally with &suite=ID.
 Open /api/models/ENCODED_MODEL?role=ROLE with the full provider/model#effort
 URL-encoded as one segment. Rows keep each comparison separate. Cells show
 observations; paired metrics and numeric decision reasons use matched evidence.
+For reviewers, `n` counts completed reviews and `scoredReviews` counts those
+with eligible current-key votes. The observed score uses the question arm's
+judge averages. Defect counts cover cases with recorded findings. Observed
+cost includes partial estimates; check `partial`, `costReason` and `scoreReason`.
+Both the gap and paired `missing` count reviews still needed after crediting
+current-key structured reviews with the available panel, capped per arm and
+case. Partial prices cannot settle a paired comparison. Judge `repeatDrift`
+is null with `repeatDriftReason: "no repeat votes"` until exact repeats exist.
 A provisional choice is not settled. Judge questions use referenceStatus:
 draft or approved. Draft keys cannot select a final effort.

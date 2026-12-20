@@ -4,21 +4,7 @@ import type { Row, Criterion } from "./questions.ts";
 import type { Id } from "./types.ts";
 
 type Rule = Extract<Criterion, { kind: "reviewer_effort" }>;
-export function pairedReviews(rows: Array<Row>, rule: Rule) {
-  const valid = rows.filter(
-    (r) =>
-      (r.key === rule.arm || r.key === rule.against) &&
-      r.votes.length &&
-      r.votes.every(
-        ({ score }) =>
-          score.defects &&
-          score.falseAlarms &&
-          r.task.expect &&
-          (r.task.expect.kind === "clean"
-            ? score.defects.length === 0
-            : r.task.expect.defects.every((d) => score.defects?.some((v) => v.id === d.id))),
-      ),
-  );
+export function pairedReviews(valid: Array<Row>, rule: Rule) {
   return [...Map.groupBy(valid, (r) => r.task.id).values()].flatMap((items) => {
     const sides = [rule.arm, rule.against].map((key) => items.filter((r) => r.key === key));
     const n = Math.min(sides[0].length, sides[1].length);
@@ -38,13 +24,14 @@ export function pairedReviews(rows: Array<Row>, rule: Rule) {
 function mean(values: Array<number>) {
   return values.reduce((a, b) => a + b, 0) / values.length;
 }
-export function reviewStats(rows: Array<Row>) {
-  const costs = subjectCosts(rows.map((r) => r.trial));
-  const clean = rows.filter((r) => r.task.expect?.kind === "clean");
+export function caughtDefects(rows: Array<Row>) {
   const found = new Map<Id, Set<Id>>();
   for (const r of rows) {
     const e = r.task.expect;
     if (e?.kind !== "defects") {
+      continue;
+    }
+    if (!r.votes.some((v) => v.score.defects)) {
       continue;
     }
     const caught = found.get(r.task.id) ?? new Set<Id>();
@@ -60,10 +47,15 @@ export function reviewStats(rows: Array<Row>) {
     }
     found.set(r.task.id, caught);
   }
+  return found;
+}
+export function reviewStats(rows: Array<Row>) {
+  const costs = subjectCosts(rows.map((r) => r.trial));
+  const clean = rows.filter((r) => r.task.expect?.kind === "clean");
   return {
-    found,
+    found: caughtDefects(rows),
     cost: costs.cost.partial ? null : costs.costPerTrial,
-    score: mean(rows.map((r) => mean(byJudge(r.votes).map((v) => v.score)))),
+    score: rows.length ? mean(rows.map((r) => mean(byJudge(r.votes).map((v) => v.score)))) : null,
     alarms: clean.length
       ? mean(
           clean.map((r) =>
@@ -88,6 +80,8 @@ export function reviewDecision(rule: Rule, groups: Map<Id, Array<Row>>) {
   const a = reviewStats(groups.get(rule.arm) ?? []),
     b = reviewStats(groups.get(rule.against) ?? []);
   if (
+    a.score === null ||
+    b.score === null ||
     a.cost === null ||
     b.cost === null ||
     b.cost <= 0 ||

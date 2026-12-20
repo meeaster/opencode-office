@@ -350,6 +350,46 @@ function sufficient(q: Question, rule: Criterion, groups: Map<Id, Array<Row>>, k
     })
   );
 }
+function reviewerCoverage(
+  rule: Extract<Criterion, { kind: "reviewer_effort" }>,
+  ready: Array<Row>,
+  catalog: Catalog,
+  { minCases, minReps }: Question["settle"],
+) {
+  const variants = [rule.arm, rule.against].map((key) =>
+    catalog.variants.find((v) => v.id === key),
+  );
+  const [high, medium] = variants;
+  if (
+    !high ||
+    !medium ||
+    high.model.split("#")[0] !== medium.model.split("#")[0] ||
+    high.axes?.effort !== "high" ||
+    medium.axes?.effort !== "medium" ||
+    high.axes.skill !== medium.axes.skill
+  ) {
+    throw Error("Expected same-model high and medium arms with matching skill");
+  }
+  const existing = ready.filter(
+    (r) =>
+      [high, medium].some((v) => r.key === v.id && r.model === v.model) &&
+      r.votes.length &&
+      r.votes.every((v) => recorded(r, v.score) && v.score.falseAlarms),
+  );
+  const counts = [...Map.groupBy(existing, (r) => r.task.id).values()]
+    .map((items) =>
+      [high, medium].map((v) => Math.min(minReps, items.filter((r) => r.key === v.id).length)),
+    )
+    .sort(([a, b], [c, d]) => c + d - a - b)
+    .slice(0, minCases);
+  const missing = [high, medium].flatMap((v, i) => {
+    const n = minCases * minReps - counts.reduce((sum, pair) => sum + pair[i], 0);
+    return n ? [{ v, n }] : [];
+  });
+  const need = missing.reduce((sum, x) => sum + x.n, 0);
+
+  return { rule, missing, need, paired: pairedReviews(existing, rule) };
+}
 export function evaluateQuestion(
   question: Question,
   snapshots: ReadonlyArray<RunSnapshot>,
@@ -366,12 +406,16 @@ export function evaluateQuestion(
   const roster = slots.filter((j) => !blocked.has(providerOf(j.model)));
   const ready = effort.length
     ? rows.filter((r) =>
-        roster.every((j) => r.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j))),
+        roster.every(
+          (j) =>
+            !eligibleJudge(q, r.model, j.model) ||
+            r.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j)),
+        ),
       )
     : rows;
+  const coverage = effort.map((rule) => reviewerCoverage(rule, ready, catalog, q.settle));
   const paired: Array<Row> =
-    calibration?.paired ??
-    (effort.length ? effort.flatMap((rule) => pairedReviews(ready, rule)) : rows);
+    calibration?.paired ?? (effort.length ? coverage.flatMap((c) => c.paired) : rows);
   const runs = [...new Set(rows.map((r) => r.run))];
   const observedGroups = Map.groupBy(rows, (r) => r.key);
   if (calibration) {
@@ -525,38 +569,7 @@ export function evaluateQuestion(
   } else if (effort.length) {
     const review = reviewerPrices(history),
       grade = judgePrices(history);
-    for (const rule of effort) {
-      const variants = [rule.arm, rule.against].map((key) =>
-        catalog.variants.find((v) => v.id === key),
-      );
-      const [high, medium] = variants;
-      if (
-        !high ||
-        !medium ||
-        high.model.split("#")[0] !== medium.model.split("#")[0] ||
-        high.axes?.effort !== "high" ||
-        medium.axes?.effort !== "medium" ||
-        high.axes.skill !== medium.axes.skill
-      ) {
-        throw Error("Expected same-model high and medium arms with matching skill");
-      }
-      const existing = ready.filter(
-        (r) =>
-          [high, medium].some((v) => r.key === v.id && r.model === v.model) &&
-          r.votes.length &&
-          r.votes.every((v) => recorded(r, v.score)),
-      );
-      const counts = [...Map.groupBy(existing, (r) => r.task.id).values()]
-        .map((items) =>
-          [high, medium].map((v) => Math.min(minReps, items.filter((r) => r.key === v.id).length)),
-        )
-        .sort(([a, b], [c, d]) => c + d - a - b)
-        .slice(0, minCases);
-      const missing = [high, medium].flatMap((v, i) => {
-        const n = minCases * minReps - counts.reduce((sum, pair) => sum + pair[i], 0);
-        return n ? [{ v, n }] : [];
-      });
-      const need = missing.reduce((sum, x) => sum + x.n, 0);
+    for (const { rule, missing, need } of coverage) {
       if (need) {
         const estimates = [
           ...missing.map(({ v, n }) => {
@@ -739,7 +752,16 @@ export function evaluateQuestion(
     directions.size > 1 ? ("mixed" as const) : (directions.values().next().value ?? null);
   const headline = q.conclusion ?? gaps[0]?.text ?? criteria.map((c) => c.detail).join("; ");
   return {
-    ...effortData(q, catalog, slots, rows, groups, criteria),
+    ...effortData(
+      q,
+      catalog,
+      slots,
+      rows,
+      groups,
+      criteria,
+      arms,
+      new Map(coverage.map((c) => [c.rule.id, c.need])),
+    ),
     evidence: evidence(rows),
     leaning,
     referencedReviews: calibration

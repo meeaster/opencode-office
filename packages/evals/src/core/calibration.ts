@@ -129,6 +129,7 @@ export function judgeMetrics(rows: Array<Row>) {
     consensusMae: mean(errors),
     sharedReviews: errors.length,
     repeatDrift: mean(drift),
+    repeatDriftReason: drift.length ? null : "no repeat votes",
     repeatedReviews: drift.length,
     costPerVote: prices.includes(null) ? null : mean(prices.filter((n) => n !== null)),
     wallMsPerVote: times.includes(null) ? null : mean(times.filter((n) => n !== null)),

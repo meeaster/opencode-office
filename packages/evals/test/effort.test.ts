@@ -323,6 +323,10 @@ test("drift requires matching grade keys on both sides and a positive baseline",
     grade.scores[0].score = 5;
   }
   expect(verdict()).toBe("not_met");
+  expect(
+    evaluateQuestion(question, [r], calibrationCatalog).arms.find((a) => a.key === "high")
+      ?.judgeMetrics,
+  ).toMatchObject({ repeatDrift: 0, repeatDriftReason: null });
 });
 
 test("scoped model API keeps missing arms pending and links encoded profiles to matched evidence", async () => {
@@ -346,12 +350,20 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
     paired: { missing: 6, scoreDelta: null },
     cells: [
       { effort: "medium", n: 6 },
-      { effort: "high", n: 0, score: null },
+      {
+        effort: "high",
+        n: 0,
+        score: null,
+        scoreReason: "no reviews",
+        cost: null,
+        costReason: "no reviews",
+      },
     ],
   });
   const profile = await (await get("/" + encodeURIComponent("peer/j#high") + "?role=judge")).json();
   expect(profile.cell).toMatchObject({
     displayName: "J · high",
+    judgeMetrics: { repeatDrift: null, repeatDriftReason: "no repeat votes" },
     selected: false,
     provisional: true,
     chosen: true,
@@ -416,4 +428,44 @@ test("judge estimates use nearest effort, median matched uplift and compounded f
     uplift: { source: "default", factor: 8 },
   });
   expect(price("p/unknown#max", 1)).toBeUndefined();
+});
+
+test("reviewer coverage excludes stale votes but keeps measured costs and eligible scores", () => {
+  const r = sample();
+  const trials = r.trials.filter((t) => t.variantId === "one-medium");
+  const first = trials[0].outcome;
+  if (first.status !== "completed") {
+    throw Error("expected completed review");
+  }
+  first.metrics.partial = true;
+  first.metrics.partialReasons = ["message history unavailable"];
+  const grades = r.grades.map((g, i) => (i === 1 ? g : { ...g, answerKeyVersion: "stale" }));
+  const detail = evaluateQuestion(q, [{ ...r, trials, grades }], catalog);
+  const comparison = detail.comparisons[0];
+  expect(comparison.paired.missing).toBe(10);
+  expect(detail.gaps[0].text).toContain("need 10 more reviews");
+  const arm = detail.arms.find((a) => a.key === "one-medium");
+  expect(arm).toMatchObject({ score: 8, costPerTrial: 1, partial: true });
+  expect(comparison.base.observed).toMatchObject({
+    n: 6,
+    scoredReviews: 2,
+    score: arm?.score,
+    scoreReason: "4 reviews without eligible current-key votes",
+    cost: arm?.costPerTrial,
+    partial: true,
+    costReason: "message history unavailable",
+    knownBugs: 1,
+  });
+  const ungraded = evaluateQuestion(q, [{ ...r, trials, grades: [] }], catalog).comparisons[0].base
+    .observed;
+  expect(ungraded).toMatchObject({
+    n: 6,
+    score: null,
+    scoreReason: "no eligible current-key votes",
+    cost: 1,
+    bugsCaught: null,
+  });
+  const matched = evaluateQuestion(q, [r], catalog);
+  expect(matched.paired[0].blockers).toContain("pricing");
+  expect(matched.paired[0].costRatio).toBeNull();
 });

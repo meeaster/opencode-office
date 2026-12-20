@@ -1,7 +1,7 @@
 import { answerKeyVersion } from "./blind.ts";
 import { judgeMetrics } from "./calibration.ts";
 import { judgeCosts, subjectCosts } from "./costs.ts";
-import { reviewStats, extraDefects } from "./effort.ts";
+import { reviewStats, caughtDefects, extraDefects } from "./effort.ts";
 import { trialKey } from "./matrix.ts";
 import { modelIdentity } from "./model-name.ts";
 import type { Question } from "./question-schema.ts";
@@ -44,22 +44,49 @@ export function evidence(rows: Array<Row>) {
     };
   });
 }
-function side(rows: Array<Row>, judge: boolean) {
+type ObservedArm = {
+  key: Id;
+  score: number | null;
+  importantFalseAlarmsPerClean: number | null;
+  falseAlarmsPerClean: number | null;
+  costPerTrial: number | null;
+};
+function side(rows: Array<Row>, judge: boolean, observed?: ObservedArm) {
   const measures = judge ? judgeMetrics(rows) : null;
-  const stats = judge ? null : reviewStats(rows);
+  const stats = judge || observed ? null : reviewStats(rows);
+  const found = judge ? null : (stats?.found ?? caughtDefects(rows));
   const tasks = new Map(rows.map((r) => [r.task.id, r.task.expect]));
   const counts = [...Map.groupBy(rows, (r) => r.task.id).values()];
   const costs = judge
     ? judgeCosts([...new Set(rows.flatMap((r) => r.votes.map((v) => v.grade)))]).cost
     : subjectCosts(rows.map((r) => r.trial)).cost;
-  const alarms = rows.flatMap((r) =>
-    r.task.expect?.kind === "clean"
-      ? byJudge(r.votes).flatMap((j) =>
-          j.group.flatMap((v) => (v.score.falseAlarms ? [v.score.falseAlarms.length] : [])),
-        )
-      : [],
-  );
+  const score = observed
+    ? observed.score
+    : judge
+      ? mean(rows.map((r) => byJudge(r.votes)[0].score))
+      : (stats?.score ?? null);
+  const cost = judge
+    ? (measures?.costPerVote ?? null)
+    : observed
+      ? observed.costPerTrial
+      : (stats?.cost ?? null);
+  const scoredReviews = rows.filter((r) => r.votes.length).length;
+  const empty = judge ? "no votes" : "no reviews";
+  const wallMs = judge
+    ? (measures?.wallMsPerVote ?? null)
+    : mean(rows.map((r) => r.trial.outcome.wallMs));
   return {
+    scoredReviews,
+    scoreReason: !rows.length
+      ? empty
+      : !scoredReviews
+        ? "no eligible current-key votes"
+        : scoredReviews < rows.length
+          ? `${rows.length - scoredReviews} reviews without eligible current-key votes`
+          : null,
+    costReason: !rows.length
+      ? empty
+      : costs.reasons.join("; ") || (cost === null ? "usage not recorded" : null),
     n: rows.length,
     cases: tasks.size,
     caseCounts: {
@@ -68,25 +95,39 @@ function side(rows: Array<Row>, judge: boolean) {
     },
     reps: counts.length ? Math.min(...counts.map((g) => g.length)) : 0,
     cleanReviews: rows.filter((r) => r.task.expect?.kind === "clean").length,
-    score: judge
-      ? mean(rows.map((r) => byJudge(r.votes)[0].score))
-      : rows.length
-        ? (stats?.score ?? null)
-        : null,
-    bugsCaught: stats?.found.size
-      ? [...stats.found.values()].reduce((n, set) => n + set.size, 0)
-      : null,
-    knownBugs: judge
+    score,
+    bugsCaught: found?.size ? [...found.values()].reduce((n, set) => n + set.size, 0) : null,
+    knownBugs: !found?.size
       ? null
-      : [...tasks.values()].reduce((n, t) => n + (t?.kind === "defects" ? t.defects.length : 0), 0),
-    importantFalseAlarmsPerClean: stats?.alarms ?? null,
-    falseAlarmsPerClean: judge ? null : mean(alarms),
-    cost: judge ? (measures?.costPerVote ?? null) : (stats?.cost ?? null),
+      : [...found.keys()].reduce((n, k) => {
+          const t = tasks.get(k);
+          return n + (t?.kind === "defects" ? t.defects.length : 0);
+        }, 0),
+    importantFalseAlarmsPerClean: judge
+      ? null
+      : observed
+        ? observed.importantFalseAlarmsPerClean
+        : (stats?.alarms ?? null),
+    falseAlarmsPerClean: judge
+      ? null
+      : observed
+        ? observed.falseAlarmsPerClean
+        : mean(
+            rows.flatMap((r) =>
+              r.task.expect?.kind === "clean"
+                ? byJudge(r.votes).flatMap((j) =>
+                    j.group.flatMap((v) =>
+                      v.score.falseAlarms ? [v.score.falseAlarms.length] : [],
+                    ),
+                  )
+                : [],
+            ),
+          ),
+    cost,
     billing: costs.billing,
     partial: costs.partial,
-    wallMs: judge
-      ? (measures?.wallMsPerVote ?? null)
-      : mean(rows.map((r) => r.trial.outcome.wallMs)),
+    wallMs,
+    wallMsReason: wallMs === null ? (rows.length ? "duration not recorded" : empty) : null,
     judgeMetrics: measures,
     runIds: [...new Set(rows.map((r) => r.run))],
     evidence: evidence(rows),
@@ -99,6 +140,8 @@ export function effortData(
   rows: Array<Row>,
   pairs: Map<Id, Array<Row>>,
   ratings: Array<Rating>,
+  arms: Array<ObservedArm>,
+  missingReviews: ReadonlyMap<Id, number>,
 ) {
   const judge = !!q.references,
     role = judge ? "judge" : "reviewer";
@@ -121,7 +164,8 @@ export function effortData(
     function arm(key: Id) {
       const variant = catalog.variants.find((v) => v.id === key);
       const model = judge ? slots.find((j) => j.id === key)?.model : variant?.model;
-      if (!model) {
+      const observed = arms.find((a) => a.key === key);
+      if (!model || !observed) {
         throw Error("Missing effort arm " + key);
       }
       const [modelId, effort] = model.split("#");
@@ -138,6 +182,7 @@ export function effortData(
         observed: side(
           rows.filter((r) => r.key === key),
           judge,
+          observed,
         ),
         paired: side(pairs.get(key) ?? [], judge),
       };
@@ -149,8 +194,8 @@ export function effortData(
     const changedCases = judge
       ? []
       : extraDefects(
-          reviewStats(pairs.get(rule.arm) ?? []).found,
-          reviewStats(pairs.get(rule.against) ?? []).found,
+          caughtDefects(pairs.get(rule.arm) ?? []),
+          caughtDefects(pairs.get(rule.against) ?? []),
         );
     const reason = {
       extraDefectCases: !judge && a.caseCounts.defects ? changedCases.length : null,
@@ -176,25 +221,10 @@ export function effortData(
       direction === "pending" ? null : direction === "switch" ? candidate.effort : base.effort;
     const missing = judge
       ? (q.references?.length ?? 0) * 2 - base.observed.n - candidate.observed.n
-      : Math.max(
-          0,
-          q.settle.minCases * q.settle.minReps * 2 -
-            [
-              ...Map.groupBy(
-                rows.filter((r) => r.key === rule.arm || r.key === rule.against),
-                (r) => r.task.id,
-              ).values(),
-            ]
-              .map((g) =>
-                [rule.arm, rule.against].reduce(
-                  (n, k) => n + Math.min(q.settle.minReps, g.filter((r) => r.key === k).length),
-                  0,
-                ),
-              )
-              .sort((x, y) => y - x)
-              .slice(0, q.settle.minCases)
-              .reduce((n, v) => n + v, 0),
-        );
+      : missingReviews.get(rule.id);
+    if (missing === undefined) {
+      throw Error("Missing reviewer coverage");
+    }
     const blockers = [
       ...(missing ? ["coverage"] : []),
       ...(referenceStatus === "draft" ? ["draft"] : []),
