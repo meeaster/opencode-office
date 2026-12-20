@@ -272,8 +272,8 @@ test("judge effort compares pinned reviews, excludes self and omits severity tie
     wallMsPerVote: 240,
   });
   expect(detail.arms.find((a) => a.key === "high")?.judgeMetrics).toMatchObject({
-    classification: 1,
-    classifiedFindings: 1,
+    classification: null,
+    classifiedFindings: 0,
     falseAlarmAgreement: null,
     severityAgreement: null,
     consensusMae: 2,
@@ -296,6 +296,39 @@ test("judge effort compares pinned reviews, excludes self and omits severity tie
   expect(cold.gaps[0].estUsd).toBe(9);
   expect(cold.gaps[0].text).toContain("unobserved: 2.00× peer/j#medium, default");
 });
+test("verified review truth penalizes skipped and invented findings and alarms independently of peer scores", () => {
+  const { r, data } = calibrationSample();
+  const labels = {
+    ...data.references[0],
+    split: "holdout",
+    defects: ["bug"],
+    acceptable: [],
+    falseAlarm: false,
+  };
+  const measure = (referenceStatus: string, ref: unknown) =>
+    evaluateQuestion(
+      doc({ ...data, referenceStatus, references: [ref] }),
+      [r],
+      calibrationCatalog,
+    ).arms.find((a) => a.key === "low")?.judgeMetrics;
+  expect(() => measure("verified", data.references[0])).toThrow();
+  expect(() => measure("verified", { ...labels, defects: ["unknown"] })).toThrow();
+  expect(measure("draft", labels)?.classification).toBeNull();
+  expect(measure("verified", labels)).toMatchObject({
+    classification: 0,
+    classifiedFindings: 2,
+    falseAlarmAccuracy: 0,
+    consensusMae: 4,
+    bySplit: { holdout: { n: 2, value: 0 }, dev: { n: 0, value: null } },
+  });
+  expect(measure("verified", { ...labels, falseAlarm: true })?.classification).toBe(0.5);
+  expect(measure("verified", { ...labels, defects: [], falseAlarm: true })?.classification).toBe(1);
+  r.grades[0].scores[0].defects[0].found = true;
+  expect(measure("verified", { ...labels, defects: [], falseAlarm: true })?.classification).toBe(
+    0.5,
+  );
+});
+
 test("drift requires matching grade keys on both sides and a positive baseline", () => {
   const { r, data } = calibrationSample();
   const question = doc(data);

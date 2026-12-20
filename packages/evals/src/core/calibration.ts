@@ -18,7 +18,7 @@ function majority(values: Array<number>) {
   const fraction = mean(values);
   return fraction === null || fraction === 0.5 ? null : Number(fraction > 0.5);
 }
-function assess(row: Row, ref: Reference, judge: Judge) {
+function assess(row: Row, ref: Reference, judge: Judge, verified: boolean) {
   const panel = byJudge(row.votes);
   const own = panel.find((j) => j.key === judgeKey(judge));
   const key = row.task.expect;
@@ -59,17 +59,28 @@ function assess(row: Row, ref: Reference, judge: Judge) {
   ) {
     return [];
   }
-  // The key labels finding IDs, not which reviews mention them. An omitted
-  // finding supplies no evidence about how the judge would classify it.
-  const defectIds = new Set(defects.map((d) => d.id));
-  const acceptableIds = new Set(acceptable.map((d) => d.id));
-  const defect = own.group.flatMap(
-    ({ score }) =>
-      score.defects?.flatMap((d) => (d.found ? [Number(defectIds.has(d.id))] : [])) ?? [],
-  );
-  const accepted = own.group.flatMap(
-    ({ score }) => score.acceptable?.map((id) => Number(acceptableIds.has(id))) ?? [],
-  );
+  const defect: number[] = [],
+    accepted: number[] = [],
+    alarmCall: number[] = [];
+  if (verified && "defects" in ref) {
+    if (
+      ref.defects.some((id) => !defects.some((d) => d.id === id)) ||
+      ref.acceptable.some((id) => !acceptable.some((d) => d.id === id))
+    ) {
+      throw Error("Unknown finding in reference " + ref.run + "/" + ref.trial);
+    }
+    for (const { score } of own.group) {
+      for (const { id } of defects) {
+        defect.push(
+          Number(score.defects?.find((d) => d.id === id)?.found === ref.defects.includes(id)),
+        );
+      }
+      for (const { id } of acceptable) {
+        accepted.push(Number(score.acceptable?.includes(id) === ref.acceptable.includes(id)));
+      }
+      alarmCall.push(Number(Boolean(score.falseAlarms?.length) === ref.falseAlarm));
+    }
+  }
   const weight = 1 / own.group.length;
   return [
     {
@@ -78,6 +89,8 @@ function assess(row: Row, ref: Reference, judge: Judge) {
       model: judge.model,
       votes: own.group,
       calibration: {
+        split: ref.split,
+        alarmCall,
         defect,
         accepted,
         weight,
@@ -103,10 +116,11 @@ export function judgeMetrics(rows: Array<Row>) {
   const drift = cells.flatMap((c) => (c.drift === null ? [] : [c.drift]));
   const errors = cells.flatMap((c) => (c.error === null ? [] : [c.error]));
   const alarms = cells.flatMap((c) => (c.alarm === null ? [] : [c.alarm]));
-  function accuracy(kinds: Array<"defect" | "accepted">) {
+  function accuracy(kinds: Array<"defect" | "accepted" | "alarmCall">, split?: "dev" | "holdout") {
     let n = 0,
       correct = 0;
     for (const c of cells) {
+      if (split && c.split !== split) continue;
       for (const kind of kinds) {
         for (const value of c[kind]) {
           n += c.weight;
@@ -116,10 +130,14 @@ export function judgeMetrics(rows: Array<Row>) {
     }
     return { n, value: n ? correct / n : null };
   }
-  const classification = accuracy(["defect", "accepted"]);
+  const classified = (split?: "dev" | "holdout") =>
+    accuracy(["defect", "accepted", "alarmCall"], split);
+  const classification = classified();
   const severity = cells.flatMap((c) => (c.severity === null ? [] : [c.severity]));
   return {
     classification: classification.value,
+    bySplit: { dev: classified("dev"), holdout: classified("holdout") },
+    falseAlarmAccuracy: accuracy(["alarmCall"]).value,
     classifiedFindings: classification.n,
     defectAgreement: accuracy(["defect"]).value,
     acceptableAgreement: accuracy(["accepted"]).value,
@@ -181,7 +199,9 @@ export function calibrate(
   const lookup = new Map(reviews.map((r) => [r.run + "/" + trialKey(r.trial), r]));
   const rows = refs.flatMap((ref) => {
     const review = lookup.get(ref.run + "/" + ref.trial);
-    return review ? judges.flatMap((j) => assess(review, ref, j)) : [];
+    return review
+      ? judges.flatMap((j) => assess(review, ref, j, q.referenceStatus === "verified"))
+      : [];
   });
   const groups = Map.groupBy(rows, (r) => r.key);
   const gaps: Array<{ text: string; estUsd: number | null; billing: string }> = [];

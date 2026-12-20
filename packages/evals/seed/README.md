@@ -387,17 +387,21 @@ and agent but different efforts.
 authorizing any grading. Grades cover whole bundles.
 
 Pin `references` by `run`, `trial` (trial key), and `version` (answer-key
-hash). Keep any review annotations in the Markdown body for reference only.
+hash). With `referenceStatus: verified`, each entry must also have
+`split: dev` or `split: holdout`, `defects` and `acceptable` (arrays of the
+keyed IDs present in that review), and `falseAlarm` (boolean, any severity).
+Draft entries may omit labels; only verified labels affect classification.
+Keep sealed examples outside the served library until evaluation: question
+details expose references. Freeze the split before testing.
 Stale references cannot settle the question. `minReps` counts
 distinct referenced reviews per case. Each effort must cover every reference.
 
 Judge measures are a closed set:
 
-- `classification`: fraction of positive finding IDs assigned to their
-  case-key category (defect or acceptable), weighting repeats equally per
-  review. No matches means no classification evidence. The grade schema
-  already enforces category membership, so this measures consistency only.
-  Whether a review actually mentions a finding needs independent evidence.
+- `classification`: accuracy over all keyed defect and acceptable finding
+  presence/absence calls plus one alarm call per review, averaging repeats
+  per call. `bySplit` gives dev and holdout denominators and accuracies;
+  `falseAlarmAccuracy` isolates the reference alarm calls.
 - `false_alarm_agreement`: agreement on any alarm with a strict majority
   of other judges, omitting ties. Neither alarm metric enters the verdict.
 - `severity_agreement`: agreement on whether a review contains an important
@@ -433,7 +437,7 @@ current-key structured reviews with the available panel, capped per arm and
 case. Partial prices never veto quality. Judge `repeatDrift`
 is null with `repeatDriftReason: "no repeat votes"` until exact repeats exist.
 A provisional choice is not settled. Judge questions use referenceStatus:
-draft or approved. Draft keys cannot select a final effort.
+draft or verified. Draft keys cannot select a final effort.
 
 ### Blind pair judgments
 

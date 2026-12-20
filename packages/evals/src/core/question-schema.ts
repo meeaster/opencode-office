@@ -21,12 +21,31 @@ const judgeMeasures = [
   "cost_per_vote",
   "wall_ms_per_vote",
 ] as const;
-function reference(x: unknown) {
-  const r = object(x, "run trial version");
-  return {
+function reference(x: unknown, verified: boolean) {
+  const r = object(x, "run trial version split defects acceptable falseAlarm");
+  const base = {
     run: id(r.run),
     trial: text(r.trial, "trial"),
     version: text(r.version, "version"),
+  };
+  if (
+    !verified &&
+    r.defects === undefined &&
+    r.acceptable === undefined &&
+    r.falseAlarm === undefined
+  ) {
+    return {
+      ...base,
+      split: r.split === undefined ? undefined : choice(r.split, ["dev", "holdout"] as const),
+    };
+  }
+  if (typeof r.falseAlarm !== "boolean") throw new InputError("Expected reference falseAlarm");
+  return {
+    ...base,
+    split: choice(r.split, ["dev", "holdout"] as const),
+    defects: unique(list(r.defects, id), (v) => v),
+    acceptable: unique(list(r.acceptable, id), (v) => v),
+    falseAlarm: r.falseAlarm,
   };
 }
 const qualityMeasures = [
@@ -264,8 +283,14 @@ export function parseQuestion(raw: string) {
         changeKind: changeKind(s.changeKind),
       },
       compare: { by: id(c.by), baseline: c.baseline === undefined ? undefined : id(c.baseline) },
-      referenceStatus: judge ? choice(q.referenceStatus, ["draft", "approved"]) : undefined,
-      references: judge ? items(q.references, reference, (r) => r.run + "/" + r.trial) : undefined,
+      referenceStatus: judge ? choice(q.referenceStatus, ["draft", "verified"]) : undefined,
+      references: judge
+        ? items(
+            q.references,
+            (x) => reference(x, q.referenceStatus === "verified"),
+            (r) => r.run + "/" + r.trial,
+          )
+        : undefined,
       measures: items(
         q.measures,
         (v) => choice(v, judge ? judgeMeasures : measures),
