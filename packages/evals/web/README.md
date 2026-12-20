@@ -128,6 +128,30 @@ snippets, Rune and font licenses and gzip sidecars. Serve the whole output direc
 No Trunk or Node runtime is needed. The OpenCode theme follows system
 appearance. Browsers without a WebGPU adapter use Rune's CPU canvas.
 
+### Local preview only
+
+`OFFICE_EVALS_VIEWER_LOCAL_PREVIEW=1` uses the local Cargo cache and
+`wasm-bindgen` 0.2.129 on PATH, and skips collection receipts. It still
+checks the pinned Rune revision, its 72-hour age (eligible December 22,
+2026 at 05:59:02 UTC), the screened lock and each crate checksum. Missing
+local inputs stop the build. No dependencies are fetched. Use Bash, GNU
+tools, gzip, flock, Python 3.11+ and Rust 1.100.1 with the WASM target.
+
+From this directory, with `RUNE_SOURCE` pointing at the pinned checkout:
+
+```sh
+dir=$(mktemp -d)
+OFFICE_EVALS_VIEWER_LOCAL_PREVIEW=1 ./build.sh "$dir/viewer"
+office-eval serve --port 8789 --web-dir "$dir/viewer" --base-path /evals
+```
+
+Open `http://127.0.0.1:8789/evals/`. Keep it private: reports may contain
+sensitive material. A preview requires a new output directory and records
+`"admitted": false` in `build.json`. Never deploy it to the held service,
+Nix packages or releases. The switch is rejected under CI and Nix builds;
+release automation must set `OFFICE_EVALS_VIEWER_RELEASE=1`. Start a new
+directory for each preview. The in-place updates below apply to admitted builds.
+
 ## Updating an open viewer
 
 Run the same build command again while the server is running. Each content
