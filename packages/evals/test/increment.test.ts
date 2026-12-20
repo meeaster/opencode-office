@@ -334,3 +334,19 @@ test("unseen controls precede repeats even without structured history; confirmed
   );
   expect(equal.groups.map((g) => g.caseId)).toEqual([id("small"), id("big")]);
 });
+
+test("planning counts eligible neutral judges only and avoids unjudgeable paired work", () => {
+  const q = parseQuestion(raw.replace("id: which", "id: which\njudgePolicy: cross-family"));
+  const noPeer = { ...input, questions: [q] };
+  expect(planIncrement([noPeer], [snapshot], {}, 1).cells).toBe(0);
+  const peer = { id: id("peer"), model: "other/reviewer" };
+  const neutral = { ...snapshot, grades: snapshot.grades.map((g) => ({ ...g, judge: peer })) };
+  const mixed = {
+    ...noPeer,
+    catalog: { ...catalog, panels: [{ ...panel, judges: [...panel.judges, peer] }] },
+  };
+  const plan = planIncrement([mixed], [neutral, { ...snapshot, trials: [] }], {}, 2);
+  expect(plan.groups.map((g) => g.caseId)).toEqual([id("small")]);
+  expect(plan.groups[0].judges).toHaveLength(2);
+  expect(plan.estUsd).toBe(0.38);
+});

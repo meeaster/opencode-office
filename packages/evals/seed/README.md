@@ -288,3 +288,7 @@ family. The default is `all`. Missing neutral votes leave a gap and do not
 satisfy coverage or verdict minima. Arms report `eligibleVotes`; billed costs
 include all current-key votes from selected panels. A panel list accepts votes
 from every listed panel and checks eligible judge slots for each.
+
+The planner counts only eligible judges when checking completed comparisons.
+It skips questions whose selected judges cannot provide a neutral vote for
+every required arm and budgets the full panel for new blind bundles.

@@ -2,6 +2,7 @@ import { judgeCosts } from "./costs.ts";
 import type { Pricing } from "./metrics.ts";
 import { summarizeSessionTree } from "./metrics.ts";
 import {
+  eligibleJudge,
   evaluateQuestion,
   historicalCase,
   includesCase,
@@ -143,6 +144,13 @@ function opportunities(
     }
     const variants = catalog.variants.filter((v) => matches(q, v));
     const panels = [q.selector.panel].flat();
+    const judges = panels.flatMap((key) => catalog.panels.find((p) => p.id === key)?.judges ?? []);
+    if (
+      q.judgePolicy === "cross-family" &&
+      variants.some((v) => !judges.some((j) => eligibleJudge(q, v.model, j.model)))
+    ) {
+      return [];
+    }
     const wantsFindings =
       q.measures.some((m) => m.includes("alarm") || m === "defect_recall") ||
       q.settle.criteria.some(
@@ -157,14 +165,16 @@ function opportunities(
     const usable = rows.filter((r) =>
       panels.every((key) => {
         const panel = catalog.panels.find((p) => p.id === key);
-        return panel?.judges.every((j) =>
-          r.votes.some(
-            (v) =>
-              v.grade.panel === key &&
-              v.grade.judge.model === j.model &&
-              v.grade.judge.id === j.id &&
-              (!wantsFindings || recorded(r, v.score)),
-          ),
+        return panel?.judges.every(
+          (j) =>
+            !eligibleJudge(q, r.model, j.model) ||
+            r.votes.some(
+              (v) =>
+                v.grade.panel === key &&
+                v.grade.judge.model === j.model &&
+                v.grade.judge.id === j.id &&
+                (!wantsFindings || recorded(r, v.score)),
+            ),
         );
       }),
     );
