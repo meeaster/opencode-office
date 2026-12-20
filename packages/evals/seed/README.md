@@ -664,13 +664,14 @@ used bytes since start) and backoffs. A cancelled job retains finished
 votes. Root session footprint includes sampled peak process-tree RSS,
 CPU seconds and peak allocated bytes in the isolated home and workspace.
 Two-second samples can miss short processes and bursts. Children share
-the root footprint. Historical measurements may be null. Machine fits
+the root footprint. Historical measurements may be null. Review fits
 divide available memory and disk above the floors by the largest observed
 footprint per kind and model in running and recent jobs, bounded by the
 provider limit. Treat this as a capacity estimate.
 
-By default up to 16 judge calls and 4 reviews run in parallel within
-each stage. Set OFFICE_EVALS_JUDGE_CONCURRENCY, OFFICE_EVALS_REVIEW_CONCURRENCY
+Judges use independent provider limits; their fit is the provider ceiling
+unless dispatch is paused. The judge lane sums scheduled provider ceilings.
+Reviews default to 4 workers. Set OFFICE_EVALS_REVIEW_CONCURRENCY
 or a per-provider ceiling such as OFFICE_EVALS_PROVIDER_OPENCODE_GO_CONCURRENCY
 (default 16). The lower limit applies. Run --concurrency overrides review
 lanes. Each dispatch reserves 1.3 times its estimate until actual cost

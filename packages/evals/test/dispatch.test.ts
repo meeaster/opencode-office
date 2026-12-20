@@ -91,7 +91,10 @@ test("decision traces obey budget, independent ceilings and idempotent settlemen
       random = (Math.imul(random, 1_664_525) + 1_013_904_223) >>> 0;
       return random / 2 ** 32;
     };
-    const limits = { byKind: { judge: 1 + (seed % 8), review: 4 }, byProvider: { p: 4, other: 3 } };
+    const limits = {
+      byKind: { judge: ["p", "other"], review: 1 + (seed % 8) },
+      byProvider: { p: 4, other: 3 },
+    };
     let state: Pool = { limits, active: new Map() },
       spent = 0;
     for (let id = 0; id < 60; id++) {
@@ -111,7 +114,7 @@ test("decision traces obey budget, independent ceilings and idempotent settlemen
       ];
       const pressure = draw() < 0.2 ? ["temp"] : [];
       const choice = decide(state, {
-        kind: "judge",
+        kind: seed % 2 ? "judge" : "review",
         pending,
         pressure,
         stopped: false,
@@ -126,10 +129,30 @@ test("decision traces obey budget, independent ceilings and idempotent settlemen
         );
         state = transition(state, { type: "start", id, reservation: choice.reservation });
       }
-      expect(state.active.size).toBeLessThanOrEqual(limits.byKind.judge);
+      expect(state.active.size).toBeLessThanOrEqual(seed % 2 ? 7 : limits.byKind.review);
       expect(
         [...state.active.values()].reduce((sum, r) => sum + r.amount, spent),
       ).toBeLessThanOrEqual(1 + 1e-12);
     }
   }
+});
+
+test("judge lanes span independent providers without a global ceiling", async () => {
+  const limits = { byKind: { review: 1, judge: ["p", "other"] }, byProvider: { p: 16, other: 3 } };
+  let active = 0,
+    peak = 0;
+  const pool = dispatcher(spendingLimit(null), { ...normal, limits });
+  await pool.run(
+    Array.from({ length: 20 }, (_, i) => ({
+      model: i < 17 ? "p/j" : "other/j",
+      usd: 1,
+      start: async () => {
+        peak = Math.max(peak, ++active);
+        await Promise.resolve();
+        active--;
+      },
+    })),
+    "judge",
+  );
+  expect(peak).toBe(19);
 });

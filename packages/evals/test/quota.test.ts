@@ -181,7 +181,7 @@ if(model.startsWith("limited/") && mode==="retry"){
           OFFICE_DIR: office,
           OFFICE_EVALS_OPENCODE_BIN: bin,
           OFFICE_EVALS_REVIEW_CONCURRENCY: "1",
-          OFFICE_EVALS_JUDGE_CONCURRENCY: "1",
+          OFFICE_EVALS_PROVIDER_LIMITED_CONCURRENCY: "1",
         },
       },
     );
@@ -245,7 +245,7 @@ test("judge stderr quota marks a whole bundle without scores; explicit grading s
   f.fake("stderr");
   const run = f.runId(),
     s = store(f.root, run);
-  const args = ["grade", run, "--panel", "p"];
+  const args = ["grade", run, "--panel", "p", "--judges", "limited/judge,limited/other"];
   const result = f.cli(...args);
   expect(result.code).toBe(3);
   expect(listJobs(f.root).recent[0]).toMatchObject({
@@ -253,7 +253,7 @@ test("judge stderr quota marks a whole bundle without scores; explicit grading s
     runIds: [run],
     panel: "p",
     state: "quota_stopped",
-    votes: { planned: 6, done: 0, running: [] },
+    votes: { planned: 4, done: 0, running: [] },
   });
   expect(result.err).toContain("provider limited, model limited/judge");
   expect(f.calls()).toEqual(["limited/judge"]);
@@ -320,6 +320,8 @@ test("a pending judge is visible until the response arrives and malformed grades
       run,
       "--panel",
       "p",
+      "--judges",
+      "limited/judge,limited/other",
     ],
     {
       cwd: office,
@@ -328,7 +330,7 @@ test("a pending judge is visible until the response arrives and malformed grades
         OFFICE_DIR: office,
         OFFICE_EVALS_OPENCODE_BIN: bin,
         OFFICE_EVALS_REVIEW_CONCURRENCY: "1",
-        OFFICE_EVALS_JUDGE_CONCURRENCY: "1",
+        OFFICE_EVALS_PROVIDER_LIMITED_CONCURRENCY: "1",
         PATH: process.env.PATH,
       },
       stderr: "pipe",
@@ -344,7 +346,7 @@ test("a pending judge is visible until the response arrives and malformed grades
         panel: "p",
         runIds: [run],
         eval: "demo",
-        votes: { planned: 3, done: 0, running: [{ case: "one", judge: "first" }] },
+        votes: { planned: 2, done: 0, running: [{ case: "one", judge: "first" }] },
       },
     ]);
     release.resolve();

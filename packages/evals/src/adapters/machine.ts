@@ -12,11 +12,7 @@ function setting(key: string, fallback: number) {
   }
   return n;
 }
-export const kindLimit = (kind: "review" | "judge") =>
-  setting(
-    kind === "review" ? "REVIEW_CONCURRENCY" : "JUDGE_CONCURRENCY",
-    kind === "review" ? 4 : 16,
-  );
+export const reviewLimit = () => setting("REVIEW_CONCURRENCY", 4);
 export const providerLimit = (provider: string) =>
   setting("PROVIDER_" + provider.replaceAll("-", "_").toUpperCase() + "_CONCURRENCY", 16);
 function free(path: string) {
@@ -156,7 +152,7 @@ export function fits(s: Sample, jobs: Array<Job>) {
         confidence: rows.length >= 5 ? "ok" : "low",
         footprint,
         providerLimit: limit,
-        parallel: s.pressure.length ? 0 : parallel,
+        parallel: s.pressure.length ? 0 : kind === "judge" ? limit : parallel,
       };
     },
   );

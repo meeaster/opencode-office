@@ -265,7 +265,7 @@ test.each([false, true])(
               OFFICE_DIR: office,
               OFFICE_EVALS_OPENCODE_BIN: bin,
               OFFICE_EVALS_REVIEW_CONCURRENCY: "1",
-              OFFICE_EVALS_JUDGE_CONCURRENCY: "1",
+              OFFICE_EVALS_PROVIDER_PAID_CONCURRENCY: "1",
               PATH: process.env.PATH,
             },
           },

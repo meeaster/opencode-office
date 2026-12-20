@@ -324,7 +324,12 @@ function parseLimits(value: unknown) {
   const s = object(value),
     k = object(s.byKind);
   return {
-    byKind: { judge: positive(k.judge, "judge"), review: positive(k.review, "review") },
+    byKind: {
+      judge: Array.isArray(k.judge)
+        ? list(k.judge, (p) => text(p, "judge provider"))
+        : positive(k.judge, "judge"),
+      review: positive(k.review, "review"),
+    },
     byProvider: Object.fromEntries(
       Object.entries(object(s.byProvider)).map(([name, n]) => [name, positive(n, "provider")]),
     ),

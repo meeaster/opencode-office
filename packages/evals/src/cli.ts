@@ -1,4 +1,4 @@
-import { kindLimit, providerLimit } from "./adapters/machine.ts";
+import { reviewLimit, providerLimit } from "./adapters/machine.ts";
 import type { Task } from "./adapters/dispatch.ts";
 import { dispatcher } from "./adapters/dispatch.ts";
 import { trackRoom, roomReport } from "./adapters/room.ts";
@@ -199,7 +199,7 @@ type Batch = {
 };
 const minutes = (s: number) => Number((s / 60).toFixed(1));
 let estimateTime: ReturnType<typeof wallTime>;
-function schedule(batches: Array<Batch>, workers: number, judgeWorkers: number) {
+function schedule(batches: Array<Batch>, workers: number) {
   const items: Array<TimedItem> = [];
   for (const [index, b] of batches.entries()) {
     const stage = index * 2;
@@ -221,7 +221,7 @@ function schedule(batches: Array<Batch>, workers: number, judgeWorkers: number) 
     function vote(model: string, caseId: Id, count: number, pair: boolean) {
       items.push({
         stage: b.pending ? 1 : stage + 1,
-        workers: judgeWorkers,
+        workers: providerLimit(providerOf(model)),
         role: "judge",
         model,
         case: caseId,
@@ -258,10 +258,12 @@ async function execute(
   concurrency: number,
 ) {
   const limit = spendingLimit(budget);
-  const judgeWorkers = kindLimit("judge");
-  const items = schedule(batches, concurrency, judgeWorkers);
+  const items = schedule(batches, concurrency);
   const config = {
-    byKind: { review: concurrency, judge: judgeWorkers },
+    byKind: {
+      review: concurrency,
+      judge: [...new Set(items.filter((i) => i.role === "judge").map((i) => providerOf(i.model)))],
+    },
     byProvider: Object.fromEntries(
       items.map((i) => {
         const p = providerOf(i.model);
@@ -593,7 +595,7 @@ async function main() {
     Number(o.timeout ?? process.env.OFFICE_EVALS_DEFAULT_TIMEOUT ?? 600),
     "timeout",
   );
-  const concurrency = positive(Number(o.concurrency ?? kindLimit("review")), "concurrency");
+  const concurrency = positive(Number(o.concurrency ?? reviewLimit()), "concurrency");
   const reps = o.reps === undefined ? undefined : positive(Number(o.reps), "reps");
   const caseId = o.case === undefined ? undefined : id(o.case);
   const selected = o.variants?.split(",").map(id);

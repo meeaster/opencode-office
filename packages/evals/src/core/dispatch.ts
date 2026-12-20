@@ -2,7 +2,10 @@ import { providerOf } from "./quota.ts";
 import { requestGuard } from "./increment.ts";
 
 export type Kind = "review" | "judge";
-export type Limits = { byKind: Record<Kind, number>; byProvider: Record<string, number> };
+export type Limits = {
+  byKind: { review: number; judge: number | Array<string> };
+  byProvider: Record<string, number>;
+};
 export type Backoff = { at: number; reason: string; provider: string | null; limit: number | null };
 export type Request = { model: string; usd: number | null };
 type Reservation = { provider: string; amount: number };
@@ -56,7 +59,7 @@ export function decide(
   if (!pending.length) {
     return { action: "done" };
   }
-  if (state.active.size >= state.limits.byKind[kind]) {
+  if (kind === "review" && state.active.size >= state.limits.byKind.review) {
     return { action: "wait" };
   }
   if (pressure.length) {
@@ -94,9 +97,17 @@ export function effective(
   running: { judge: ReadonlyArray<{ model: string }>; review: ReadonlyArray<{ model: string }> },
 ) {
   const all = [...running.review, ...running.judge];
+  const current = (p: string) =>
+    events.findLast((b) => b.provider === p)?.limit ?? limits.byProvider[p];
+  const capacity = (k: Kind, live: boolean) => {
+    const setting = limits.byKind[k];
+    return typeof setting === "number"
+      ? setting
+      : setting.reduce((n, p) => n + (live ? current(p) : limits.byProvider[p]), 0);
+  };
   const kind = (k: Kind) => ({
-    configured: limits.byKind[k],
-    current: limits.byKind[k],
+    configured: capacity(k, false),
+    current: capacity(k, true),
     running: running[k].length,
   });
   return {
@@ -106,7 +117,7 @@ export function effective(
         p,
         {
           configured,
-          current: events.findLast((b) => b.provider === p)?.limit ?? configured,
+          current: current(p),
           running: all.filter((v) => providerOf(v.model) === p).length,
         },
       ]),

@@ -238,8 +238,8 @@ export async function grade(
       store.saveGrade({ ...completed, scores: response.scores });
     }
     finish?.("completed", result.metrics);
-    return true;
     limit.record(result.metrics);
+    return true;
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

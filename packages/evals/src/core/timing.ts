@@ -1,3 +1,4 @@
+import { providerOf } from "./quota.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Case, Variant, Id } from "./types.ts";
 import { reviewerPrices, judgePrices } from "./effort-pricing.ts";
@@ -156,14 +157,20 @@ export function forecast(items: Array<TimedItem>, now: number, elapsedS: number)
   }
   function end(q: keyof RangeS) {
     let total = elapsedS;
-    for (const group of Map.groupBy(items, (i) => i.stage).values()) {
-      const lanes = Array<number>(Math.min(group.length, group[0].workers)).fill(0);
-      for (const i of group) {
-        const slot = lanes.indexOf(Math.min(...lanes));
-        const used = i.startedAt === undefined ? 0 : (now - i.startedAt) / 1000;
-        lanes[slot] += Math.max(0, (i.finish?.[q] ?? 0) - used);
+    for (const stage of Map.groupBy(items, (i) => i.stage).values()) {
+      let longest = 0;
+      for (const group of Map.groupBy(stage, (i) =>
+        i.role === "judge" ? providerOf(i.model) : "",
+      ).values()) {
+        const lanes = Array<number>(Math.min(group.length, group[0].workers)).fill(0);
+        for (const i of group) {
+          const slot = lanes.indexOf(Math.min(...lanes));
+          const used = i.startedAt === undefined ? 0 : (now - i.startedAt) / 1000;
+          lanes[slot] += Math.max(0, (i.finish?.[q] ?? 0) - used);
+        }
+        longest = Math.max(longest, ...lanes);
       }
-      total += Math.max(...lanes);
+      total += longest;
     }
     return total;
   }
