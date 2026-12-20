@@ -1,3 +1,5 @@
+import { pairKey, parsePair } from "../core/pairs.ts";
+import type { PairRecord } from "../core/pairs.ts";
 import { modelIdentity } from "../core/model-name.ts";
 import { staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
 import type { Job, JobEnd, JobPlan, WorkEnd } from "../core/jobs.ts";
@@ -49,7 +51,7 @@ export function definitions<T extends { id: Id }>(folder: string, parse: (value:
     (v) => v.id,
   );
 }
-function atomic(path: string, data: string) {
+export function atomic(path: string, data: string) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${crypto.randomUUID()}.tmp`;
   try {
@@ -125,6 +127,10 @@ export function store(root: string, run: Id) {
         createdAt: g.createdAt === undefined ? Date.now() : g.createdAt,
       });
     },
+    pairs: () => records("pairs", parsePair),
+    savePair(record: PairRecord) {
+      save("pairs/" + pairKey(record), parsePair(record));
+    },
     grades: () => records("grades", parseGrade),
     artifact(key: string, kind: "output" | "diff", body: string) {
       const path = join("artifacts", key + "." + kind);
@@ -155,6 +161,7 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, suite?: Id) {
         trials: storage.trials(),
         checks: storage.checks(),
         grades: storage.grades(),
+        pairs: storage.pairs(),
       },
     ];
   });
@@ -334,7 +341,7 @@ export function watchResults(root: string, kind: "jobs" | "runs", notify: () => 
         !file ||
         (kind === "jobs"
           ? file.endsWith(".json")
-          : /^(?:[^/]+\/)?(?:run|(?:trials|grades)\/[^/]+)\.json$/.test(file))
+          : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs)\/[^/]+)\.json$/.test(file))
       ) {
         changed();
       }

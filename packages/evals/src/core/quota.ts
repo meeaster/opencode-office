@@ -40,7 +40,7 @@ export function exhaustedProviders(history: ReadonlyArray<RunSnapshot>) {
     }
   }
   for (const run of history) {
-    for (const g of run.grades) {
+    for (const g of [...run.grades, ...(run.pairs ?? [])]) {
       record(g.judge.model, g.createdAt, g.status === "quota_exhausted");
     }
     for (const t of run.trials) {

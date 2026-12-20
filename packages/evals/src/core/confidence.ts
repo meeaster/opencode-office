@@ -13,7 +13,7 @@ export function compared(rule: Criterion, keys: Set<Id>) {
       ? [rule.arm, rule.against]
       : [rule.arm];
 }
-function sampler() {
+export function sampler() {
   let state = 5_370_206;
   return function draw<T>(values: Array<T>): T {
     state ^= state << 13;

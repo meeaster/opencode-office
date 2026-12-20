@@ -1,3 +1,4 @@
+import type { PairRecord } from "./pairs.ts";
 import { gradeKey } from "./blind.ts";
 import { byJudge, trialVotes } from "./votes.ts";
 import { recallSaturated } from "./saturation.ts";
@@ -14,6 +15,7 @@ export type RunSnapshot = {
   readonly trials: ReadonlyArray<Trial>;
   readonly checks: ReadonlyArray<Check>;
   readonly panels?: ReadonlyArray<Panel>;
+  readonly pairs?: ReadonlyArray<PairRecord>;
   readonly grades: ReadonlyArray<GradeRecord>;
 };
 

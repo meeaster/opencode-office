@@ -365,7 +365,7 @@ function string(value: unknown) {
   }
   return value;
 }
-function quota(o: Record<string, Json>): QuotaExhausted {
+export function quota(o: Record<string, Json>): QuotaExhausted {
   const provider = text(o.provider, "provider");
   const model = text(o.model, "model");
   if (
@@ -393,7 +393,7 @@ function parseTokens(value: unknown) {
     cacheWrite: number(t.cacheWrite),
   };
 }
-function parseMetrics(value: unknown): SessionTreeMetrics {
+export function parseMetrics(value: unknown): SessionTreeMetrics {
   const m = object(value);
   if (typeof m.partial !== "boolean") {
     fail("Expected metrics.partial");
@@ -490,8 +490,7 @@ export function parseChecks(value: unknown): Array<Check> {
     };
   });
 }
-export function parseGrade(value: unknown): GradeRecord {
-  const g = object(value);
+export function parseGradePlan(g: Record<string, Json>) {
   if (!Number.isSafeInteger(g.draw) || !Number.isSafeInteger(g.seed)) {
     fail("Expected integer draw and seed");
   }
@@ -508,6 +507,11 @@ export function parseGrade(value: unknown): GradeRecord {
       Object.entries(object(g.unblind)).map(([label, key]) => [label, string(key)]),
     ),
   };
+  return plan;
+}
+export function parseGrade(value: unknown): GradeRecord {
+  const g = object(value);
+  const plan = parseGradePlan(g);
   if (g.status === "quota_exhausted") {
     if (g.model !== plan.judge.model || !Array.isArray(g.scores) || g.scores.length) {
       fail("Invalid quota grade");

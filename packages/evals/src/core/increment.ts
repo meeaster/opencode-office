@@ -74,7 +74,8 @@ export function planner(
   function requests<
     T extends {
       plan: { judge: { model: string } };
-      bundle: { candidates: Array<unknown> };
+      bundle?: { candidates: Array<unknown> };
+      pairPrompt?: string;
       c: { id: Id };
     },
   >(suite: Id, pending: Iterable<T>) {
@@ -83,7 +84,12 @@ export function planner(
       if (!task(item.c.id) || !judge(item.plan.judge)) {
         return [];
       }
-      const estimate = grade(item.plan.judge.model, item.bundle.candidates.length) ?? null;
+      const estimate =
+        grade(
+          item.plan.judge.model,
+          item.bundle?.candidates.length ?? 2,
+          item.pairPrompt !== undefined,
+        ) ?? null;
       if (!estimate && budget !== null) {
         throw Error("Insufficient price history for " + item.plan.judge.model);
       }

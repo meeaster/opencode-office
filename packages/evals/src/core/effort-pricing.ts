@@ -22,6 +22,8 @@ export type Estimate = {
     | "case-model"
     | "case-size"
     | "global"
+    | "pair-proxy"
+    | "pair-request"
     | "request"
     | "scaled-request";
 };
@@ -126,7 +128,22 @@ export function judgePrices(runs: ReadonlyArray<RunSnapshot>) {
     }),
   );
   const groups = Map.groupBy(samples, (s) => s.model);
-  return (model: string, count: number): Estimate | undefined => {
+  return function quote(model: string, count: number, pair = false): Estimate | undefined {
+    if (pair) {
+      const observed = runs
+        .flatMap((r) => r.pairs ?? [])
+        .flatMap((p) =>
+          p.status === "completed" && p.judge.model === model && !p.metrics.partial
+            ? [{ usd: p.metrics.reportedCost + p.metrics.estimatedCost }]
+            : [],
+        )
+        .filter((p) => p.usd > 0);
+      if (observed.length) {
+        return { usd: mean(observed), source: "observed", basis: "pair-request" };
+      }
+      const proxy = quote(model, 2);
+      return proxy && { ...proxy, source: "unobserved", basis: "pair-proxy" };
+    }
     if (!Number.isSafeInteger(count) || count < 1) {
       throw Error("Expected a nonempty judge bundle");
     }

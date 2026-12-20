@@ -434,3 +434,14 @@ case. Partial prices cannot settle a paired comparison. Judge `repeatDrift`
 is null with `repeatDriftReason: "no repeat votes"` until exact repeats exist.
 A provisional choice is not settled. Judge questions use referenceStatus:
 draft or approved. Draft keys cannot select a final effort.
+
+### Blind pair judgments
+
+A pair request compares exactly two saved reviews of the same pinned change.
+Pair within runs first, then align remaining repetitions in order. Each judge
+sees only the task, sanitized key, rubric, process reference and A/B artifacts.
+The order depends on both run-qualified trials, judge, agent and draw.
+The vote key also includes the resulting label map and prompt/key versions.
+Pair records live in the first arm's run under `pairs/`, separate from scores.
+`pair-proxy` prices a two-review grading request until the judge has
+fully priced pair requests (`pair-request`). This is an estimate of a new prompt.
