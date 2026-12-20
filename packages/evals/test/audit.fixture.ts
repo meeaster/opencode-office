@@ -1,4 +1,5 @@
-import { audit as report, type RunSnapshot } from "../src/core/audit.ts";
+import { audit as report } from "../src/core/audit.ts";
+import type { RunSnapshot } from "../src/core/audit.ts";
 
 export function audit(runs: ReadonlyArray<RunSnapshot>) {
   return report(runs, {

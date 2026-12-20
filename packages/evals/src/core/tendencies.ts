@@ -59,6 +59,7 @@ function comparison(v: PairVote) {
   return JSON.stringify([
     Object.values(v.unblind).sort(),
     v.draw,
+    v.promptVersion,
     v.answerKeyVersion,
     v.processRef,
   ]);

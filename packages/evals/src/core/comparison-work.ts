@@ -2,9 +2,11 @@ import { caseOrder } from "./identity.ts";
 import type { RunSnapshot } from "./audit.ts";
 import { judgePrices, reviewerPrices } from "./effort-pricing.ts";
 import { link } from "./pairs.ts";
-import { pairJudges, type qualityEvidence } from "./quality.ts";
+import { pairJudges } from "./quality.ts";
+import type { qualityEvidence } from "./quality.ts";
 import type { Question } from "./question-schema.ts";
-import { axis, eligibleJudge, matches, type Catalog, type Row } from "./questions.ts";
+import { axis, eligibleJudge, matches } from "./questions.ts";
+import type { Catalog, Row } from "./questions.ts";
 import type { Id, Judge } from "./types.ts";
 import { judgeKey } from "./votes.ts";
 
@@ -27,18 +29,20 @@ function estimate(
 export function comparisonWork(
   q: Question,
   groups: Groups,
-  rows: Row[],
+  rows: Array<Row>,
   catalog: Catalog,
   history: ReadonlyArray<RunSnapshot>,
-  slots: Judge[],
+  slots: Array<Judge>,
   cases: Set<Id>,
 ) {
   const { minCases, minReps } = q.settle;
   const panel = catalog.panels.find((p) => p.id === q.quality?.panel);
-  if (!panel) throw Error("Missing pair panel");
+  if (!panel) {
+    throw Error("Missing pair panel");
+  }
   const review = reviewerPrices(history),
     grade = judgePrices(history);
-  const gaps: ReturnType<typeof estimate>[] = [];
+  const gaps: Array<ReturnType<typeof estimate>> = [];
   const missingReviews = new Map<Id, number>();
   const purchased = new Set<string>();
   const optional = new Map<string, number | undefined>();
@@ -88,25 +92,37 @@ export function comparisonWork(
         if (
           eligibleJudge(q, model, j.model) &&
           !row?.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j))
-        )
+        ) {
           optional.set(JSON.stringify([key, judgeKey(j)]), grade(j.model, 1)?.usd);
+        }
       }
     }
     for (let i = 0; i < minCases; i++) {
       const c = ranked[i];
       const task = c && catalog.cases.find((t) => t.id === c.id);
       for (const pair of c?.pairs ?? []) {
-        for (const j of pair.missing) votes.push(grade(j.model, 2, true)?.usd);
+        for (const j of pair.missing) {
+          votes.push(grade(j.model, 2, true)?.usd);
+        }
         for (const key of [pair.left, pair.right]) {
           const row = rows.find((r) => link(r) === key);
-          if (row) ordinary(key, row.model, row);
+          if (row) {
+            ordinary(key, row.model, row);
+          }
         }
-        if (!pair.complete && !pair.missing.length) blocked = true;
+        if (!pair.complete && !pair.missing.length) {
+          blocked = true;
+        }
       }
       for (let rep = c?.pairs.length ?? 0; rep < minReps; rep++) {
         future++;
-        if (!judges.length || variants.includes(undefined)) blocked = true;
-        else for (const j of judges) votes.push(grade(j.model, 2, true)?.usd);
+        if (!judges.length || variants.includes(undefined)) {
+          blocked = true;
+        } else {
+          for (const j of judges) {
+            votes.push(grade(j.model, 2, true)?.usd);
+          }
+        }
         for (const [side, v] of variants.entries()) {
           const row = c?.singles[side][rep - c.pairs.length];
           if (row) {
@@ -115,27 +131,34 @@ export function comparisonWork(
           }
           need++;
           const key = JSON.stringify([c?.id ?? i, v?.id ?? keys[side], rep]);
-          if (purchased.has(key)) continue;
+          if (purchased.has(key)) {
+            continue;
+          }
           purchased.add(key);
           reviews.push(v && review(v, task)?.usd);
-          if (v) ordinary(key, v.model);
+          if (v) {
+            ordinary(key, v.model);
+          }
         }
       }
     }
     missingReviews.set(g.id, need);
-    if (blocked)
+    if (blocked) {
       gaps.push({
         ...estimate("setup", `${g.id}: need both arms and an eligible pair judge.`, []),
         estUsd: null,
       });
-    if (ranked.length < minCases)
+    }
+    if (ranked.length < minCases) {
       gaps.push({
         ...estimate("setup", `${g.id}: define ${minCases - ranked.length} more cases.`, []),
         estUsd: null,
       });
-    if (reviews.length)
+    }
+    if (reviews.length) {
       gaps.push(estimate("reviews", `${g.id}: need ${reviews.length} more reviews.`, reviews));
-    if (votes.length)
+    }
+    if (votes.length) {
       gaps.push(
         estimate(
           "pairVotes",
@@ -143,6 +166,7 @@ export function comparisonWork(
           votes,
         ),
       );
+    }
   }
   return {
     gaps,

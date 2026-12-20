@@ -59,9 +59,9 @@ function assess(row: Row, ref: Reference, judge: Judge, verified: boolean) {
   ) {
     return [];
   }
-  const defect: number[] = [],
-    accepted: number[] = [],
-    alarmCall: number[] = [];
+  const defect: Array<number> = [],
+    accepted: Array<number> = [],
+    alarmCall: Array<number> = [];
   if (verified && "defects" in ref) {
     if (
       ref.defects.some((id) => !defects.some((d) => d.id === id)) ||
@@ -120,7 +120,9 @@ export function judgeMetrics(rows: Array<Row>) {
     let n = 0,
       correct = 0;
     for (const c of cells) {
-      if (split && c.split !== split) continue;
+      if (split && c.split !== split) {
+        continue;
+      }
       for (const kind of kinds) {
         for (const value of c[kind]) {
           n += c.weight;

@@ -363,7 +363,9 @@ export function audit(
 ) {
   const seen = new Set<string>();
   const current = sample(runs, (kind, _, id) => {
-    if (!eligible[kind].has(id) || seen.has(id)) return false;
+    if (!eligible[kind].has(id) || seen.has(id)) {
+      return false;
+    }
     seen.add(id);
     return true;
   });
@@ -387,7 +389,7 @@ export function audit(
     });
   });
   const historical = (kind: string) =>
-    sum(history.filter((h) => h.kind === kind).map((h) => h.votes));
+    sum(history.flatMap((h) => (h.kind === kind ? [h.votes] : [])));
   const subjects = Map.groupBy(rows, (r) => r.model);
   const grades = Map.groupBy(
     runs.flatMap((r) => r.grades),

@@ -193,7 +193,7 @@ test("next reps reserve planned and recorded indexes independently and resume ex
   });
   const plan = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 2);
   expect(plan.groups.map((g) => g.caseId)).toEqual([id("small"), id("big")]);
-  expect(plan.caseOrder).toEqual([{ eval: "demo", cases: ["small", "done", "big"] }]);
+  expect(plan.caseOrder).toEqual([{ eval: id("demo"), cases: ["small", "done", "big"].map(id) }]);
   const reversed = planIncrement(
     [{ questions: [q], catalog: { ...catalog, cases: [...catalog.cases].reverse() } }],
     [snapshot],

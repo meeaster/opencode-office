@@ -9,7 +9,7 @@ import type { Catalog, Row } from "./questions.ts";
 import type { Id, Panel } from "./types.ts";
 import { InputError } from "./parse.ts";
 
-export function pairJudges(q: Question, panel: Panel, subjects: string[]) {
+export function pairJudges(q: Question, panel: Panel, subjects: Array<string>) {
   return [
     ...new Map(
       panel.judges

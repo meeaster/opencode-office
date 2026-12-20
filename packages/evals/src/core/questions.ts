@@ -479,7 +479,9 @@ export function evaluateQuestion(
     })
     .sort((a, b) => a.key.localeCompare(b.key));
   function display(key: string) {
-    if (q.quality && q.compare.by === "skill" && key === "none") return "No skill";
+    if (q.quality && q.compare.by === "skill" && key === "none") {
+      return "No skill";
+    }
     const arm = arms.find((a) => a.key === key);
     if (arm?.displayName) {
       return arm.displayName;

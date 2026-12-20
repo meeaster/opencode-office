@@ -694,6 +694,25 @@ test("blind preference, not cost or score, settles each model with paired confid
   ]);
 });
 
+test("audit API counts eligible votes once across questions while retaining stale requests", async () => {
+  const { r, records } = pairedSample();
+  const run = { ...r, pairs: records };
+  records[0].promptVersion = "retired";
+  const detail = evaluateQuestion(q, [run], catalog);
+  const api = createEvalApi({
+    questions: () => [detail, detail],
+    listRuns: () => [run.runId],
+    loadAllRuns: () => [run],
+    loadRun: () => run,
+  });
+  const response = await api(new Request("http://localhost/api/audit"));
+  expect(await response.json()).toMatchObject({
+    eligible: { ordinary: 24, pairs: 11 },
+    historical: { ordinary: 24, pairs: 12 },
+    judges: [{ votes: 24, tendencies: { votes: 11 }, requests: 15 }],
+  });
+});
+
 test("a quota hold cannot turn a partly judged comparison into a settled decision", () => {
   const { r, records } = pairedSample();
   const judge = { id: id("held"), model: "blocked/j#high" };

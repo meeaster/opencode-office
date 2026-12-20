@@ -39,7 +39,9 @@ function reference(x: unknown, verified: boolean) {
       split: r.split === undefined ? undefined : choice(r.split, ["dev", "holdout"] as const),
     };
   }
-  if (typeof r.falseAlarm !== "boolean") throw new InputError("Expected reference falseAlarm");
+  if (typeof r.falseAlarm !== "boolean") {
+    throw new InputError("Expected reference falseAlarm");
+  }
   return {
     ...base,
     split: choice(r.split, ["dev", "holdout"] as const),
