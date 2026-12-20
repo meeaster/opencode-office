@@ -32,6 +32,11 @@ build 2>"$HOME/warning"
 grep 'no runtime enabled' "$HOME/warning"
 pass "optional consumer warns and still builds"
 
+refuse evals-web 'requires office.evals.enable' 'evals.web.enable = true;'
+for bad in 'port = 0' 'basePath = "/../results"' 'webDir = "relative"'; do
+  refuse "$bad" "office.evals.web.${bad%% *}" "opencode.enable = true; evals = { enable = true; web = { enable = true; $bad; }; };"
+done
+refuse reserve 'office.evals.reserve' 'opencode.enable = true; evals = { enable = true; reserve.example = "sometimes"; };'
 refuse fanout 'office.fanout requires office.opencode.enable' 'fanout.enable = true;'
 refuse warming 'office.warming requires office.opencode.enable' 'warming.enable = true;'
 refuse integration 'office.opencode.integration requires office.opencode.enable' 'opencode.integration.enable = true;'

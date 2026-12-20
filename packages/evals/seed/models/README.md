@@ -2,7 +2,7 @@
 
 The Models API derives profiles from recorded evidence. These notes are for human review only.
 
-Use `evals/models/<provider>-<model>.md`. Replace `/` and `#` with `-` in
+Use `evals/models/<provider>-<model>-<effort>.md`. Replace `/` and `#` with `-` in
 the filename, keeping effort variants separate. Check the exact model ID in
 the heading before updating an existing profile. Use `office-eval audit --format json`
 for the evidence. Copy the template below and replace each prompt.

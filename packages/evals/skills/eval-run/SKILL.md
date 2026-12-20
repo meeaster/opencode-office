@@ -1,34 +1,33 @@
 ---
 name: eval-run
-description: Pre-register an evaluation question, design a fair model, agent or environment comparison, run or resume an office-eval eval, grade blind outputs and interpret reports.
+description: Pre-register evaluation questions, compare models, efforts, skills or environments, collect an office-eval increment, resume work, grade blind outputs or interpret results.
 ---
 
-Read `evals/README.md` and `office-eval --help` for local formats and flags.
-
-1. Before looking at results, pre-register the question, selectors, trusted
-   panel, settle criteria and budget in `evals/questions/<id>.md`. Check
-   `office-eval questions ID` for gaps. Keep the bar fixed; a revised decision
-   needs its own ID. Tag matching runs with `--question ID`. Hold prompts, pinned inputs,
-   tool access, timeouts and effort constant except for the factor under study.
-   Use multiple repetitions and independent cases. Prefer hidden checks for
-   verifiable behavior. Review commands and packet provenance before execution.
-2. Validate the eval with the chosen variants and panel. Dry-run the matrix,
-   check its size and confirm that requested model use and cost are authorized.
-   Keep concurrency low when resource contention would bias the comparison.
-3. Run the matrix and retain the printed run ID. Resume interrupted work with
-   the same inputs. On quota exhaustion (exit 3), stop and report the provider,
-   model and skipped work. Wait for the owner before resuming or regrading.
-   Never retry automatically, substitute models or fall back to paid APIs.
-   Account for timeouts, failed trials and missing checks.
-4. Grade completed outputs using a recorded seed and judges from different
-   families. The draw and judge model including effort determine the shuffle.
-   Check `answerKeyVersion`, `promptVersion` and `unblind` before comparing votes.
-   Check the independent process reference and note self-grading,
-   identity clues and judge disagreement. Avoid adding duplicate votes.
-5. Report per-case and overall results, repetition spread, check pass counts,
-   wall time and reported versus estimated costs. Call out partial data,
-   confounders and ties. Use JSON to inspect individual records. Promote a
-   reviewed snapshot only when requested.
-For incremental evidence, preview `office-eval run --question ID[,ID] --budget USD --dry-run`.
-Review paired arms and repriced estimates before authorization. Execution
-already grades the new trials. The cap relies on estimates until each call returns.
+1. Read `office-eval --help` for flags, `evals/FORMATS.md` for inputs and
+   “Questions across runs” in `evals/README.md` for the decision rule.
+   Before looking at results, register `evals/questions/ID.md`: selectors,
+   trusted panel, minimum evidence, settle criteria and budget. Keep the bar
+   fixed. Vary one factor; pin inputs, review commands and packet provenance,
+   and check host access. Use independent cases, repetitions and hidden checks.
+2. `office-eval validate EVAL --variants A,B --panel PANEL` checks inputs.
+   Inspect `office-eval questions ID` for gaps. Preview a small increment:
+   `office-eval run --question ID --budget USD --dry-run`. It selects missing
+   comparisons and includes grading. Check paired arms, effort, coverage,
+   resource limits and prices. Stop on unpriced work or an empty plan.
+3. Show the owner the cases, exact candidate and judge IDs with effort,
+   estimates, reservations and proposed dollar budget. In-flight requests
+   can exceed reservations. Only explicit owner approval for these candidates
+   and this cap authorizes execution. Repeat the approved preview without
+   `--dry-run`; retain every run ID. For resume or separate grading, deduct
+   previous spend, preview with a budget and obtain approval again.
+4. **Exit 3 (quota), 4 (budget) or 5 (reserve): stop and report** the reason,
+   affected models, completed work, spend and gaps. Wait for the owner.
+   Never raise the budget or bypass a reserve without explicit owner approval.
+   Never retry automatically, substitute a provider or fall back to a paid API.
+5. Recheck `office-eval questions ID` and inspect `office-eval report RUN_ID
+   --format json`. Compare check results, repetition spread, wall time and
+   reported versus estimated costs. Flag failures, timeouts, gaps and ties.
+   For grading, check answer key and prompt versions, process reference,
+   seed and unblinding; flag identity clues, self-grading and disagreement.
+   Promote snapshots only on request. Never run `office-eval decide` unless
+   the owner explicitly asks and supplies the decision.

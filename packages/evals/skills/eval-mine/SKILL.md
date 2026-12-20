@@ -3,7 +3,7 @@ name: eval-mine
 description: Mine recent OpenCode sessions and Git history for realistic evaluation tasks, rank candidates or draft case YAML for curation.
 ---
 
-Read `evals/README.md` for the local case format. Use the requested repositories
+Read `evals/FORMATS.md` for the local case format. Use the requested repositories
 and date range; otherwise sample the past week and state that scope.
 
 1. Find `db` in `opencode debug paths`. Open SQLite read-only. Start with recent

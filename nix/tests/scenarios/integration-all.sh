@@ -37,6 +37,7 @@ cat >>office.nix <<'NIX'
     datadog.enable = true;
     design = { enable = true; executorApp = true; };
     desktop.enable = true;
+    evals = { enable = true; web.enable = true; };
     executor = { enable = true; catalogApps = [ "whoop" ]; };
     fanout.enable = true;
     github = { enable = true; executorApp = true; };
@@ -79,11 +80,11 @@ jq -e '
   .machine.managing and .tools.jq and .tools.gitleaks and .tools.tsrs and .tools.baku and
   .tools.opencode.provenance.hash and .claude and .codex and .desktop and
   (.desktop.pages == ["atlassian","cron","github","knowledge","office","opencode","workflows"]) and
-  (.services | keys == ["chatgpt-apps","desktop","opencode"]) and
+  (.services | keys == ["chatgpt-apps","desktop","evals-web","opencode"]) and
   (.compose.services | keys == ["design","executor","floci"]) and
   .workspace.references.floci and .workspace.repos.fixture and .jobPrograms.fixture and
   (.agent.plugins | contains(["office.core.chatgpt-apps","office.core.github","office.core.design","office.core.executor","office.core.workflows"])) and
-  (.agent.skills | contains(["hex","office-desktop","floci","typescript-lint"]))
+  (.agent.skills | contains(["eval-run","hex","office-desktop","floci","typescript-lint"]))
 ' "$MANIFEST"
 test "$(realpath "$(command -v python3)")" = "$(realpath "$(jq -er .tools.python.bins.python3 "$MANIFEST")")"
 test -x "$HOME/office/.git/hooks/pre-commit"

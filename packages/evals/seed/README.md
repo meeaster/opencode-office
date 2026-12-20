@@ -5,69 +5,53 @@ them before running: agents and check commands execute with your user privileges
 
 ## First comparison
 
-Create `definitions/answers/cases/units.yaml`:
-
-```yaml
-id: units
-prompt: Explain why a disk advertised as 1 TB shows about 931 GiB.
-rubric:
-  criteria:
-    - Distinguishes decimal and binary units.
-    - Shows the calculation.
-  notes: Keep the explanation accessible.
-```
-
-Create `variants/baseline.yaml` and a second copy named `alternative.yaml`.
-Match each `id` to its filename. Choose installed model references and vary one
-factor at a time. The optional `agent` must be available in that environment.
-
-```yaml
-id: baseline
-model: provider/model
-environment:
-  kind: minimal
-  skills: []
-  instructions: []
-  mcps: []
-  projectConfig: disable
-```
-
-Edit `panels/default.yaml` to name two available judges. Then run:
+Use [the input examples](FORMATS.md) to create the `answers` eval, two
+variants and the `default` panel. Register `questions/better.md` from
+[Questions across runs](#questions-across-runs) before inspecting results.
+The example needs two cases to settle; one is enough to preview the workflow.
 
 ```sh
 office-eval validate answers --variants baseline,alternative --panel default
-office-eval run answers --variants baseline,alternative --reps 3 --dry-run
-office-eval run answers --variants baseline,alternative --reps 3 --concurrency 1
-# Substitute the printed run ID below.
-office-eval run --resume RUN_ID
-office-eval grade RUN_ID --panel default --seed 42
-office-eval report RUN_ID
-office-eval report RUN_ID --panel default
-office-eval report RUN_ID --format md --promote
+office-eval questions better
+office-eval run --question better --budget 2 --concurrency 1 --dry-run
 ```
+
+**Stop for owner approval.** Show the exact cases, candidates and judges
+(including efforts), estimates, reservations and proposed dollar budget.
+A fresh office can lack price history. If the preview reports missing prices,
+no complete comparison or a policy stop, report the gap and stop. There is
+no uncapped bootstrap step. A budget limits dispatch; an in-flight request
+can still cost more than its reservation.
+
+Only if the owner approves that exact $2 plan, repeat it without `--dry-run`:
+
+```sh
+office-eval run --question better --budget 2 --concurrency 1
+office-eval questions better
+office-eval report RUN_ID --panel default
+```
+
+Use each printed run ID in place of `RUN_ID`. Each invocation has its own
+budget. Preview and obtain fresh approval for more work, including resume
+and regrading. On exit 3 (quota), 4 (budget) or 5 (reserve), stop and report
+completed and skipped work. Never raise the budget or override a reserve
+without explicit owner approval.
 
 The planner applies `--case`, `--variants`, `--judges`, `--question` and
 `--budget` together. With no question ID it considers all questions in
 scope (optionally restricted by eval). An explicit variant list defaults
 to one new repetition per selected case and variant. Use `--reps` to
 raise that limit within the question's remaining needs. Question runs
-include grading. An eval with no registered questions can bootstrap
-review prices with a standalone matrix and grade it separately.
-
-```sh
-office-eval run --question first --case small --variants alternative --budget 0.60 --dry-run
-office-eval grade RUN_ID --judges 'provider/a#medium,provider/b#high' --budget 1 --dry-run
-```
+include grading. Without registered questions, a standalone
+matrix needs a separate grading plan and its own price history.
 
 Judges use exact model IDs including effort. On a question or named panel,
-the list narrows its members. Without a panel, grade uses the listed models
+`--judges` narrows its members. Without a panel, grade uses the listed models
 with default agents. Resume skips completed trials, failures and timeouts.
-All plans exclude providers whose latest recorded success or quota
-outcome is a quota stop, across all evals. Completed votes remain evidence.
-Exit 3 means quota exhausted (including HTTP 402/429). Stop and ask the
+Plans exclude providers on quota hold across all evals. Completed votes remain evidence.
+Exit 3 means quota exhausted. Stop and ask the
 owner. Never automatically retry, substitute another model or fall back
-to a paid API. A later recorded success clears a hold; selecting a model
-explicitly cannot clear it. A judge request can cover several votes.
+to a paid API. Selecting a model explicitly cannot clear a hold. A judge request can cover several votes.
 Run only one writer per run ID. Start a new
 run after changing inputs. Case and variant definitions and resolved commits
 are saved; keep packet files, checks, instructions and skills unchanged between
@@ -108,30 +92,6 @@ variant suggests flakiness. Alignment compares trials with checks and scores:
 all checks passing below 6 suggests a missing check; any failure at 8 or above
 suggests a brittle check. Missing measures display as `—`. Partial cost includes
 attempts without completed usage records.
-
-## Coding cases
-
-Optional fields for a case (replace the example repository and ref):
-
-```yaml
-source: { session: example, revision: before-fix }
-workspace:
-  - { repo: example, ref: before-fix }
-packets:
-  - { from: reproduction.txt, to: brief.txt }
-checks:
-  - id: regression
-    command: 'sh "$EVAL_CHECKS/regression.sh"'
-    timeoutSeconds: 60
-```
-
-Each `repo` names a local `repos/` checkout. One repository becomes the working
-directory; multiple repositories occupy named subdirectories. The runner fetches
-only the pinned snapshot into each detached checkout. Supply packet files under
-`definitions/<eval>/packets/` and use fresh destinations relative to the trial root.
-Checks run after capture with the trial as their working directory, the eval's
-`checks/` directory in `EVAL_CHECKS` and the answer file in `EVAL_OUTPUT`.
-Checks default to 60 seconds. Diffs include nonignored new files inside repos.
 
 ## Trust and interpretation
 
@@ -179,10 +139,9 @@ Metrics include `byModel` and `partialReasons`. Uncaptured creation times,
 judge session IDs, durations, usage and score-only findings are null with
 a `missingReason`. Reading runs leaves stored costs unchanged.
 
-Subscription usage is an API-equivalent estimate, never a bill. Defaults:
-`claude-agent`, `google-ai-plan`, `opencode-go`, and OpenAI with active OAuth.
-Set `OFFICE_EVALS_SUBSCRIPTION_PROVIDERS` to comma-separated additional provider
-IDs for both CLI and server. Other providers show estimated API spend. Mixed
+Subscription usage is an API-equivalent estimate, never a bill. Set
+`office.evals.subscriptionProviders` to list additional subscription provider
+IDs for both CLI and service. Other providers show estimated API spend. Mixed
 totals include both; check the model breakdown before comparing spend.
 
 ## Questions across runs
@@ -200,7 +159,7 @@ title: Does the alternative score higher?
 area: answers
 purpose: guard
 decision: Test whether the alternative improves mean score.
-selector: {eval: answers, cases: all, variants: [baseline, alternative], panel: pair}
+selector: {eval: answers, cases: all, variants: [baseline, alternative], panel: default}
 compare: {by: skill, baseline: baseline}
 measures: [score, total_cost]
 settle:
@@ -214,8 +173,8 @@ conclusion: null
 ```
 
 `office-eval questions [id] [--format json]` reads all matching completed
-trials, including untagged runs. `run SUITE --variants ... --question ID`
-validates and tags the requested matrix. For automatic selection and grading, see Budgeted increments below.
+trials, including untagged runs. Use `run --question ID --budget USD --dry-run` to plan
+the next increment, including grading. See [Budgeted increments](#budgeted-increments).
 Set case `changeKind` to `production` for changes touching shipped code,
 `tests` for test-only changes, or `docs` for documentation-only changes.
 Optional `selector.changeKind` restricts evidence to that kind, including
@@ -252,7 +211,7 @@ Before the minimum number of shared cases each has enough reps in every compared
 ### Budgeted increments
 
 Use `office-eval run --question first,second --budget 2 --dry-run` to
-preview paired cases with their subject and panel estimates. Remove
+preview paired cases with their subject and panel estimates. Only after owner approval, remove
 `--dry-run` to collect and grade each group in a separate run. Each review shows the rule used in `subject.basis`:
 
 1. `same-case`: average the same model and effort on this case, preferring the same skill.
@@ -269,15 +228,12 @@ same judge model, effort and candidate count (`basis: request`). With no
 matching count, `scaled-request` treats half the mean request cost as fixed
 and scales the rest by candidate count relative to the observed mean.
 Effort uplifts compare matching bundles. Per-vote costs in reports allocate
-actual charges and are not used as request prices. Unknown prices block a group. The CLI checks
-remaining funds against 1.3× each request estimate immediately before dispatch and stops on incomplete usage, overspend
-or quota. Dry-run totals and bundle admission use point estimates. A plan can stop at dispatch if the reserve no longer fits. A single request can still exceed the cap. Each invocation has its own meter.
-Question plans default to $2. Set `OFFICE_EVALS_INCREMENT_BUDGET` to set
-a default for all commands. Without a default or explicit cap, standalone
-matrices, resume and grade record spend and allow unknown prices. With a
-cap they require estimates and check actual spend before the next request. New runs reserve rep numbers
-across the eval. Set `OFFICE_EVALS_INCREMENT_BUDGET` for the question
-detail preview (default 2 USD).
+actual charges and are not used as request prices. Unknown prices block a group. The planner and dispatcher use a
+guarded estimate for each request. The guard is at least twice the point
+estimate and can increase with observed cost variation. Each live run,
+resume or grade requires an explicit `--budget USD`. Incomplete cost
+capture and overspend stop execution. A single request can exceed the
+budget. New runs reserve repetition numbers across the eval.
 
 ### Confidence
 
@@ -339,7 +295,7 @@ run keeps one job across its runs and grading phases. A cell is one subject
 trial; a vote in job progress is one judge request for a case, which can
 score several candidates. Only successful work increments `done`. Spending
 includes recorded API charges and subscription API equivalents; missing
-usage cannot be counted. A null budget means uncapped; a null estimate means pricing is incomplete.
+usage cannot be counted. A null estimate means pricing is incomplete.
 
 The CLI publishes progress atomically at each transition and every two seconds
 while active. A job ends as `completed`, `cancelled`, `failed`, `budget_stopped`, `reserve_stopped` or `quota_stopped`.
@@ -548,11 +504,10 @@ contributes no evidence. The job finishes with failure after processing
 independent requests; quota, reserve and budget stops still halt dispatch.
 There is no automatic retry.
 
-D16: Each provider exposes `reserve: "daily" | "none"`. Go defaults to
-`none` (`rule: "quota"`, ceiling 100; provider quota still stops).
-Claude and OpenAI default to `daily`. Configure both server and CLI with
-`OFFICE_EVALS_RESERVE_OPENCODE_GO`, `OFFICE_EVALS_RESERVE_CLAUDE_AGENT`
-or `OFFICE_EVALS_RESERVE_OPENAI` set to `daily` or `none`.
+Configure `office.evals.reserve.<provider>` for CLI and service.
+`daily` protects usage for the owner. `none` leaves only the provider
+quota (ceiling 100%). Both require a provider that reports usage to
+show window estimates.
 
 With `rule: "daily"`, a weekly window has 7 days and a monthly window
 has 30. Count 24-hour days from `resetsAt` minus the window length.
@@ -674,7 +629,7 @@ unless dispatch is paused. The judge lane sums scheduled provider ceilings.
 Reviews default to 4 workers. Set OFFICE_EVALS_REVIEW_CONCURRENCY
 or a per-provider ceiling such as OFFICE_EVALS_PROVIDER_OPENCODE_GO_CONCURRENCY
 (default 16). The lower limit applies. Run --concurrency overrides review
-lanes. Each dispatch reserves 1.3 times its estimate until actual cost
+lanes. Each dispatch reserves its guarded estimate until actual cost
 is recorded. The runner waits for outstanding reservations before declaring
 a budget stop. Estimates cannot bound an unexpectedly expensive response.
 Rate-limit signals halve the provider ceiling for the job. A first transient

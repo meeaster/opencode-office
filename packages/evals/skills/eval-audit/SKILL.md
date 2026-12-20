@@ -23,10 +23,11 @@ description: Check pre-registered questions and audit historical office-eval run
    at least two runs or multiple distinct cases. Only a reproducible structural
    bug can bypass recurrence; show its reproduction. Keep isolated observations
    on a watchlist. Never tune to one answer or preferred winner.
-4. Compare model and effort together. Use `scoresByPanel` for panel means.
+4. Compare model and effort together. Use `scoresByPanel` in
+   `office-eval report RUN_ID --format json` for panel means.
    Keep undated evidence out of timelines. Cite missing reasons for null values.
-   For human audit notes, draft or update `evals/models/<provider>-<model>.md` using
-   `evals/models/README.md` and `models` in the JSON. Cite exact run IDs for
+   For human audit notes, draft or update `evals/models/<provider>-<model>-<effort>.md` using
+   `evals/models/README.md` and `models` in the audit JSON. Cite exact run IDs for
    each claim, preserve contrary evidence and use the reported confidence per
    role. Mark missing evidence explicitly. Keep raw logs and private answers out.
 5. End with the decision needed from the owner. Never auto-edit skills or evals

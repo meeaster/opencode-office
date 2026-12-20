@@ -1,0 +1,59 @@
+# Eval inputs
+
+Paths below are relative to `evals/`. See [First comparison](README.md#first-comparison)
+for validation and a budgeted preview.
+
+## Cases, variants and judges
+
+Create `definitions/answers/cases/units.yaml`:
+
+```yaml
+id: units
+prompt: Explain why a disk advertised as 1 TB shows about 931 GiB.
+rubric:
+  criteria:
+    - Distinguishes decimal and binary units.
+    - Shows the calculation.
+  notes: Keep the explanation accessible.
+```
+
+Create `variants/baseline.yaml` and a second copy named `alternative.yaml`.
+Match each `id` to its filename. Choose installed model references and vary one
+factor at a time. The optional `agent` must be available in that environment.
+
+```yaml
+id: baseline
+model: provider/model#medium
+environment:
+  kind: minimal
+  skills: []
+  instructions: []
+  mcps: []
+  projectConfig: disable
+```
+
+Edit `panels/default.yaml` to name two available judges. Include the effort in each model ID when supported.
+
+## Coding cases
+
+Optional fields for a case (replace the example repository and ref):
+
+```yaml
+source: { session: example, revision: before-fix }
+workspace:
+  - { repo: example, ref: before-fix }
+packets:
+  - { from: reproduction.txt, to: brief.txt }
+checks:
+  - id: regression
+    command: 'sh "$EVAL_CHECKS/regression.sh"'
+    timeoutSeconds: 60
+```
+
+Each `repo` names a local `repos/` checkout. One repository becomes the working
+directory; multiple repositories occupy named subdirectories. The runner fetches
+only the pinned snapshot into each detached checkout. Supply packet files under
+`definitions/<eval>/packets/` and use fresh destinations relative to the trial root.
+Checks run after capture with the trial as their working directory, the eval's
+`checks/` directory in `EVAL_CHECKS` and the answer file in `EVAL_OUTPUT`.
+Checks default to 60 seconds. Diffs include nonignored new files inside repos.

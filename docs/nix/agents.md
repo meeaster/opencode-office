@@ -105,6 +105,10 @@ Run `office opencode-desktop sync-plugins` to retry from the current generation 
 - `office.scratch.enable`: scratch guidance, no deletion. `office.worktrees.enable`: OpenCode worktree directory, guidance and read-only `office-worktrees` diagnostics. Review warnings before removing a checkout.
 - `office.artifact-share = { enable = true; url = "https://example.org/reports"; };`: share-artifact skill, editable artifacts and Pages workflow seeds. `office-artifacts --settings`, `office-artifacts <output>` and `office-artifacts --prepare` replace the settings command and direct renderer invocation. Review the public snapshot and workflow before publishing. Preparation refuses to overwrite a snapshot.
 
+- `office.evals.enable`: requires `office.opencode.enable`. Installs `office-eval`, editable `evals/` examples and the `eval-mine`, `eval-run` and `eval-audit` skills. Starts no jobs. Begin with `evals/README.md` and `office-eval --help`. Review inputs: even minimal agents and checks have your filesystem and network privileges. Preview the exact candidates and budget before approving any model calls. See [evals-web](services.md#evals-viewer) for the optional service.
+
+`office.evals.defaultTimeoutSeconds` defaults to 600. Set `office.evals.subscriptionProviders = [ "example-plan" ];` to classify additional providers as subscription usage (API-equivalent cost). `office.evals.reserve.example-plan = "daily";` selects a usage ceiling on supported windows. `none` allows use up to provider quota. Both options default to empty collections. Only providers with usage telemetry can enforce window limits. IDs use lowercase letters, digits and hyphens. The CLI and held service use the same wrapper: Nix replaces inherited `OFFICE_EVALS_SUBSCRIPTION_PROVIDERS` and `OFFICE_EVALS_RESERVE_*`. Review held upgrades after changes.
+
 ## Not verified here
 
 - Real Claude: from the workspace run `office-claude`, inspect `/mcp` and the skill menu, and check session guidance. Codex: run `office-codex` and inspect `/skills` and `/mcp`. No authenticated model calls were made.
