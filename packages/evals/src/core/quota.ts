@@ -41,7 +41,7 @@ export function quotaCounts(trials: ReadonlyArray<Trial>, grades: ReadonlyArray<
 // unrelated failures; equal timestamps conservatively retain the stop.
 export function exhaustedProviders(history: ReadonlyArray<RunSnapshot>) {
   const latest = new Map<string, { at: number; blocked: boolean }>();
-  function record(model: string, createdAt: number | undefined, blocked: boolean) {
+  function record(model: string, createdAt: number | undefined | null, blocked: boolean) {
     const provider = providerOf(model),
       at = createdAt ?? 0,
       prior = latest.get(provider);

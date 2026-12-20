@@ -37,7 +37,7 @@ export function planMatrix(
 export function nextReps(runs: ReadonlyArray<RunSnapshot>) {
   const max = new Map<string, number>();
   for (const run of runs) {
-    for (const c of [...(run.spec.cells ?? []), ...run.trials]) {
+    for (const c of [...run.spec.cells, ...run.trials]) {
       const key = `${c.caseId}/${c.variantId}`;
       max.set(key, Math.max(c.rep, max.get(key) ?? 0));
     }
@@ -52,7 +52,7 @@ export function pendingCells(
   const done = new Set(
     existing.flatMap((t) => (t.outcome.status === "quota_exhausted" ? [] : [trialKey(t)])),
   );
-  return (spec.cells ?? planMatrix(spec.cases, spec.variants, spec.reps, [])).filter(
+  return spec.cells.filter(
     (c) =>
       (!filter.case || c.caseId === filter.case) &&
       (!filter.variant || c.variantId === filter.variant) &&

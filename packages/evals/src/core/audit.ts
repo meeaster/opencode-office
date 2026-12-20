@@ -1,4 +1,4 @@
-import { versionedGrade, gradeKey } from "./blind.ts";
+import { gradeKey } from "./blind.ts";
 import { byJudge, trialVotes } from "./votes.ts";
 import { recallSaturated } from "./saturation.ts";
 import { modelName } from "./model-name.ts";
@@ -6,7 +6,7 @@ import { judgeCosts, subjectCosts, money } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
 import type { Vote } from "./votes.ts";
-import type { Case, Check, Panel, GradeRecord, Id, RunSpec, Trial } from "./types.ts";
+import type { Check, Panel, GradeRecord, Id, RunSpec, Trial } from "./types.ts";
 
 export type RunSnapshot = {
   readonly runId: Id;
@@ -42,12 +42,8 @@ export function family(model: string) {
   return provider === "claude-agent" ? "anthropic" : provider;
 }
 
-export function repeatDrift(group: ReadonlyArray<Vote>, task?: Case) {
-  const repeats = [
-    ...Map.groupBy(group, (v) =>
-      gradeKey(versionedGrade(v.grade, task?.expect, task?.rubric)),
-    ).values(),
-  ].flatMap((items) => {
+export function repeatDrift(group: ReadonlyArray<Vote>) {
+  const repeats = [...Map.groupBy(group, (v) => gradeKey(v.grade)).values()].flatMap((items) => {
     if (items.length < 2) {
       return [];
     }
@@ -73,7 +69,7 @@ function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
     const task = spec.cases.find((c) => c.id === trial.caseId);
     const judges = byJudge(trial.outcome.status === "completed" ? (votes.get(key) ?? []) : []).map(
       ({ judge, scores, score, group }) => {
-        const repeats = repeatDrift(group, task);
+        const repeats = repeatDrift(group);
         return { judge, scores, score, repeats };
       },
     );

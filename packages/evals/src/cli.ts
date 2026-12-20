@@ -93,16 +93,7 @@ async function run(
   const timeout = positive(Number(options.timeout ?? spec.timeout), "timeout");
   const cases = select(spec.cases, options.case);
   const variants = select(spec.variants, options.variant);
-  let cells;
-  if (options.resume || spec.cells) {
-    cells = pendingCells(spec, options.resume ? storage.trials() : [], options);
-  } else {
-    const next = nextReps(loadRuns(root, listRuns(root), spec.suite));
-    cells = planMatrix(cases, variants, spec.reps, []).map((c) => ({
-      ...c,
-      rep: next(c.caseId, c.variantId) + c.rep - 1,
-    }));
-  }
+  const cells = pendingCells(spec, options.resume ? storage.trials() : [], options);
   if (options["dry-run"]) {
     print(JSON.stringify(cells, null, 2));
     return;
@@ -116,7 +107,7 @@ async function run(
       : {
           runId,
           suite: spec.suite,
-          questions: spec.questions ?? (spec.question ? [spec.question] : []),
+          questions: spec.questions,
           cells: cells.length,
         },
   );
@@ -458,7 +449,7 @@ async function main() {
       runId: id(target),
       panel: p.value.id,
       suite: spec.suite,
-      questions: spec.questions ?? (spec.question ? [spec.question] : []),
+      questions: spec.questions,
     });
     print(
       `Recorded ${await grade(office, storage, p.value, p.reference, seed, timeout, limits, undefined, job)} grades`,
@@ -510,10 +501,15 @@ async function main() {
     }
   }
   const runId = id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
+  const reps = positive(Number(o.reps ?? 1), "reps");
+  const next = nextReps(loadRuns(root, listRuns(root), suite));
+  const cells = planMatrix(select(cases, o.case), select(variants, o.variant), reps, []).map(
+    (c) => ({ ...c, rep: next(c.caseId, c.variantId) + c.rep - 1 }),
+  );
   await run(
     store(root, runId),
     runId,
-    { question, suite, cases, variants, reps: positive(Number(o.reps ?? 1), "reps"), timeout },
+    { questions: question ? [question] : [], cells, suite, cases, variants, reps, timeout },
     o,
   );
 }

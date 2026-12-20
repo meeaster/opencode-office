@@ -1,3 +1,4 @@
+import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -7,7 +8,7 @@ import { pricingContext, claudeModelsKey } from "../src/adapters/pricing.ts";
 import { metrics } from "../src/adapters/session-db.ts";
 import { audit, formatAuditMarkdown } from "../src/core/audit.ts";
 import { trialKey } from "../src/core/matrix.ts";
-import { billingMode, priceLegacyTrial, summarizeSessionTree } from "../src/core/metrics.ts";
+import { billingMode, summarizeSessionTree } from "../src/core/metrics.ts";
 import { id, parseGrade, parseTrial, parseSpec } from "../src/core/parse.ts";
 import { aggregateRun, formatMarkdownReport } from "../src/core/report.ts";
 import type { Trial, GradeRecord } from "../src/core/types.ts";
@@ -121,6 +122,7 @@ test("current OpenCode models.dev cache, subscription aliases and missing prices
 
 function trial(variantId: string, caseId = "case"): Trial {
   return parseTrial({
+    createdAt: 1,
     caseId,
     variantId,
     rep: 1,
@@ -136,18 +138,30 @@ function trial(variantId: string, caseId = "case"): Trial {
 function grade(panel: string, trials: Array<Trial>, amount?: number): GradeRecord {
   const model = "opencode-go/judge";
   return parseGrade({
+    createdAt: 1,
+    status: "completed",
+    draw: 1,
+    promptVersion: promptVersion(undefined),
+    answerKeyVersion: answerKeyVersion(undefined),
+    missingReason: "Not captured",
     panel,
     judge: { model, id: "j" },
     seed: 1,
     processRef: "",
     unblind: {},
-    scores: trials.map((t) => ({ trialKey: trialKey(t), score: 8, reason: "ok" })),
-    sessionId: amount === undefined ? undefined : "judge",
-    wallMs: amount === undefined ? undefined : 300,
+    scores: trials.map((t) => ({
+      defects: null,
+      falseAlarms: null,
+      missingReason: "Score only",
+      voteId: crypto.randomUUID(),
+      trialKey: trialKey(t),
+      score: 8,
+      reason: "ok",
+    })),
+    sessionId: amount === undefined ? null : "judge",
+    wallMs: amount === undefined ? null : 300,
     metrics:
-      amount === undefined
-        ? undefined
-        : summarizeSessionTree([{ ...row, model, cost: amount }], {}),
+      amount === undefined ? null : summarizeSessionTree([{ ...row, model, cost: amount }], {}),
   });
 }
 
@@ -177,6 +191,8 @@ test("report shares one judge bill across variants, cases and panels; audit deno
     metrics: { tokens, byModel: [{ model: "opencode-go/judge", reportedCost: 1 }] },
   });
   const spec = parseSpec({
+    questions: [],
+    cells: [],
     suite: "demo",
     reps: 1,
     timeout: 1,
@@ -194,46 +210,12 @@ test("report shares one judge bill across variants, cases and panels; audit deno
   expect(formatMarkdownReport(report)).toContain("$6.0000 est. spend");
 });
 
-const legacy = (subagents: number) =>
-  parseTrial({
-    ...trial("a"),
-    outcome: {
-      status: "completed",
-      outputPath: "out",
-      sessionId: "s",
-      wallMs: 5,
-      metrics: {
-        tokens,
-        subagents,
-        toolCalls: 1,
-        errors: 0,
-        reportedCost: 0,
-        estimatedCost: 0,
-        partial: true,
-      },
-    },
-  });
-
-test("historical reports show absent judge usage and avoid attributing child tokens to the lead", () => {
-  const pricing = {
-    "paid/lead": {
-      input: 1,
-      output: 2,
-      cacheRead: 3,
-      cacheWrite: 4,
-      tiers: [{ above: 1, rates: { input: 100 } }],
-    },
-  };
-  const single = priceLegacyTrial(legacy(0), row.model, pricing, new Set());
-  const report = aggregateRun([single], [], [grade("p", [single])]);
-  expect(report.costs.subject.usd).toBeCloseTo(284 / 1e6, 9);
+test("uncaptured judge usage is explicitly partial", () => {
+  const t = trial("a");
+  const report = aggregateRun([t], [], [grade("p", [t])]);
   expect(report.costs.judge).toMatchObject({
     usd: null,
     partial: true,
     reasons: ["Usage not recorded"],
   });
-  expect(report.costs.total.partial).toBe(true);
-  expect(formatMarkdownReport(report)).toContain("not recorded");
-  const mixed = priceLegacyTrial(legacy(1), row.model, pricing, new Set());
-  expect(aggregateRun([mixed], [], []).costs.subject.usd).toBeNull();
 });

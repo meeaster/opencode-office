@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { startEvalServer } from "../src/adapters/server.ts";
 import { listRuns, store } from "../src/adapters/store.ts";
 import { verdict } from "../src/adapters/judges.ts";
-import { answerKeyVersion, buildBlindBundles } from "../src/core/blind.ts";
+import { promptVersion, answerKeyVersion, buildBlindBundles } from "../src/core/blind.ts";
 import {
   id,
   parseCase,
@@ -73,6 +73,8 @@ function documentFor(rules: Array<Record<string, Json>>, extra: Record<string, J
 const raw = documentFor([retain, compare, threshold]);
 const variant = { model: "paid/model", environment: { kind: "personal" } };
 const spec = parseSpec({
+  questions: [],
+  cells: [],
   suite: "demo",
   reps: 1,
   timeout: 10,
@@ -115,10 +117,11 @@ function metrics(cost: number) {
     {},
   );
 }
-function run(runId = "r", swap = false, legacy = false): RunSnapshot {
+function run(runId = "r", swap = false, unstructured = false): RunSnapshot {
   const trials = spec.cases.flatMap((c) =>
     spec.variants.map((v) =>
       parseTrial({
+        createdAt: 1,
         caseId: c.id,
         rep: 1,
         variantId: v.id,
@@ -134,20 +137,32 @@ function run(runId = "r", swap = false, legacy = false): RunSnapshot {
   );
   const grades = spec.cases.map((task) =>
     parseGrade({
+      createdAt: 1,
+      status: "completed",
+      draw: 1,
+      sessionId: "s",
+      wallMs: 1,
+      promptVersion: promptVersion(task.rubric),
+      answerKeyVersion: answerKeyVersion(task.expect),
       panel: "p",
       judge: { id: "j", model: "paid/judge" },
       seed: 1,
       processRef: "",
       unblind: {},
       metrics: metrics(0.04),
-      scores: trials.flatMap((t) => {
+      scores: trials.flatMap<Json>((t) => {
         if (t.caseId !== task.id) {
           return [];
         }
         const a = t.variantId === "a";
-        const base = { trialKey: trialKey(t), score: a ? 8 : 7.5, reason: "ok" };
-        if (legacy) {
-          return [base];
+        const base = {
+          voteId: crypto.randomUUID(),
+          trialKey: trialKey(t),
+          score: a ? 8 : 7.5,
+          reason: "ok",
+        };
+        if (unstructured) {
+          return [{ ...base, defects: null, falseAlarms: null, missingReason: "Score only" }];
         }
         const found = swap && a ? "y" : "x";
         return [
@@ -195,7 +210,7 @@ test("question front matter, axes, expectations and closed criterion schema reje
     expect(() => parseCase({ id: "x", prompt: "q", expect: bad })).toThrow();
   }
 });
-test("blind candidate findings require exact defect IDs and classified alarms; legacy absence survives", () => {
+test("blind candidate findings require exact defect IDs and classified alarms; missing findings stay missing", () => {
   const truth = spec.cases[0].expect;
   const { bundle, unblind } = buildBlindBundles(
     [{ trialKey: "hidden", output: "review" }],
@@ -224,7 +239,7 @@ test("blind candidate findings require exact defect IDs and classified alarms; l
   ]) {
     expect(() => parse(invalid)).toThrow();
   }
-  expect(run("old", false, true).grades[0].scores[0].defects).toBeUndefined();
+  expect(run("score-only", false, true).grades[0].scores[0].defects).toBeNull();
 });
 test("arms combine matching runs without trial-key collisions, respect cases, axes and trusted panels", () => {
   const a = run(),
@@ -271,7 +286,7 @@ test("arms combine matching runs without trial-key collisions, respect cases, ax
   );
   expect(summary(evaluateQuestion(one, [a], catalog)).evidence.trials).toBe(2);
 });
-test("size ranges are inclusive and apply to matching legacy snapshots only", () => {
+test("size ranges are inclusive and use snapshot sizes", () => {
   const r = run();
   const cases = spec.cases.map((c) => ({ ...c, size: c.id === "bug" ? 100 : 101 }));
   const selector = {
@@ -282,7 +297,10 @@ test("size ranges are inclusive and apply to matching legacy snapshots only", ()
     size: { min: 100, max: 100 },
   };
   const q = parseQuestion(documentFor([compare], { selector }));
-  expect(summary(evaluateQuestion(q, [r], { ...catalog, cases })).evidence.trials).toBe(2);
+  expect(
+    summary(evaluateQuestion(q, [{ ...r, spec: { ...spec, cases } }], { ...catalog, cases }))
+      .evidence.trials,
+  ).toBe(2);
   expect(summary(evaluateQuestion(q, [r], catalog)).evidence.trials).toBe(0);
   expect(() =>
     parseQuestion(
@@ -412,7 +430,7 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     expect(cli("run", "demo", "--question", "q", "--variants", "a,b").exitCode).toBe(0);
     const runId = id(listRuns(root)[0]);
     const storage = store(root, runId);
-    expect(storage.spec().question).toBe(id("q"));
+    expect(storage.spec().questions).toEqual([id("q")]);
     expect(cli("grade", runId, "--panel", "p").exitCode).toBe(0);
     expect(storage.grades().flatMap((g) => g.scores)).toHaveLength(4);
     const before = readFileSync(storage.path("run.json"), "utf8");
@@ -429,15 +447,10 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     expect(JSON.parse(cli("questions", "q", "--format", "json").stdout.toString())).toEqual(detail);
     expect(cli("questions", "q").stdout.toString()).toContain("Rule 0");
     expect((await get("questions/unknown")).status).toBe(404);
-    const legacyDir = storage.path("grades");
-    const originals = readdirSync(legacyDir).map((name) => {
-      const path = join(legacyDir, name);
-      const record = JSON.parse(readFileSync(path, "utf8"));
-      delete record.promptVersion;
-      delete record.answerKeyVersion;
-      const body = JSON.stringify(record);
-      writeFileSync(path, body);
-      return { path, body };
+    const gradesDir = storage.path("grades");
+    const originals = readdirSync(gradesDir).map((name) => {
+      const path = join(gradesDir, name);
+      return { path, body: readFileSync(path, "utf8") };
     });
     writeFileSync(
       join(root, "panels/expanded.yaml"),
@@ -577,7 +590,7 @@ test("stability responds to rep and vote disagreement deterministically", () => 
 });
 test("the lowest criterion limits confidence and absent findings have a reason", () => {
   const q = parseQuestion(documentFor([compare, retain]));
-  const d = evaluateQuestion(q, [run("legacy", false, true)], catalog);
+  const d = evaluateQuestion(q, [run("unstructured", false, true)], catalog);
   expect(d.criteria[0].confidence.value).toBe(100);
   expect(d.criteria[1].confidence.reason).toBeTruthy();
   expect(d.confidence).toMatchObject({
@@ -586,6 +599,17 @@ test("the lowest criterion limits confidence and absent findings have a reason",
   });
   expect(summary(d).confidence).not.toHaveProperty("history");
   expect(evaluateQuestion(q, [], catalog).confidence.value).toBe(0);
+});
+test("stored votes require identity, versions and reasons for missing evidence", () => {
+  const g = run().grades[0];
+  for (const field of ["status", "answerKeyVersion", "promptVersion", "draw", "createdAt"]) {
+    expect(() => parseGrade({ ...g, [field]: undefined })).toThrow();
+  }
+  expect(() => parseGrade({ ...g, metrics: null })).toThrow();
+  expect(() => parseGrade({ ...g, scores: [{ ...g.scores[0], voteId: undefined }] })).toThrow();
+  expect(() =>
+    parseGrade({ ...g, scores: [{ ...g.scores[0], defects: null, falseAlarms: null }] }),
+  ).toThrow();
 });
 test("history groups simultaneous evidence, sorts by creation and excludes future votes", () => {
   const q = parseQuestion(documentFor([compare]));
@@ -602,6 +626,10 @@ test("history groups simultaneous evidence, sorts by creation and excludes futur
     { at: 20, confidence: 50 },
   ]);
   expect(d.confidence.history.at(-1)).toEqual({ at: 40, confidence: 100 });
+  r.grades[1].createdAt = null;
+  const undated = evaluateQuestion(q, [r], catalog).confidence;
+  expect(undated.value).toBe(100);
+  expect(undated.history).toEqual(d.confidence.history.slice(0, -1));
   const many = Array.from({ length: 70 }, (_, i) => ({
     ...r,
     trials: r.trials.map((t) => ({ ...t, createdAt: i + 1 })),
@@ -752,7 +780,7 @@ test("acceptable findings have distinct ids, stay neutral, and never reveal rela
   expect(evaluateQuestion(parseQuestion(raw), [first], catalog)).toEqual(before);
 });
 
-test("legacy votes inherit only the pinned key; provenance is neutral but acceptable findings change the version", () => {
+test("explicit grade keys: provenance is neutral but acceptable findings change the version", () => {
   const q = parseQuestion(raw);
   const prior = run();
   const current = {
@@ -791,11 +819,12 @@ const kindSlice = (changeKind: string) =>
   );
 
 test("changeKind selects matching clean controls for alarm rates and preserves explicit snapshot kinds", () => {
-  const r = run();
+  const original = run();
   const cases = spec.cases.map((c) =>
     parseCase({ ...c, changeKind: c.id === "clean" ? "tests" : "production" }),
   );
   const current = { ...catalog, cases };
+  const r = { ...original, spec: { ...spec, cases } };
   const testSlice = evaluateQuestion(kindSlice("tests"), [r], current);
   expect(testSlice.arms[0]).toMatchObject({ n: 1, falseAlarmsPerClean: 2 });
   expect(
@@ -807,7 +836,7 @@ test("changeKind selects matching clean controls for alarm rates and preserves e
     evaluateQuestion(kindSlice("docs"), [{ ...r, spec: { ...spec, cases: docs } }], current).arms[0]
       .n,
   ).toBe(2);
-  expect(evaluateQuestion(kindSlice("tests"), [r], catalog).arms).toHaveLength(0);
+  expect(evaluateQuestion(kindSlice("tests"), [original], catalog).arms).toHaveLength(0);
   expect(() => kindSlice("unknown")).toThrow();
   expect(() => parseCase({ id: "x", prompt: "p", changeKind: "other" })).toThrow();
 });
@@ -823,17 +852,19 @@ test("cross-family excludes self grades from score and findings, keeps costs and
     ...spec,
     variants: spec.variants.map((v) => ({ ...v, model: "claude-agent/opus#medium" })),
   };
-  const self = r.grades.map((g) => ({
-    ...g,
-    status: "completed" as const,
-    judge: { id: id("self"), model: "anthropic/other" },
-    scores: g.scores.map((s) => ({
-      ...s,
-      score: 1,
-      defects: s.defects?.map((d) => ({ ...d, found: false })) ?? [],
-      falseAlarms: [],
-    })),
-  }));
+  const self = r.grades
+    .filter((g) => g.status === "completed")
+    .map((g) => ({
+      ...g,
+      status: "completed" as const,
+      judge: { id: id("self"), model: "anthropic/other" },
+      scores: g.scores.map((s) => ({
+        ...s,
+        score: 1,
+        defects: s.defects?.map((d) => ({ ...d, found: false })) ?? [],
+        falseAlarms: [],
+      })),
+    }));
   const data = { ...r, spec: specClaude, grades: [...neutral, ...self] };
   const panels = [{ id: id("p"), judges: [self[0].judge, neutral[0].judge] }];
   const d = evaluateQuestion(q, [data], { ...catalog, panels });
@@ -858,17 +889,19 @@ test("cross-family excludes self grades from score and findings, keeps costs and
     defectRecall: 0.25,
     falseAlarmsPerClean: 1,
   });
-  const repeats = neutral.map((g) => ({
-    ...g,
-    status: "completed" as const,
-    panel: id("old"),
-    scores: g.scores.map((score) => ({
-      ...score,
-      score: 4,
-      falseAlarms: [],
-      defects: score.defects?.map((d) => ({ ...d, found: false })) ?? [],
-    })),
-  }));
+  const repeats = neutral
+    .filter((g) => g.status === "completed")
+    .map((g) => ({
+      ...g,
+      status: "completed" as const,
+      panel: id("old"),
+      scores: g.scores.map((score) => ({
+        ...score,
+        score: 4,
+        falseAlarms: [],
+        defects: score.defects?.map((d) => ({ ...d, found: false })) ?? [],
+      })),
+    }));
   const averaged = evaluateQuestion(
     parseQuestion(documentFor([compare])),
     [{ ...data, grades: [...data.grades, ...repeats] }],

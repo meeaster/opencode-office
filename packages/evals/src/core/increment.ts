@@ -6,7 +6,6 @@ import { summarizeSessionTree } from "./metrics.ts";
 import {
   eligibleJudge,
   evaluateQuestion,
-  historicalCase,
   includesCase,
   matches,
   recorded,
@@ -52,7 +51,7 @@ function predict(samples: Array<{ size?: number; usd: number }>, size?: number) 
   const slope = variance ? Math.max(0, Math.min(y / x, covariance / variance)) : y / (2 * x);
   return y + slope * (size - x);
 }
-function estimates(runs: ReadonlyArray<RunSnapshot>, catalog: Catalog, pricing: Pricing) {
+function estimates(runs: ReadonlyArray<RunSnapshot>, pricing: Pricing) {
   const history = runs.flatMap((run) =>
     run.trials.flatMap((t) => {
       const v = run.spec.variants.find((v) => v.id === t.variantId),
@@ -65,7 +64,7 @@ function estimates(runs: ReadonlyArray<RunSnapshot>, catalog: Catalog, pricing: 
       if (!(usd > 0)) {
         return [];
       }
-      return [{ v, size: historicalCase(c, catalog.cases).size, usd, m }];
+      return [{ v, size: c.size, usd, m }];
     }),
   );
   const grades = runs
@@ -78,10 +77,7 @@ function estimates(runs: ReadonlyArray<RunSnapshot>, catalog: Catalog, pricing: 
       return { usd: round(predict(known, task.size)), source: "observed" };
     }
     const sibling = history.filter(
-      (h) =>
-        h.v.model.split("#")[0] === v.model.split("#")[0] &&
-        (h.v.axes?.skill ?? catalog.variants.find((x) => x.id === h.v.id)?.axes?.skill) ===
-          v.axes?.skill,
+      (h) => h.v.model.split("#")[0] === v.model.split("#")[0] && h.v.axes?.skill === v.axes?.skill,
     );
     if (sibling.length) {
       return { usd: round(predict(sibling, task.size)), source: "sibling" };
@@ -89,11 +85,7 @@ function estimates(runs: ReadonlyArray<RunSnapshot>, catalog: Catalog, pricing: 
     // With no subject samples for a model, price comparable single-session token
     // counts at its base rates. Session totals cannot identify message tiers.
     const peers = history.filter((h) => !h.m.subagents);
-    const same = peers.filter(
-      (h) =>
-        v.axes?.skill &&
-        catalog.variants.find((p) => p.id === h.v.id)?.axes?.skill === v.axes.skill,
-    );
+    const same = peers.filter((h) => v.axes?.skill && h.v.axes?.skill === v.axes.skill);
     const samples = (same.length ? same : peers).flatMap((h) => {
       const usage = summarizeSessionTree(
         [{ session: "sample", model: v.model, tokens: h.m.tokens, toolCalls: 0, errors: 0 }],
@@ -148,7 +140,7 @@ function opportunities(
   const runs = history.filter((r) => r.spec.suite === suite);
   const blocked = exhaustedProviders(history);
   const available = (judge: { model: string }) => !blocked.has(providerOf(judge.model));
-  const costs = estimates(runs, catalog, pricing);
+  const costs = estimates(runs, pricing);
   const next = nextReps(runs);
   const active = questions.flatMap((q) => {
     if (q.conclusion) {
@@ -313,16 +305,11 @@ function opportunities(
         if (!ids.length) {
           continue;
         }
-        for (const [index, judge] of panel.judges.entries()) {
+        for (const judge of panel.judges) {
           if (!available(judge)) {
             continue;
           }
-          const request = JSON.stringify([
-            judgeKey(judge),
-            judge.seedOffset ?? index,
-            panel.processReference,
-            ids,
-          ]);
+          const request = JSON.stringify([judgeKey(judge), panel.processReference, ids]);
           if (requests.has(request)) {
             continue;
           }

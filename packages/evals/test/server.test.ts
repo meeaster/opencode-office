@@ -1,3 +1,4 @@
+import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { eventChannel } from "../src/adapters/events.ts";
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -30,7 +31,15 @@ function seed(office: string, run: string, suite: string) {
     model: "openai/gpt-6.2-sol#high",
     environment: { kind: "personal" },
   });
-  s.create({ suite: id(suite), cases: [task], variants: [variant], reps: 2, timeout: 5 });
+  s.create({
+    questions: [],
+    cells: [1, 2].map((rep) => ({ caseId: task.id, variantId: variant.id, rep })),
+    suite: id(suite),
+    cases: [task],
+    variants: [variant],
+    reps: 2,
+    timeout: 5,
+  });
   const cell = { caseId: task.id, variantId: variant.id, rep: 1 };
   s.saveTrial(
     {
@@ -50,12 +59,30 @@ function seed(office: string, run: string, suite: string) {
     ["second", 3],
   ] as const) {
     s.saveGrade({
+      status: "completed" as const,
+      draw: 1,
+      promptVersion: promptVersion(undefined),
+      answerKeyVersion: answerKeyVersion(undefined),
+      sessionId: null,
+      wallMs: null,
+      metrics: null,
+      missingReason: "Not recorded",
       panel: id(panel),
       judge: { id: id("judge"), model: `other/${panel}#medium` },
       seed: 1,
       processRef: "",
       unblind: {},
-      scores: [{ trialKey: trialKey(cell), score, reason: "ok" }],
+      scores: [
+        {
+          defects: null,
+          falseAlarms: null,
+          missingReason: "Score only",
+          voteId: crypto.randomUUID(),
+          trialKey: trialKey(cell),
+          score,
+          reason: "ok",
+        },
+      ],
     });
   }
 }
@@ -70,8 +97,6 @@ test("pure handler rejects malformed IDs, unknown selections and writes before r
       listRuns: () => [id("demo")],
       loadRun: fail,
       loadAllRuns: fail,
-      listModels: fail,
-      readModel: fail,
     },
     "/evals/",
   );
@@ -126,7 +151,7 @@ test("loopback API derives summaries, filtered reports and audits from live run 
       availablePanels: ["first", "second"],
       selectedPanel: null,
       panels: ["first", "second"],
-      variants: [{ score: null }],
+      variants: [{ scoresByPanel: [{ panel: "first" }, { panel: "second" }] }],
     });
     expect(await (await get("/api/runs/10-later?panel=first")).json()).toMatchObject({
       availablePanels: ["first", "second"],
@@ -135,7 +160,6 @@ test("loopback API derives summaries, filtered reports and audits from live run 
       variants: [
         {
           displayName: "Sol 6.2 · high",
-          score: { mean: 8 },
           scoresByPanel: [{ judges: [{ displayName: "First · medium" }] }],
         },
       ],
@@ -149,16 +173,7 @@ test("loopback API derives summaries, filtered reports and audits from live run 
     expect(await (await get("/api/audit?suite=demo&runs=9-earlier")).json()).toMatchObject({
       runIds: [],
     });
-    expect(await (await get("/api/models")).json()).toEqual({ models: [] });
-    const profiles = join(officeDir, "evals/models");
-    mkdirSync(profiles);
-    writeFileSync(join(profiles, "README.md"), "template");
-    writeFileSync(join(profiles, "demo-model.md"), "# Demo\nnotes");
-    writeFileSync(join(profiles, "ignore.txt"), "ignore");
-    symlinkSync(join(profiles, "ignore.txt"), join(profiles, "link.md"));
-    expect(await (await get("/api/models")).json()).toEqual({
-      models: [{ id: "demo-model", name: "Demo", content: "# Demo\nnotes" }],
-    });
+    expect(await (await get("/api/models")).json()).toEqual({ models: [], rows: [] });
   } finally {
     await server.stop(true);
   }

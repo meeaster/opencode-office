@@ -1,5 +1,5 @@
 import { createEvalApi } from "../src/core/web-api.ts";
-import { answerKeyVersion } from "../src/core/blind.ts";
+import { promptVersion, answerKeyVersion } from "../src/core/blind.ts";
 import { test, expect } from "bun:test";
 import { id, parsePanel, parseSpec } from "../src/core/parse.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
@@ -12,6 +12,8 @@ import { summarizeSessionTree } from "../src/core/metrics.ts";
 
 const panel = parsePanel({ id: "p", judges: [{ id: "j", model: "peer/j#medium" }] });
 const spec = parseSpec({
+  questions: [],
+  cells: [],
   suite: "demo",
   reps: 2,
   timeout: 60,
@@ -98,6 +100,7 @@ function sample(cost = 2, alarm = false): RunSnapshot {
     ),
   );
   const scores = trials.map((t) => ({
+    voteId: crypto.randomUUID(),
     trialKey: trialKey(t),
     score: t.variantId === "two-high" ? 8.5 : 8,
     reason: "r",
@@ -112,18 +115,21 @@ function sample(cost = 2, alarm = false): RunSnapshot {
     trials,
     checks: [],
     runId: id("prior"),
-    grades: [
-      {
-        judge: panel.judges[0],
-        panel: panel.id,
-        seed: 1,
-        unblind: {},
-        processRef: "",
-        metrics: metrics(1),
-        wallMs: 240,
-        scores,
-      },
-    ],
+    grades: spec.cases.map((task) => ({
+      status: "completed" as const,
+      draw: 1,
+      sessionId: "s",
+      promptVersion: promptVersion(task.rubric),
+      answerKeyVersion: answerKeyVersion(task.expect),
+      judge: panel.judges[0],
+      panel: panel.id,
+      seed: 1,
+      unblind: {},
+      processRef: "",
+      metrics: metrics(1 / 3),
+      wallMs: 240,
+      scores: scores.filter((s) => s.trialKey.startsWith(task.id + "__")),
+    })),
   };
 }
 test("effort applies the two independent gains and both guards separately per model", () => {
@@ -133,7 +139,7 @@ test("effort applies the two independent gains and both guards separately per mo
   expect(decision(sample(2.01))).toEqual(["not_met", "not_met"]);
   expect(decision(sample(2, true))).toEqual(["not_met", "not_met"]);
   const r = sample();
-  for (const score of r.grades[0].scores) {
+  for (const score of r.grades[1].scores) {
     if (score.trialKey.startsWith("b__")) {
       for (const d of score.defects ?? []) {
         d.found = false;
@@ -208,6 +214,7 @@ function calibrationSample() {
   const data = {
     ...base,
     purpose: "calibrate",
+    referenceStatus: "draft",
     compare: { by: "judge" },
     measures: [
       "classification",
@@ -222,9 +229,6 @@ function calibrationSample() {
         run: r.runId,
         trial: trialKey(trial),
         version: answerKeyVersion(spec.cases[0].expect),
-        defects: ["bug"],
-        acceptable: [],
-        falseAlarm: false,
       },
     ],
     settle: {
@@ -272,14 +276,6 @@ test("judge effort compares pinned reviews, excludes self and omits severity tie
   expect(
     planIncrement([{ questions: [question], catalog: calibrationCatalog }], [r], {}, 10).cells,
   ).toBe(0);
-  const edited = doc({
-    ...data,
-    references: [
-      { ...data.references[0], defects: [], acceptable: ["unrelated"], falseAlarm: true },
-    ],
-  });
-  expect(edited).toEqual(question);
-  expect(evaluateQuestion(edited, [r], calibrationCatalog)).toEqual(detail);
   expect(() => doc({ ...data, measures: ["score"] })).toThrow();
   r.grades[1].metrics = metrics(2.01);
   expect(evaluateQuestion(question, [r], calibrationCatalog).criteria[0].result).toBe("not_met");
@@ -326,8 +322,6 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
     listRuns: () => [],
     loadAllRuns: () => [],
     loadRun: () => r,
-    listModels: () => [],
-    readModel: () => "",
   });
   const get = (path: string) => api(new Request("http://localhost/api/models" + path));
   const index = await (await get("?role=reviewer&suite=demo")).json();

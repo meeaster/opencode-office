@@ -1,4 +1,6 @@
-# Model Profiles
+# Optional audit notes
+
+The Models API derives profiles from recorded evidence. These notes are for human review only.
 
 Use `evals/models/<provider>-<model>.md`. Replace `/` and `#` with `-` in
 the filename, keeping effort variants separate. Check the exact model ID in

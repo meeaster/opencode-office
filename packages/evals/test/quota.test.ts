@@ -1,3 +1,4 @@
+import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { expect, test, afterEach } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,13 +80,19 @@ test("planning stops the affected provider only; resume keeps recorded failures 
   };
   expect(
     planMatrix(cases, variants, 3, [
-      parseTrial({ ...first, outcome: quota }),
+      parseTrial({ createdAt: 1, ...first, outcome: quota }),
       { ...second, outcome: { status: "failed", wallMs: 1, exitCode: 1, stderrTail: "" } },
     ]),
   ).toEqual([first, third]);
-  expect(() => parseTrial({ ...first, outcome: { ...quota, provider: "other" } })).toThrow();
+  expect(() =>
+    parseTrial({ createdAt: 1, ...first, outcome: { ...quota, provider: "other" } }),
+  ).toThrow();
   expect(() =>
     parseGrade({
+      createdAt: 1,
+      draw: 1,
+      promptVersion: promptVersion(undefined),
+      answerKeyVersion: answerKeyVersion(undefined),
       ...quota,
       judge: { id: "j", model: "demo/a" },
       panel: "p",
@@ -193,8 +200,6 @@ async function reports(
     listRuns: () => [runId],
     loadRun: () => loadRuns(root, [runId])[0],
     loadAllRuns: (ids) => loadRuns(root, ids),
-    listModels: () => [],
-    readModel: () => "",
   });
   const report = await handler(new Request(`http://localhost/api/runs/${runId}`));
   const auditResponse = await handler(new Request("http://localhost/api/audit"));
@@ -212,7 +217,7 @@ test("run interrupts a pending retry, preserves independent work, records quota 
   const run = f.runId(),
     s = store(f.root, run);
   const report = aggregateRun(s.trials(), s.checks(), s.grades());
-  expect(report.variants[0]).toMatchObject({ failed: 0, quotaExhausted: 1, score: null });
+  expect(report.variants[0]).toMatchObject({ failed: 0, quotaExhausted: 1, scoresByPanel: [] });
   expect(JSON.stringify(report)).not.toContain("private detail");
   expect(formatMarkdownReport(report)).toContain("Quota exhausted: 1 trials");
   const summary = audit(loadRuns(f.root, [run]));

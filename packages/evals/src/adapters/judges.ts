@@ -4,7 +4,7 @@ import { suiteCases } from "./questions.ts";
 import { historicalCase } from "../core/questions.ts";
 import { join } from "node:path";
 import { readFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { answerKeyVersion, versionedGrade, gradeKey, planGrades } from "../core/blind.ts";
+import { answerKeyVersion, planGrades } from "../core/blind.ts";
 import { object, findings } from "../core/parse.ts";
 import { trialKey } from "../core/matrix.ts";
 import type { Expectation, Panel, Trial, Score } from "../core/types.ts";
@@ -42,6 +42,7 @@ export function verdict(
     }
     return {
       ...findings(row, expect),
+      voteId: crypto.randomUUID(),
       trialKey: map[row.label],
       score: row.score,
       reason: row.reason,
@@ -58,15 +59,12 @@ export function* pendingGrades(
 ) {
   const spec = store.spec();
   const trials = store.trials();
-  const grades = store.grades().filter((g) => g.status !== "quota_exhausted");
+  const grades = store.grades();
   const read = (path: string) => readFileSync(store.path(path), "utf8");
 
   const cases = suiteCases(join(office, "evals"), spec.suite);
   for (const task of spec.cases) {
     const c = historicalCase(task, cases);
-    const completed = new Set(
-      grades.map((g) => gradeKey(versionedGrade(g, task.expect, task.rubric))),
-    );
     const candidates = trials
       .filter((t) => t.caseId === c.id && (!variants || variants.has(t.variantId)))
       .flatMap((t: Trial) =>
@@ -89,7 +87,7 @@ export function* pendingGrades(
       panel,
       processRef,
       seed,
-      completed,
+      grades,
       c.expect,
     )) {
       yield { plan, bundle, c, task };
@@ -166,6 +164,7 @@ export async function grade(
       }
       store.saveGrade({
         ...plan,
+        status: "completed",
         scores,
         sessionId: result.sessionId,
         wallMs: result.wallMs,

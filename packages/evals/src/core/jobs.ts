@@ -1,7 +1,7 @@
 import type { SessionTreeMetrics, Id } from "./types.ts";
 
 export type JobEnd = "completed" | "failed" | "quota_exhausted";
-type Identity = { model?: string; displayName?: string };
+type Identity = { model: string; displayName: string };
 type CellWork = Identity & { case: Id; variant: Id; startedAt: number };
 type VoteWork = Identity & { case: Id; judge: Id; startedAt: number };
 type Progress<T> = { planned: number; done: number; running: Array<T> };
@@ -103,7 +103,7 @@ export function progress(job: Job, now: number, change?: Change): Job {
   if (metrics) {
     next.spentUsd += metrics.estimatedCost + metrics.reportedCost;
   }
-  next.lastEvent = `${work.displayName ?? ("judge" in work ? work.judge : work.variant)} ${result ?? "started"} ${work.case}`;
+  next.lastEvent = `${work.displayName} ${result ?? "started"} ${work.case}`;
   return next;
 }
 export const staleAfterMs = 60_000;

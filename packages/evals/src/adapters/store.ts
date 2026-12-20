@@ -1,8 +1,6 @@
 import { modelIdentity } from "../core/model-name.ts";
 import { staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
 import type { Job, JobEnd, JobPlan } from "../core/jobs.ts";
-import { pricingContext } from "./pricing.ts";
-import { priceLegacyTrial } from "../core/metrics.ts";
 import { gradeKey } from "../core/blind.ts";
 import {
   yaml,
@@ -20,7 +18,6 @@ import {
 import {
   watch,
   existsSync,
-  statSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -89,16 +86,7 @@ export function store(root: string, run: Id) {
           .sort()
           .map((f) => {
             const path = join(folder, f);
-            const value = parse(JSON.parse(readFileSync(path, "utf8")));
-            if (
-              name !== "checks" &&
-              value &&
-              typeof value === "object" &&
-              !("createdAt" in value && value.createdAt !== undefined)
-            ) {
-              return { ...value, createdAt: Math.trunc(statSync(path).mtimeMs) };
-            }
-            return value;
+            return parse(JSON.parse(readFileSync(path, "utf8")));
           })
       : [];
   }
@@ -113,7 +101,10 @@ export function store(root: string, run: Id) {
       const key = trialKey(t);
       save(`checks/${key}`, checks);
       // The trial is the commit marker, so an interrupted check is retried.
-      save(`trials/${key}`, { ...t, createdAt: t.createdAt ?? Date.now() });
+      save(`trials/${key}`, {
+        ...t,
+        createdAt: t.createdAt === undefined ? Date.now() : t.createdAt,
+      });
     },
     trials: () => records("trials", parseTrial),
     checks: () => records("checks", parseChecks).flat(),
@@ -126,7 +117,7 @@ export function store(root: string, run: Id) {
         parseGrade(JSON.parse(readFileSync(path, "utf8"))).status !== "quota_exhausted";
       save("grades/" + key + (repeat ? "-" + crypto.randomUUID() : ""), {
         ...g,
-        createdAt: g.createdAt ?? Date.now(),
+        createdAt: g.createdAt === undefined ? Date.now() : g.createdAt,
       });
     },
     grades: () => records("grades", parseGrade),
@@ -145,7 +136,6 @@ export type Store = ReturnType<typeof store>;
 
 export function loadRuns(root: string, runIds: ReadonlyArray<Id>, suite?: Id) {
   const panels = definitions(join(root, "panels"), parsePanel);
-  let context: ReturnType<typeof pricingContext> | undefined;
   return runIds.flatMap((runId) => {
     const storage = store(root, runId);
     const spec = storage.spec();
@@ -157,17 +147,7 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, suite?: Id) {
         runId,
         panels,
         spec,
-        trials: storage.trials().map((t) => {
-          if (t.outcome.status !== "completed" || t.outcome.metrics.byModel) {
-            return t;
-          }
-          const model = spec.variants.find((v) => v.id === t.variantId)?.model;
-          if (!model) {
-            return t;
-          }
-          context ??= pricingContext();
-          return priceLegacyTrial(t, model, context.pricing, context.subscriptions);
-        }),
+        trials: storage.trials(),
         checks: storage.checks(),
         grades: storage.grades(),
       },
@@ -204,7 +184,7 @@ function parseProgress<T>(value: unknown, read: (item: Record<string, Json>) => 
   };
 }
 function workIdentity(v: Record<string, Json>) {
-  return v.model === undefined ? {} : modelIdentity(text(v.model, "model"));
+  return modelIdentity(text(v.model, "model"));
 }
 function parseJob(value: unknown): Job {
   const j = object(value);

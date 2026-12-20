@@ -185,7 +185,11 @@ export function findings(s: Record<string, Json>, expect?: Expectation): Finding
     s.defects === undefined &&
     s.falseAlarms === undefined
   ) {
-    return {};
+    return {
+      defects: null,
+      falseAlarms: null,
+      missingReason: "Score only; no answer key requested",
+    };
   }
   const defects = named(s.defects, (v) => {
     const defect = object(v, "id found");
@@ -312,17 +316,7 @@ export function parseVariant(x: unknown): Variant {
 }
 export function parsePanel(x: unknown): Panel {
   const p = object(x, "id judges processReference");
-  const judges = named(p.judges, (v) => {
-    const { seedOffset, ...data } = object(v);
-    const entry = judge(data);
-    if (seedOffset === undefined) {
-      return entry;
-    }
-    if (typeof seedOffset !== "number" || !Number.isSafeInteger(seedOffset) || seedOffset < 0) {
-      return fail("Expected nonnegative judge seedOffset");
-    }
-    return { ...entry, seedOffset };
-  });
+  const judges = named(p.judges, (v) => judge(v));
   if (!judges.length) {
     fail("Empty judge panel");
   }
@@ -334,28 +328,24 @@ export function parsePanel(x: unknown): Panel {
 }
 
 export function parseSpec(value: unknown): RunSpec {
-  const s = object(value);
+  const s = object(value, "cases variants suite timeout reps questions cells");
   const cases = named(s.cases, parseCase),
     variants = named(s.variants, parseVariant);
-  const cells =
-    s.cells === undefined
-      ? undefined
-      : unique(
-          list(s.cells, (v) => {
-            const cell = object(v, "caseId variantId rep");
-            const caseId = id(cell.caseId),
-              variantId = id(cell.variantId);
-            if (!cases.some((c) => c.id === caseId) || !variants.some((v) => v.id === variantId)) {
-              fail("Unknown planned case or variant");
-            }
-            return { caseId, variantId, rep: positive(cell.rep, "rep") };
-          }),
-          trialKey,
-        );
+  const cells = unique(
+    list(s.cells, (v) => {
+      const cell = object(v, "caseId variantId rep");
+      const caseId = id(cell.caseId),
+        variantId = id(cell.variantId);
+      if (!cases.some((c) => c.id === caseId) || !variants.some((v) => v.id === variantId)) {
+        fail("Unknown planned case or variant");
+      }
+      return { caseId, variantId, rep: positive(cell.rep, "rep") };
+    }),
+    trialKey,
+  );
   return {
     cells,
-    questions: s.questions === undefined ? undefined : unique(list(s.questions, id), (v) => v),
-    question: s.question === undefined ? undefined : id(s.question),
+    questions: unique(list(s.questions, id), (v) => v),
     suite: id(s.suite),
     cases,
     variants,
@@ -416,27 +406,20 @@ function parseMetrics(value: unknown): SessionTreeMetrics {
     toolCalls: number(m.toolCalls),
     subagents: number(m.subagents),
     partial: m.partial,
-    partialReasons: m.partialReasons === undefined ? undefined : list(m.partialReasons, string),
-    byModel:
-      m.byModel === undefined
-        ? undefined
-        : list(m.byModel, (v): ModelUsage => {
-            const item = object(v);
-            if (
-              item.billing !== "api" &&
-              item.billing !== "subscription" &&
-              item.billing !== "unknown"
-            ) {
-              fail("Invalid billing mode");
-            }
-            return {
-              model: text(item.model, "model"),
-              billing: item.billing,
-              tokens: parseTokens(item.tokens),
-              reportedCost: number(item.reportedCost),
-              estimatedCost: number(item.estimatedCost),
-            };
-          }),
+    partialReasons: list(m.partialReasons, string),
+    byModel: list(m.byModel, (v): ModelUsage => {
+      const item = object(v);
+      if (item.billing !== "api" && item.billing !== "subscription" && item.billing !== "unknown") {
+        fail("Invalid billing mode");
+      }
+      return {
+        model: text(item.model, "model"),
+        billing: item.billing,
+        tokens: parseTokens(item.tokens),
+        reportedCost: number(item.reportedCost),
+        estimatedCost: number(item.estimatedCost),
+      };
+    }),
   };
 }
 function outcome(value: unknown): TrialOutcome {
@@ -474,10 +457,18 @@ function outcome(value: unknown): TrialOutcome {
       return fail("Unknown trial outcome");
   }
 }
+function timestamp(row: Record<string, Json>) {
+  const createdAt = row.createdAt === null ? null : number(row.createdAt);
+  const missingReason =
+    createdAt === null || row.metrics === null || row.wallMs === null || row.sessionId === null
+      ? text(row.missingReason, "missingReason")
+      : undefined;
+  return { createdAt, missingReason };
+}
 export function parseTrial(value: unknown): Trial {
   const t = object(value);
   return {
-    createdAt: t.createdAt === undefined ? undefined : number(t.createdAt),
+    ...timestamp(t),
     caseId: id(t.caseId),
     variantId: id(t.variantId),
     rep: positive(t.rep, "rep"),
@@ -501,12 +492,14 @@ export function parseChecks(value: unknown): Array<Check> {
 }
 export function parseGrade(value: unknown): GradeRecord {
   const g = object(value);
+  if (!Number.isSafeInteger(g.draw) || !Number.isSafeInteger(g.seed)) {
+    fail("Expected integer draw and seed");
+  }
   const plan = {
-    promptVersion:
-      g.promptVersion === undefined ? undefined : text(g.promptVersion, "promptVersion"),
-    answerKeyVersion:
-      g.answerKeyVersion === undefined ? undefined : text(g.answerKeyVersion, "answerKeyVersion"),
-    createdAt: g.createdAt === undefined ? undefined : number(g.createdAt),
+    promptVersion: text(g.promptVersion, "promptVersion"),
+    answerKeyVersion: text(g.answerKeyVersion, "answerKeyVersion"),
+    draw: number(g.draw),
+    ...timestamp(g),
     panel: id(g.panel),
     judge: judge(g.judge),
     seed: number(g.seed),
@@ -521,18 +514,28 @@ export function parseGrade(value: unknown): GradeRecord {
     }
     return { ...plan, ...quota(g), scores: [] as const };
   }
-  if (g.status !== undefined && g.status !== "completed") {
+  if (g.status !== "completed") {
     fail("Unknown grade status");
   }
   return {
     ...plan,
-    sessionId: g.sessionId === undefined ? undefined : text(g.sessionId, "sessionId"),
-    wallMs: g.wallMs === undefined ? undefined : number(g.wallMs),
-    metrics: g.metrics === undefined ? undefined : parseMetrics(g.metrics),
+    status: "completed",
+    sessionId: g.sessionId === null ? null : text(g.sessionId, "sessionId"),
+    wallMs: g.wallMs === null ? null : number(g.wallMs),
+    metrics: g.metrics === null ? null : parseMetrics(g.metrics),
     scores: list(g.scores, (v) => {
       const s = object(v);
       return {
-        ...findings(s),
+        ...(s.defects === null && s.falseAlarms === null
+          ? {
+              defects: null,
+              falseAlarms: null,
+              missingReason: text(s.missingReason, "missingReason"),
+            }
+          : Array.isArray(s.defects)
+            ? findings(s)
+            : fail("Expected recorded findings or explicit null")),
+        voteId: text(s.voteId, "voteId"),
         trialKey: string(s.trialKey),
         score: number(s.score),
         reason: string(s.reason),

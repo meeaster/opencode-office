@@ -1,7 +1,7 @@
 import type { GradeRecord, ModelUsage, SessionTreeMetrics, Trial } from "./types.ts";
 import { trialKey } from "./matrix.ts";
 
-type Share = { metrics?: SessionTreeMetrics; fraction: number };
+type Share = { metrics?: SessionTreeMetrics | null; fraction: number };
 type ModelCost = { model: string; billing: ModelUsage["billing"]; usd: number | null };
 
 function rollup(shares: ReadonlyArray<Share>) {
@@ -15,7 +15,7 @@ function rollup(shares: ReadonlyArray<Share>) {
       continue;
     }
     if (metrics.partial) {
-      for (const reason of metrics.partialReasons?.length
+      for (const reason of metrics.partialReasons.length
         ? metrics.partialReasons
         : ["Incomplete usage"]) {
         reasons.add(reason);
@@ -25,7 +25,7 @@ function rollup(shares: ReadonlyArray<Share>) {
     if (amount || !metrics.partial) {
       usd = (usd ?? 0) + amount;
     }
-    for (const item of metrics.byModel ?? []) {
+    for (const item of metrics.byModel) {
       modes.add(item.billing);
       const key = `${item.billing}:${item.model}`;
       const value: ModelCost = models.get(key) ?? {

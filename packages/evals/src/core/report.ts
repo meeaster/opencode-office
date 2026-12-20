@@ -68,8 +68,6 @@ export function aggregateRun(
       wallMs: stats(rows.map((t) => t.outcome.wallMs)),
       checks: results.length,
       passed: results.filter((c) => c.status === "passed").length,
-      // Preserve the single-panel JSON field without manufacturing a cross-panel mean.
-      score: scoresByPanel.length === 1 ? scoresByPanel[0].score : null,
       scoresByPanel,
       toolCalls: metrics.reduce((total, m) => total + m.toolCalls, 0),
       subagents: metrics.reduce((total, m) => total + m.subagents, 0),

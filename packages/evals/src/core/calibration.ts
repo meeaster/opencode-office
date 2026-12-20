@@ -82,7 +82,7 @@ function assess(row: Row, ref: Reference, judge: Judge) {
         alarm: agreement(false),
         severity: agreement(true),
         error: delta === null ? null : Math.abs(delta),
-        drift: mean(repeatDrift(own.group, row.task)),
+        drift: mean(repeatDrift(own.group)),
       },
     },
   ];
@@ -96,7 +96,7 @@ export function judgeMetrics(rows: Array<Row>) {
     return cost.partial ? null : costPerVote;
   });
   const times = votes.map(({ grade }) =>
-    grade.wallMs === undefined ? null : grade.wallMs / grade.scores.length,
+    grade.wallMs === null ? null : grade.wallMs / grade.scores.length,
   );
   const drift = cells.flatMap((c) => (c.drift === null ? [] : [c.drift]));
   const errors = cells.flatMap((c) => (c.error === null ? [] : [c.error]));

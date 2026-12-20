@@ -17,7 +17,6 @@ import { execute } from "./process.ts";
 import { hostDb, claudeModelsKey } from "./pricing.ts";
 import { metrics } from "./session-db.ts";
 
-const data = join(process.env.XDG_DATA_HOME || join(homedir(), ".local/share"), "opencode");
 const config = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode");
 
 type Minimal = Extract<Environment, { kind: "minimal" }>;
@@ -110,15 +109,6 @@ function providerAuth(provider: string) {
       }
     } finally {
       db.close();
-    }
-  }
-  for (const dir of [data, config]) {
-    const file = join(dir, "auth.json");
-    if (existsSync(file)) {
-      const entry = object(JSON.parse(readFileSync(file, "utf8")))[provider];
-      if (entry) {
-        return object(entry);
-      }
     }
   }
 }
@@ -252,27 +242,24 @@ function customModel(provider: string, model: string) {
       continue;
     }
     const host = object(Bun.JSONC.parse(readFileSync(path, "utf8")));
-    for (const key of ["providers", "provider"]) {
-      const entry = fields(fields(host[key])[provider]);
-      const models = fields(entry.models);
-      if (!Object.hasOwn(models, model)) {
-        continue;
-      }
-      const options = key === "providers" ? "settings" : "options";
-      const baseURL = endpoint(fields(entry[options]).baseURL);
-      return {
-        [key]: {
-          [provider]: {
-            name: label(entry.name),
-            package: packageName(entry.package),
-            npm: packageName(entry.npm),
-            api: endpoint(entry.api),
-            [options]: baseURL ? { baseURL } : undefined,
-            models: { [model]: modelDefinition(object(models[model])) },
-          },
-        },
-      };
+
+    const entry = fields(fields(host.providers)[provider]);
+    const models = fields(entry.models);
+    if (!Object.hasOwn(models, model)) {
+      continue;
     }
+    const baseURL = endpoint(fields(entry.settings).baseURL);
+    return {
+      providers: {
+        [provider]: {
+          name: label(entry.name),
+          package: packageName(entry.package),
+          api: endpoint(entry.api),
+          settings: baseURL ? { baseURL } : undefined,
+          models: { [model]: modelDefinition(object(models[model])) },
+        },
+      },
+    };
   }
   return {};
 }
@@ -349,7 +336,7 @@ async function isolated(
       readFileSync(join(source, ".credentials.json")),
       { mode: 0o600, flag: "wx" },
     );
-    // OpenCode 2.6 skips external methods in its legacy auth.json import.
+    // External subscription methods require the standalone login flow.
     const login = await execute(
       command,
       ["auth", "login", integration, "--method", "claude-login", "--standalone"],

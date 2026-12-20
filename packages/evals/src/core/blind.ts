@@ -1,5 +1,5 @@
 import { judgeKey } from "./votes.ts";
-import type { Expectation, Rubric, GradePlan, Panel } from "./types.ts";
+import type { Expectation, Rubric, GradePlan, GradeRecord, Panel } from "./types.ts";
 function blindKey(expect?: Expectation): Expectation | undefined {
   if (!expect) {
     return undefined;
@@ -20,22 +20,19 @@ export function answerKeyVersion(expect?: Expectation) {
     .update(JSON.stringify(blindKey(expect) ?? null))
     .digest("hex");
 }
-// Freeze the legacy template revision when changing the judge instructions.
 export function promptVersion(rubric?: Rubric, revision = "v1") {
   return new Bun.CryptoHasher("sha256")
     .update(JSON.stringify([revision, rubric?.criteria, rubric?.notes]))
     .digest("hex");
 }
-export function versionedGrade<T extends GradePlan>(
-  grade: T,
-  original?: Expectation,
-  rubric?: Rubric,
-) {
-  return {
-    ...grade,
-    promptVersion: grade.promptVersion ?? promptVersion(rubric, "v1"),
-    answerKeyVersion: grade.answerKeyVersion ?? answerKeyVersion(original),
-  };
+export function shuffleSeed(model: string, draw: number) {
+  if (!Number.isSafeInteger(draw)) {
+    throw Error("Invalid draw");
+  }
+  return new Bun.CryptoHasher("sha256")
+    .update(JSON.stringify([model, draw]))
+    .digest()
+    .readUInt32BE(0);
 }
 export function buildBlindBundles(
   trials: ReadonlyArray<{ trialKey: string; output: string; diff?: string }>,
@@ -83,15 +80,23 @@ export function* planGrades(
   panel: Panel,
   processRef: string,
   seed: number,
-  completed: ReadonlySet<string>,
+  history: ReadonlyArray<GradeRecord>,
   expect?: Expectation,
 ) {
   const seen = new Set<string>();
-  for (const [index, { seedOffset, ...judge }] of panel.judges.entries()) {
-    const effectiveSeed = seed + (seedOffset ?? index);
-    if (!Number.isSafeInteger(effectiveSeed)) {
-      throw Error("Invalid effective judge seed");
-    }
+  const completed = new Set(
+    history.flatMap((g) => (g.status === "completed" ? [gradeKey(g)] : [])),
+  );
+  const keys = JSON.stringify(candidates.map((c) => c.trialKey).sort());
+  for (const judge of panel.judges) {
+    // Replays use the recorded permutation, including on a corrected answer key.
+    const recorded = history.find(
+      (g) =>
+        g.judge.model === judge.model &&
+        g.draw === seed &&
+        JSON.stringify(Object.values(g.unblind).sort()) === keys,
+    );
+    const effectiveSeed = recorded?.seed ?? shuffleSeed(judge.model, seed);
     if (seen.has(judgeKey(judge))) {
       continue;
     }
@@ -103,17 +108,16 @@ export function* planGrades(
       effectiveSeed,
       expect,
     );
-    const plan = versionedGrade(
-      {
-        promptVersion: promptVersion(rubric),
-        panel: panel.id,
-        judge,
-        seed: effectiveSeed,
-        processRef,
-        unblind,
-      },
-      expect,
-    );
+    const plan = {
+      draw: seed,
+      answerKeyVersion: answerKeyVersion(expect),
+      promptVersion: promptVersion(rubric),
+      panel: panel.id,
+      judge,
+      seed: effectiveSeed,
+      processRef,
+      unblind,
+    };
     if (!completed.has(gradeKey(plan))) {
       yield { plan, bundle };
     }

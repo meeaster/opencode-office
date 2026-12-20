@@ -67,25 +67,24 @@ attempts. `grade --dry-run` lists pending judges without model calls. Grading sk
 Within a run, vote identity includes the exact model and variant, agent,
 answer key, rubric and judge instruction revision, process reference contents,
 shuffle seed and label-to-trial mapping. The immutable trial keys identify
-the candidate artifacts. The effective seed is the requested seed plus judge
-position (zero-based). Set `seedOffset` on a panel judge to override the position
-when combining panels with different orders. Keep the original offset to reuse
-that judge’s existing shuffle. The reader
-infers missing versions from the run snapshot and original instruction revision.
+the candidate artifacts. Each grade stores the requested `draw`, effective `seed`, `unblind`
+mapping, `answerKeyVersion` and `promptVersion`. For a new draw the shuffle
+depends on the full judge model including effort and the requested seed.
+Regrading the same candidate set and draw reuses its recorded shuffle.
+Each scored candidate has a unique `voteId`, including repeat votes.
 Panel IDs and judge aliases are provenance only.
 
 Reports select exact judges from panel definitions. For retired panels they
 recover membership from recorded grades. Costs retain the original billing
 panel and count each actual call once. Use `--panel` to select
-one panel in Markdown or JSON. In JSON, `scoresByPanel` includes judge means;
-`score` is null unless exactly one panel is shown.
+one panel in Markdown or JSON. In JSON, `scoresByPanel` includes panel and judge means.
 
 ## Historical audits
 
 `office-eval audit` reads recorded attempts across all runs without launching
 models or writing reports. Combine `--suite NAME` and `--runs ID,ID` to narrow
 the sample. Use `--format json` for per-suite evidence, role-specific confidence
-and run citations for [Model Profiles](models/README.md).
+and run citations for [audit notes](models/README.md).
 
 Audits pool panels by exact model ID. Scores, family gaps, peer comparisons and question findings average repeats per judge per trial first. Raw vote counts include repeats. Leniency
 is the mean difference from other judges on shared trials. Drift is the mean
@@ -133,8 +132,8 @@ servers explicitly. Choose `projectConfig: inherit` to allow project settings.
 The runner temporarily provisions the selected provider's local credentials.
 For custom models it looks for the exact provider and model ID (without the
 effort suffix) in `OPENCODE_CONFIG`, then the configured, Office state and
-global OpenCode directories, taking the first match in JSONC or JSON. Both
-`providers` and legacy `provider` are supported. Only selected model metadata,
+global OpenCode directories, taking the first match in JSONC or JSON. Use
+`providers` with `settings` and `package`. Only selected model metadata,
 capabilities, limits, built-in provider package names and simple HTTP(S)
 endpoints (root, `api` or version paths such as `/v1`) are eligible. Request
 headers, bodies, API keys, arbitrary settings and variant overrides stay out
@@ -165,9 +164,10 @@ subject once. Audit averages divide known costs by all attempts or votes.
 Positive OpenCode message costs take precedence. For missing or zero costs,
 Office uses OpenCode's local models.dev catalog (refresh with `opencode models
 --refresh`), including context tiers, cache reads/writes and reasoning at the
-output rate. Missing rates or history make totals partial. Older single-session
-totals without message boundaries use base rates only. Missing judge metrics
-show as “not recorded”. Reading historical runs does not rewrite records.
+output rate. Missing rates or history make totals partial. Run snapshots store explicit `cells` and `questions` arrays.
+Metrics include `byModel` and `partialReasons`. Uncaptured creation times,
+judge session IDs, durations, usage and score-only findings are null with
+a `missingReason`. Reading runs leaves stored costs unchanged.
 
 Subscription usage is an API-equivalent estimate, never a bill. Defaults:
 `claude-agent`, `google-ai-plan`, `opencode-go`, and OpenAI with active OAuth.
@@ -217,16 +217,14 @@ max: 200}` includes both endpoints and excludes cases without sizes.
 Use a case list or `all`, one panel ID or a list, and variant IDs or
 `variants: {axes: {skill: new}}`. A variant can declare `axes: {skill: new,
 model: small}`; grouping falls back to its ID. Each arm needs the requested
-reps per case across runs. Older snapshots can use current axes for the same
-variant ID and model and expectations for the same case ID and prompt.
+reps per case across runs. Selectors use snapshot axes, size and change kind.
 
 Use `expect: {kind: defects, defects: [{id: bug, description: Trigger and impact}]}`
 or `expect: {kind: clean}` on review cases. Set `provisional: true` inside
 a clean expectation until verified. Judges record a boolean per defect and
 classify unsupported findings as `important` or `nit`. Questions use only votes matching the current answer key for that case
 ID and prompt. A missing matching vote is unrecorded, including its score.
-New grades store an `answerKeyVersion` hash of the judge-facing key; legacy
-votes inherit the key in the run snapshot. Changes to provenance alone
+Grades store an `answerKeyVersion` hash of the judge-facing key. Changes to provenance alone
 do not change the version. A corrected key can be graded with the original
 seed and panel without replacing prior grades. Stop on quota during a key
 correction. Run reports and the historical audit include all versions.
@@ -265,8 +263,8 @@ to 0–100. Coverage caps repetitions per case at the required count.
 Stability measures how often 1,000 seeded resamples of cases, repetitions
 and votes preserve the verdict, leaning or ranked winner. The least confident
 criterion limits the question. Missing measurements score zero. History
-uses record creation times (file modification times for older evidence),
-with up to 64 chronological points. This measures robustness to more of
+uses only dated evidence; current totals include undated evidence. It displays
+up to 64 chronological points. This measures robustness to more of
 the same evidence; it cannot establish representativeness or judge accuracy.
 
 When correcting a known defect list, record the fix in the defect's
@@ -347,14 +345,14 @@ same model and skill until that arm has history.
 
 Use `purpose: calibrate`, `compare: {by: judge}`, one panel and `judge_effort`
 criteria. Each `arm` and `against` pair names panel judges with the same model
-and agent but different efforts. Use the same `seedOffset` within a pair.
+and agent but different efforts.
 `run` buys no subjects for calibration. Use `grade RUN --panel PANEL --seed 1
 --dry-run` for every referenced run, checking the candidate count before
 authorizing any grading. Grades cover whole bundles.
 
 Pin `references` by `run`, `trial` (trial key), and `version` (answer-key
 hash). Keep any review annotations in the Markdown body for reference only.
-Legacy per-review labels are discarded on input. Stale references cannot settle the question. `minReps` counts
+Stale references cannot settle the question. `minReps` counts
 distinct referenced reviews per case. Each effort must cover every reference.
 
 Judge measures are a closed set:
@@ -383,8 +381,7 @@ for an unmeasured arm and exclude optional repeats.
 
 Model identities in question, audit, run and active job responses include the
 full model ID and a display name with effort. Missing effort is shown as
-“unspecified”. Variant and judge IDs are retained for lookups. Older job
-records may contain only those IDs.
+“unspecified”. Variant and judge IDs are retained for lookups.
 
 ### Effort profiles
 

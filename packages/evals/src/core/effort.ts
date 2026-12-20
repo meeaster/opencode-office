@@ -50,7 +50,9 @@ export function reviewStats(rows: Array<Row>) {
     const caught = found.get(r.task.id) ?? new Set<Id>();
     for (const d of e.defects) {
       const fraction = mean(
-        findingsByJudge(r.votes, (s) => [Number(s.defects?.some((x) => x.id === d.id && x.found))]),
+        findingsByJudge(r.votes, (s) =>
+          s.defects ? [Number(s.defects.some((x) => x.id === d.id && x.found))] : [],
+        ),
       );
       if (fraction > 0.5) {
         caught.add(d.id);
@@ -66,9 +68,11 @@ export function reviewStats(rows: Array<Row>) {
       ? mean(
           clean.map((r) =>
             mean(
-              findingsByJudge(r.votes, (s) => [
-                s.falseAlarms?.filter((a) => a.severity === "important").length ?? 0,
-              ]),
+              findingsByJudge(r.votes, (s) =>
+                s.falseAlarms
+                  ? [s.falseAlarms.filter((a) => a.severity === "important").length]
+                  : [],
+              ),
             ),
           ),
         )

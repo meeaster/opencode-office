@@ -1,4 +1,4 @@
-import { answerKeyVersion, gradeKey } from "./blind.ts";
+import { answerKeyVersion } from "./blind.ts";
 import { judgeMetrics } from "./calibration.ts";
 import { judgeCosts, subjectCosts } from "./costs.ts";
 import { reviewStats, extraDefects } from "./effort.ts";
@@ -40,13 +40,7 @@ export function evidence(rows: Array<Row>) {
       version,
       model: r.model,
       armKey: r.key,
-      voteIds: r.votes.map(({ grade }, i) =>
-        hash([
-          trialId,
-          gradeKey(grade),
-          ("sessionId" in grade ? grade.sessionId : null) ?? grade.createdAt ?? i,
-        ]),
-      ),
+      voteIds: r.votes.map((v) => v.score.voteId),
     };
   });
 }
@@ -60,7 +54,9 @@ function side(rows: Array<Row>, judge: boolean) {
     : subjectCosts(rows.map((r) => r.trial)).cost;
   const alarms = rows.flatMap((r) =>
     r.task.expect?.kind === "clean"
-      ? byJudge(r.votes).flatMap((j) => j.group.map((v) => v.score.falseAlarms?.length ?? 0))
+      ? byJudge(r.votes).flatMap((j) =>
+          j.group.flatMap((v) => (v.score.falseAlarms ? [v.score.falseAlarms.length] : [])),
+        )
       : [],
   );
   return {

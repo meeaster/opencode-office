@@ -22,8 +22,7 @@ const judgeMeasures = [
   "wall_ms_per_vote",
 ] as const;
 function reference(x: unknown) {
-  const r = object(x, "run trial version defects acceptable falseAlarm");
-  // Legacy annotations are deliberately discarded at the input boundary.
+  const r = object(x, "run trial version");
   return {
     run: id(r.run),
     trial: text(r.trial, "trial"),
@@ -237,9 +236,7 @@ export function parseQuestion(raw: string) {
         changeKind: changeKind(s.changeKind),
       },
       compare: { by: id(c.by), baseline: c.baseline === undefined ? undefined : id(c.baseline) },
-      referenceStatus: judge
-        ? choice(q.referenceStatus ?? "draft", ["draft", "approved"])
-        : undefined,
+      referenceStatus: judge ? choice(q.referenceStatus, ["draft", "approved"]) : undefined,
       references: judge ? items(q.references, reference, (r) => r.run + "/" + r.trial) : undefined,
       measures: items(
         q.measures,

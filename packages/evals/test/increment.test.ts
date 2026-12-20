@@ -1,3 +1,4 @@
+import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,6 +31,8 @@ settle:
 const question = parseQuestion(raw);
 const panel = parsePanel({ id: "pair", judges: [{ id: "j", model: "paid/j" }] });
 const spec = parseSpec({
+  questions: [],
+  cells: [],
   suite: "demo",
   reps: 1,
   timeout: 10,
@@ -91,8 +94,22 @@ const snapshot: RunSnapshot = {
       processRef: "",
       unblind: {},
       seed: 1,
+      status: "completed",
+      draw: 1,
+      promptVersion: promptVersion(undefined),
+      answerKeyVersion: answerKeyVersion(undefined),
+      sessionId: "s",
+      wallMs: 10,
       metrics: usage(0.04),
-      scores: trials.map((t) => ({ trialKey: trialKey(t), score: 8, reason: "ok" })),
+      scores: trials.map((t) => ({
+        defects: null,
+        falseAlarms: null,
+        missingReason: "Score only",
+        voteId: crypto.randomUUID(),
+        trialKey: trialKey(t),
+        score: 8,
+        reason: "ok",
+      })),
     },
   ],
 };
@@ -272,7 +289,7 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         votes: { planned: 1, done: 1 },
       },
     ]);
-    expect(created.grades()).toMatchObject([{ judge: { id: "j" }, seed: 2 }]);
+    expect(created.grades()).toMatchObject([{ judge: { id: "j" }, draw: 1 }]);
     expect(created.grades()[0].scores).toHaveLength(2);
     expect(
       cli("run", "--resume", listRuns(root).find((v) => v !== "prior") ?? "").stdout.toString(),
@@ -308,15 +325,18 @@ test("the limiting alarm criterion outranks cheaper defects, including for ranki
   const graded = {
     ...snapshot,
     spec: { ...spec, cases },
-    grades: snapshot.grades.map((g) => ({
-      ...g,
-      status: "completed" as const,
-      scores: g.scores.map((s) => ({
-        ...s,
-        defects: [{ id: id("bug"), found: true }],
-        falseAlarms: [],
+    grades: snapshot.grades
+      .filter((g) => g.status === "completed")
+      .map((g) => ({
+        ...g,
+        answerKeyVersion: answerKeyVersion(cases[0].expect),
+        status: "completed" as const,
+        scores: g.scores.map((s) => ({
+          ...s,
+          defects: [{ id: id("bug"), found: true }],
+          falseAlarms: [],
+        })),
       })),
-    })),
   };
   const alarms = parseQuestion(
     raw.replace("measure: score", "measure: false_alarms").replace("op: gt", "op: lte"),

@@ -21,7 +21,9 @@ Read `evals/README.md` and `office-eval --help` for local formats and flags.
    Never retry automatically, substitute models or fall back to paid APIs.
    Account for timeouts, failed trials and missing checks.
 4. Grade completed outputs using a recorded seed and judges from different
-   families. Check the independent process reference and note self-grading,
+   families. The draw and judge model including effort determine the shuffle.
+   Check `answerKeyVersion`, `promptVersion` and `unblind` before comparing votes.
+   Check the independent process reference and note self-grading,
    identity clues and judge disagreement. Avoid adding duplicate votes.
 5. Report per-case and overall results, repetition spread, check pass counts,
    wall time and reported versus estimated costs. Call out partial data,

@@ -1,4 +1,4 @@
-import type { Tokens, SessionTreeMetrics, ModelUsage, Trial } from "./types.ts";
+import type { Tokens, SessionTreeMetrics, ModelUsage } from "./types.ts";
 import { providerOf } from "./quota.ts";
 
 export type UsageRow = {
@@ -90,67 +90,5 @@ export function summarizeSessionTree(
     subagents: Math.max(0, new Set(rows.map((r) => r.session)).size - 1),
     partial: reasons.size > 0,
     partialReasons: [...reasons],
-  };
-}
-
-// Legacy snapshots have tree totals but no message boundaries. Never price a
-// mixed workflow at its lead's rate or apply a context tier to a whole session.
-export function priceLegacyTrial(
-  trial: Trial,
-  model: string,
-  pricing: Pricing,
-  extra: BillingConfig,
-): Trial {
-  const outcome = trial.outcome;
-  if (outcome.status !== "completed" || outcome.metrics.byModel) {
-    return trial;
-  }
-  const m = outcome.metrics;
-  const reasons: Array<string> = [];
-  let estimatedCost = m.estimatedCost;
-  if (m.subagents) {
-    reasons.push("Legacy workflow lacks per-model usage");
-  } else if (
-    m.partial &&
-    !m.reportedCost &&
-    !m.estimatedCost &&
-    Object.values(m.tokens).some(Boolean)
-  ) {
-    const key = priceKey(model);
-    const base = pricing[key];
-    const estimate = summarizeSessionTree(
-      [{ session: outcome.sessionId, model, tokens: m.tokens, toolCalls: 0, errors: 0 }],
-      base ? { [key]: { ...base, tiers: [] } } : {},
-      extra,
-    );
-    estimatedCost = estimate.estimatedCost;
-    reasons.push(
-      ...(estimate.partialReasons ?? []),
-      "Legacy aggregate: base rates only; message history unavailable",
-    );
-  } else if (m.partial) {
-    reasons.push(`Incomplete legacy usage for ${model}`);
-  }
-  const byModel: Array<ModelUsage> = [
-    {
-      model: m.subagents ? "unattributed workflow" : model,
-      billing: m.subagents ? "unknown" : billingMode(model, extra),
-      tokens: m.tokens,
-      reportedCost: m.reportedCost,
-      estimatedCost,
-    },
-  ];
-  return {
-    ...trial,
-    outcome: {
-      ...outcome,
-      metrics: {
-        ...m,
-        estimatedCost,
-        byModel,
-        partial: m.partial || !!reasons.length,
-        partialReasons: reasons,
-      },
-    },
   };
 }

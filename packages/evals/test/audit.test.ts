@@ -1,3 +1,4 @@
+import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import type { RunSnapshot } from "../src/core/audit.ts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
@@ -39,12 +40,24 @@ function grade(
   seed = 1,
 ): GradeRecord {
   return {
+    status: "completed" as const,
+    draw: 1,
+    promptVersion: promptVersion(undefined),
+    answerKeyVersion: answerKeyVersion(undefined),
+    sessionId: null,
+    wallMs: null,
+    metrics: null,
+    missingReason: "Not recorded",
     panel: id("blind"),
     judge: { model, id: id(`judge-${seed}`) },
     seed,
     processRef: "",
     unblind: {},
     scores: scores.map((score, i) => ({
+      defects: null,
+      falseAlarms: null,
+      missingReason: "Score only",
+      voteId: crypto.randomUUID(),
       trialKey: trialKey(trials[i]),
       score,
       reason: "private reason",
@@ -62,6 +75,8 @@ function snapshot(name: string, n = 2, suite = "demo"): RunSnapshot {
   return {
     runId: id(name),
     spec: {
+      questions: [],
+      cells: trials.map(({ caseId, variantId, rep }) => ({ caseId, variantId, rep })),
       suite: id(suite),
       cases: [parseCase({ id: "sample", prompt: "task" })],
       variants,

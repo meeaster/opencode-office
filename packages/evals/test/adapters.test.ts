@@ -39,7 +39,15 @@ function write(path: string, body: string) {
 test("store refuses spec replacement and publishes only explicit snapshots", () => {
   const root = fixture();
   const s = store(root, id("test"));
-  const spec = { suite: id("demo"), cases: [], variants: [], reps: 1, timeout: 10 };
+  const spec = {
+    questions: [],
+    cells: [],
+    suite: id("demo"),
+    cases: [],
+    variants: [],
+    reps: 1,
+    timeout: 10,
+  };
   s.create(spec);
   expect(() => s.create({ ...spec, reps: 3 })).toThrow();
   expect(s.spec()).toEqual(spec);
@@ -181,10 +189,13 @@ test("CLI validates, dry runs, isolates providers, resumes, grades and promotes"
     '{"mcp":{"servers":{"safe":{"type":"local"},"hidden":{}}}}',
   );
   write(join(root, "panels/jury.yaml"), "id: jury\njudges: [{id: j, model: opencode-go/judge}]");
-  write(
-    join(home, "data/opencode/auth.json"),
-    '{"test":{"type":"api","key":"fixture"},"other":{}}',
+  mkdirSync(join(home, "data/opencode"), { recursive: true });
+  const db = new Database(join(home, "data/opencode/opencode.db"), { create: true });
+  db.run("CREATE TABLE credential(integration_id,active,time_created,value)");
+  db.run(
+    `INSERT INTO credential VALUES ('test',1,1,'{"type":"key","key":"fixture"}'),('opencode',1,1,'{"type":"key","key":"from-db-fixture"}'),('opencode',0,2,'{"type":"key","key":"other"}')`,
   );
+  db.close();
   write(
     bin,
     `#!/bin/sh
@@ -222,16 +233,10 @@ fi
   expect(cli("run", "demo", "--variants", "plain")).toContain("completed");
   const [run] = listRuns(root);
   expect(cli("run", "--resume", run)).toContain("0 pending");
-  const db = new Database(join(home, "data/opencode/opencode.db"), { create: true });
-  db.run("CREATE TABLE credential(integration_id,active,time_created,value)");
-  db.run(
-    `INSERT INTO credential VALUES ('opencode',1,1,'{"type":"key","key":"from-db-fixture"}'),('opencode',0,2,'{"type":"key","key":"other"}')`,
-  );
-  db.close();
   expect(cli("grade", run, "--panel", "jury")).toContain("1 grades");
   expect(cli("grade", run, "--panel", "jury")).toContain("0 grades");
   const report = JSON.parse(cli("report", run, "--format", "json"));
-  expect(report.variants[0]).toMatchObject({ passed: 1, score: { mean: 8 } });
+  expect(report.variants[0]).toMatchObject({ passed: 1, scoresByPanel: [{ score: { mean: 8 } }] });
   expect(cli("report", run, "--panel", "jury")).toContain("## Panel: jury");
   expect(() => cli("report", run, "--panel", "missing")).toThrow("No grades");
   expect(cli("report", run, "--promote")).toBe(
@@ -446,39 +451,6 @@ test("minimal forwards only the requested global model and safe metadata through
     instructions: [],
     mcp: { servers: {} },
     providers: { example: { ...provider, models: { "org/model": model } } },
-  });
-});
-
-test("minimal honors an explicit legacy provider override and excludes its API key and substitutions", () => {
-  const provider = {
-    npm: "@ai-sdk/openai-compatible",
-    options: { baseURL: "https://example.invalid/api/v1" },
-  };
-  const overlay = {
-    provider: {
-      example: {
-        ...provider,
-        name: "{env:PRIVATE}",
-        options: { ...provider.options, apiKey: "private" },
-        models: {
-          "org/model": {
-            name: "Chosen",
-            options: { secret: "private" },
-            headers: { private: "private" },
-          },
-        },
-      },
-    },
-  };
-  expect(
-    minimalConfig(
-      { providers: { example: { models: { "org/model": { name: "Shadowed" } } } } },
-      overlay,
-    ),
-  ).toEqual({
-    instructions: [],
-    mcp: { servers: {} },
-    provider: { example: { ...provider, models: { "org/model": { name: "Chosen" } } } },
   });
 });
 

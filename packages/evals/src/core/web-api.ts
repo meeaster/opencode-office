@@ -18,8 +18,6 @@ export interface EvalApiDeps {
   listRuns(): ReadonlyArray<Id>;
   loadRun(runId: Id): RunSnapshot;
   loadAllRuns(runIds: ReadonlyArray<Id>, suite?: Id): ReadonlyArray<RunSnapshot>;
-  listModels(): ReadonlyArray<string>;
-  readModel(modelId: string): string;
 }
 
 export function normalizeBasePath(path = "") {
@@ -54,7 +52,7 @@ function runSummary(run: RunSnapshot) {
     variants: spec.variants.map((v) => v.id),
     panels: panels(run),
     completedTrials: trials.filter((t) => t.outcome.status === "completed").length,
-    totalTrials: spec.cells?.length ?? spec.cases.length * spec.variants.length * spec.reps,
+    totalTrials: spec.cells.length,
   };
 }
 
@@ -162,15 +160,7 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
           })
         : error("Model not found", 404);
     }
-    if (role || suite || grid.rows.length) {
-      return json(grid);
-    }
-    const models = deps.listModels().map((modelId) => {
-      const content = deps.readModel(modelId);
-      const name = /^#\s+(.+)$/m.exec(content)?.[1]?.trim() || modelId;
-      return { id: modelId, name, content };
-    });
-    return json({ models });
+    return json(grid);
   }
   return error("Not found", 404);
 }

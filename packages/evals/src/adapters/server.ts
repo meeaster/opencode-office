@@ -1,6 +1,6 @@
 import type { QuestionCache } from "./questions.ts";
 import { questionDetails } from "./questions.ts";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
 import type { EvalApiDeps } from "../core/web-api.ts";
@@ -11,26 +11,12 @@ import { object } from "../core/parse.ts";
 function dependencies(officeDir: string): EvalApiDeps {
   const root = join(officeDir, "evals");
   const cache: QuestionCache = new Map();
-  const profiles = join(root, "models");
   return {
     jobs: () => listJobs(root),
     questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),
     loadRun: (runId) => loadRuns(root, [runId])[0],
     loadAllRuns: (ids, suite) => loadRuns(root, ids, suite),
-    listModels: () =>
-      existsSync(profiles)
-        ? readdirSync(profiles, { withFileTypes: true })
-            .filter(
-              (entry) =>
-                entry.isFile() &&
-                entry.name.endsWith(".md") &&
-                entry.name.toLowerCase() !== "readme.md",
-            )
-            .map((entry) => entry.name.slice(0, -3))
-            .sort()
-        : [],
-    readModel: (modelId) => readFileSync(join(profiles, `${modelId}.md`), "utf8"),
   };
 }
 

@@ -6,7 +6,7 @@ import { exhaustedProviders, providerOf } from "./quota.ts";
 import { byJudge, judgeSet, judgeKey, trialVotes, findingsByJudge } from "./votes.ts";
 import type { Vote } from "./votes.ts";
 import { family } from "./audit.ts";
-import { answerKeyVersion, promptVersion, versionedGrade } from "./blind.ts";
+import { answerKeyVersion, promptVersion } from "./blind.ts";
 import { recallSaturated } from "./saturation.ts";
 import { confidence, compared } from "./confidence.ts";
 import { modelName, modelIdentity } from "./model-name.ts";
@@ -57,8 +57,6 @@ export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
     ? {
         ...task,
         expect: match.expect,
-        changeKind: task.changeKind ?? match.changeKind,
-        size: task.size ?? match.size,
       }
     : task;
 }
@@ -82,19 +80,14 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
       if (!task || !variant) {
         continue;
       }
-      const currentVariant = catalog.variants.find(
-        (v) => v.id === variant.id && v.model === variant.model,
-      );
-      const v = currentVariant?.axes
-        ? { ...variant, axes: { ...currentVariant.axes, ...variant.axes } }
-        : variant;
+
       const enriched = historicalCase(task, catalog.cases);
-      if (!matches(q, v) || !includesCase(q, enriched)) {
+      if (!matches(q, variant) || !includesCase(q, enriched)) {
         continue;
       }
       const version = answerKeyVersion(enriched.expect);
       const current = (votes.get(trialKey(trial)) ?? []).filter((v) => {
-        const grade = versionedGrade(v.grade, task.expect, task.rubric);
+        const grade = v.grade;
         return (
           grade.answerKeyVersion === version && grade.promptVersion === promptVersion(task.rubric)
         );
@@ -103,10 +96,10 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
         run: run.runId,
         trial,
         task: enriched,
-        model: v.model,
-        key: axis(v, q.compare.by),
+        model: variant.model,
+        key: axis(variant, q.compare.by),
         billed: q.judgePolicy === "cross-family" ? current : undefined,
-        votes: current.filter((vote) => eligibleJudge(q, v.model, vote.grade.judge.model)),
+        votes: current.filter((vote) => eligibleJudge(q, variant.model, vote.grade.judge.model)),
       });
     }
   }

@@ -20,7 +20,7 @@ export type Expectation = { acceptable?: Array<{ id: Id; description: string; wh
 );
 export type FalseAlarm = { severity: "important" | "nit"; text: string };
 export type Findings = { acceptable?: Array<Id> } & (
-  | { defects?: never; falseAlarms?: never }
+  | { defects: null; falseAlarms: null; missingReason: string }
   | { defects: Array<{ id: Id; found: boolean }>; falseAlarms: Array<FalseAlarm> }
 );
 export type Case = {
@@ -48,13 +48,12 @@ export type Judge = { id: Id; model: string; agent?: string };
 export type Variant = Judge & { axes?: Record<string, Id>; environment: Environment };
 export type Panel = {
   id: Id;
-  judges: Array<Judge & { seedOffset?: number }>;
+  judges: Array<Judge>;
   processReference?: string;
 };
 export type RunSpec = {
-  question?: Id;
-  questions?: Array<Id>;
-  cells?: Array<Cell>;
+  questions: Array<Id>;
+  cells: Array<Cell>;
   suite: Id;
   cases: Array<Case>;
   variants: Array<Variant>;
@@ -77,8 +76,8 @@ export type ModelUsage = {
   estimatedCost: number;
 };
 export type SessionTreeMetrics = {
-  byModel?: Array<ModelUsage>;
-  partialReasons?: Array<string>;
+  byModel: Array<ModelUsage>;
+  partialReasons: Array<string>;
   tokens: Tokens;
   reportedCost: number;
   estimatedCost: number;
@@ -106,7 +105,11 @@ export type TrialOutcome =
     }
   | { status: "timed_out"; sessionId?: string; wallMs: number; partialOutputPath?: string }
   | { status: "failed"; wallMs: number; exitCode: number | null; stderrTail: string };
-export type Trial = Cell & { createdAt?: number; outcome: TrialOutcome };
+export type Trial = Cell & {
+  createdAt?: number | null;
+  missingReason?: string;
+  outcome: TrialOutcome;
+};
 export type Check = {
   trialKey: string;
   id: Id;
@@ -115,22 +118,23 @@ export type Check = {
   output: string;
 };
 export type GradePlan = {
-  promptVersion?: string;
-  answerKeyVersion?: string;
+  draw: number;
+  promptVersion: string;
+  answerKeyVersion: string;
   panel: Id;
   judge: Judge;
   seed: number;
   processRef: string;
   unblind: Record<string, string>;
 };
-export type Score = Findings & { trialKey: string; score: number; reason: string };
-export type GradeRecord = GradePlan & { createdAt?: number } & (
+export type Score = Findings & { voteId: string; trialKey: string; score: number; reason: string };
+export type GradeRecord = GradePlan & { createdAt?: number | null; missingReason?: string } & (
     | {
-        status?: "completed";
+        status: "completed";
         scores: Array<Score>;
-        sessionId?: string;
-        wallMs?: number;
-        metrics?: SessionTreeMetrics;
+        sessionId: string | null;
+        wallMs: number | null;
+        metrics: SessionTreeMetrics | null;
       }
     | (QuotaExhausted & { scores: readonly [] })
   );
