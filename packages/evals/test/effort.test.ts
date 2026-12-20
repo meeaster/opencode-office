@@ -1,3 +1,4 @@
+import { createEvalApi } from "../src/core/web-api.ts";
 import { answerKeyVersion } from "../src/core/blind.ts";
 import { test, expect } from "bun:test";
 import { id, parsePanel, parseSpec } from "../src/core/parse.ts";
@@ -312,4 +313,52 @@ test("drift requires matching grade keys on both sides and a positive baseline",
     grade.scores[0].score = 5;
   }
   expect(verdict()).toBe("not_met");
+});
+
+test("scoped model API keeps missing arms pending and links encoded profiles to matched evidence", async () => {
+  const r = sample();
+  const prior = { ...r, trials: r.trials.filter((t) => t.variantId.endsWith("medium")) };
+  const detail = evaluateQuestion(q, [prior], catalog);
+  const { data, r: grades } = calibrationSample();
+  const judge = evaluateQuestion(doc(data), [grades], calibrationCatalog);
+  const api = createEvalApi({
+    questions: () => [detail, judge],
+    listRuns: () => [],
+    loadAllRuns: () => [],
+    loadRun: () => r,
+    listModels: () => [],
+    readModel: () => "",
+  });
+  const get = (path: string) => api(new Request("http://localhost/api/models" + path));
+  const index = await (await get("?role=reviewer&suite=demo")).json();
+  expect(index.rows).toHaveLength(2);
+  expect(index.rows[0]).toMatchObject({
+    chosen: null,
+    verdict: "pending",
+    paired: { missing: 6, scoreDelta: null },
+    cells: [
+      { effort: "medium", n: 6 },
+      { effort: "high", n: 0, score: null },
+    ],
+  });
+  const profile = await (await get("/" + encodeURIComponent("peer/j#high") + "?role=judge")).json();
+  expect(profile.cell).toMatchObject({
+    displayName: "J · high",
+    selected: false,
+    provisional: true,
+    chosen: true,
+    questionIds: ["effort"],
+  });
+  expect(profile.evidence[0].voteIds).toHaveLength(1);
+  expect((await get("?role=other")).status).toBe(400);
+  expect((await get("/unknown?role=judge")).status).toBe(404);
+  expect((await (await get("?role=judge&suite=other")).json()).rows).toHaveLength(0);
+  const settled = evaluateQuestion(q, [r], catalog);
+  expect(settled.decisions[0]).toMatchObject({
+    group: "One",
+    verdict: "switch",
+    provisional: false,
+    reason: { extraDefectCases: 2, costRatio: 2, timeDelta: 0 },
+  });
+  expect(settled.paired[0].changedCases).toEqual([id("a"), id("b")]);
 });

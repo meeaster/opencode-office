@@ -38,7 +38,7 @@ export function pairedReviews(rows: Array<Row>, rule: Rule) {
 function mean(values: Array<number>) {
   return values.reduce((a, b) => a + b, 0) / values.length;
 }
-function stats(rows: Array<Row>) {
+export function reviewStats(rows: Array<Row>) {
   const costs = subjectCosts(rows.map((r) => r.trial));
   const clean = rows.filter((r) => r.task.expect?.kind === "clean");
   const found = new Map<Id, Set<Id>>();
@@ -75,9 +75,14 @@ function stats(rows: Array<Row>) {
       : null,
   };
 }
+export function extraDefects(a: Map<Id, Set<Id>>, b: Map<Id, Set<Id>>) {
+  return [...a].flatMap(([key, found]) =>
+    [...found].some((d) => !b.get(key)?.has(d)) ? [key] : [],
+  );
+}
 export function reviewDecision(rule: Rule, groups: Map<Id, Array<Row>>) {
-  const a = stats(groups.get(rule.arm) ?? []),
-    b = stats(groups.get(rule.against) ?? []);
+  const a = reviewStats(groups.get(rule.arm) ?? []),
+    b = reviewStats(groups.get(rule.against) ?? []);
   if (
     a.cost === null ||
     b.cost === null ||
@@ -89,9 +94,7 @@ export function reviewDecision(rule: Rule, groups: Map<Id, Array<Row>>) {
   ) {
     return null;
   }
-  const extraCases = [...a.found].filter(([key, found]) =>
-    [...found].some((d) => !b.found.get(key)?.has(d)),
-  ).length;
+  const extraCases = extraDefects(a.found, b.found).length;
   const delta = a.score - b.score;
   const pass =
     (extraCases >= rule.extraCases || delta + 1e-10 >= rule.scoreGain) &&

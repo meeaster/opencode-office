@@ -1,3 +1,4 @@
+import { effortData, evidence } from "./profiles.ts";
 import { calibrate, judgeDecision, judgeMetrics } from "./calibration.ts";
 import type { Calibration } from "./calibration.ts";
 import { pairedReviews, reviewDecision } from "./effort.ts";
@@ -730,6 +731,8 @@ export function evaluateQuestion(
     directions.size > 1 ? ("mixed" as const) : (directions.values().next().value ?? null);
   const headline = q.conclusion ?? gaps[0]?.text ?? criteria.map((c) => c.detail).join("; ");
   return {
+    ...effortData(q, catalog, slots, rows, groups, criteria),
+    evidence: evidence(rows),
     leaning,
     referencedReviews: calibration
       ? new Set(rows.map((r) => r.run + "/" + trialKey(r.trial))).size
@@ -771,6 +774,11 @@ export function summary(d: QuestionDetail) {
       ...new Map(d.arms.flatMap((a) => a.models.map((m) => [m.model, m] as const))).values(),
     ],
     judges: d.judges,
+    role: d.role,
+    referenceSetId: d.referenceSetId,
+    referenceStatus: d.referenceStatus,
+    decisions: d.decisions,
+    groups: d.groups,
     leaning: d.leaning,
     status: d.status,
     headline: d.headline,

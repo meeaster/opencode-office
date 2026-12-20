@@ -385,3 +385,12 @@ Model identities in question, audit, run and active job responses include the
 full model ID and a display name with effort. Missing effort is shown as
 “unspecified”. Variant and judge IDs are retained for lookups. Older job
 records may contain only those IDs.
+
+### Effort profiles
+
+Use GET /api/models?role=reviewer or ?role=judge, optionally with &suite=ID.
+Open /api/models/ENCODED_MODEL?role=ROLE with the full provider/model#effort
+URL-encoded as one segment. Rows keep each comparison separate. Cells show
+observations; paired metrics and numeric decision reasons use matched evidence.
+A provisional choice is not settled. Judge questions use referenceStatus:
+draft or approved. Draft keys cannot select a final effort.

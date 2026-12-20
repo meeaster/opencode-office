@@ -1,3 +1,4 @@
+import { modelGrid } from "./profiles.ts";
 import { modelIdentity } from "./model-name.ts";
 import type { jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
@@ -134,7 +135,36 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
     }
     return json(audit(deps.loadAllRuns(selected, suite === undefined ? undefined : id(suite))));
   }
-  if (path === "/api/models") {
+  if (path === "/api/models" || path.startsWith("/api/models/")) {
+    const role = filter(params, "role"),
+      suite = filter(params, "suite");
+    if (role !== undefined && role !== "reviewer" && role !== "judge") {
+      throw new InputError("Invalid role");
+    }
+    const grid = modelGrid(
+      deps.questions?.() ?? [],
+      role,
+      suite === undefined ? undefined : id(suite),
+    );
+    if (path !== "/api/models") {
+      if (!role) {
+        throw new InputError("Missing role");
+      }
+      const model = decodeURIComponent(path.slice("/api/models/".length));
+      const rows = grid.rows.filter((row) => row.cells.some((c) => c.model === model));
+      const cell = rows[0]?.cells.find((c) => c.model === model);
+      return cell
+        ? json({
+            cell,
+            peer: rows[0].cells.find((c) => c.model !== model)?.arm ?? null,
+            evidence: cell.evidence,
+            rows,
+          })
+        : error("Model not found", 404);
+    }
+    if (role || suite || grid.rows.length) {
+      return json(grid);
+    }
     const models = deps.listModels().map((modelId) => {
       const content = deps.readModel(modelId);
       const name = /^#\s+(.+)$/m.exec(content)?.[1]?.trim() || modelId;
