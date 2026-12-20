@@ -1,4 +1,5 @@
-import type { judgePrices } from "./effort-pricing.ts";
+import type { RunSnapshot } from "./audit.ts";
+import { judgePrices } from "./effort-pricing.ts";
 import { answerKeyVersion } from "./blind.ts";
 import { consensusDelta, repeatDrift } from "./audit.ts";
 import { judgeCosts } from "./costs.ts";
@@ -176,8 +177,9 @@ export function calibrate(
   q: Question,
   reviews: Array<Row>,
   judges: Array<Judge>,
-  priceVotes: ReturnType<typeof judgePrices>,
+  history: ReadonlyArray<RunSnapshot>,
 ) {
+  const priceRequest = judgePrices(history);
   const refs = q.references ?? [];
   const lookup = new Map(reviews.map((r) => [r.run + "/" + trialKey(r.trial), r]));
   const rows = refs.flatMap((ref) => {
@@ -212,11 +214,31 @@ export function calibrate(
         continue;
       }
       const source = items.length ? items : other;
-      const price = priceVotes(judge.model, missing);
+      const covered = new Set(items.map((r) => r.run + "/" + trialKey(r.trial)));
+      const bundles = new Map<string, number>();
+      for (const ref of refs) {
+        const key = ref.run + "/" + ref.trial;
+        if (covered.has(key)) {
+          continue;
+        }
+        const caseId = lookup.get(key)?.task.id;
+        const run = history.find((r) => r.runId === ref.run);
+        const count = run?.trials.filter(
+          (t) => t.caseId === caseId && t.outcome.status === "completed",
+        ).length;
+        bundles.set(ref.run + "/" + caseId, count ?? 0);
+      }
+      const prices = [...bundles.values()].map((n) =>
+        n ? priceRequest(judge.model, n) : undefined,
+      );
+      const uplift = prices[0]?.uplift;
+      const estUsd = prices.some((p) => !p)
+        ? null
+        : prices.reduce((sum, p) => sum + (p?.usd ?? 0), 0);
       const billing = judgeCosts(source.flatMap((r) => r.votes.map((v) => v.grade))).cost.billing;
       gaps.push({
-        text: `${judge.id}: ${missing} missing current-key votes${price?.uplift ? ` (unobserved: ${price.uplift.factor.toFixed(2)}× ${price.uplift.from}, ${price.uplift.source})` : ""}.`,
-        estUsd: price?.usd ?? null,
+        text: `${judge.id}: ${missing} missing current-key votes${uplift ? ` (unobserved: ${uplift.factor.toFixed(2)}× ${uplift.from}, ${uplift.source})` : ""}.`,
+        estUsd,
         billing,
       });
     }

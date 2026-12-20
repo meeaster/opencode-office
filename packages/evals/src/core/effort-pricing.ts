@@ -14,7 +14,7 @@ export type Estimate = {
     source: "matched" | "default";
     models: Array<string>;
   };
-  basis?: "repriced";
+  basis?: "repriced" | "request" | "scaled-request";
 };
 const round = (value: number) => Math.round(value * 1e8) / 1e8;
 const steps = ["minimal", "low", "medium", "high", "max"];
@@ -90,31 +90,51 @@ function extrapolate(
 export function judgePrices(runs: ReadonlyArray<RunSnapshot>) {
   const samples = runs.flatMap((r) =>
     r.grades.flatMap((g) => {
-      const { cost, costPerVote } = judgeCosts([g]);
-      if (!costPerVote || cost.partial) {
+      const { cost } = judgeCosts([g]);
+      if (!cost.usd || cost.partial || !g.scores.length) {
         return [];
       }
-      return g.scores.map((s) => ({
-        model: g.judge.model,
-        usd: costPerVote,
-        match: JSON.stringify([
-          r.runId,
-          s.trialKey,
-          g.judge.agent,
-          g.answerKeyVersion,
-          g.promptVersion,
-          g.processRef,
-        ]),
-      }));
+      return [
+        {
+          model: g.judge.model,
+          usd: cost.usd,
+          size: g.scores.length,
+          match: JSON.stringify([
+            r.runId,
+            g.scores.map((s) => s.trialKey).sort(),
+            g.judge.agent,
+            g.answerKeyVersion,
+            g.promptVersion,
+            g.processRef,
+          ]),
+        },
+      ];
     }),
   );
   const groups = Map.groupBy(samples, (s) => s.model);
   return (model: string, count: number): Estimate | undefined => {
-    const exact = groups.get(model);
-    if (exact) {
-      return { usd: mean(exact) * count, source: "observed" };
+    if (!Number.isSafeInteger(count) || count < 1) {
+      throw Error("Expected a nonempty judge bundle");
     }
-    return extrapolate(samples, model, (from) => mean(groups.get(from) ?? []) * count);
+    const exact = groups.get(model);
+    function request(history: typeof samples): Estimate {
+      const same = history.filter((h) => h.size === count);
+      if (same.length) {
+        return { usd: mean(same), source: "observed", basis: "request" };
+      }
+      // With no matching bundle, split mean spend evenly between the
+      // shared prompt and work proportional to the number of candidates.
+      const averageSize = history.reduce((sum, h) => sum + h.size, 0) / history.length;
+      return {
+        usd: (mean(history) * (1 + count / averageSize)) / 2,
+        source: "unobserved",
+        basis: "scaled-request",
+      };
+    }
+    if (exact) {
+      return request(exact);
+    }
+    return extrapolate(samples, model, (from) => request(groups.get(from) ?? []).usd);
   };
 }
 

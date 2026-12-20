@@ -434,7 +434,7 @@ async function main() {
     }
     if (o["dry-run"]) {
       const storage = store(root, id(target));
-      const priceVotes = judgePrices(loadRuns(root, listRuns(root), storage.spec().suite));
+      const priceRequest = judgePrices(loadRuns(root, listRuns(root), storage.spec().suite));
       print(
         JSON.stringify(
           [...pendingGrades(office, storage, p.value, p.reference, seed)].map(
@@ -443,7 +443,7 @@ async function main() {
               judge: plan.judge,
               seed: plan.seed,
               candidates: bundle.candidates.length,
-              estimate: priceVotes(plan.judge.model, bundle.candidates.length) ?? null,
+              estimate: priceRequest(plan.judge.model, bundle.candidates.length) ?? null,
               answerKeyVersion: plan.answerKeyVersion,
             }),
           ),

@@ -249,7 +249,13 @@ Use `office-eval run --question first,second --budget 2 --dry-run` to
 preview paired cases with their subject and panel estimates. Remove
 `--dry-run` to collect and grade each group in a separate run. Review
 estimates use observed costs and changed lines; a cold model uses comparable
-token counts at base rates. Unknown prices block a group. The CLI checks
+token counts at base rates. Each judge gets one request per case and
+candidate bundle. The estimate uses mean fully priced request cost for the
+same judge model, effort and candidate count (`basis: request`). With no
+matching count, `scaled-request` treats half the mean request cost as fixed
+and scales the rest by candidate count relative to the observed mean.
+Effort uplifts compare matching bundles. Per-vote costs in reports allocate
+actual charges and are not used as request prices. Unknown prices block a group. The CLI checks
 remaining funds before each request and stops on incomplete usage, overspend
 or quota. A single request can exceed its estimate. Resume and grade commands
 are separate operations outside this budget. New runs reserve rep numbers

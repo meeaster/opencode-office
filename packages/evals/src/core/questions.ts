@@ -388,7 +388,16 @@ function reviewerCoverage(
   });
   const need = missing.reduce((sum, x) => sum + x.n, 0);
 
-  return { rule, missing, need, paired: pairedReviews(existing, rule) };
+  // Each repetition submits the missing arms of a case together.
+  const singles = counts.reduce((sum, [a, b]) => sum + Math.abs(a - b), 0);
+  return {
+    rule,
+    missing,
+    need,
+    singles,
+    pairs: (need - singles) / 2,
+    paired: pairedReviews(existing, rule),
+  };
 }
 export function evaluateQuestion(
   question: Question,
@@ -399,7 +408,7 @@ export function evaluateQuestion(
     reviews = select(q, snapshots, catalog);
   const slots = [...judgeSet(catalog.panels, [q.selector.panel].flat()).values()];
   const history = snapshots.filter((r) => r.spec.suite === q.selector.suite);
-  const calibration = q.references ? calibrate(q, reviews, slots, judgePrices(history)) : undefined;
+  const calibration = q.references ? calibrate(q, reviews, slots, history) : undefined;
   const rows: Array<Row> = calibration?.rows ?? reviews;
   const effort = q.settle.criteria.filter((c) => c.kind === "reviewer_effort");
   const blocked = exhaustedProviders(snapshots);
@@ -569,14 +578,22 @@ export function evaluateQuestion(
   } else if (effort.length) {
     const review = reviewerPrices(history),
       grade = judgePrices(history);
-    for (const { rule, missing, need } of coverage) {
+    for (const { rule, missing, need, singles, pairs } of coverage) {
       if (need) {
         const estimates = [
           ...missing.map(({ v, n }) => {
             const rate = review(v);
             return rate && rate.usd * n;
           }),
-          ...roster.map((j) => grade(j.model, need)?.usd),
+          ...roster.flatMap((j) =>
+            [singles, pairs].flatMap((requests, i) => {
+              if (!requests) {
+                return [];
+              }
+              const price = grade(j.model, i + 1);
+              return [price && price.usd * requests];
+            }),
+          ),
         ];
         gap(
           `${rule.id}: need ${need} more reviews to complete pairs across ${minCases} cases.`,

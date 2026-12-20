@@ -239,8 +239,8 @@ function opportunities(
             continue;
           }
           requests.add(request);
-          const vote = grade(judge.model, ids.length);
-          if (!vote || vote.usd <= 0) {
+          const requestPrice = grade(judge.model, ids.length);
+          if (!requestPrice || requestPrice.usd <= 0) {
             missing = true;
             break;
           }
@@ -249,8 +249,8 @@ function opportunities(
             judge: judge.id,
             variants: ids,
             model: judge.model,
-            ...vote,
-            usd: round(vote.usd),
+            ...requestPrice,
+            usd: round(requestPrice.usd),
           });
         }
       }

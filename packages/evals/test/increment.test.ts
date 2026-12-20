@@ -162,7 +162,8 @@ test("cold arms use measured tokens at their own rate; unknown prices never prod
   const plan = planIncrement([cold], [snapshot], { "paid/c": { input: 500 } }, 1);
   expect(plan.groups[0]).toMatchObject({
     caseId: "done",
-    estUsd: 0.52,
+    estUsd: 0.53,
+    judges: [{ usd: 0.03, basis: "scaled-request" }],
     cells: [{ variantId: "a", subject: { source: "unobserved", basis: "repriced", usd: 0.5 } }],
   });
   expect(planIncrement([cold], [snapshot], {}, 2).cells).toBe(0);

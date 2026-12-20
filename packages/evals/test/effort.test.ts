@@ -161,8 +161,8 @@ test("reuse priced medium votes, balance groups and charge only missing reps", (
   };
   const plan = (budget: number) =>
     planIncrement([{ questions: [q], catalog }], [prior], {}, budget);
-  const small = plan(4.1);
-  expect(plan(2.1).cells).toBe(1);
+  const small = plan(4.4);
+  expect(plan(2.1).cells).toBe(0);
   expect(small.groups[0].cells[0].subject).toMatchObject({
     source: "unobserved",
     usd: 2,
@@ -179,7 +179,7 @@ test("reuse priced medium votes, balance groups and charge only missing reps", (
   expect(small.groups.every((g) => g.judges[0].variants.length === 1 && g.caseId !== "clean")).toBe(
     true,
   );
-  expect(small.estUsd).toBeCloseTo(4 + 2 / 24);
+  expect(small.estUsd).toBeCloseTo(4 + (2 * (1 / 3) * (1 + 1 / 8)) / 2);
   const full = plan(40);
   expect(full.cells).toBe(20);
   const pair = full.groups.filter(
@@ -289,13 +289,13 @@ test("judge effort compares pinned reviews, excludes self and omits severity tie
   Object.assign(r.grades[1], { answerKeyVersion: "stale" });
   const missing = evaluateQuestion(question, [r], calibrationCatalog);
   expect(missing.criteria[0].result).toBe("insufficient");
-  expect(missing.gaps[0].estUsd).toBe(2.01);
+  expect(missing.gaps[0].estUsd).toBeCloseTo(2.01 * 4.5);
   const cold = evaluateQuestion(
     question,
     [{ ...r, grades: [r.grades[0], r.grades[2]] }],
     calibrationCatalog,
   );
-  expect(cold.gaps[0].estUsd).toBe(2);
+  expect(cold.gaps[0].estUsd).toBe(9);
   expect(cold.gaps[0].text).toContain("unobserved: 2.00× peer/j#medium, default");
 });
 test("drift requires matching grade keys on both sides and a positive baseline", () => {
@@ -418,10 +418,10 @@ test("judge estimates use nearest effort, median matched uplift and compounded f
   ]);
   expect(price("p/c#high", 2)).toEqual({
     source: "unobserved",
-    usd: 20,
+    usd: 15,
     uplift: { from: "p/c#medium", factor: 2.5, source: "matched", models: ["p/b", "p/a"] },
   });
-  expect(price("p/c#medium", 2)).toEqual({ source: "observed", usd: 8 });
+  expect(price("p/c#medium", 2)).toEqual({ source: "unobserved", basis: "scaled-request", usd: 6 });
   expect(price("p/d#max", 1)).toMatchObject({
     source: "unobserved",
     usd: 8,
@@ -468,4 +468,22 @@ test("reviewer coverage excludes stale votes but keeps measured costs and eligib
   const matched = evaluateQuestion(q, [r], catalog);
   expect(matched.paired[0].blockers).toContain("pricing");
   expect(matched.paired[0].costRatio).toBeNull();
+});
+
+test("each blind request has one price, matched by judge and number of reviews", () => {
+  const { r } = calibrationSample();
+  const g = r.grades[0];
+  const bundle = (size: number, cost: number) => ({
+    ...g,
+    metrics: metrics(cost),
+    scores: Array.from({ length: size }, (_, i) => ({ ...g.scores[0], trialKey: String(i) })),
+  });
+  const partial = bundle(1, 100);
+  partial.metrics.partial = true;
+  const price = judgePrices([
+    { ...r, grades: [bundle(6, 0.12), bundle(1, 0.05), bundle(1, 0.07), partial] },
+  ]);
+  expect(price(g.judge.model, 1)).toMatchObject({ basis: "request", source: "observed" });
+  expect(price(g.judge.model, 1)?.usd).toBeCloseTo(0.06);
+  expect(price(g.judge.model, 6)?.usd).toBeCloseTo(0.12);
 });
