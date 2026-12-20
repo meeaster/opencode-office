@@ -594,3 +594,11 @@ request size before matching bundles or pair history. Relative errors
 from held-out requests of each kind supply the spread; fewer than five
 use a labelled half-to-double default. The job range schedules each
 quantile separately; calibration is measured per request.
+
+### Judge response reliability
+Audit JSON and GET /api/audit expose judges[].{requests,invalid,invalidRate}
+by model including effort. Count one ordinary bundle or pair response once.
+The fraction is invalid / (valid + invalid); exclude quota and execution
+failures. Rejected responses never count as votes. Inspect private
+runs/<run>/attempts/*.json for rawResponse and validationError (credential
+patterns redacted); these fields stay out of API payloads and logs.

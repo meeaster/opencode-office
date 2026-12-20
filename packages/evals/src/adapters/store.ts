@@ -20,6 +20,7 @@ import {
   parseSpec,
   parseTrial,
   parseChecks,
+  parseGradePlan,
   parseGrade,
 } from "../core/parse.ts";
 import {
@@ -120,16 +121,33 @@ export function store(root: string, run: Id) {
     },
     trials: () => records("trials", parseTrial),
     checks: () => records("checks", parseChecks).flat(),
+    attempts: () =>
+      records("attempts", (value) => {
+        const row = object(value);
+        if (row.status !== "invalid" && row.status !== "failed" && row.status !== "timed_out") {
+          throw Error("Invalid judge attempt");
+        }
+        return { ...parseGradePlan(row), status: row.status };
+      }),
     saveAttempt(
       plan: GradePlan,
       status: string,
       wallMs: number,
       metrics: SessionTreeMetrics,
       sessionId?: string,
+      diagnostic?: { rawResponse: string; validationError: string },
     ) {
       atomic(
         join(dir, "attempts", crypto.randomUUID() + ".json"),
-        JSON.stringify({ ...plan, status, wallMs, metrics, sessionId, createdAt: Date.now() }),
+        JSON.stringify({
+          ...plan,
+          status,
+          wallMs,
+          metrics,
+          sessionId,
+          ...diagnostic,
+          createdAt: Date.now(),
+        }),
       );
     },
     saveGrade(g: GradeRecord) {
@@ -177,6 +195,7 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, evalId?: Id) {
         spec,
         trials: storage.trials(),
         checks: storage.checks(),
+        attempts: storage.attempts(),
         grades: storage.grades(),
         pairs: storage.pairs(),
       },

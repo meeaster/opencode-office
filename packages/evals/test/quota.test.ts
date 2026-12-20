@@ -3,6 +3,8 @@ import { expect, test, afterEach } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { redact } from "../src/adapters/judges.ts";
+import { readdirSync } from "node:fs";
 import { quotaSignal } from "../src/adapters/opencode.ts";
 
 import { listJobs, listRuns, store, loadRuns } from "../src/adapters/store.ts";
@@ -347,6 +349,17 @@ test("a pending judge is visible until the response arrives and malformed grades
     expect(jobs.running).toHaveLength(0);
     expect(jobs.recent[0]).toMatchObject({ state: "failed", votes: { running: [], done: 0 } });
     expect(JSON.stringify(jobs)).not.toContain("private malformed");
+    const dir = join(f.root, "runs", run, "attempts");
+    const attempt = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]), "utf8"));
+    expect(attempt).toMatchObject({
+      status: "invalid",
+      rawResponse: "private malformed response",
+      validationError: expect.stringContaining("JSON Parse error"),
+    });
+    const report = audit(loadRuns(f.root, [run]));
+    expect(report.judges[0]).toMatchObject({ requests: 1, invalid: 1, invalidRate: 1 });
+    expect(JSON.stringify(report)).not.toContain("private malformed");
+    expect(redact('Bearer example-value {"token":"example-value"}')).not.toContain("example-value");
   } finally {
     release.resolve();
     await gate.stop(true);

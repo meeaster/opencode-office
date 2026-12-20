@@ -14,6 +14,22 @@ import type { Expectation, Panel, Trial, Score } from "../core/types.ts";
 import type { providerLimits } from "../core/quota.ts";
 import type { JobWriter, Store } from "./store.ts";
 import { invoke } from "./opencode.ts";
+export function redact(value: string) {
+  return value
+    .replaceAll(
+      /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w ]*PRIVATE KEY-----|$)/g,
+      "[redacted]",
+    )
+    .replaceAll(/\b(?:Bearer|Basic)\s+[\w.+/=-]+/gi, "[redacted]")
+    .replaceAll(
+      /((?:authorization|cookie|api[_-]?key|password|secret|token)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,}]+)/gi,
+      "$1[redacted]",
+    )
+    .replaceAll(
+      /\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,
+      "[redacted]",
+    );
+}
 function judgeJson(output: string) {
   return output
     .trim()
@@ -178,14 +194,20 @@ export async function grade(
         wallMs: result.wallMs,
         metrics: result.metrics,
       };
-      let parsed;
-      if (pair) {
-        try {
-          parsed = pairVerdict(JSON.parse(judgeJson(result.output)));
-        } catch {
-          store.saveAttempt(plan, "invalid", result.wallMs, result.metrics, result.sessionId);
-          finish?.("failed", result.metrics);
-          process.exitCode = 1;
+      let response: { result: ReturnType<typeof pairVerdict> } | { scores: Array<Score> };
+      try {
+        response = pair
+          ? { result: pairVerdict(JSON.parse(judgeJson(result.output))) }
+          : { scores: verdict(result.output, unblind, c.expect) };
+      } catch (error) {
+        const validationError = redact(Error.isError(error) ? error.message : String(error));
+        store.saveAttempt(plan, "invalid", result.wallMs, result.metrics, result.sessionId, {
+          rawResponse: redact(result.output),
+          validationError,
+        });
+        finish?.("failed", result.metrics);
+        process.exitCode = 1;
+        if (pair) {
           process.stderr.write(
             "Invalid pair verdict: " +
               JSON.stringify({
@@ -195,26 +217,22 @@ export async function grade(
               }) +
               "\n",
           );
-          limit.record(result.metrics);
-          continue;
         }
-      }
-      try {
-        if (parsed) {
-          store.savePair({
-            ...completed,
-            createdAt: Date.now(),
-            voteId: crypto.randomUUID(),
-            result: parsed,
-          });
-        } else {
-          store.saveGrade({ ...completed, scores: verdict(result.output, unblind, c.expect) });
-        }
-      } catch (error) {
-        store.saveAttempt(plan, "invalid", result.wallMs, result.metrics, result.sessionId);
-        finish?.("failed", result.metrics);
         limit.record(result.metrics);
-        throw error;
+        if (!pair) {
+          throw Error("Invalid judge response; see local attempt record", { cause: error });
+        }
+        continue;
+      }
+      if ("result" in response) {
+        store.savePair({
+          ...completed,
+          createdAt: Date.now(),
+          voteId: crypto.randomUUID(),
+          result: response.result,
+        });
+      } else {
+        store.saveGrade({ ...completed, scores: response.scores });
       }
       finish?.("completed", result.metrics);
       count++;

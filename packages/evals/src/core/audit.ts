@@ -1,3 +1,4 @@
+import type { GradePlan } from "./types.ts";
 import type { PairRecord } from "./pairs.ts";
 import { gradeKey } from "./blind.ts";
 import { byJudge, trialVotes } from "./votes.ts";
@@ -16,6 +17,7 @@ export type RunSnapshot = {
   readonly checks: ReadonlyArray<Check>;
   readonly panels?: ReadonlyArray<Panel>;
   readonly pairs?: ReadonlyArray<PairRecord>;
+  readonly attempts?: ReadonlyArray<GradePlan & { status: string }>;
   readonly grades: ReadonlyArray<GradeRecord>;
 };
 
@@ -266,12 +268,32 @@ export function audit(runs: ReadonlyArray<RunSnapshot>) {
     runs.flatMap((r) => r.grades),
     (g) => g.judge.model,
   );
-  const judges = [...Map.groupBy(observations(rows), (r) => r.judge)].map(([model, items]) => ({
-    model,
-    displayName: modelName(model),
-    ...judgeStats(items),
-    ...judgeCosts(grades.get(model) ?? []),
-  }));
+  const counts = new Map<string, { valid: number; invalid: number }>();
+  for (const run of runs) {
+    for (const g of [...run.grades, ...(run.pairs ?? []), ...(run.attempts ?? [])]) {
+      if (g.status !== "completed" && g.status !== "invalid") {
+        continue;
+      }
+      const n = counts.get(g.judge.model) ?? { valid: 0, invalid: 0 };
+      n[g.status === "completed" ? "valid" : "invalid"]++;
+      counts.set(g.judge.model, n);
+    }
+  }
+  const observed = Map.groupBy(observations(rows), (r) => r.judge);
+  const judges = [...new Set([...observed.keys(), ...counts.keys()])].map((model) => {
+    const items = observed.get(model) ?? [];
+    const { valid, invalid } = counts.get(model) ?? { valid: 0, invalid: 0 };
+    const requests = valid + invalid;
+    return {
+      requests,
+      invalid,
+      invalidRate: requests ? invalid / requests : null,
+      model,
+      displayName: modelName(model),
+      ...judgeStats(items),
+      ...judgeCosts(grades.get(model) ?? []),
+    };
+  });
   const models = [...new Set([...subjects.keys(), ...judges.map((j) => j.model)])]
     .sort()
     .map((model) => {
@@ -334,7 +356,7 @@ export function formatAuditMarkdown({
     "",
     ...judges.map(
       (j) =>
-        `- ${j.model}: ${j.votes} votes (${j.confidence}), ${money(j.cost, j.costPerVote)} per vote, mean ${num(j.meanScore)}, leniency Δ ${num(j.leniencyDelta)}, peer MAE ${num(j.meanPeerMae)}, repeat drift ${num(j.selfConsistencyDrift)} (n=${j.repeatedCells}), family Δ ${j.familyBias.delta === null ? j.familyBias.status : num(j.familyBias.delta)} (${j.familyBias.sameVotes}/${j.familyBias.crossVotes} same/cross)`,
+        `- ${j.model}: ${j.votes} votes (${j.confidence}), invalid ${j.invalid}/${j.requests} (${pct(j.invalidRate)}), ${money(j.cost, j.costPerVote)} per vote, mean ${num(j.meanScore)}, leniency Δ ${num(j.leniencyDelta)}, peer MAE ${num(j.meanPeerMae)}, repeat drift ${num(j.selfConsistencyDrift)} (n=${j.repeatedCells}), family Δ ${j.familyBias.delta === null ? j.familyBias.status : num(j.familyBias.delta)} (${j.familyBias.sameVotes}/${j.familyBias.crossVotes} same/cross)`,
     ),
     ...judges.flatMap((j) =>
       j.peers

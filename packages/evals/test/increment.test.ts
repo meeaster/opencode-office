@@ -473,6 +473,15 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       const invalid = cli(...compare, "--seed", "9");
       expect(invalid.exitCode).toBe(1);
       expect(invalid.stderr.toString()).toContain("Invalid pair verdict:");
+      expect(created.attempts()).toMatchObject([{ status: "invalid" }]);
+      const report: { judges: Array<{ model: string }> } = JSON.parse(
+        cli("audit", "--format", "json").stdout.toString(),
+      );
+      expect(report.judges.find((j: { model: string }) => j.model === "paid/j")).toMatchObject({
+        invalid: 1,
+        requests: 5,
+        invalidRate: 0.2,
+      });
       expect(created.pairs()).toHaveLength(1);
       expect(listJobs(root).recent[0]).toMatchObject({ spentUsd: 0.01, state: "failed" });
       writeFileSync(join(root, "questions/which.md"), raw.replace("minCases: 2", "minCases: 3"));
