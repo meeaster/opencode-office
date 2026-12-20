@@ -2,7 +2,7 @@ import type { RunSnapshot } from "./audit.ts";
 import { judgeCosts } from "./costs.ts";
 import type { Pricing } from "./metrics.ts";
 import { summarizeSessionTree } from "./metrics.ts";
-import type { Variant } from "./types.ts";
+import type { Case, Variant } from "./types.ts";
 
 type Sample = { model: string; match: string; usd: number };
 export type Estimate = {
@@ -14,7 +14,16 @@ export type Estimate = {
     source: "matched" | "default";
     models: Array<string>;
   };
-  basis?: "repriced" | "request" | "scaled-request";
+  ratios?: Array<{ model: string; factor: number }>;
+  repriced?: boolean;
+  basis?:
+    | "same-case"
+    | "case-effort"
+    | "case-model"
+    | "case-size"
+    | "global"
+    | "request"
+    | "scaled-request";
 };
 const round = (value: number) => Math.round(value * 1e8) / 1e8;
 const steps = ["minimal", "low", "medium", "high", "max"];
@@ -22,15 +31,29 @@ function level(model: string) {
   const effort = model.split("#")[1];
   return steps.indexOf(effort === "xhigh" ? "max" : effort);
 }
-function mean(samples: Array<Sample>) {
+function mean(samples: Array<{ usd: number }>) {
   return samples.reduce((sum, s) => sum + s.usd, 0) / samples.length;
 }
 
+function matchedRatio(baseline: Array<Sample>, candidate: Array<Sample>) {
+  const other = Map.groupBy(candidate, (s) => s.match);
+  let a = 0,
+    b = 0;
+  for (const [key, items] of Map.groupBy(baseline, (s) => s.match)) {
+    const paired = other.get(key);
+    if (paired) {
+      a += mean(items);
+      b += mean(paired);
+    }
+  }
+  return a > 0 ? b / a : undefined;
+}
 // Compare identical workloads within each model, then weight each model equally.
 function extrapolate(
   samples: Array<Sample>,
   target: string,
   price: (model: string) => number,
+  anchors?: ReadonlySet<string>,
 ): Estimate | undefined {
   const [base, to] = target.split("#");
   const rank = level(target);
@@ -40,7 +63,7 @@ function extrapolate(
   const distance = (m: string) => Math.abs(level(m) - rank);
   const byModel = Map.groupBy(samples, (s) => s.model);
   const from = [...byModel.keys()]
-    .filter((m) => m.split("#")[0] === base && level(m) >= 0)
+    .filter((m) => (!anchors || anchors.has(m)) && m.split("#")[0] === base && level(m) >= 0)
     .sort((a, b) => distance(a) - distance(b) || level(b) - level(a))[0];
   if (!from) {
     return;
@@ -56,18 +79,9 @@ function extrapolate(
     if (!candidate) {
       continue;
     }
-    const other = Map.groupBy(candidate, (s) => s.match);
-    let a = 0,
-      b = 0;
-    for (const [key, items] of Map.groupBy(baseline, (s) => s.match)) {
-      const paired = other.get(key);
-      if (paired) {
-        a += mean(items);
-        b += mean(paired);
-      }
-    }
-    if (a > 0) {
-      ratios.push({ name, ratio: b / a });
+    const ratio = matchedRatio(baseline, candidate);
+    if (ratio) {
+      ratios.push({ name, ratio });
     }
   }
   ratios.sort((a, b) => a.ratio - b.ratio);
@@ -169,29 +183,103 @@ export function reviewerPrices(runs: ReadonlyArray<RunSnapshot>, pricing: Pricin
         return [];
       }
       return [
-        { v, model: v.model, match: JSON.stringify([c.id, v.axes?.skill]), size: c.size, usd, m },
+        {
+          v,
+          caseId: c.id,
+          model: v.model,
+          match: JSON.stringify([c.id, v.axes?.skill]),
+          size: c.size,
+          usd,
+          m,
+        },
       ];
     }),
   );
-  return function subject(v: Variant, size?: number): Estimate | undefined {
-    const exact = history.filter((h) => h.v.id === v.id && h.v.model === v.model);
-    const known = exact.length ? exact : history.filter((h) => h.v.model === v.model);
+  type Reviews = typeof history;
+  function comparable(rows: Reviews, v: Variant) {
+    const same = rows.filter((h) => h.v.axes?.skill === v.axes?.skill);
+    return same.length ? same : rows;
+  }
+  return function subject(v: Variant, task?: Pick<Case, "id" | "size">): Estimate | undefined {
+    const size = task?.size;
+    const known = history.filter((h) => h.model === v.model);
+    const local = history.filter((h) => h.caseId === task?.id);
+    const same = local.filter((h) => h.model === v.model);
+    if (same.length) {
+      return { usd: round(mean(comparable(same, v))), source: "observed", basis: "same-case" };
+    }
+    const effort = extrapolate(
+      history,
+      v.model,
+      (from) =>
+        mean(
+          comparable(
+            local.filter((h) => h.model === from),
+            v,
+          ),
+        ),
+      new Set(local.map((h) => h.model)),
+    );
+    if (effort && (effort.uplift?.source === "matched" || !known.length)) {
+      return { ...effort, usd: round(effort.usd), basis: "case-effort" };
+    }
+    // Each peer contributes once, regardless of the number of repetitions.
+    const peers = [];
+    for (const [model, rows] of Map.groupBy(local, (h) => h.model)) {
+      if (model.split("#")[0] === v.model.split("#")[0]) {
+        continue;
+      }
+      const factor = matchedRatio(
+        history.filter((h) => h.model === model),
+        known,
+      );
+      if (factor) {
+        peers.push({ model, factor, usd: mean(comparable(rows, v)) * factor });
+      }
+    }
+    if (peers.length) {
+      return {
+        usd: round(mean(peers)),
+        source: "unobserved",
+        basis: "case-model",
+        ratios: peers.map(({ model, factor }) => ({ model, factor: round(factor) })),
+      };
+    }
+    function basis(rows: Array<{ size?: number }>) {
+      return size && rows.some((h) => h.size) ? "case-size" : "global";
+    }
+    function scaled(
+      rows: Array<{ size?: number; usd: number }>,
+      source: Estimate["source"],
+    ): Estimate {
+      return { usd: round(predict(rows, size)), source, basis: basis(rows) };
+    }
     if (known.length) {
-      return { usd: round(predict(known, size)), source: "observed" };
+      const exact = known.filter((h) => h.v.id === v.id);
+      const preferred = exact.length ? exact : comparable(known, v);
+      return scaled(size && !preferred.some((h) => h.size) ? known : preferred, "observed");
     }
-    const inferred = extrapolate(history, v.model, (from) => {
-      const peers = history.filter((h) => h.model === from);
-      const same = peers.filter((h) => h.v.axes?.skill === v.axes?.skill);
-      return predict(same.length ? same : peers, size);
-    });
+    const inferred = extrapolate(history, v.model, (from) =>
+      predict(
+        comparable(
+          history.filter((h) => h.model === from),
+          v,
+        ),
+        size,
+      ),
+    );
     if (inferred) {
-      return { ...inferred, usd: round(inferred.usd) };
+      const rows = comparable(
+        history.filter((h) => h.model === inferred.uplift?.from),
+        v,
+      );
+      return { ...inferred, basis: basis(rows), usd: round(inferred.usd) };
     }
-    // With no subject samples for a model, price comparable single-session token
-    // counts at its base rates. Session totals cannot identify message tiers.
-    const peers = history.filter((h) => !h.m.subagents);
-    const same = peers.filter((h) => v.axes?.skill && h.v.axes?.skill === v.axes.skill);
-    const samples = (same.length ? same : peers).flatMap((h) => {
+    // Session totals cannot identify message tiers or separate subagent rates.
+    const samples = comparable(
+      history.filter((h) => !h.m.subagents),
+      v,
+    ).flatMap((h) => {
       const usage = summarizeSessionTree(
         [{ session: "sample", model: v.model, tokens: h.m.tokens, toolCalls: 0, errors: 0 }],
         pricing,
@@ -203,7 +291,7 @@ export function reviewerPrices(runs: ReadonlyArray<RunSnapshot>, pricing: Pricin
         : [{ size: h.size, usd: usage.estimatedCost }];
     });
     if (samples.length) {
-      return { usd: round(predict(samples, size)), source: "unobserved", basis: "repriced" };
+      return { ...scaled(samples, "unobserved"), repriced: true };
     }
     return undefined;
   };

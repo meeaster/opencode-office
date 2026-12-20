@@ -1,4 +1,4 @@
-import { judgePrices } from "../src/core/effort-pricing.ts";
+import { judgePrices, reviewerPrices } from "../src/core/effort-pricing.ts";
 import { createEvalApi } from "../src/core/web-api.ts";
 import { promptVersion, answerKeyVersion } from "../src/core/blind.ts";
 import { test, expect } from "bun:test";
@@ -6,7 +6,7 @@ import { id, parsePanel, parseSpec } from "../src/core/parse.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { evaluateQuestion } from "../src/core/questions.ts";
-import { planIncrement } from "../src/core/increment.ts";
+import { planIncrement, planner, questionPlan } from "../src/core/increment.ts";
 import type { RunSnapshot } from "../src/core/audit.ts";
 import type { Trial } from "../src/core/types.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
@@ -390,6 +390,7 @@ test("unseen reviewer effort learns only from matched case and skill pairs", () 
   expect(plan.groups[0].cells[0].subject).toEqual({
     source: "unobserved",
     usd: 1.6,
+    basis: "case-effort",
     uplift: { from: "test/two#medium", factor: 1.6, source: "matched", models: ["test/one"] },
   });
 });
@@ -486,4 +487,51 @@ test("each blind request has one price, matched by judge and number of reviews",
   expect(price(g.judge.model, 1)).toMatchObject({ basis: "request", source: "observed" });
   expect(price(g.judge.model, 1)?.usd).toBeCloseTo(0.06);
   expect(price(g.judge.model, 6)?.usd).toBeCloseTo(0.12);
+});
+
+test("review prices use same-case evidence before scaling or averaging", () => {
+  const r = sample();
+  const [medium, high, peer] = spec.variants;
+  function observed(caseId: string, v: typeof medium, cost: number): Trial {
+    const t = r.trials.find((t) => t.caseId === caseId && t.variantId === v.id);
+    if (!t || t.outcome.status !== "completed") {
+      throw Error("missing fixture");
+    }
+    return { ...t, outcome: { ...t.outcome, metrics: metrics(cost) } };
+  }
+  const cases = spec.cases.map((c, i) => ({ ...c, size: 100 * (i + 1) }));
+  const [a, , clean] = cases;
+  const quote = (...trials: Array<Trial>) =>
+    reviewerPrices([{ ...r, spec: { ...spec, cases }, trials }]);
+  const anchor = observed("a", medium, 2),
+    other = observed("b", medium, 4);
+  const price = quote(
+    anchor,
+    other,
+    observed("b", high, 6),
+    observed("b", peer, 2),
+    observed("clean", peer, 5),
+  );
+  const prior = { ...r, spec: { ...spec, cases }, trials: [anchor, other, observed("b", high, 6)] };
+  const filtered = { ...catalog, cases, variants: spec.variants };
+  const plan = questionPlan(
+    [{ questions: [q], catalog: filtered }],
+    planner([prior], {}, 4, { caseId: a.id, variants: [high.id] }),
+  );
+  expect(plan.groups).toMatchObject([
+    { cells: [{ variantId: high.id, subject: { basis: "case-effort", usd: 3 } }] },
+  ]);
+  expect(price(medium, a)).toMatchObject({ basis: "same-case", usd: 2 });
+  expect(price(high, a)).toMatchObject({
+    basis: "case-effort",
+    usd: 3,
+    uplift: { factor: 1.5, source: "matched" },
+  });
+  expect(price(medium, clean)).toMatchObject({
+    basis: "case-model",
+    usd: 10,
+    ratios: [{ model: peer.model, factor: 2 }],
+  });
+  expect(quote(anchor, other)(medium, clean)).toMatchObject({ basis: "case-size", usd: 6 });
+  expect(quote(anchor, other)(medium, { id: clean.id })).toMatchObject({ basis: "global", usd: 3 });
 });

@@ -257,9 +257,17 @@ Before the minimum number of shared cases each has enough reps in every compared
 
 Use `office-eval run --question first,second --budget 2 --dry-run` to
 preview paired cases with their subject and panel estimates. Remove
-`--dry-run` to collect and grade each group in a separate run. Review
-estimates use observed costs and changed lines; a cold model uses comparable
-token counts at base rates. Each judge gets one request per case and
+`--dry-run` to collect and grade each group in a separate run. Each review shows the rule used in `subject.basis`:
+
+1. `same-case`: average the same model and effort on this case, preferring the same skill.
+2. `case-effort`: multiply the nearest effort on this case by the matched effort uplift.
+3. `case-model`: scale other models on this case by the target-to-peer cost ratios on shared case and skill combinations. Average the predictions equally across peers. `ratios` lists the factors.
+4. `case-size`: estimate cost from changed lines, allowing fixed overhead.
+5. `global`: average comparable observations within the suite when size is unavailable.
+
+When an effort has no observations and no measured uplift, use the conservative effort fallback below. Without model history, reprice comparable single-session tokens at base rates before scaling or averaging. Unknown prices block budgeted work.
+
+Each judge gets one request per case and
 candidate bundle. The estimate uses mean fully priced request cost for the
 same judge model, effort and candidate count (`basis: request`). With no
 matching count, `scaled-request` treats half the mean request cost as fixed
@@ -367,7 +375,7 @@ Within the suite and role, use the median cost ratio across models for the
 same effort change, matching reviews by case and skill or votes by candidate
 and grading instructions. Without matches, double per step up (minimal, low,
 medium, high, max) and assume no savings going down. With no effort history
-for the model, token-based reviewer estimates show `basis: repriced`.
+for the model, token-based reviewer estimates show `repriced: true`.
 
 ### Judge effort
 

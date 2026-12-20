@@ -108,7 +108,7 @@ export function planner(
       if (!v || !c) {
         return [];
       }
-      const subject = review(v, c.size) ?? null;
+      const subject = review(v, c) ?? null;
       if (!subject && budget !== null) {
         throw Error("Insufficient price history for " + v.model);
       }
@@ -304,7 +304,7 @@ function opportunities(input: SuiteInput, work: Planner) {
       const judges: Bundle["judges"] = [];
       let missing = false;
       for (const variant of variants) {
-        const subject = review(variant, task.size);
+        const subject = review(variant, task);
         if (!subject || subject.usd <= 0) {
           missing = true;
           break;

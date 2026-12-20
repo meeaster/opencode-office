@@ -170,7 +170,12 @@ test("cold arms use measured tokens at their own rate; unknown prices never prod
     caseId: "done",
     estUsd: 0.53,
     judges: [{ usd: 0.03, basis: "scaled-request" }],
-    cells: [{ variantId: "a", subject: { source: "unobserved", basis: "repriced", usd: 0.5 } }],
+    cells: [
+      {
+        variantId: "a",
+        subject: { source: "unobserved", basis: "case-size", repriced: true, usd: 0.5 },
+      },
+    ],
   });
   expect(planIncrement([cold], [snapshot], {}, 2).cells).toBe(0);
 });

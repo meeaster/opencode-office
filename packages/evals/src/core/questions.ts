@@ -377,19 +377,25 @@ function reviewerCoverage(
       r.votes.every((v) => recorded(r, v.score) && v.score.falseAlarms),
   );
   const counts = [...Map.groupBy(existing, (r) => r.task.id).values()]
-    .map((items) =>
-      [high, medium].map((v) => Math.min(minReps, items.filter((r) => r.key === v.id).length)),
-    )
-    .sort(([a, b], [c, d]) => c + d - a - b)
+    .map((items) => ({
+      task: items[0].task,
+      arms: [high, medium].map((v) =>
+        Math.min(minReps, items.filter((r) => r.key === v.id).length),
+      ),
+    }))
+    .sort(({ arms: [a, b] }, { arms: [c, d] }) => c + d - a - b)
     .slice(0, minCases);
   const missing = [high, medium].flatMap((v, i) => {
-    const n = minCases * minReps - counts.reduce((sum, pair) => sum + pair[i], 0);
-    return n ? [{ v, n }] : [];
+    const known = counts.flatMap(({ task, arms }) =>
+      arms[i] < minReps ? [{ v, task, n: minReps - arms[i] }] : [],
+    );
+    const unspecified = (minCases - counts.length) * minReps;
+    return unspecified ? [...known, { v, task: undefined, n: unspecified }] : known;
   });
   const need = missing.reduce((sum, x) => sum + x.n, 0);
 
   // Each repetition submits the missing arms of a case together.
-  const singles = counts.reduce((sum, [a, b]) => sum + Math.abs(a - b), 0);
+  const singles = counts.reduce((sum, { arms: [a, b] }) => sum + Math.abs(a - b), 0);
   return {
     rule,
     missing,
@@ -581,8 +587,8 @@ export function evaluateQuestion(
     for (const { rule, missing, need, singles, pairs } of coverage) {
       if (need) {
         const estimates = [
-          ...missing.map(({ v, n }) => {
-            const rate = review(v);
+          ...missing.map(({ v, n, task }) => {
+            const rate = review(v, task);
             return rate && rate.usd * n;
           }),
           ...roster.flatMap((j) =>
