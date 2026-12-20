@@ -18,8 +18,16 @@ function stats(values: Array<number>) {
 export function aggregateRun(
   run: Pick<
     RunSnapshot,
-    "trials" | "checks" | "grades" | "panels" | "currentCases" | "references"
-  > & { spec: Pick<RunSnapshot["spec"], "cases"> },
+    | "attempts"
+    | "reviewAttempts"
+    | "pairs"
+    | "trials"
+    | "checks"
+    | "grades"
+    | "panels"
+    | "currentCases"
+    | "references"
+  > & { runId?: Id; spec: Pick<RunSnapshot["spec"], "cases"> },
   panel?: Id,
 ) {
   const { trials, checks, grades, panels: definitions } = run;
@@ -93,7 +101,7 @@ export function aggregateRun(
     return {
       variant,
       meanScore: meanScore(rows),
-      costs: runCosts(rows, selected),
+      costs: runCosts(rows, selected, run, panel),
       attempts: rows.length,
       completed: metrics.length,
       failed: rows.filter((t) => t.outcome.status === "failed").length,
@@ -127,10 +135,10 @@ export function aggregateRun(
       variant,
       meanScore: meanScore(rows),
     })),
-    costs: runCosts(items, selected),
+    costs: runCosts(items, selected, run, panel),
   }));
   return {
-    costs: runCosts(trials, selected),
+    costs: runCosts(trials, selected, run, panel),
     cases,
     variants,
     trials,

@@ -13,7 +13,13 @@ export function evalCatalog(root: string, target?: Id) {
   if (!existsSync(base)) {
     return [];
   }
-  const history = loadRuns(root, listRuns(root), target),
+  const history = listRuns(root).flatMap((runId) => {
+      try {
+        return loadRuns(root, [runId], target);
+      } catch {
+        return [];
+      }
+    }),
     registered = questions(root);
   const panels = definitions(join(root, "panels"), parsePanel);
   return readdirSync(base, { withFileTypes: true }).flatMap((entry) => {

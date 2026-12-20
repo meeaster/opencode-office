@@ -99,7 +99,7 @@ export function ordinaryVotes(
     votes.filter(({ grade }) =>
       panels.some((panel) => {
         const processRef = references?.get(panel.id) ?? "";
-        if (panel.processReference && !processRef) {
+        if (panel.processReference && !references?.has(panel.id)) {
           return false;
         }
         const target = { ...revision, processRef: sha256(processRef) };

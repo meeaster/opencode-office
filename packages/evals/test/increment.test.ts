@@ -1,3 +1,4 @@
+import { aggregateRun } from "../src/core/report.ts";
 import { sha256, packetDigest } from "../src/core/identity.ts";
 import { exhaustedProviders } from "../src/core/quota.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
@@ -734,4 +735,35 @@ test("matrix preview and dispatch agree at the cap and with a high historical pe
       expect([...work.stops].join()).toContain("budget_stopped");
     }
   }
+});
+
+test("costs include archived attempts without adding trials or votes", () => {
+  const [trial] = trials;
+  const interrupted = {
+    ...trial,
+    outcome: {
+      status: "failed" as const,
+      reason: "interrupted" as const,
+      exitCode: null,
+      wallMs: 2,
+      metrics: usage(0.25),
+    },
+  };
+  const attempt = {
+    ...snapshot.grades[0],
+    scores: [],
+    status: "invalid",
+    unblind: { "Candidate A": trialKey(trial) },
+    metrics: usage(0.05),
+  };
+  const report = aggregateRun({
+    ...snapshot,
+    trials: [trial],
+    grades: [],
+    reviewAttempts: [interrupted],
+    attempts: [attempt],
+  });
+  expect(report.costs.total.usd).toBeCloseTo(0.5);
+  expect(report.trials).toHaveLength(1);
+  expect(report.variants[0].meanScore).toBeNull();
 });

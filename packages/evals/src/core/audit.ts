@@ -1,5 +1,5 @@
 import { tendencies } from "./tendencies.ts";
-import type { GradePlan } from "./types.ts";
+import type { GradePlan, SessionTreeMetrics } from "./types.ts";
 import type { PairRecord } from "./pairs.ts";
 import { gradeKey } from "./blind.ts";
 import { byJudge, trialVotes } from "./votes.ts";
@@ -21,7 +21,10 @@ export type RunSnapshot = {
   readonly checks: ReadonlyArray<Check>;
   readonly panels?: ReadonlyArray<Panel>;
   readonly pairs?: ReadonlyArray<PairRecord>;
-  readonly attempts?: ReadonlyArray<GradePlan & { status: string }>;
+  readonly attempts?: ReadonlyArray<
+    GradePlan & { status: string; metrics?: SessionTreeMetrics | null }
+  >;
+  readonly reviewAttempts?: ReadonlyArray<Trial>;
   readonly grades: ReadonlyArray<GradeRecord>;
 };
 

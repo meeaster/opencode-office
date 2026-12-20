@@ -73,3 +73,9 @@ credential formats when captured. Stored review bytes define the packet
 and are read verbatim. A newly detected credential blocks dispatch. Check
 evidence contains stdout only; stderr is diagnostic. Keep secrets out of
 IDs, models and commands: these fields must retain their exact meaning.
+
+Run and eval costs include interrupted reviews retained after resume and
+judge attempts, without counting them as evidence. Cross-run pair costs
+belong to the run storing the request. Unreadable runs are omitted from
+indexes. A missing process reference makes current votes unavailable for
+that panel; an empty file is a valid reference.

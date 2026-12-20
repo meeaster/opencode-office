@@ -1,3 +1,4 @@
+import type { RunSnapshot } from "./audit.ts";
 import type { GradeRecord, ModelUsage, SessionTreeMetrics, Trial } from "./types.ts";
 import { trialKey } from "./matrix.ts";
 
@@ -82,11 +83,22 @@ export function judgeCosts(grades: ReadonlyArray<GradeRecord>) {
 
 // A blind request scores the whole case at once. Divide its measured cost
 // evenly across its votes so different slices of a report add up exactly once.
-export function runCosts(trials: ReadonlyArray<Trial>, grades: ReadonlyArray<GradeRecord>) {
+export function runCosts(
+  trials: ReadonlyArray<Trial>,
+  grades: ReadonlyArray<GradeRecord>,
+  history: Pick<RunSnapshot, "attempts" | "reviewAttempts" | "pairs"> & { runId?: string } = {},
+  panel?: string,
+) {
   const keys = new Set(trials.map(trialKey));
-  const subjectShares = workflows(trials);
+  const subjectShares = workflows([
+    ...trials,
+    ...(history.reviewAttempts ?? []).filter((t) => keys.has(trialKey(t))),
+  ]);
   const subject = rollup(subjectShares);
-  const panels = Map.groupBy(grades, (g) => g.panel);
+  const extra = [...(history.attempts ?? []), ...(history.pairs ?? [])].filter(
+    (g) => !panel || g.panel === panel,
+  );
+  const panels = Map.groupBy([...grades, ...extra], (g) => g.panel);
   const all: Array<Share> = [];
   function combined(shares: Array<Share>) {
     const judge = rollup(shares);
@@ -97,10 +109,17 @@ export function runCosts(trials: ReadonlyArray<Trial>, grades: ReadonlyArray<Gra
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([panel, records]) => {
       const shares = records.flatMap((g) => {
-        if (g.status === "quota_exhausted") {
-          const all = Object.values(g.unblind);
+        if (!("scores" in g) || !g.scores.length) {
+          // A cross-run pair belongs to its recording run. Split only among its local reviews.
+          const all = Object.values(g.unblind).flatMap((k) => {
+            if (!k.includes("/")) return [k];
+            const [owner, key] = k.split("/");
+            return owner === history.runId ? [key] : [];
+          });
           const n = all.filter((k) => keys.has(k)).length;
-          return n && g.metrics ? [{ metrics: g.metrics, fraction: n / all.length }] : [];
+          return n && (g.metrics || g.status !== "quota_exhausted")
+            ? [{ metrics: g.metrics, fraction: n / all.length }]
+            : [];
         }
         const votes = g.scores.filter((s) => keys.has(s.trialKey)).length;
         return votes ? [{ metrics: g.metrics, fraction: votes / g.scores.length }] : [];

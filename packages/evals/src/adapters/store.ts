@@ -169,6 +169,7 @@ export function store(root: string, run: Id) {
         }
       }),
     checks: () => records("checks", parseChecks).flat(),
+    reviewAttempts: () => records("review-attempts", parseTrial),
     attempts: () =>
       records("attempts", (value) => {
         const row = object(value);
@@ -180,7 +181,11 @@ export function store(root: string, run: Id) {
         ) {
           throw Error("Invalid judge attempt");
         }
-        return { ...parseGradePlan(row), status: row.status };
+        return {
+          ...parseGradePlan(row),
+          status: row.status,
+          metrics: row.metrics === null ? null : parseMetrics(row.metrics),
+        };
       }),
     saveAttempt(
       plan: GradePlan,
@@ -246,6 +251,7 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, evalId?: Id) {
         trials: storage.trials(),
         checks: storage.checks(),
         attempts: storage.attempts(),
+        reviewAttempts: storage.reviewAttempts(),
         grades: storage.grades(),
         pairs: storage.pairs(),
       },

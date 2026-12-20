@@ -1,3 +1,4 @@
+import { jobOutcome } from "./core/jobs.ts";
 import { summarizeSessionTree } from "./core/metrics.ts";
 import { createInterface } from "node:readline/promises";
 import { releaseQuota, quotaReleases } from "./adapters/store.ts";
@@ -176,6 +177,10 @@ async function run(
             wallMs: Math.round(performance.now() - start),
             reason: lifetime?.signal.aborted ? "interrupted" : "runner_error",
           };
+        }
+        if (lifetime?.signal.aborted && outcome.status === "completed") {
+          outcome = { ...outcome, status: "failed", reason: "interrupted", exitCode: null };
+          checks = [];
         }
         storage.saveTrial({ ...cell, outcome }, checks);
         finish?.(
@@ -957,7 +962,15 @@ async function main() {
     for (const v of variants) {
       validateEnvironment(office, v.environment);
     }
-    return { eval: evalId, cases: cases.map(sealCase), variants, questions: [], cells: [], timeout, reps: reps ?? 1 };
+    return {
+      eval: evalId,
+      cases: cases.map(sealCase),
+      variants,
+      questions: [],
+      cells: [],
+      timeout,
+      reps: reps ?? 1,
+    };
   }
   const spec = saved?.spec() ?? evalSpec();
   if (command === "validate") {
@@ -1018,59 +1031,26 @@ try {
     diagnostic(
       `Quota exhausted: provider ${provider}, model ${model}. New requests stopped. Await owner approval before resuming.\n`,
     );
-    process.exitCode = 3;
   }
-  for (const stop of plannedStops ?? []) {
-    diagnostic(stop + "\n");
-    if (stop.startsWith("Missing required judge")) {
-      process.exitCode ||= 1;
-    }
-    if (
-      stop.startsWith("quota_exhausted:") &&
-      (!process.exitCode || process.exitCode === 4 || process.exitCode === 5)
-    ) {
-      process.exitCode = 3;
-    }
-    if (job && !process.exitCode && stop.startsWith("budget_stopped")) {
-      process.exitCode = 4;
-    }
-    if (job && !process.exitCode && stop.startsWith("reserve_stopped")) {
-      reserveReason = stop.slice("reserve_stopped: ".length);
-      process.exitCode = 5;
-    }
-  }
-  if (lifetime?.signal.aborted) {
-    process.exitCode = 130;
-  }
+  for (const stop of plannedStops ?? []) diagnostic(stop + "\n");
+  const outcome = () =>
+    jobOutcome({
+      code: Number(process.exitCode ?? 0),
+      cancelled: !!lifetime?.signal.aborted,
+      live: !!job,
+      quota: [...limits.stops.keys()],
+      planned: [...(plannedStops ?? [])],
+      failures: judgeFailures,
+      reserve: reserveReason,
+    });
   try {
-    await tracker?.finish(!process.exitCode);
+    await tracker?.finish(!outcome().code);
   } catch {
     diagnostic("Could not record room snapshot\n");
     process.exitCode ||= 1;
   }
-  const cancelled = lifetime?.signal.aborted;
-  if (cancelled) {
-    process.exitCode = 130;
-  }
   lifetime?.dispose();
-  job?.end(
-    cancelled
-      ? "cancelled"
-      : process.exitCode === 3
-        ? "quota_stopped"
-        : process.exitCode === 5
-          ? "reserve_stopped"
-          : process.exitCode === 4
-            ? "budget_stopped"
-            : process.exitCode
-              ? "failed"
-              : "completed",
-    cancelled
-      ? "signal"
-      : limits.stops.size
-        ? "quota: " + [...limits.stops.keys()].join(", ")
-        : ([...(plannedStops ?? [])].find((s) => s.startsWith("quota_exhausted:")) ??
-          reserveReason ??
-          (judgeFailures ? "partial_judge_failure" : undefined)),
-  );
+  const result = outcome();
+  process.exitCode = result.code;
+  job?.end(result.state, result.reason);
 }

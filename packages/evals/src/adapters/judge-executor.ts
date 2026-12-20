@@ -343,7 +343,22 @@ export function judgeExecutor(
   command = process.env.OFFICE_EVALS_OPENCODE_BIN || "opencode",
 ) {
   const servers = new Map<string, ReturnType<typeof open>>();
-  const opened = new Set<ReturnType<typeof open>>();
+  const users = new Map<ReturnType<typeof open>, number>();
+  const closing = new Set<Promise<void>>();
+  function reclaim(server: ReturnType<typeof open>) {
+    if (users.has(server)) return;
+    const cleanup = server.then(
+      (s) => s.close(),
+      () => {},
+    );
+    closing.add(cleanup);
+    void cleanup.then(
+      () => closing.delete(cleanup),
+      () => {
+        /* Disposal reports failed cleanup. */
+      },
+    );
+  }
   const dispose = new AbortController();
   const stop = signals.signal ? AbortSignal.any([dispose.signal, signals.signal]) : dispose.signal;
   const active = new Set<Promise<unknown>>();
@@ -357,27 +372,37 @@ export function judgeExecutor(
       let server = servers.get(key);
       if (!server) {
         const evict = () => {
-          if (servers.get(key) === server) {
+          if (server && servers.get(key) === server) {
             servers.delete(key);
+            reclaim(server);
           }
         };
         server = open(office, request.judge, signals, stop, command, evict);
-        opened.add(server);
         void server.catch(evict);
         servers.set(key, server);
       }
+      users.set(server, (users.get(server) ?? 0) + 1);
       const task = server.then((instance) => instance.run(request));
       active.add(task);
       try {
         return await task;
       } finally {
         active.delete(task);
+        const remaining = (users.get(server) ?? 1) - 1;
+        if (remaining) users.set(server, remaining);
+        else {
+          users.delete(server);
+          if (servers.get(key) !== server) reclaim(server);
+        }
       }
     },
     async [Symbol.asyncDispose]() {
       dispose.abort();
       await Promise.allSettled(active);
-      await Promise.all([...opened].map(async (s) => (await s.catch(() => undefined))?.close()));
+      await Promise.all(
+        [...servers.values()].map(async (s) => (await s.catch(() => undefined))?.close()),
+      );
+      await Promise.all(closing);
     },
   };
 }

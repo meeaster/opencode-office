@@ -24,7 +24,7 @@ export function matchups(
     throw new InputError(`Missing pair panel ${quality.panel}`);
   }
   const reference = catalog.references?.get(panel.id) ?? "";
-  if (panel.processReference && !reference) {
+  if (panel.processReference && !catalog.references?.has(panel.id)) {
     throw new InputError("Missing pair process reference");
   }
   return q.settle.criteria.map((rule) => {

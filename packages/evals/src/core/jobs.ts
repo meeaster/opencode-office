@@ -198,3 +198,38 @@ export function jobHistory(jobs: ReadonlyArray<Job>, now: number, alive: (pid: n
   recent.sort((a, b) => (b.endedAt ?? b.heartbeatAt) - (a.endedAt ?? a.heartbeatAt));
   return { running, recent: recent.slice(0, 10) };
 }
+
+export function jobOutcome(input: {
+  cancelled: boolean;
+  code: number;
+  failures: number;
+  quota: string[];
+  planned: string[];
+  live: boolean;
+  reserve?: string;
+}): { code: number; state: JobEnd; reason?: string } {
+  const { cancelled, code, failures, quota, planned, live, reserve } = input;
+  if (cancelled) return { code: 130, state: "cancelled", reason: "signal" };
+  const hold = planned.find((s) => s.startsWith("quota_exhausted:"));
+  if (quota.length || hold || code === 3)
+    return {
+      code: 3,
+      state: "quota_stopped",
+      reason: quota.length ? "quota: " + quota.join(", ") : hold,
+    };
+  const protection =
+    reserve ??
+    (live
+      ? planned.find((s) => s.startsWith("reserve_stopped:"))?.slice("reserve_stopped: ".length)
+      : undefined);
+  if (protection || code === 5) return { code: 5, state: "reserve_stopped", reason: protection };
+  const budget = live && planned.some((s) => s.startsWith("budget_stopped"));
+  if (code === 4 || budget) return { code: 4, state: "budget_stopped" };
+  if (code || failures || planned.some((s) => s.startsWith("Missing required judge")))
+    return {
+      code: code || 1,
+      state: "failed",
+      reason: failures ? "partial_judge_failure" : undefined,
+    };
+  return { code: 0, state: "completed" };
+}

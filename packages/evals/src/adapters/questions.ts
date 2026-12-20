@@ -152,12 +152,14 @@ export function recordDecision(root: string, key: Id, value: unknown) {
 
 export function reportRun(root: string, runId: Id) {
   const [run] = loadRuns(root, [runId]);
-  const references = new Map(
-    run.panels.flatMap((p) =>
-      p.processReference
-        ? [[p.id, readFileSync(join(root, p.processReference), "utf8")] as const]
-        : [],
-    ),
-  );
+  const references = new Map<Id, string>();
+  for (const p of run.panels) {
+    if (!p.processReference) continue;
+    try {
+      references.set(p.id, readFileSync(join(root, p.processReference), "utf8"));
+    } catch {
+      // This panel cannot establish current scores. Its history is still readable.
+    }
+  }
   return { ...run, currentCases: reportCases(root, run.spec.eval, run.spec.cases), references };
 }

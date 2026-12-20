@@ -1,3 +1,4 @@
+import { temporaryRoot } from "./lifecycle.ts";
 import { parseCase } from "../core/parse.ts";
 import { evidence } from "./redaction.ts";
 import { execFileSync } from "node:child_process";
@@ -6,12 +7,10 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
-  rmdirSync,
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { Case, Id } from "../core/types.ts";
@@ -116,18 +115,13 @@ function snapshot(cwd: string, ref: string) {
 }
 
 export function workspace(office: string, definitionDir: string, run: Id, key: string, c: Case) {
-  const parent = join("/tmp/opencode/evals", run);
-  mkdirSync(parent, { recursive: true, mode: 0o700 });
-  const dir = mkdtempSync(join(parent, `${key}-`));
+  const parent = temporaryRoot("workspace");
+  const dir = join(parent, `${run}-${key}`);
   function cleanup() {
-    rmSync(dir, { recursive: true, force: true });
-    try {
-      rmdirSync(parent);
-    } catch {
-      /* Other cells may still be running. */
-    }
+    rmSync(parent, { recursive: true, force: true });
   }
   try {
+    mkdirSync(dir);
     const repos = c.workspace.map(({ repo, ref }) => {
       const cwd = c.workspace.length === 1 ? dir : join(dir, basename(repo));
       mkdirSync(cwd, { recursive: true });

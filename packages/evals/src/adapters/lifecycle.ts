@@ -19,7 +19,7 @@ function startTicks(pid: number) {
   }
   return ticks;
 }
-export function temporaryRoot(kind: "home" | "server", base = temp) {
+export function temporaryRoot(kind: "home" | "server" | "workspace", base = temp) {
   mkdirSync(base, { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(base, `eval-${kind}-`));
   try {
@@ -37,7 +37,7 @@ export function temporaryRoot(kind: "home" | "server", base = temp) {
 export function sweepOrphans(base = temp) {
   mkdirSync(base, { recursive: true, mode: 0o700 });
   for (const entry of readdirSync(base, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !/^eval-(?:home|server)-[\w-]+$/.test(entry.name)) {
+    if (!entry.isDirectory() || !/^eval-(?:home|server|workspace)-[\w-]+$/.test(entry.name)) {
       continue;
     }
     const dir = join(base, entry.name),
@@ -49,11 +49,12 @@ export function sweepOrphans(base = temp) {
       }
       const [owner, ticks] = readFileSync(marker, "utf8").split(":");
       const pid = Number(owner);
-      if (!Number.isSafeInteger(pid) || pid < 1 || !/^\d+$/.test(ticks)) {
+      if (!Number.isSafeInteger(pid) || pid < 1 || (ticks !== undefined && !/^\d+$/.test(ticks))) {
         continue;
       }
       try {
-        if (startTicks(pid) !== ticks) {
+        const current = startTicks(pid);
+        if (ticks !== undefined && current !== ticks) {
           rmSync(dir, { recursive: true, force: true });
         }
       } catch (error) {

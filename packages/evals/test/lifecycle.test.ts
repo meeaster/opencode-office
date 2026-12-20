@@ -1,3 +1,4 @@
+import { jobOutcome } from "../src/core/jobs.ts";
 import { pendingCells } from "../src/core/matrix.ts";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -19,8 +20,11 @@ test("sweep deletes only marked orphaned homes and servers", () => {
         dir === roots[0] ? "2147483647:0" : `${process.pid}:0`,
       );
     }
+    const old = temporaryRoot("workspace", base);
+    writeFileSync(join(old, ".owner-pid"), "2147483647");
     const untouched = mkdtempSync(join(base, "eval-home-"));
     sweepOrphans(base);
+    expect(existsSync(old)).toBe(false);
     expect(roots.map((dir) => existsSync(dir))).toEqual([false, false]);
     expect(existsSync(live) && existsSync(untouched)).toBe(true);
   } finally {
@@ -204,4 +208,17 @@ test("a killed job cannot leave the OpenCode process running", async () => {
       owner.kill("SIGKILL");
     }
   }
+});
+
+test("a planned hold outranks failed judges and other stops in any order", () => {
+  const planned = ["Missing required judge for demo", "quota_exhausted: held", "budget_stopped"];
+  const mixed = { planned, code: 1, failures: 1, live: true, cancelled: false, quota: [] };
+  expect(jobOutcome(mixed)).toEqual({
+    code: 3,
+    state: "quota_stopped",
+    reason: "quota_exhausted: held",
+  });
+  planned.reverse();
+  expect(jobOutcome(mixed).code).toBe(3);
+  expect(jobOutcome({ ...mixed, cancelled: true }).code).toBe(130);
 });

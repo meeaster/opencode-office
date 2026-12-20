@@ -58,7 +58,7 @@ const cell = (c: { caseId: string; variantId: string }) => JSON.stringify([c.cas
 
 export function runSummary(run: RunSnapshot) {
   const { runId, spec, trials } = run;
-  const { usd, billing, partial } = runCosts(trials, run.grades).total;
+  const { usd, billing, partial } = runCosts(trials, run.grades, run).total;
   const timestamp = Number(runId.split("-")[0]);
   return {
     runId,
@@ -157,7 +157,13 @@ function routes(
     return entry ? json(entry.detail) : error("Eval not found", 404);
   }
   if (path === "/api/runs") {
-    const runs = deps.listRuns().map((runId) => runSummary(deps.loadRun(runId)));
+    const runs = deps.listRuns().flatMap((runId) => {
+      try {
+        return [runSummary(deps.loadRun(runId))];
+      } catch {
+        return [];
+      }
+    });
     return json(
       runs.sort(
         (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || b.runId.localeCompare(a.runId),
