@@ -28,7 +28,7 @@ function row(run: string, variant: string, rep = 1): Row {
       caseId: task.id,
       variantId: id(variant),
       rep,
-      outcome: { status: "failed", exitCode: 1, stderrTail: "", wallMs: 0 },
+      outcome: { status: "failed", exitCode: 1, reason: "process_exit", wallMs: 0 },
     },
     model: "private/model",
     key: id(variant),

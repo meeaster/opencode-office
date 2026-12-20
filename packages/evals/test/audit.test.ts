@@ -200,7 +200,7 @@ test("operational reliability includes all attempts, missing cost and ungraded t
   }
   trials[2] = {
     ...trials[2],
-    outcome: { status: "failed", exitCode: 1, stderrTail: "", wallMs: 50 },
+    outcome: { status: "failed", exitCode: 1, reason: "process_exit", wallMs: 50 },
   };
   trials[3] = { ...trials[3], outcome: { status: "timed_out", wallMs: 80 } };
   const result = audit([{ ...r, trials, grades: [] }]);

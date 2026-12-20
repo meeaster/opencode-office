@@ -54,6 +54,12 @@ test("store refuses spec replacement and publishes only explicit snapshots", () 
   expect(() => s.create({ ...spec, reps: 3 })).toThrow();
   expect(s.spec()).toEqual(spec);
   expect(existsSync(join(root, "reports"))).toBe(false);
+  const diff = s.artifact(
+    "k",
+    "diff",
+    "+Authorization: Bearer diff-sentinel\n+password=second-sentinel",
+  );
+  expect(readFileSync(s.path(diff), "utf8")).not.toContain("sentinel");
   s.promote("md", "hello");
   expect(readFileSync(join(root, "reports/test.md"), "utf8")).toBe("hello");
 });
@@ -120,7 +126,11 @@ test("hidden checks run outside scripts with workspace cwd and enforce deadline"
   const checks = await runChecks(
     [
       { id: id("pass"), command: 'sh "$EVAL_CHECKS/test"' },
-      { id: id("fail"), command: "exit 1" },
+      {
+        id: id("fail"),
+        command:
+          "echo Bearer check-output-sentinel; echo password=check-error-sentinel >&2; exit 1",
+      },
       { id: id("slow"), command: "sleep 15", timeoutSeconds: 1 },
     ],
     "k",
@@ -128,6 +138,7 @@ test("hidden checks run outside scripts with workspace cwd and enforce deadline"
     join(root, "output"),
     join(root, "checks"),
   );
+  expect(checks[1].output).not.toContain("sentinel");
   expect(checks.map((c) => c.status)).toEqual(["passed", "failed", "timed_out"]);
 });
 test("SQLite reads descendants and counts tools without multiplying message tokens", () => {
@@ -176,8 +187,9 @@ test("CLI validates, dry runs, isolates providers, resumes, grades and promotes"
     `const original=globalThis.fetch;globalThis.fetch=async(url,...args)=>String(url).startsWith("http://127.0.0.1:")?original(url,...args):Response.json({usage:Object.fromEntries(["rolling","weekly","monthly"].map(key=>[key,{percent:10,resetsAt:new Date(Date.now()+60000).toISOString()}]))});`,
   );
   function cli(...args: Array<string>) {
-    if (["run", "grade"].includes(args[0]) && !args.includes("--dry-run"))
+    if (["run", "grade"].includes(args[0]) && !args.includes("--dry-run")) {
       args.push("--budget", "1");
+    }
     return execFileSync(
       process.execPath,
       ["--preload", preload, join(import.meta.dir, "../src/cli.ts"), ...args],
@@ -208,7 +220,7 @@ test("CLI validates, dry runs, isolates providers, resumes, grades and promotes"
   const db = new Database(join(home, "data/opencode/opencode.db"), { create: true });
   db.run("CREATE TABLE credential(integration_id,active,time_created,value)");
   db.run(
-    `INSERT INTO credential VALUES ('test',1,1,'{"type":"key","key":"fixture"}'),('opencode',1,1,'{"type":"key","key":"from-db-fixture"}'),('opencode',0,2,'{"type":"key","key":"other"}')`,
+    `INSERT INTO credential VALUES ('test',1,1,'{"type":"key","key":"fixture-opaque-review"}'),('opencode',1,1,'{"type":"key","key":"from-db-fixture"}'),('opencode',0,2,'{"type":"key","key":"other"}')`,
   );
   db.close();
   write(
@@ -231,16 +243,16 @@ if [ "$prompt" = hello ]; then
  grep -q safe "$OPENCODE_CONFIG_DIR/opencode.json"
  if grep -q hidden "$OPENCODE_CONFIG_DIR/opencode.json"; then exit 7; fi
  bun -e '${recordUsage}' ses_trial
- echo '{"sessionID":"ses_trial","type":"text","part":{"text":"answer"}}'
+ echo '{"sessionID":"ses_trial","type":"text","part":{"text":"answer fixture-opaque-review Bearer review-sentinel"}}'
 else
  test ! -e "$OPENCODE_CONFIG_DIR/skills/demo"
  grep -Fq '"permissions":[{"action":"*","resource":"*","effect":"deny"}]' "$OPENCODE_CONFIG_DIR/opencode.json" || exit 9
  printf '%s' "$prompt" | grep -q 'Candidate A'
- if printf '%s' "$prompt" | grep -q plain; then exit 8; fi
+ if printf '%s' "$prompt" | grep -Eq "plain|fixture-opaque-review|review-sentinel"; then exit 8; fi
  grep -q '"opencode":' "$XDG_DATA_HOME/opencode/auth.json"
  grep -q from-db-fixture "$XDG_DATA_HOME/opencode/auth.json"
  bun -e '${recordUsage}' ses_judge
- echo '{"sessionID":"ses_judge","type":"text","part":{"text":"[{\\\\"label\\\\":\\\\"Candidate A\\\\",\\\\"score\\\\":8,\\\\"reason\\\\":\\\\"ok\\\\"}]"}}'
+ echo '{"sessionID":"ses_judge","type":"text","part":{"text":"[{\\\\"label\\\\":\\\\"Candidate A\\\\",\\\\"score\\\\":8,\\\\"reason\\\\":\\\\"ok from-db-fixture Bearer judge-sentinel\\\\"}]"}}'
 fi
 `,
   );
@@ -289,6 +301,10 @@ fi
   expect(cli("grade", run, "--panel", "jury")).toContain("1 grades");
   expect(cli("grade", run, "--panel", "jury")).toContain("0 grades");
   const report = JSON.parse(cli("report", run, "--format", "json"));
+  expect(JSON.stringify(report)).not.toMatch(
+    /fixture-opaque-review|review-sentinel|from-db-fixture|judge-sentinel/,
+  );
+  expect(report.grades[0].scores[0].reason).toContain("[redacted]");
   expect(report.costs.judge.billing).toBe("subscription");
   expect(report.variants[0]).toMatchObject({ passed: 1, scoresByPanel: [{ score: { mean: 8 } }] });
   expect(cli("report", run, "--panel", "jury")).toContain("## Panel: jury");
@@ -313,7 +329,8 @@ if [ "$(cat)" = slow ]; then
  echo '{"sessionID":"ses_slow","type":"text","part":{"text":"partial"}}'
  sleep 20
 else
- echo '{"sessionID":"ses_error","type":"error","error":{"message":"rejected"}}'
+ echo "Bearer stderr-sentinel" >&2
+ echo '{"sessionID":"ses_error","type":"error","error":{"message":"private-provider-sentinel"}}'
 fi`,
   );
   chmodSync(bin, 0o700);
@@ -334,7 +351,8 @@ fi`,
   const [run] = listRuns(root);
   const s = store(root, id(run));
   const [failed, slow] = s.trials();
-  expect(failed.outcome).toMatchObject({ status: "failed", exitCode: 0 });
+  expect(failed.outcome).toMatchObject({ status: "failed", reason: "provider_error", exitCode: 0 });
+  expect(JSON.stringify(failed)).not.toContain("sentinel");
   expect(slow.outcome).toMatchObject({ status: "timed_out", sessionId: "ses_slow" });
   if (slow.outcome.status !== "timed_out" || !slow.outcome.partialOutputPath) {
     throw Error("Missing partial output");

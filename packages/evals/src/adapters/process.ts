@@ -1,6 +1,12 @@
+import { redact } from "./redaction.ts";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-export function supervised(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
+export function supervised(
+  command: string,
+  args: Array<string>,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+) {
   const child = spawn(
     process.execPath,
     [
@@ -14,7 +20,9 @@ export function supervised(command: string, args: string[], cwd: string, env: No
     { cwd, env, detached: true, stdio: "pipe" },
   );
   function signal(name: NodeJS.Signals) {
-    if (!child.pid) return;
+    if (!child.pid) {
+      return;
+    }
     try {
       process.kill(-child.pid, name);
     } catch {
@@ -23,7 +31,9 @@ export function supervised(command: string, args: string[], cwd: string, env: No
   }
   let escalation: ReturnType<typeof setTimeout> | undefined;
   function interrupt() {
-    if (escalation) return;
+    if (escalation) {
+      return;
+    }
     signal("SIGINT");
     escalation = setTimeout(() => signal("SIGKILL"), 1000);
   }
@@ -59,7 +69,9 @@ export async function execute(
     }
   });
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-    stderr = (stderr + chunk).slice(-4096);
+    if (stderr.length < 8192) {
+      stderr = (stderr + chunk).slice(0, 8192);
+    }
     if (shouldInterrupt?.("stderr", chunk)) {
       interrupt();
     }
@@ -74,7 +86,13 @@ export async function execute(
       child.once("error", reject);
       child.once("close", resolve);
     });
-    return { wallMs: Math.round(performance.now() - start), stdout, stderr, timedOut, exitCode };
+    return {
+      wallMs: Math.round(performance.now() - start),
+      stdout,
+      stderr: stderr.length === 8192 ? "[diagnostics truncated]" : redact(stderr).slice(-4096),
+      timedOut,
+      exitCode,
+    };
   } finally {
     release?.();
     clearTimeout(timer);

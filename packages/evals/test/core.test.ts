@@ -96,7 +96,7 @@ test("report distinguishes timeouts and failures and includes counts and varianc
   const report = aggregateRun(
     [
       { ...one, outcome: { status: "timed_out", wallMs: 1000 } },
-      { ...two, outcome: { status: "failed", wallMs: 20, stderrTail: "oops", exitCode: 2 } },
+      { ...two, outcome: { status: "failed", wallMs: 20, reason: "process_exit", exitCode: 2 } },
     ],
     [],
     [],

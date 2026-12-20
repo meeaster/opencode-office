@@ -1,3 +1,4 @@
+import { safeJson } from "./redaction.ts";
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { atomic, files } from "./store.ts";
@@ -130,9 +131,6 @@ export function decide(root: string, key: Id, value: unknown, d: QuestionDetail 
     reviews: d.evidence,
   };
   const entry = { version: d.question.ruleVersion, group, ownerDecision, evidence };
-  atomic(
-    join(root, "questions", `${key}__${crypto.randomUUID()}.decision.json`),
-    JSON.stringify(entry),
-  );
+  atomic(join(root, "questions", `${key}__${crypto.randomUUID()}.decision.json`), safeJson(entry));
   return entry;
 }

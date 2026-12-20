@@ -1,3 +1,4 @@
+import { protect, redact, safeOutput } from "./redaction.ts";
 import { supervised } from "./process.ts";
 import { temporaryRoot } from "./lifecycle.ts";
 import { createInterface } from "node:readline";
@@ -68,11 +69,13 @@ async function open(
     const env = await judgeEnvironment(home, office, judge.model, command, cwd, stop);
     stop.throwIfAborted();
     const password = crypto.randomUUID();
+    protect(password);
     const headers = {
       Authorization: "Basic " + Buffer.from("opencode:" + password).toString("base64"),
       "Content-Type": "application/json",
       "x-opencode-directory": cwd,
     };
+    protect(headers.Authorization.slice(6));
     const { child, interrupt } = supervised(
       command,
       ["serve", "--hostname", "127.0.0.1", "--port", "0"],
@@ -157,6 +160,11 @@ async function open(
     const [id, variant] = judge.model.slice(provider.length + 1).split("#");
     const model = { providerID: provider, id, variant };
     async function run({ prompt, seconds, observe }: Request) {
+      const split = prompt.indexOf("\n");
+      const filtered =
+        split < 0
+          ? safeOutput(prompt)
+          : redact(prompt.slice(0, split)) + "\n" + safeOutput(prompt.slice(split + 1));
       stop.throwIfAborted();
       const started = Date.now(),
         deadline = AbortSignal.timeout(seconds * 1000);
@@ -279,7 +287,7 @@ async function open(
       let status: End;
       try {
         publish("running");
-        await (await api(path + "/prompt", { text: prompt, delivery: "steer" }, signal)).text();
+        await (await api(path + "/prompt", { text: filtered, delivery: "steer" }, signal)).text();
         status = await ended.promise;
       } catch {
         status = deadline.aborted ? "timed_out" : "interrupted";

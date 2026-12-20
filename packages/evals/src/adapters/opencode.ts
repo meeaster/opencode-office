@@ -1,3 +1,4 @@
+import { protectCredentials, protect, redact } from "./redaction.ts";
 import type { Snapshot } from "./session-db.ts";
 import { installHook, captureWindows } from "./signals.ts";
 import { providerOf } from "../core/quota.ts";
@@ -83,6 +84,12 @@ function providerAuth(provider: string) {
           .get(provider);
         if (row) {
           const v = object(JSON.parse(row.value));
+          if (v.type === "key") {
+            protect(v.key);
+          } else if (v.type === "oauth") {
+            protect(v.access);
+            protect(v.refresh);
+          }
           if (v.type === "external") {
             return v;
           }
@@ -274,6 +281,7 @@ async function isolated(
   const provider = providerOf(modelRef);
   const model = modelRef.slice(provider.length + 1).split("#")[0];
   const { skills, instructions, servers } = resources(office, e);
+  protectCredentials(servers);
   mkdirSync(dir, { recursive: true });
   if (provider === "openai") {
     installHook(dir);
@@ -336,11 +344,13 @@ async function isolated(
     const source = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
     const target = join(home, ".claude");
     mkdirSync(target, { mode: 0o700 });
-    writeFileSync(
-      join(target, ".credentials.json"),
-      readFileSync(join(source, ".credentials.json")),
-      { mode: 0o600, flag: "wx" },
-    );
+    const credentials = readFileSync(join(source, ".credentials.json"), "utf8");
+    try {
+      protectCredentials(JSON.parse(credentials));
+    } catch {
+      protect(credentials.trim());
+    }
+    writeFileSync(join(target, ".credentials.json"), credentials, { mode: 0o600, flag: "wx" });
     // External subscription methods require the standalone login flow.
     const login = await execute(
       command,
@@ -575,7 +585,7 @@ export async function invoke(
       env,
       seconds,
       stop,
-      prompt,
+      redact(prompt),
       (source, chunk) => {
         if (source === "stderr") {
           const text = diagnostics + chunk;
@@ -591,8 +601,8 @@ export async function invoke(
     if (pending) {
       detect("stdout", pending);
     }
-    let error = "",
-      output = "";
+    let error: "provider_error" | "invalid_stream" | undefined;
+    let output = "";
     for (const line of result.stdout.split("\n")) {
       if (!line.trim()) {
         continue;
@@ -609,16 +619,16 @@ export async function invoke(
           }
         }
         if (event.type === "error") {
-          const message = object(event.error ?? {}).message;
-          error = typeof message === "string" ? message : "OpenCode error";
+          error = "provider_error";
         }
       } catch {
-        error = "Invalid OpenCode JSON stream";
+        error = "invalid_stream";
       }
     }
     if (home && !sessionId) {
       sessionId = isolatedRoot(env.OPENCODE_DB || "");
     }
+    output = redact(output);
     captureWindows(office, provider, home, env.OPENCODE_DB || hostDb, sessionId);
     const { wallMs, exitCode } = result;
     sample(
@@ -658,11 +668,9 @@ export async function invoke(
         status: "failed" as const,
         wallMs,
         exitCode,
-        stderrTail: (
-          result.stderr +
-          "\n" +
-          (error || (!sessionId ? "Missing session ID" : ""))
-        ).slice(-4096),
+        reason: stop?.aborted
+          ? ("interrupted" as const)
+          : (error ?? (exitCode !== 0 ? ("process_exit" as const) : ("missing_session" as const))),
       };
     }
     return {

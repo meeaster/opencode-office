@@ -1,3 +1,4 @@
+import { filteredJson } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
 import { modelGrid } from "./profiles.ts";
@@ -14,6 +15,7 @@ import { aggregateRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
+  encode?: (body: unknown) => string;
   evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
   decide?: (key: Id, value: unknown) => object;
   machine?: () => object;
@@ -36,23 +38,27 @@ export function normalizeBasePath(path = "") {
   return prefix;
 }
 
-function json(body: unknown, status = 200) {
-  return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+function response(encode: (body: unknown) => string) {
+  return (body: unknown, status = 200) =>
+    new Response(encode(body), {
+      status,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
 }
 
 function error(message: string, status: number) {
-  return json({ error: message }, status);
+  return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 function panels({ grades, panels }: RunSnapshot) {
   return reportPanels(grades, panels).map((p) => p.id);
 }
 
+const cell = (c: { caseId: string; variantId: string }) => JSON.stringify([c.caseId, c.variantId]);
+
 export function runSummary(run: RunSnapshot) {
   const { runId, spec, trials } = run;
   const { usd, billing, partial } = runCosts(trials, run.grades).total;
-  const cell = (c: { caseId: string; variantId: string }) =>
-    JSON.stringify([c.caseId, c.variantId]);
   const timestamp = Number(runId.split("-")[0]);
   return {
     runId,
@@ -85,7 +91,12 @@ function timedSession(s: JobSession) {
     wallMs: s.startedAt !== null && end !== null && end >= s.startedAt ? end - s.startedAt : null,
   };
 }
-function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
+function routes(
+  path: string,
+  params: URLSearchParams,
+  deps: EvalApiDeps,
+  json: ReturnType<typeof response>,
+) {
   const detail = /^\/api\/jobs\/([^/]+)\/sessions\/([^/]+)$/.exec(path);
   if (detail) {
     const all = deps.sessions?.(id(detail[1])) ?? [],
@@ -97,7 +108,9 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
         })
       : error("Session not found", 404);
   }
-  if (path === "/api/machine" && deps.machine) return json(deps.machine());
+  if (path === "/api/machine" && deps.machine) {
+    return json(deps.machine());
+  }
   if (path === "/api/jobs") {
     const { running, recent } = deps.jobs?.() ?? { running: [], recent: [] };
     const summaryRows = (jobs: typeof running) =>
@@ -221,6 +234,7 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
 
 export function createEvalApi(deps: EvalApiDeps, basePath = "") {
   const prefix = normalizeBasePath(basePath);
+  const json = response(deps.encode ?? filteredJson);
   return (request: Request, serveAsset?: (path: string) => Response | Promise<Response>) => {
     const { pathname, searchParams } = new URL(request.url);
     if (prefix && pathname !== prefix && !pathname.startsWith(`${prefix}/`)) {
@@ -266,7 +280,7 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "") {
         .catch(() => error("Room unavailable", 500));
     }
     try {
-      return routes(path, searchParams, deps);
+      return routes(path, searchParams, deps, json);
     } catch (error_) {
       if (error_ instanceof InputError || error_ instanceof URIError) {
         return error("Invalid request", 400);

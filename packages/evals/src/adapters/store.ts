@@ -1,3 +1,4 @@
+import { safeJson, redact, safeOutput } from "./redaction.ts";
 import { forecast } from "../core/timing.ts";
 import type { TimedItem } from "../core/timing.ts";
 import { toolEntry } from "./session-db.ts";
@@ -90,7 +91,7 @@ export function store(root: string, run: Id) {
   const dir = join(root, "runs", run);
   const spec = specPath(root, run);
   function save(path: string, data: unknown) {
-    atomic(join(dir, path + ".json"), JSON.stringify(data, null, 2));
+    atomic(join(dir, path + ".json"), safeJson(data, 2));
   }
   function records<T>(name: string, parse: (v: unknown) => T): Array<T> {
     const folder = join(dir, name);
@@ -150,7 +151,7 @@ export function store(root: string, run: Id) {
     ) {
       atomic(
         join(dir, "attempts", crypto.randomUUID() + ".json"),
-        JSON.stringify({
+        safeJson({
           ...plan,
           status,
           wallMs,
@@ -180,12 +181,12 @@ export function store(root: string, run: Id) {
     grades: () => records("grades", parseGrade),
     artifact(key: string, kind: "output" | "diff", body: string) {
       const path = join("artifacts", key + "." + kind);
-      atomic(join(dir, path), body);
+      atomic(join(dir, path), redact(body));
       return path;
     },
     path: (relative: string) => join(dir, relative),
     promote(format: "md" | "json", body: string) {
-      atomic(join(root, "reports", `${run}.${format}`), body);
+      atomic(join(root, "reports", `${run}.${format}`), safeOutput(body));
     },
   };
 }
@@ -445,7 +446,7 @@ export function startJob(root: string, kind: Job["kind"]) {
   const path = join(jobDir(root), current.jobId + ".json");
   function publish(change?: Parameters<typeof progress>[2]) {
     current = progress(current, Date.now(), change);
-    atomic(path, JSON.stringify(current));
+    atomic(path, safeJson(current));
   }
   publish();
   let queue: Array<TimedItem> = [];

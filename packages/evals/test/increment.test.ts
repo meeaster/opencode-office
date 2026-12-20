@@ -339,7 +339,7 @@ db.run("create table session_part(message_id,type,data)");
 db.run("insert into session_v2 values ('s',NULL)");
 db.run("insert into session_message values ('m','s','assistant',?)",[JSON.stringify({model:{providerID:"paid",id:"a"},cost:${stop ? 0.32 : 0.01},tokens:{input:1,output:0,reasoning:0,cache:{read:0,write:0}}})]);
 db.close();
-const text=prompt.startsWith("Compare")?"\\x60\\x60\\x60json\\n"+JSON.stringify({winner:"none",differences:[],summary:"No difference."})+"\\n\\x60\\x60\\x60":prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
+const text=prompt.startsWith("Compare")?"\\x60\\x60\\x60json\\n"+JSON.stringify({winner:"none",differences:[],summary:"No difference. Bearer pair-sentinel"})+"\\n\\x60\\x60\\x60":prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
 console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         { mode: 0o700 },
       );
@@ -492,6 +492,7 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       expect(blocked.exitCode).toBe(4);
       expect(blocked.stderr.toString()).toContain("keys blocked");
       expect(cli(...compare, "--only-keys", preview.requests[0].judges[0].key).exitCode).toBe(0);
+      expect(JSON.stringify(created.pairs())).not.toContain("pair-sentinel");
       expect(created.pairs()).toMatchObject([
         { status: "completed", result: { preference: "none" } },
       ]);
@@ -692,6 +693,8 @@ test("matrix preview and dispatch agree at the cap and with a high historical pe
       limit.beforeBundle(c.subject?.usd ?? null);
       limit.record(usage((c.subject?.usd ?? 0) * factor * 0.99));
     }
-    if (cells.length < 6) expect([...work.stops].join()).toContain("budget_stopped");
+    if (cells.length < 6) {
+      expect([...work.stops].join()).toContain("budget_stopped");
+    }
   }
 });

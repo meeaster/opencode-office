@@ -5,7 +5,7 @@ import { expect, test, afterEach } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { redact } from "../src/adapters/judges.ts";
+import { redact, safeOutput } from "../src/adapters/redaction.ts";
 import { readdirSync } from "node:fs";
 import { quotaSignal } from "../src/adapters/opencode.ts";
 
@@ -80,7 +80,7 @@ test("matrix preserves recorded failures and leaves quota cells pending", () => 
   expect(
     planMatrix(cases, variants, 3, [
       parseTrial({ createdAt: 1, ...first, outcome: quota }),
-      { ...second, outcome: { status: "failed", wallMs: 1, exitCode: 1, stderrTail: "" } },
+      { ...second, outcome: { status: "failed", wallMs: 1, exitCode: 1, reason: "process_exit" } },
     ]),
   ).toEqual([first, third]);
   expect(() =>
@@ -322,7 +322,7 @@ test("a pending judge is visible until the response arrives and malformed grades
 ${serveFixture}
  await Bun.stdin.text();
  await fetch("${gate.url}");
- console.log(JSON.stringify({type:"text",sessionID:"ses_bad",part:{text:"private malformed response"}}));`,
+ console.log(JSON.stringify({type:"text",sessionID:"ses_bad",part:{text:"private malformed response Bearer invalid-sentinel"}}));`,
   );
   const child = Bun.spawn(
     [
@@ -373,9 +373,10 @@ ${serveFixture}
     expect(JSON.stringify(jobs)).not.toContain("private malformed");
     const dir = join(f.root, "runs", run, "attempts");
     const attempt = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]), "utf8"));
+    expect(JSON.stringify(attempt)).not.toContain("invalid-sentinel");
     expect(attempt).toMatchObject({
       status: "invalid",
-      rawResponse: "private malformed response",
+      rawResponse: "private malformed response [redacted]",
       validationError: expect.stringContaining("JSON Parse error"),
     });
     const report = audit(loadRuns(f.root, [run]));
@@ -387,4 +388,16 @@ ${serveFixture}
     await gate.stop(true);
     await child.exited;
   }
+});
+
+test("report redaction preserves JSON structure and removes auth, cookies and URL credentials", () => {
+  const payload = {
+    note: "Cookie: a=sentinel; b=sentinel",
+    source: "https://test:sentinel@example.org",
+    nested: { password: "sentinel" },
+    votes: 3,
+  };
+  const output = safeOutput(JSON.stringify(payload));
+  expect(output).not.toContain("sentinel");
+  expect(JSON.parse(output)).toMatchObject({ votes: 3, nested: { password: "[redacted]" } });
 });

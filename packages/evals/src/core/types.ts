@@ -94,6 +94,14 @@ export type QuotaExhausted = Interrupted & {
   wallMs: number;
   message: string;
 };
+export const failureReasons = [
+  "interrupted",
+  "provider_error",
+  "invalid_stream",
+  "missing_session",
+  "process_exit",
+  "runner_error",
+] as const;
 export type TrialOutcome =
   | QuotaExhausted
   | {
@@ -109,7 +117,7 @@ export type TrialOutcome =
       status: "failed";
       wallMs: number;
       exitCode: number | null;
-      stderrTail: string;
+      reason: (typeof failureReasons)[number];
     });
 export type Trial = Cell & {
   createdAt?: number | null;

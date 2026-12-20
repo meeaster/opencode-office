@@ -1,3 +1,4 @@
+import { redact, safeOutput } from "./adapters/redaction.ts";
 import { jobLifetime, sweepOrphans } from "./adapters/lifecycle.ts";
 import { reviewLimit, providerLimit } from "./adapters/machine.ts";
 import type { Task } from "./adapters/dispatch.ts";
@@ -35,8 +36,11 @@ import { runChecks } from "./adapters/checks.ts";
 import { judgeExecutor } from "./adapters/judge-executor.ts";
 import { grade, pendingGrades } from "./adapters/judges.ts";
 
+function diagnostic(value: string) {
+  process.stderr.write(redact(value));
+}
 function print(line: string) {
-  process.stdout.write(line + "\n");
+  process.stdout.write(safeOutput(line) + "\n");
 }
 const limits = providerLimits();
 let job: JobWriter | undefined;
@@ -148,7 +152,7 @@ async function run(
           } finally {
             w.cleanup();
           }
-        } catch (error) {
+        } catch {
           outcome = {
             status: "failed",
             exitCode: null,
@@ -158,7 +162,7 @@ async function run(
               partialReasons: [...usage.partialReasons, "Postprocessing failed"],
             },
             wallMs: Math.round(performance.now() - start),
-            stderrTail: String(error).slice(-4096),
+            reason: lifetime?.signal.aborted ? "interrupted" : "runner_error",
           };
         }
         storage.saveTrial({ ...cell, outcome }, checks);
@@ -266,7 +270,7 @@ function previewTime(items: Array<TimedItem>) {
     : items.length
       ? "Time unavailable"
       : "≈ 0 min (0–0)";
-  process.stderr.write(
+  diagnostic(
     label +
       "\n" +
       items
@@ -286,16 +290,19 @@ async function execute(
   concurrency: number,
 ) {
   const { budget, guard } = work;
-  if (budget !== null)
-    process.stderr.write(
+  if (budget !== null) {
+    diagnostic(
       `Budget $${budget}; guard ${guard.factor.toFixed(3)}×; reserved $${guard.reservedUsd?.toFixed(6) ?? "unknown"}. ${guard.risk}\n`,
     );
+  }
   const items = schedule(batches, concurrency);
   if (dry) {
     previewTime(items);
     return;
   }
-  if (budget === null) throw Error("Live execution requires --budget");
+  if (budget === null) {
+    throw Error("Live execution requires --budget");
+  }
   const limit = spendingLimit(budget, guard.factor);
   const config = {
     byKind: {
@@ -334,7 +341,9 @@ async function execute(
       ? null
       : batches.reduce((n, b) => n + (b.estUsd ?? 0), 0),
   });
-  if (!items.length && work.stops.size) return;
+  if (!items.length && work.stops.size) {
+    return;
+  }
   const votes: Array<Task> = [];
   for (const { spec, existing, prices, panels, pending, estUsd } of batches) {
     if (!pending && estUsd !== 0) {
@@ -535,7 +544,9 @@ async function main() {
     throw Error("--allow-peak-price requires --only-keys, --judges and --budget");
   }
   if ((command === "run" || command === "grade") && !o["dry-run"]) {
-    if (!o.budget) throw Error("Live run and grade require --budget USD");
+    if (!o.budget) {
+      throw Error("Live run and grade require --budget USD");
+    }
     lifetime = jobLifetime();
     sweepOrphans();
     job = startJob(root, command);
@@ -687,7 +698,7 @@ async function main() {
         .map(pairKey),
     );
     const only = o["only-keys"] === undefined ? undefined : new Set(o["only-keys"].split(","));
-    const blockedKeys: string[] = [];
+    const blockedKeys: Array<string> = [];
     const permutations = history.flatMap((r) => [
       ...(r.pairs ?? []),
       ...(r.attempts ?? []).filter((a) => a.status === "invalid" && a.unblind.A && a.unblind.B),
@@ -735,7 +746,7 @@ async function main() {
                     throw Error("Missing review");
                   }
                   const read = (path: string) =>
-                    readFileSync(store(root, row.run).path(path), "utf8");
+                    redact(readFileSync(store(root, row.run).path(path), "utf8"));
                   return {
                     output: read(t.outputPath),
                     diff: t.diffPath ? read(t.diffPath) : undefined,
@@ -746,8 +757,9 @@ async function main() {
             const pending = work.requests(q.selector.eval, planned);
             for (const item of planned) {
               const key = pairKey(item.plan);
-              if (only?.delete(key) && !pending.some((p) => p.plan === item.plan))
+              if (only?.delete(key) && !pending.some((p) => p.plan === item.plan)) {
                 blockedKeys.push(key);
+              }
             }
             if (!pending.length) {
               continue;
@@ -808,15 +820,16 @@ async function main() {
       ),
     );
     if (blockedKeys.length) {
-      process.stderr.write(
+      diagnostic(
         "Requested pair keys blocked; no requests dispatched: " + blockedKeys.join(", ") + "\n",
       );
-      if (!dry)
+      if (!dry) {
         process.exitCode = [...work.stops].some((s) => s.startsWith("quota_exhausted"))
           ? 3
           : [...work.stops].some((s) => s.startsWith("reserve_stopped"))
             ? 5
             : 4;
+      }
       return;
     }
     return execute(batches, work, dry, 1);
@@ -918,7 +931,9 @@ async function main() {
   const cells = work.matrix(spec, saved?.trials());
   print(JSON.stringify(cells, null, 2));
   if (!cells.length) {
-    if (work.stops.size) return execute([], work, dry, concurrency);
+    if (work.stops.size) {
+      return execute([], work, dry, concurrency);
+    }
     if (!dry) {
       print("0 pending");
     }
@@ -947,35 +962,41 @@ let reserveReason: string | undefined;
 try {
   await main();
 } catch (error) {
-  process.stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
+  diagnostic((error instanceof Error ? error.message : String(error)) + "\n");
   if (ReserveStop.is(error) && Error.isError(error)) {
     reserveReason = error.message;
   }
   process.exitCode = ReserveStop.is(error) ? 5 : BudgetStop.is(error) ? 4 : 1;
 } finally {
   for (const [provider, model] of limits.stops) {
-    process.stderr.write(
+    diagnostic(
       `Quota exhausted: provider ${provider}, model ${model}. New requests stopped. Await owner approval before resuming.\n`,
     );
     process.exitCode = 3;
   }
   for (const stop of plannedStops ?? []) {
-    process.stderr.write(stop + "\n");
-    if (job && !process.exitCode && stop.startsWith("budget_stopped")) process.exitCode = 4;
+    diagnostic(stop + "\n");
+    if (job && !process.exitCode && stop.startsWith("budget_stopped")) {
+      process.exitCode = 4;
+    }
     if (job && !process.exitCode && stop.startsWith("reserve_stopped")) {
       reserveReason = stop.slice("reserve_stopped: ".length);
       process.exitCode = 5;
     }
   }
-  if (lifetime?.signal.aborted) process.exitCode = 130;
+  if (lifetime?.signal.aborted) {
+    process.exitCode = 130;
+  }
   try {
     await tracker?.finish(!process.exitCode);
   } catch {
-    process.stderr.write("Could not record room snapshot\n");
+    diagnostic("Could not record room snapshot\n");
     process.exitCode ||= 1;
   }
   const cancelled = lifetime?.signal.aborted;
-  if (cancelled) process.exitCode = 130;
+  if (cancelled) {
+    process.exitCode = 130;
+  }
   lifetime?.dispose();
   job?.end(
     cancelled

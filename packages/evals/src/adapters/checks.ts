@@ -1,4 +1,5 @@
 import type { Case, Check } from "../core/types.ts";
+import { redact } from "./redaction.ts";
 import { execute } from "./process.ts";
 export async function runChecks(
   checks: Case["checks"],
@@ -23,7 +24,9 @@ export async function runChecks(
       id: check.id,
       status: result.timedOut ? "timed_out" : result.exitCode === 0 ? "passed" : "failed",
       wallMs: result.wallMs,
-      output: (result.stdout + result.stderr).slice(-4096),
+      output: redact(result.stdout + "\n" + result.stderr)
+        .trimEnd()
+        .slice(-4096),
     });
   }
   return results;

@@ -1,3 +1,4 @@
+import { protect } from "./redaction.ts";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -51,6 +52,7 @@ export async function readGo() {
     if (typeof token !== "string" || !token) {
       return [];
     }
+    protect(token);
     const headers = new Headers({ Authorization: "Bearer " + token });
     if (typeof org === "string") {
       headers.set("x-opencode-org-id", org);

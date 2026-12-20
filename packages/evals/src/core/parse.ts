@@ -1,3 +1,4 @@
+import { failureReasons } from "./types.ts";
 import type {
   SessionTreeMetrics,
   ModelUsage,
@@ -443,14 +444,19 @@ function outcome(value: unknown): TrialOutcome {
         partialOutputPath:
           o.partialOutputPath === undefined ? undefined : path(o.partialOutputPath),
       };
-    case "failed":
+    case "failed": {
+      const reason = failureReasons.find((value) => value === o.reason);
+      if (!reason) {
+        fail("Invalid failure reason");
+      }
       return {
         status: o.status,
         wallMs,
         ...interrupted(o),
         exitCode: o.exitCode === null ? null : number(o.exitCode),
-        stderrTail: string(o.stderrTail),
+        reason,
       };
+    }
     case "completed": {
       return {
         status: o.status,

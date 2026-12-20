@@ -1,3 +1,4 @@
+import { safeJson } from "./redaction.ts";
 import { evalCatalog } from "./catalog.ts";
 import { cachedUsage, machineReport, roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
@@ -15,6 +16,7 @@ function dependencies(officeDir: string): EvalApiDeps {
   const usage = cachedUsage();
   const cache: QuestionCache = new Map();
   return {
+    encode: safeJson,
     evals: (key) => evalCatalog(root, key),
     room: () => roomReport(root, undefined, usage),
     machine: () => machineReport(root),
@@ -137,10 +139,14 @@ async function staticResponse(
 function viewerRoot(path: string) {
   try {
     const real = realpathSync(path);
-    if (!statSync(real).isDirectory()) throw Error("Expected a web directory");
+    if (!statSync(real).isDirectory()) {
+      throw Error("Expected a web directory");
+    }
     return real;
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return;
+    }
     throw error;
   }
 }
@@ -157,8 +163,12 @@ export function startEvalServer({
   webDir?: string;
   officeDir: string;
 }) {
-  if (host === "localhost") host = "127.0.0.1";
-  if (host !== "127.0.0.1" && host !== "::1") throw Error("Expected a loopback host");
+  if (host === "localhost") {
+    host = "127.0.0.1";
+  }
+  if (host !== "127.0.0.1" && host !== "::1") {
+    throw Error("Expected a loopback host");
+  }
   const prefix = normalizeBasePath(basePath);
   const deps = dependencies(officeDir);
   const root = webDir === undefined ? undefined : viewerRoot(webDir);

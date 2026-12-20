@@ -1,3 +1,4 @@
+import { safeJson } from "./redaction.ts";
 import { watchResults } from "./store.ts";
 import { watch } from "node:fs";
 
@@ -32,7 +33,7 @@ export function eventChannel(
   const clients = new Set<Client>();
   const encoder = new TextEncoder();
   const frame = (type: string, data: unknown) =>
-    encoder.encode(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    encoder.encode(`event: ${type}\ndata: ${safeJson(data)}\n\n`);
   const stop: Array<() => void> = [];
   function send(bytes: Uint8Array) {
     for (const client of clients) {
