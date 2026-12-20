@@ -1,7 +1,16 @@
 import { pricingContext } from "./pricing.ts";
 import { priceLegacyTrial } from "../core/metrics.ts";
 import { gradeKey } from "../core/blind.ts";
-import { id, parseSpec, parseTrial, parseChecks, parseGrade } from "../core/parse.ts";
+import {
+  yaml,
+  unique,
+  parsePanel,
+  id,
+  parseSpec,
+  parseTrial,
+  parseChecks,
+  parseGrade,
+} from "../core/parse.ts";
 import {
   existsSync,
   statSync,
@@ -15,6 +24,19 @@ import {
 import { join, dirname } from "node:path";
 import { trialKey } from "../core/matrix.ts";
 import type { Id, RunSpec, Trial, Check, GradeRecord } from "../core/types.ts";
+export function files(folder: string, ext: string) {
+  return existsSync(folder)
+    ? readdirSync(folder, { withFileTypes: true })
+        .flatMap((e) => (e.isFile() && e.name.endsWith(ext) ? [e.name] : []))
+        .sort()
+    : [];
+}
+export function definitions<T extends { id: Id }>(folder: string, parse: (value: unknown) => T) {
+  return unique(
+    files(folder, ".yaml").map((f) => yaml(readFileSync(join(folder, f), "utf8"), parse)),
+    (v) => v.id,
+  );
+}
 function atomic(path: string, data: string) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${crypto.randomUUID()}.tmp`;
@@ -82,7 +104,12 @@ export function store(root: string, run: Id) {
     checks: () => records("checks", parseChecks).flat(),
     saveGrade(g: GradeRecord) {
       // Replace the quota marker atomically when the owner resumes the same vote.
-      save(`grades/${new Bun.CryptoHasher("sha256").update(gradeKey(g)).digest("hex")}`, {
+      const key = new Bun.CryptoHasher("sha256").update(gradeKey(g)).digest("hex");
+      const path = join(dir, "grades", key + ".json");
+      const repeat =
+        existsSync(path) &&
+        parseGrade(JSON.parse(readFileSync(path, "utf8"))).status !== "quota_exhausted";
+      save("grades/" + key + (repeat ? "-" + crypto.randomUUID() : ""), {
         ...g,
         createdAt: g.createdAt ?? Date.now(),
       });
@@ -102,6 +129,7 @@ export function store(root: string, run: Id) {
 export type Store = ReturnType<typeof store>;
 
 export function loadRuns(root: string, runIds: ReadonlyArray<Id>, suite?: Id) {
+  const panels = definitions(join(root, "panels"), parsePanel);
   let context: ReturnType<typeof pricingContext> | undefined;
   return runIds.flatMap((runId) => {
     const storage = store(root, runId);
@@ -112,6 +140,7 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, suite?: Id) {
     return [
       {
         runId,
+        panels,
         spec,
         trials: storage.trials().map((t) => {
           if (t.outcome.status !== "completed" || t.outcome.metrics.byModel) {

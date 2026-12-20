@@ -51,7 +51,7 @@ function seed(office: string, run: string, suite: string) {
   ] as const) {
     s.saveGrade({
       panel: id(panel),
-      judge: { id: id("judge"), model: "other/model" },
+      judge: { id: id("judge"), model: `other/${panel}` },
       seed: 1,
       processRef: "",
       unblind: {},

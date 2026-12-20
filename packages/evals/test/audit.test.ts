@@ -85,12 +85,19 @@ test("shared cells average repeat passes, excluding unpaired votes and matching 
     t = r.trials;
   const second = snapshot("two", 1);
   const result = audit([
-    { ...r, grades: [grade(a, t, [8, 5, 0]), grade(a, t, [10, 7], 2), grade(b, t, [6, 7])] },
+    {
+      ...r,
+      grades: [
+        grade(a, t, [8, 5, 0]),
+        { ...grade(a, t, [10, 7]), panel: id("other") },
+        grade(b, t, [6, 7]),
+      ],
+    },
     { ...second, grades: [grade(b, second.trials, [0])] },
   ]);
   expect(result.judges[0]).toMatchObject({
     votes: 5,
-    meanScore: 6,
+    meanScore: 5,
     leniencyDelta: 1,
     meanPeerMae: 2,
     repeatedCells: 2,

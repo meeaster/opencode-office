@@ -111,6 +111,7 @@ export type Check = {
   output: string;
 };
 export type GradePlan = {
+  promptVersion?: string;
   answerKeyVersion?: string;
   panel: Id;
   judge: Judge;

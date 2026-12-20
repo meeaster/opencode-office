@@ -1,5 +1,7 @@
+import { byJudge, judgeSet, judgeKey, trialVotes, findingsByJudge } from "./votes.ts";
+import type { Vote } from "./votes.ts";
 import { family } from "./audit.ts";
-import { answerKeyVersion, versionedGrade } from "./blind.ts";
+import { answerKeyVersion, promptVersion, versionedGrade } from "./blind.ts";
 import { recallSaturated } from "./saturation.ts";
 import { confidence, compared } from "./confidence.ts";
 import { modelName } from "./model-name.ts";
@@ -7,10 +9,9 @@ import { trialKey } from "./matrix.ts";
 import { subjectCosts, judgeCosts } from "./costs.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
-import type { Case, Variant, Id, Panel, Score, Trial, GradeRecord } from "./types.ts";
+import type { Case, Variant, Id, Panel, Score, Trial } from "./types.ts";
 
 export type Catalog = { cases: Array<Case>; variants: Array<Variant>; panels: Array<Panel> };
-type Vote = { score: Score; grade: GradeRecord };
 export type Row = {
   run: Id;
   trial: Trial;
@@ -60,22 +61,12 @@ export function eligibleJudge(q: Question, subject: string, judge: string) {
 }
 export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
   const rows: Array<Row> = [];
-  const panels = new Set([q.selector.panel].flat());
+  const judges = judgeSet(catalog.panels, [q.selector.panel].flat());
   for (const run of runs) {
     if (run.spec.suite !== q.selector.suite) {
       continue;
     }
-    const votes = new Map<string, Array<Vote>>();
-    for (const grade of run.grades) {
-      if (!panels.has(grade.panel) || grade.status === "quota_exhausted") {
-        continue;
-      }
-      for (const score of grade.scores) {
-        const group = votes.get(score.trialKey) ?? [];
-        group.push({ grade, score });
-        votes.set(score.trialKey, group);
-      }
-    }
+    const votes = trialVotes(run.grades.filter((g) => judges.has(judgeKey(g.judge))));
     for (const trial of run.trials) {
       if (trial.outcome.status !== "completed") {
         continue;
@@ -94,9 +85,12 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
         continue;
       }
       const version = answerKeyVersion(enriched.expect);
-      const current = (votes.get(trialKey(trial)) ?? []).filter(
-        (v) => versionedGrade(v.grade, task.expect).answerKeyVersion === version,
-      );
+      const current = (votes.get(trialKey(trial)) ?? []).filter((v) => {
+        const grade = versionedGrade(v.grade, task.expect, task.rubric);
+        return (
+          grade.answerKeyVersion === version && grade.promptVersion === promptVersion(task.rubric)
+        );
+      });
       rows.push({
         run: run.runId,
         trial,
@@ -134,7 +128,7 @@ function alarms(rows: Array<Row>, important = false) {
   return mean(
     rows.flatMap((r) =>
       r.task.expect?.kind === "clean"
-        ? r.votes.flatMap(({ score }) =>
+        ? findingsByJudge(r.votes, (score) =>
             recorded(r, score) && score.falseAlarms
               ? [score.falseAlarms.filter((a) => !important || a.severity === "important").length]
               : [],
@@ -167,13 +161,13 @@ function summarize(key: Id, rows: Array<Row>) {
   return {
     key,
     n: rows.length,
-    eligibleVotes: rows.reduce((sum, r) => sum + r.votes.length, 0),
+    eligibleVotes: rows.reduce((sum, r) => sum + byJudge(r.votes).length, 0),
     cases: counts.length,
     reps: counts.length ? Math.min(...counts) : 0,
-    score: mean(rows.flatMap((r) => r.votes.map((v) => v.score.score))),
+    score: mean(rows.flatMap((r) => byJudge(r.votes).map((v) => v.score))),
     defectRecall: mean(
       rows.flatMap((r) =>
-        r.votes.flatMap(({ score }) =>
+        findingsByJudge(r.votes, (score) =>
           recorded(r, score) ? (score.defects?.map((d) => Number(d.found)) ?? []) : [],
         ),
       ),
@@ -192,7 +186,7 @@ function measure(rows: Array<Row>, name: Question["measures"][number]) {
     return null;
   }
   if (name === "score") {
-    return mean(rows.flatMap((r) => r.votes.map((v) => v.score.score)));
+    return mean(rows.flatMap((r) => byJudge(r.votes).map((v) => v.score)));
   }
   const a = summarize(rows[0].key, rows);
   switch (name) {
@@ -427,13 +421,7 @@ export function evaluateQuestion(
       : q.selector.cases,
   );
   const saturated = needsBugs ? saturatedCases(rows) : new Set<Id>();
-  const panelIds = [q.selector.panel].flat();
-  const slots = panelIds.flatMap<{ panel: Id; judge?: Id; model?: string }>((panel) => {
-    const judges = catalog.panels.find((p) => p.id === panel)?.judges;
-    return (
-      judges?.map((j) => ({ panel, judge: j.id, model: j.model })) ?? [{ panel, judge: undefined }]
-    );
-  });
+  const slots = [...judgeSet(catalog.panels, [q.selector.panel].flat()).values()];
   const observed = [
     ...new Set(rows.flatMap((r) => (r.billed ?? r.votes).map((v) => v.grade))),
   ].filter((g) => g.status !== "quota_exhausted" && g.metrics);
@@ -519,9 +507,7 @@ export function evaluateQuestion(
         if (
           !r.votes.some(
             (v) =>
-              v.grade.panel === slot.panel &&
-              (!slot.judge || slot.judge === v.grade.judge.id) &&
-              (!structured || recorded(r, v.score)),
+              judgeKey(v.grade.judge) === judgeKey(slot) && (!structured || recorded(r, v.score)),
           )
         ) {
           missing++;

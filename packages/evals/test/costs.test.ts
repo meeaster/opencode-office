@@ -170,7 +170,7 @@ test("report shares one judge bill across variants, cases and panels; audit deno
     { panel: "q", judge: { usd: 1.5 }, total: { usd: 5.5 } },
   ]);
   expect(report.cases.map((c) => c.costs.total.usd)).toEqual([8, 4]);
-  expect(aggregateRun(trials, [], grades, id("q")).costs.judge.usd).toBe(3);
+  expect(aggregateRun(trials, [], grades, id("q")).costs.judge.usd).toBe(6);
   expect(report.grades[0]).toMatchObject({
     wallMs: 300,
     sessionId: "judge",

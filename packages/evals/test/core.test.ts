@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { id, parseCase, parsePanel, parseVariant, InputError, yaml } from "../src/core/parse.ts";
 import { planMatrix, trialKey } from "../src/core/matrix.ts";
-import { buildBlindBundles } from "../src/core/blind.ts";
+import { buildBlindBundles, gradeKey, planGrades, promptVersion } from "../src/core/blind.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { aggregateRun, formatJsonReport, formatMarkdownReport } from "../src/core/report.ts";
 import { verdict } from "../src/adapters/judges.ts";
@@ -121,7 +121,7 @@ test("panel filtering separates votes and leaves the trial denominator unchanged
   ];
   const vote = (panel: string, judge: string, score: number) => ({
     panel: id(panel),
-    judge: { id: id(judge), model: "test/model" },
+    judge: { id: id(judge), model: `test/${judge}` },
     seed: 1,
     processRef: "",
     unblind: { "Candidate A": trialKey(cell) },
@@ -130,15 +130,45 @@ test("panel filtering separates votes and leaves the trial denominator unchanged
   const grades = [vote("first", "j", 10), vote("second", "j", 2), vote("second", "k", 4)];
   const report = aggregateRun(trials, [], grades);
   expect(report.variants[0].score).toBeNull();
-  expect(report.variants[0].scoresByPanel.map((p) => p.score?.mean)).toEqual([10, 3]);
+  expect(report.variants[0].scoresByPanel.map((p) => p.score?.mean)).toEqual([6, 5]);
   expect(formatMarkdownReport(report)).toContain("## Panel: first");
   expect(formatMarkdownReport(report)).toContain("## Panel: second");
   const filtered = aggregateRun(trials, [], grades, id("second"));
-  expect(filtered.variants[0]).toMatchObject({ attempts: 1, score: { mean: 3, n: 2 } });
-  expect(formatMarkdownReport(filtered)).toContain("j: 2.00, k: 4.00");
+  expect(filtered.variants[0]).toMatchObject({ attempts: 1, score: { mean: 5, n: 2 } });
+  expect(formatMarkdownReport(filtered)).toContain("j: 6.00, k: 4.00");
   expect(JSON.parse(formatJsonReport(filtered))).toMatchObject({
     panels: ["second"],
-    grades: grades.slice(1),
+    grades,
   });
   expect(() => aggregateRun(trials, [], grades, id("missing"))).toThrow("No grades");
+});
+
+test("grade identity ignores names but binds the judge, ordered candidates, process, prompt and key", () => {
+  const judges = [{ id: id("j"), model: "provider/model#high" }];
+  const panel = { id: id("panel"), judges };
+  const candidates = [
+    { trialKey: "one", output: "first" },
+    { trialKey: "two", output: "second" },
+  ];
+  const rubric = { criteria: ["accurate"] };
+  const [{ plan }] = [
+    ...planGrades(candidates, rubric, panel, "reference", 1, new Set(), { kind: "clean" }),
+  ];
+  const key = gradeKey(plan);
+  const renamed = { id: id("another"), judges: [{ ...judges[0], id: id("alias") }] };
+  expect([
+    ...planGrades(candidates, rubric, renamed, "reference", 1, new Set([key]), { kind: "clean" }),
+  ]).toEqual([]);
+  for (const patch of [
+    { judge: { ...judges[0], model: "provider/model#low" } },
+    { judge: { ...judges[0], agent: "reviewer" } },
+    { processRef: "changed" },
+    { seed: 2 },
+    { answerKeyVersion: "other" },
+    { promptVersion: promptVersion(rubric, "v2") },
+    { promptVersion: promptVersion({ criteria: ["different"] }) },
+    { unblind: { "Candidate A": "one" } },
+  ]) {
+    expect(gradeKey({ ...plan, ...patch })).not.toBe(key);
+  }
 });

@@ -1,7 +1,8 @@
+import { reportPanels, byJudge, judgeSet, trialVotes, judgeKey } from "./votes.ts";
 import { runCosts, costTable } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
-import type { Trial, Check, GradeRecord, Id } from "./types.ts";
+import type { Trial, Check, GradeRecord, Id, Panel } from "./types.ts";
 
 function stats(values: Array<number>) {
   if (!values.length) {
@@ -16,12 +17,19 @@ export function aggregateRun(
   checks: ReadonlyArray<Check>,
   grades: ReadonlyArray<GradeRecord>,
   panel?: Id,
+  definitions?: ReadonlyArray<Panel>,
 ) {
-  const selected = panel === undefined ? grades : grades.filter((g) => g.panel === panel);
-  if (panel !== undefined && !selected.length) {
+  const available = reportPanels(grades, definitions).filter(
+    (p) => panel === undefined || p.id === panel,
+  );
+  if (panel !== undefined && !available.length) {
     throw Error(`No grades for panel ${panel}`);
   }
-  const panels = [...new Set(selected.map((g) => g.panel))].sort();
+  const panels = available.map((p) => p.id);
+  const members = judgeSet(available, panels);
+  const selected =
+    panel === undefined ? grades : grades.filter((g) => members.has(judgeKey(g.judge)));
+  const grouped = trialVotes(selected);
   const variants = [...new Set(trials.map((t) => t.variantId))].sort().map((variant) => {
     const rows = trials.filter((t) => t.variantId === variant);
     const keys = new Set(
@@ -32,16 +40,16 @@ export function aggregateRun(
       t.outcome.status === "completed" ? [t.outcome.metrics] : [],
     );
     const scoresByPanel = panels.map((id) => {
-      const votes = selected
-        .filter((g) => g.panel === id)
-        .flatMap((g) =>
-          g.scores
-            .filter((s) => keys.has(s.trialKey))
-            .map((s) => ({ judge: g.judge.id, score: s.score })),
-        );
+      const roster = judgeSet(available, [id]);
+      const votes = [...keys].flatMap((key) =>
+        byJudge(grouped.get(key) ?? []).flatMap((v) => {
+          const judge = roster.get(v.key);
+          return judge ? [{ judge: judge.id, score: v.score }] : [];
+        }),
+      );
       const judges = [...new Set(votes.map((v) => v.judge))].sort().map((judge) => ({
         judge,
-        score: stats(votes.filter((v) => v.judge === judge).map((v) => v.score)),
+        score: stats(votes.flatMap((v) => (v.judge === judge ? [v.score] : []))),
       }));
       return { panel: id, score: stats(votes.map((v) => v.score)), judges };
     });

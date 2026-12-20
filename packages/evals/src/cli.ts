@@ -21,7 +21,7 @@ import type { Store } from "./adapters/store.ts";
 import { pinCase, workspace } from "./adapters/workspace.ts";
 import { capture, invoke, validateEnvironment } from "./adapters/opencode.ts";
 import { runChecks } from "./adapters/checks.ts";
-import { grade } from "./adapters/judges.ts";
+import { grade, pendingGrades } from "./adapters/judges.ts";
 
 function print(line: string) {
   process.stdout.write(line + "\n");
@@ -32,7 +32,7 @@ office-eval run --question id[,id...] --budget USD [--dry-run]
 office-eval questions [id] [--format md|json]
 office-eval run <suite> [--question id] --variants v1,v2 [--reps N] [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
-office-eval grade <run-id> --panel name [--process-ref path] [--seed N]
+office-eval grade <run-id> --panel name [--process-ref path] [--seed N] [--dry-run]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
@@ -286,7 +286,7 @@ async function main() {
         : o.resume !== undefined
           ? "resume case variant concurrency timeout dry-run"
           : "question variants reps case variant concurrency timeout dry-run",
-    grade: "panel process-ref seed",
+    grade: "panel process-ref seed dry-run",
     report: "panel format promote",
     audit: "suite runs format",
     serve: "host port base-path web-dir",
@@ -364,6 +364,7 @@ async function main() {
       snapshot.checks,
       snapshot.grades,
       o.panel === undefined ? undefined : id(o.panel),
+      snapshot.panels,
     );
     const body = format === "md" ? formatMarkdownReport(report) : formatJsonReport(report);
     if (o.promote) {
@@ -392,6 +393,22 @@ async function main() {
     const seed = Number(o.seed ?? 1);
     if (!Number.isSafeInteger(seed)) {
       throw Error("Expected integer seed");
+    }
+    if (o["dry-run"]) {
+      print(
+        JSON.stringify(
+          [...pendingGrades(office, store(root, id(target)), p.value, p.reference, seed)].map(
+            ({ plan, c, bundle }) => ({
+              caseId: c.id,
+              judge: plan.judge,
+              seed: plan.seed,
+              candidates: bundle.candidates.length,
+              answerKeyVersion: plan.answerKeyVersion,
+            }),
+          ),
+        ),
+      );
+      return;
     }
     print(
       `Recorded ${await grade(office, store(root, id(target)), p.value, p.reference, seed, timeout, limits)} grades`,

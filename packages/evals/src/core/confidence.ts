@@ -1,3 +1,4 @@
+import { byJudge } from "./votes.ts";
 import type { Row, Criterion } from "./questions.ts";
 import type { Question } from "./question-schema.ts";
 import type { Id } from "./types.ts";
@@ -80,7 +81,13 @@ function estimate(
       for (const reps of strata) {
         for (let j = 0; j < reps.length; j++) {
           const r = draw(reps);
-          sample.get(r.key)?.push({ ...r, votes: r.votes.map(() => draw(r.votes)) });
+          const judges = byJudge(r.votes);
+          sample.get(r.key)?.push({
+            ...r,
+            votes: judges.flatMap((_, index) =>
+              draw(judges).group.map((v) => ({ ...v, draw: index })),
+            ),
+          });
         }
       }
     }

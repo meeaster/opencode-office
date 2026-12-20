@@ -1,3 +1,4 @@
+import { judgeKey } from "./votes.ts";
 import type { Expectation, Rubric, GradePlan, Panel } from "./types.ts";
 function blindKey(expect?: Expectation): Expectation | undefined {
   if (!expect) {
@@ -19,8 +20,22 @@ export function answerKeyVersion(expect?: Expectation) {
     .update(JSON.stringify(blindKey(expect) ?? null))
     .digest("hex");
 }
-export function versionedGrade<T extends GradePlan>(grade: T, original?: Expectation) {
-  return { ...grade, answerKeyVersion: grade.answerKeyVersion ?? answerKeyVersion(original) };
+// Freeze the legacy template revision when changing the judge instructions.
+export function promptVersion(rubric?: Rubric, revision = "v1") {
+  return new Bun.CryptoHasher("sha256")
+    .update(JSON.stringify([revision, rubric?.criteria, rubric?.notes]))
+    .digest("hex");
+}
+export function versionedGrade<T extends GradePlan>(
+  grade: T,
+  original?: Expectation,
+  rubric?: Rubric,
+) {
+  return {
+    ...grade,
+    promptVersion: grade.promptVersion ?? promptVersion(rubric, "v1"),
+    answerKeyVersion: grade.answerKeyVersion ?? answerKeyVersion(original),
+  };
 }
 export function buildBlindBundles(
   trials: ReadonlyArray<{ trialKey: string; output: string; diff?: string }>,
@@ -51,12 +66,15 @@ export function buildBlindBundles(
   return { bundle: { expect: blindKey(expect), rubric, processRef, candidates }, unblind };
 }
 
-export function gradeKey({ answerKeyVersion, panel, judge, seed, processRef, unblind }: GradePlan) {
-  const parts = [panel, judge.id, judge.model, judge.agent, seed, processRef, unblind];
-  if (answerKeyVersion) {
-    parts.push(answerKeyVersion);
-  }
-  return JSON.stringify(parts);
+export function gradeKey(g: GradePlan) {
+  return JSON.stringify([
+    judgeKey(g.judge),
+    g.answerKeyVersion,
+    g.promptVersion,
+    g.processRef,
+    g.seed,
+    Object.entries(g.unblind).sort(([a], [b]) => a.localeCompare(b)),
+  ]);
 }
 
 export function* planGrades(
@@ -68,7 +86,12 @@ export function* planGrades(
   completed: ReadonlySet<string>,
   expect?: Expectation,
 ) {
+  const seen = new Set<string>();
   for (const [index, judge] of panel.judges.entries()) {
+    if (seen.has(judgeKey(judge))) {
+      continue;
+    }
+    seen.add(judgeKey(judge));
     const { bundle, unblind } = buildBlindBundles(
       candidates,
       rubric,
@@ -77,7 +100,14 @@ export function* planGrades(
       expect,
     );
     const plan = versionedGrade(
-      { panel: panel.id, judge, seed: seed + index, processRef, unblind },
+      {
+        promptVersion: promptVersion(rubric),
+        panel: panel.id,
+        judge,
+        seed: seed + index,
+        processRef,
+        unblind,
+      },
       expect,
     );
     if (!completed.has(gradeKey(plan))) {

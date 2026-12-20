@@ -1,3 +1,4 @@
+import { judgeKey } from "./votes.ts";
 import { judgeCosts } from "./costs.ts";
 import type { Pricing } from "./metrics.ts";
 import { summarizeSessionTree } from "./metrics.ts";
@@ -14,7 +15,7 @@ import {
 import type { Catalog, QuestionDetail } from "./questions.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
-import type { Case, Id, Panel, Variant, Cell, SessionTreeMetrics } from "./types.ts";
+import type { Case, Id, Variant, Cell, SessionTreeMetrics } from "./types.ts";
 import { nextReps } from "./matrix.ts";
 
 export type SuiteInput = {
@@ -99,10 +100,9 @@ function estimates(runs: ReadonlyArray<RunSnapshot>, catalog: Catalog, pricing: 
     }
     return undefined;
   }
-  function vote(panel: Panel, model: string) {
+  function vote(model: string) {
     const byModel = grades.filter((g) => g.judge.model === model);
-    const selected = byModel.filter((g) => g.panel === panel.id);
-    return judgeCosts(selected.length ? selected : byModel).costPerVote;
+    return judgeCosts(byModel).costPerVote;
   }
   return { subject, vote };
 }
@@ -170,10 +170,7 @@ function opportunities(
             !eligibleJudge(q, r.model, j.model) ||
             r.votes.some(
               (v) =>
-                v.grade.panel === key &&
-                v.grade.judge.model === j.model &&
-                v.grade.judge.id === j.id &&
-                (!wantsFindings || recorded(r, v.score)),
+                judgeKey(v.grade.judge) === judgeKey(j) && (!wantsFindings || recorded(r, v.score)),
             ),
         );
       }),
@@ -256,6 +253,7 @@ function opportunities(
         subject,
       });
     }
+    const requests = new Set<string>();
     for (const key of new Set(involved.flatMap((a) => a.panels))) {
       const panel = catalog.panels.find((p) => p.id === key);
       if (!panel) {
@@ -265,8 +263,13 @@ function opportunities(
       const ids = variants.flatMap((v) =>
         involved.some((a) => a.panels.includes(key) && a.variants.includes(v)) ? [v.id] : [],
       );
-      for (const judge of panel.judges) {
-        const vote = costs.vote(panel, judge.model);
+      for (const [index, judge] of panel.judges.entries()) {
+        const request = JSON.stringify([judgeKey(judge), index, panel.processReference, ids]);
+        if (requests.has(request)) {
+          continue;
+        }
+        requests.add(request);
+        const vote = costs.vote(judge.model);
         if (vote === null || vote <= 0) {
           missing = true;
           break;

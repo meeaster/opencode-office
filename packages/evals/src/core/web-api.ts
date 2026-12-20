@@ -1,3 +1,4 @@
+import { reportPanels } from "./votes.ts";
 import type { QuestionDetail } from "./questions.ts";
 import { summary } from "./questions.ts";
 import { audit } from "./audit.ts";
@@ -33,8 +34,8 @@ function error(message: string, status: number) {
   return json({ error: message }, status);
 }
 
-function panels({ grades }: RunSnapshot) {
-  return [...new Set(grades.map((g) => g.panel))].sort();
+function panels({ grades, panels }: RunSnapshot) {
+  return reportPanels(grades, panels).map((p) => p.id);
 }
 
 function runSummary(run: RunSnapshot) {
@@ -104,7 +105,7 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
       suite: run.spec.suite,
       availablePanels,
       selectedPanel: selectedPanel ?? null,
-      ...aggregateRun(run.trials, run.checks, run.grades, selectedPanel),
+      ...aggregateRun(run.trials, run.checks, run.grades, selectedPanel, run.panels),
     });
   }
   if (path === "/api/audit") {

@@ -1,27 +1,14 @@
 import { planIncrement } from "../core/increment.ts";
 import { pricingContext } from "./pricing.ts";
 import type { Question } from "../core/question-schema.ts";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { InputError, parseCase, parseVariant, parsePanel, yaml, unique } from "../core/parse.ts";
+import { InputError, parseCase, parseVariant, parsePanel } from "../core/parse.ts";
 import type { Id } from "../core/types.ts";
 import { parseQuestion } from "../core/question-schema.ts";
 import { evaluateQuestion, matches } from "../core/questions.ts";
-import { listRuns, loadRuns } from "./store.ts";
+import { listRuns, loadRuns, definitions, files } from "./store.ts";
 
-function files(folder: string, ext: string) {
-  return existsSync(folder)
-    ? readdirSync(folder, { withFileTypes: true })
-        .flatMap((e) => (e.isFile() && e.name.endsWith(ext) ? [e.name] : []))
-        .sort()
-    : [];
-}
-function definitions<T extends { id: Id }>(folder: string, parse: (value: unknown) => T) {
-  return unique(
-    files(folder, ".yaml").map((f) => yaml(readFileSync(join(folder, f), "utf8"), parse)),
-    (v) => v.id,
-  );
-}
 export function suiteCases(root: string, suite: Id) {
   return definitions(join(root, "suites", suite, "cases"), parseCase);
 }

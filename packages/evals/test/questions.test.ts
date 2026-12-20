@@ -95,7 +95,11 @@ const spec = parseSpec({
     { ...variant, id: "b", axes: { skill: "none" } },
   ],
 });
-const catalog = { cases: spec.cases, variants: spec.variants, panels: [] };
+const catalog = {
+  cases: spec.cases,
+  variants: spec.variants,
+  panels: [{ id: id("p"), judges: [{ id: id("j"), model: "paid/judge" }] }],
+};
 function metrics(cost: number) {
   return summarizeSessionTree(
     [
@@ -225,7 +229,11 @@ test("blind candidate findings require exact defect IDs and classified alarms; l
 test("arms combine matching runs without trial-key collisions, respect cases, axes and trusted panels", () => {
   const a = run(),
     b = run("second");
-  const extra = { ...a.grades[0], panel: id("untrusted") };
+  const extra = {
+    ...a.grades[0],
+    judge: { id: id("j"), model: "untrusted/model" },
+    panel: id("untrusted"),
+  };
   const q = parseQuestion(
     documentFor([threshold], {
       selector: {
@@ -421,6 +429,27 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     expect(JSON.parse(cli("questions", "q", "--format", "json").stdout.toString())).toEqual(detail);
     expect(cli("questions", "q").stdout.toString()).toContain("Rule 0");
     expect((await get("questions/unknown")).status).toBe(404);
+    const legacyDir = storage.path("grades");
+    const originals = readdirSync(legacyDir).map((name) => {
+      const path = join(legacyDir, name);
+      const record = JSON.parse(readFileSync(path, "utf8"));
+      delete record.promptVersion;
+      delete record.answerKeyVersion;
+      const body = JSON.stringify(record);
+      writeFileSync(path, body);
+      return { path, body };
+    });
+    writeFileSync(
+      join(root, "panels/expanded.yaml"),
+      "id: expanded\njudges: [{id: alias, model: paid/judge}, {id: peer, model: other/peer}]",
+    );
+    const pending = () => cli("grade", runId, "--panel", "expanded", "--dry-run").stdout.toString();
+    expect(JSON.parse(pending())).toMatchObject([
+      { judge: { id: "peer" } },
+      { judge: { id: "peer" } },
+    ]);
+    expect(cli("report", runId, "--panel", "expanded").stdout.toString()).toContain("alias:");
+    expect(storage.grades()).toHaveLength(2);
     const previous = storage.grades();
     const amended = {
       ...spec.cases[1],
@@ -430,6 +459,7 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     expect(await (await get("questions/q")).json()).toMatchObject({
       arms: [{ falseAlarmsPerClean: null }, { falseAlarmsPerClean: null }],
     });
+    expect(JSON.parse(pending())).toHaveLength(3);
     expect(cli("grade", runId, "--panel", "p").stdout.toString()).toContain("Recorded 1 grades");
     expect(cli("grade", runId, "--panel", "p").stdout.toString()).toContain("Recorded 0 grades");
     const all = storage.grades();
@@ -437,7 +467,10 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     for (const old of previous) {
       expect(all).toContainEqual(old);
     }
-    expect(new Set(all.map((g) => g.answerKeyVersion)).size).toBe(3);
+    expect(JSON.parse(pending())).toHaveLength(2);
+    for (const { path, body } of originals) {
+      expect(readFileSync(path, "utf8")).toBe(body);
+    }
     expect(await (await get("questions/q")).json()).toMatchObject({
       arms: [
         { defectRecall: 1, falseAlarmsPerClean: null },
@@ -528,10 +561,15 @@ test("stability responds to rep and vote disagreement deterministically", () => 
       score.score = score.score === 8 ? 7 : 7.5;
     }
   }
-  const votes = { ...first, grades: [...first.grades, ...second.grades] };
+  const peer = { id: id("peer"), model: "other/peer" };
+  const votes = {
+    ...first,
+    grades: [...first.grades, ...second.grades.map((g) => ({ ...g, judge: peer }))],
+  };
+  const paired = { ...catalog, panels: [{ id: id("p"), judges: [peer, first.grades[0].judge] }] };
   for (const runs of [[first, second], [votes]]) {
-    const d = evaluateQuestion(q, runs, catalog);
-    expect(d.confidence).toEqual(evaluateQuestion(q, runs, catalog).confidence);
+    const d = evaluateQuestion(q, runs, paired);
+    expect(d.confidence).toEqual(evaluateQuestion(q, runs, paired).confidence);
     expect(d.confidence.limitedBy.factor).toBe("stability");
     expect(d.confidence.value).toBeGreaterThan(40);
     expect(d.confidence.value).toBeLessThan(90);
@@ -809,13 +847,38 @@ test("cross-family excludes self grades from score and findings, keeps costs and
   });
   expect(d.gaps).toEqual([]);
   expect(d.status).toBe("met");
-  const all = evaluateQuestion(parseQuestion(documentFor([compare])), [data], catalog);
+  const all = evaluateQuestion(parseQuestion(documentFor([compare])), [data], {
+    ...catalog,
+    panels,
+  });
   expect(all.judgePolicy).toBe("all");
   expect(all.arms[0]).toMatchObject({
     eligibleVotes: 4,
     score: 4.5,
     defectRecall: 0.25,
     falseAlarmsPerClean: 1,
+  });
+  const repeats = neutral.map((g) => ({
+    ...g,
+    status: "completed" as const,
+    panel: id("old"),
+    scores: g.scores.map((score) => ({
+      ...score,
+      score: 4,
+      falseAlarms: [],
+      defects: score.defects?.map((d) => ({ ...d, found: false })) ?? [],
+    })),
+  }));
+  const averaged = evaluateQuestion(
+    parseQuestion(documentFor([compare])),
+    [{ ...data, grades: [...data.grades, ...repeats] }],
+    { ...catalog, panels },
+  );
+  expect(averaged.arms[0]).toMatchObject({
+    eligibleVotes: 4,
+    score: 3.5,
+    defectRecall: 0.125,
+    falseAlarmsPerClean: 0.5,
   });
   const other = { ...neutral[0], panel: id("extra") };
   const multi = parseQuestion(
@@ -825,9 +888,11 @@ test("cross-family excludes self grades from score and findings, keeps costs and
     }),
   );
   expect(
-    evaluateQuestion(multi, [{ ...data, grades: [...data.grades, other] }], catalog).arms[0]
-      .eligibleVotes,
-  ).toBe(3);
+    evaluateQuestion(multi, [{ ...data, grades: [...data.grades, other] }], {
+      ...catalog,
+      panels: [...panels, { id: id("extra"), judges: [other.judge] }],
+    }).arms[0].eligibleVotes,
+  ).toBe(2);
   expect(() => parseQuestion(documentFor([compare], { judgePolicy: "self" }))).toThrow();
 });
 test("a missing neutral judge blocks verdicts and paired coverage, including with only same-family judges configured", () => {
@@ -848,7 +913,10 @@ test("a missing neutral judge blocks verdicts and paired coverage, including wit
   expect(d.criteria[0].confidence.coverage).toBe(0);
   expect(d.leaning).toBeNull();
   const neutral = { ...r.grades[0], judge: { id: id("peer"), model: "other/judge" } };
-  const partial = evaluateQuestion(q, [{ ...r, grades: [...r.grades, neutral] }], catalog);
+  const partial = evaluateQuestion(q, [{ ...r, grades: [...r.grades, neutral] }], {
+    ...catalog,
+    panels: [{ id: id("p"), judges: [neutral.judge] }],
+  });
   expect(partial.criteria[0]).toMatchObject({
     result: "insufficient",
     leaning: "toward_met",

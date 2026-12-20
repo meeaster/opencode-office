@@ -56,10 +56,20 @@ A successful retry replaces the quota marker; a judge request can cover
 several votes. Run only one writer per run ID. Start a new
 run after changing inputs. Case and variant definitions and resolved commits
 are saved; keep packet files, checks, instructions and skills unchanged between
-attempts. Retrying the same panel skips completed votes. Use a new seed for another round. The process reference is relative to `evals/`;
+attempts. `grade --dry-run` lists pending judges without model calls. Grading skips matching votes across panels. Use a new seed for another round. The process reference is relative to `evals/`;
 `--process-ref` overrides it with a path relative to the current directory.
 
-Reports show separate scores for each recorded panel. Use `--panel` to select
+Within a run, vote identity includes the exact model and variant, agent,
+answer key, rubric and judge instruction revision, process reference contents,
+shuffle seed and label-to-trial mapping. The immutable trial keys identify
+the candidate artifacts. The effective seed is the requested seed plus judge
+position; reordering can therefore request a different shuffle. The reader
+infers missing versions from the run snapshot and original instruction revision.
+Panel IDs and judge aliases are provenance only.
+
+Reports select exact judges from panel definitions. For retired panels they
+recover membership from recorded grades. Costs retain the original billing
+panel and count each actual call once. Use `--panel` to select
 one panel in Markdown or JSON. In JSON, `scoresByPanel` includes judge means;
 `score` is null unless exactly one panel is shown.
 
@@ -70,10 +80,9 @@ models or writing reports. Combine `--suite NAME` and `--runs ID,ID` to narrow
 the sample. Use `--format json` for per-suite evidence, role-specific confidence
 and run citations for [Model Profiles](models/README.md).
 
-Audits pool panels by exact model ID. Judge means and family gaps count votes;
-trial scores and peer comparisons average each judge's passes first. Leniency
+Audits pool panels by exact model ID. Scores, family gaps, peer comparisons and question findings average repeats per judge per trial first. Raw vote counts include repeats. Leniency
 is the mean difference from other judges on shared trials. Drift is the mean
-score range on regraded trials. Family uses provider as a proxy, grouping
+score range for repeated identical vote keys. Family uses provider as a proxy, grouping
 Claude Agent with Anthropic. A same-minus-cross score gap needs three votes
 on each side and can reflect different task difficulty.
 
@@ -287,7 +296,7 @@ family from scores and findings. Claude subscription and Anthropic API are one
 family. The default is `all`. Missing neutral votes leave a gap and do not
 satisfy coverage or verdict minima. Arms report `eligibleVotes`; billed costs
 include all current-key votes from selected panels. A panel list accepts votes
-from every listed panel and checks eligible judge slots for each.
+from the union of their judges, counting shared judges once.
 
 The planner counts only eligible judges when checking completed comparisons.
 It skips questions whose selected judges cannot provide a neutral vote for

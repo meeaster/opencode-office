@@ -1,15 +1,18 @@
+import { versionedGrade, gradeKey } from "./blind.ts";
+import { byJudge, trialVotes } from "./votes.ts";
 import { recallSaturated } from "./saturation.ts";
 import { modelName } from "./model-name.ts";
 import { judgeCosts, subjectCosts, money } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
-import type { Check, GradeRecord, Id, RunSpec, Trial } from "./types.ts";
+import type { Check, Panel, GradeRecord, Id, RunSpec, Trial } from "./types.ts";
 
 export type RunSnapshot = {
   readonly runId: Id;
   readonly spec: RunSpec;
   readonly trials: ReadonlyArray<Trial>;
   readonly checks: ReadonlyArray<Check>;
+  readonly panels?: ReadonlyArray<Panel>;
   readonly grades: ReadonlyArray<GradeRecord>;
 };
 
@@ -41,41 +44,38 @@ export function family(model: string) {
 function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
   const variants = new Map(spec.variants.map((v) => [v.id, v.model]));
   const results = Map.groupBy(checks, (c) => c.trialKey);
-  const votes = Map.groupBy(
-    grades.flatMap((g) =>
-      g.scores.map((s) => ({
-        key: s.trialKey,
-        model: g.judge.model,
-        score: s.score,
-        record: s,
-      })),
-    ),
-    (v) => v.key,
-  );
+  const votes = trialVotes(grades);
   return trials.map((trial) => {
     const key = trialKey(trial);
     const model = variants.get(trial.variantId);
     if (!model) {
       throw Error(`Unknown variant for ${runId}/${key}`);
     }
-    // Each judge model has equal weight on a trial, regardless of regrading.
-    const judges = [
-      ...Map.groupBy(
-        trial.outcome.status === "completed" ? (votes.get(key) ?? []) : [],
-        (v) => v.model,
-      ),
-    ].map(([judge, rows]) => {
-      const scores = rows.map((v) => v.score);
-      return { judge, scores, score: sum(scores) / scores.length };
-    });
+    const task = spec.cases.find((c) => c.id === trial.caseId);
+    const judges = byJudge(trial.outcome.status === "completed" ? (votes.get(key) ?? []) : []).map(
+      ({ judge, scores, score, group }) => {
+        const repeats = [
+          ...Map.groupBy(group, (v) =>
+            gradeKey(versionedGrade(v.grade, task?.expect, task?.rubric)),
+          ).values(),
+        ].flatMap((items) => {
+          if (items.length < 2) {
+            return [];
+          }
+          const values = items.map((v) => v.score.score);
+          return [Math.max(...values) - Math.min(...values)];
+        });
+        return { judge, scores, score, repeats };
+      },
+    );
     return {
       runId,
       suite: spec.suite,
       trial,
       key,
       model,
-      task: spec.cases.find((c) => c.id === trial.caseId),
-      votes: (votes.get(key) ?? []).map((v) => ({ score: v.record })),
+      task,
+      votes: votes.get(key) ?? [],
       checks: results.get(key) ?? [],
       judges,
       score: mean(judges.map((j) => j.score)),
@@ -104,8 +104,8 @@ function observations(rows: Array<Row>) {
 type Observation = ReturnType<typeof observations>[number];
 
 function bias(rows: Array<Observation>) {
-  const same = rows.filter((r) => r.same).flatMap((r) => r.scores);
-  const cross = rows.filter((r) => !r.same).flatMap((r) => r.scores);
+  const same = rows.flatMap((r) => (r.same ? [r.score] : []));
+  const cross = rows.flatMap((r) => (r.same ? [] : [r.score]));
   const counts = { sameVotes: same.length, crossVotes: cross.length };
   if (same.length < 3 || cross.length < 3) {
     return { ...counts, status: "insufficient_data", delta: null };
@@ -119,7 +119,7 @@ function bias(rows: Array<Observation>) {
 
 function judgeStats(rows: Array<Observation>) {
   const runIds = [...new Set(rows.map((r) => r.runId))].sort();
-  const scores = rows.flatMap((r) => r.scores);
+  const scores = rows.map((r) => r.score);
   const peers = [
     ...Map.groupBy(
       rows.flatMap((r) => r.peers),
@@ -131,19 +131,19 @@ function judgeStats(rows: Array<Observation>) {
     mae: sum(pairs.map((p) => p.error)) / pairs.length,
     withinOne: pairs.filter((p) => p.error <= 1).length / pairs.length,
   }));
-  const repeated = rows.filter((r) => r.scores.length > 1);
+  const repeated = rows.flatMap((r) => r.repeats);
   const deltas = rows.flatMap((r) => (r.delta === null ? [] : [r.delta]));
   return {
     runs: runIds.length,
     runIds,
-    votes: scores.length,
+    votes: rows.reduce((n, r) => n + r.scores.length, 0),
     confidence: confidence(scores.length, runIds.length),
     meanScore: mean(scores),
     sharedCells: deltas.length,
     leniencyDelta: mean(deltas),
     meanPeerMae: mean(peers.map((p) => p.mae)),
     repeatedCells: repeated.length,
-    selfConsistencyDrift: mean(repeated.map((r) => Math.max(...r.scores) - Math.min(...r.scores))),
+    selfConsistencyDrift: mean(repeated),
     familyBias: bias(rows),
     peers,
   };
