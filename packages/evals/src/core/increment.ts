@@ -15,8 +15,8 @@ import {
 import type { Catalog, QuestionDetail } from "./questions.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
-import type { Id, Variant, Cell, SessionTreeMetrics } from "./types.ts";
-import { nextReps } from "./matrix.ts";
+import type { Id, Variant, Cell, SessionTreeMetrics, RunSpec, Trial } from "./types.ts";
+import { nextReps, planMatrix, pendingCells } from "./matrix.ts";
 
 export type SuiteInput = {
   questions: Array<Question>;
@@ -33,6 +33,108 @@ type Bundle = {
 };
 const round = (value: number) => Math.round(value * 1e8) / 1e8;
 
+export type Filters = { caseId?: Id; variants?: Array<Id>; judges?: Array<string>; reps?: number };
+export function planner(
+  history: ReadonlyArray<RunSnapshot>,
+  pricing: Pricing,
+  budget: number | null,
+  filters: Filters = {},
+) {
+  if (budget !== null && (!Number.isFinite(budget) || budget <= 0)) {
+    throw Error("Expected a positive USD budget");
+  }
+  const blocked = exhaustedProviders(history);
+  const available = (model: string) => !blocked.has(providerOf(model));
+  const reviewer = (v: Variant) =>
+    available(v.model) && (!filters.variants || filters.variants.includes(v.id));
+  const judge = (j: { model: string }) =>
+    available(j.model) && (!filters.judges || filters.judges.includes(j.model));
+  const task = (key: Id) => !filters.caseId || filters.caseId === key;
+  const cap = budget ?? Infinity;
+  let total: number | null = 0;
+  function fits(usd: number | null) {
+    return budget === null || (usd !== null && total !== null && round(total + usd) <= budget);
+  }
+  function reserve(usd: number | null) {
+    if (!fits(usd)) {
+      return false;
+    }
+    total = total === null || usd === null ? null : round(total + usd);
+    return true;
+  }
+  function suitePrices(suite: Id) {
+    const runs = history.filter((r) => r.spec.suite === suite);
+    return {
+      runs,
+      review: reviewerPrices(runs, pricing),
+      grade: judgePrices(runs),
+      next: nextReps(runs),
+    };
+  }
+  function requests<
+    T extends {
+      plan: { judge: { model: string } };
+      bundle: { candidates: Array<unknown> };
+      c: { id: Id };
+    },
+  >(suite: Id, pending: Iterable<T>) {
+    const { grade } = suitePrices(suite);
+    return [...pending].flatMap((item) => {
+      if (!task(item.c.id) || !judge(item.plan.judge)) {
+        return [];
+      }
+      const estimate = grade(item.plan.judge.model, item.bundle.candidates.length) ?? null;
+      if (!estimate && budget !== null) {
+        throw Error("Insufficient price history for " + item.plan.judge.model);
+      }
+      return reserve(estimate?.usd ?? null)
+        ? [{ ...item, estimate, usd: estimate?.usd ?? null }]
+        : [];
+    });
+  }
+  function matrix(spec: RunSpec, prior?: Array<Trial>) {
+    const { review, next } = suitePrices(spec.suite);
+    const variants = spec.variants.filter(reviewer);
+    const cases = spec.cases.filter((c) => task(c.id));
+    const cells = prior
+      ? pendingCells(spec, prior, {})
+      : planMatrix(cases, variants, spec.reps, []).map((c) => ({
+          ...c,
+          rep: next(c.caseId, c.variantId) + c.rep - 1,
+        }));
+    return cells.flatMap((cell) => {
+      const v = variants.find((v) => v.id === cell.variantId);
+      const c = cases.find((c) => c.id === cell.caseId);
+      if (!v || !c) {
+        return [];
+      }
+      const subject = review(v, c.size) ?? null;
+      if (!subject && budget !== null) {
+        throw Error("Insufficient price history for " + v.model);
+      }
+      return reserve(subject?.usd ?? null)
+        ? [{ ...cell, subject, model: v.model, questions: spec.questions }]
+        : [];
+    });
+  }
+  return {
+    matrix,
+    requests,
+    filters,
+    cap,
+    budget,
+    reviewer,
+    judge,
+    task,
+    suitePrices,
+    fits,
+    reserve,
+    get total() {
+      return total;
+    },
+  };
+}
+type Planner = ReturnType<typeof planner>;
 function bindingCases(q: Question, detail: QuestionDetail) {
   const rule = q.settle.criteria.find((c) => c.id === detail.confidence.limitedBy.criterionId);
   if (!rule) {
@@ -53,28 +155,21 @@ function bindingCases(q: Question, detail: QuestionDetail) {
   }
   return "all";
 }
-function opportunities(
-  input: SuiteInput,
-  history: ReadonlyArray<RunSnapshot>,
-  pricing: Pricing,
-  budget: number,
-) {
+function opportunities(input: SuiteInput, work: Planner) {
   const { questions, catalog } = input;
   const suite = questions[0].selector.suite;
-  const runs = history.filter((r) => r.spec.suite === suite);
-  const blocked = exhaustedProviders(history);
-  const available = (judge: { model: string }) => !blocked.has(providerOf(judge.model));
-  const review = reviewerPrices(runs, pricing),
-    grade = judgePrices(runs);
-  const next = nextReps(runs);
+  const { runs, review, grade, next } = work.suitePrices(suite);
+  const budget = work.cap;
   const active = questions.flatMap((q) => {
     if (q.conclusion) {
       return [];
     }
-    const variants = catalog.variants.filter((v) => matches(q, v));
+    const variants = catalog.variants.filter(
+      (v) => matches(q, v) && (!work.filters.variants || work.filters.variants.includes(v.id)),
+    );
     const panels = [q.selector.panel].flat();
     const judges = panels.flatMap(
-      (key) => catalog.panels.find((p) => p.id === key)?.judges.filter(available) ?? [],
+      (key) => catalog.panels.find((p) => p.id === key)?.judges.filter(work.judge) ?? [],
     );
     if (
       !judges.length ||
@@ -93,7 +188,7 @@ function opportunities(
           c.measure.includes("alarm") ||
           c.measure === "defect_recall",
       );
-    if (variants.some((v) => !available(v))) {
+    if (variants.some((v) => !work.reviewer(v))) {
       return [];
     }
     const rows = select(q, runs, catalog);
@@ -104,7 +199,7 @@ function opportunities(
         const panel = catalog.panels.find((p) => p.id === key);
         return panel?.judges.every(
           (j) =>
-            !available(j) ||
+            !work.judge(j) ||
             !eligibleJudge(q, r.model, j.model) ||
             r.votes.some(
               (v) =>
@@ -165,6 +260,9 @@ function opportunities(
   }> = [];
   let unknown = false;
   for (const task of catalog.cases) {
+    if (!work.task(task.id)) {
+      continue;
+    }
     const involved = active.filter((a) => includesCase(a.q, task));
     if (involved.some((a) => a.saturated.has(task.id))) {
       continue;
@@ -181,7 +279,10 @@ function opportunities(
     }
     const remaining = (a: (typeof active)[number]) =>
       a.q.settle.minReps - (a.counts.find((c) => c.task === task)?.count ?? 0);
-    const max = Math.max(...involved.map(remaining));
+    const max = Math.min(
+      work.filters.reps ?? (work.filters.variants ? 1 : Infinity),
+      Math.max(...involved.map(remaining)),
+    );
     const chain = JSON.stringify([
       suite,
       task.id,
@@ -231,7 +332,7 @@ function opportunities(
           continue;
         }
         for (const judge of panel.judges) {
-          if (!available(judge)) {
+          if (!work.judge(judge)) {
             continue;
           }
           const request = JSON.stringify([judgeKey(judge), panel.processReference, ids]);
@@ -303,9 +404,10 @@ export function planIncrement(
   pricing: Pricing,
   budget: number,
 ) {
-  if (!Number.isFinite(budget) || budget <= 0) {
-    throw Error("Expected a positive USD budget");
-  }
+  return questionPlan(inputs, planner(history, pricing, budget));
+}
+export function questionPlan(inputs: Array<SuiteInput>, work: Planner) {
+  const { cap: budget } = work;
   const choices = inputs.flatMap((input) => {
     const ordinary = input.questions.filter(
       (q) => !q.references && !q.settle.criteria.some((c) => c.kind === "reviewer_effort"),
@@ -324,13 +426,11 @@ export function planIncrement(
         }
       }
     }
-    return groups.map((questions) =>
-      opportunities({ ...input, questions }, history, pricing, budget),
-    );
+    return groups.map((questions) => opportunities({ ...input, questions }, work));
   });
   const options = choices.flatMap((c) => c.options);
   const groups: Array<Bundle> = [];
-  let total = 0;
+
   const used = new Map<Id, number>();
   const progress = new Map<string, number>();
   while (options.length) {
@@ -345,7 +445,7 @@ export function planIncrement(
               b.cells.some((v) => v.variantId === c.variantId && v.rep === c.rep),
             ),
         ) &&
-        round(total + b.estUsd) <= budget &&
+        work.fits(b.estUsd) &&
         targets.some((a) => a.remaining > 0) &&
         targets.every(
           (a) => round((used.get(a.q.id) ?? 0) + b.estUsd) <= (a.q.budget?.maxUsd ?? budget),
@@ -373,7 +473,7 @@ export function planIncrement(
     }
     const { bundle, depth, targets } = best;
     groups.push(bundle);
-    total = round(total + bundle.estUsd);
+    work.reserve(bundle.estUsd);
     progress.set(best.chain, depth + 1);
     for (const a of targets) {
       a.coverage++;
@@ -385,7 +485,12 @@ export function planIncrement(
     }
   }
   const cells = groups.reduce((n, g) => n + g.cells.length, 0);
-  return { budget, cells, estUsd: !cells && choices.some((c) => c.unknown) ? null : total, groups };
+  return {
+    budget,
+    cells,
+    estUsd: !cells && choices.some((c) => c.unknown) ? null : work.total,
+    groups,
+  };
 }
 export class BudgetStop extends Error {
   readonly name = "BudgetStop";
@@ -393,10 +498,17 @@ export class BudgetStop extends Error {
     return Error.isError(error) && error.name === "BudgetStop";
   }
 }
-export function spendingLimit(budget: number) {
+export function spendingLimit(budget: number | null) {
   let spent = 0;
   return {
-    before(estimate: number) {
+    capped: budget !== null,
+    before(estimate: number | null) {
+      if (budget === null) {
+        return;
+      }
+      if (estimate === null) {
+        throw Error("Missing request price");
+      }
       if (!Number.isFinite(estimate) || estimate <= 0) {
         throw Error("Missing request price");
       }
@@ -408,6 +520,9 @@ export function spendingLimit(budget: number) {
     },
     record(metrics: SessionTreeMetrics) {
       spent = round(spent + metrics.estimatedCost + metrics.reportedCost);
+      if (budget === null) {
+        return;
+      }
       if (metrics.partial) {
         throw Error("Budget error: incomplete cost capture. Inspect the run before continuing.");
       }

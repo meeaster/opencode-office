@@ -5,25 +5,15 @@ export function providerOf(model: string) {
   return model.split("/")[0];
 }
 
-export type QuotaStop = { model: string; skipped: number };
-// Shared by all workers in one CLI invocation. A fresh invocation starts unblocked.
 export function providerLimits() {
-  const stops = new Map<string, QuotaStop>();
+  const stops = new Map<string, string>();
   return {
     stops,
     block: (model: string) => {
       const provider = providerOf(model);
       if (!stops.has(provider)) {
-        stops.set(provider, { model, skipped: 0 });
+        stops.set(provider, model);
       }
-    },
-    skip(model: string, count = 1) {
-      const stop = stops.get(providerOf(model));
-      if (!stop) {
-        return false;
-      }
-      stop.skipped += count;
-      return true;
     },
   };
 }
@@ -37,7 +27,7 @@ export function quotaCounts(trials: ReadonlyArray<Trial>, grades: ReadonlyArray<
   };
 }
 
-// A direct, owner-approved retry can establish availability again. Ignore
+// A later recorded success can establish availability again. Ignore
 // unrelated failures; equal timestamps conservatively retain the stop.
 export function exhaustedProviders(history: ReadonlyArray<RunSnapshot>) {
   const latest = new Map<string, { at: number; blocked: boolean }>();

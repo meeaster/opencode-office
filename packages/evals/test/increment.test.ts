@@ -3,7 +3,13 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { BudgetStop, planIncrement, spendingLimit } from "../src/core/increment.ts";
+import {
+  BudgetStop,
+  planIncrement,
+  planner,
+  questionPlan,
+  spendingLimit,
+} from "../src/core/increment.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { parseSpec, id, parsePanel } from "../src/core/parse.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
@@ -175,6 +181,14 @@ test("next reps reserve planned and recorded indexes independently and resume ex
   expect(next(id("small"), id("b"))).toBe(1);
   expect(pendingCells({ ...spec, cells }, [{ ...trials[0], rep: 3 }], {})).toEqual([cells[1]]);
   const q = { ...question, settle: { ...question.settle, minReps: 2 } };
+  const selected = questionPlan(
+    [{ ...input, questions: [q] }],
+    planner([snapshot], {}, 2, { caseId: id("small"), variants: [id("b")], judges: ["paid/j"] }),
+  );
+  expect(selected).toMatchObject({
+    cells: 1,
+    groups: [{ cells: [{ variantId: "b", rep: 1 }], judges: [{ model: "paid/j" }] }],
+  });
   const plan = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 1);
   expect(plan.groups.map((g) => g.caseId)).toEqual([id("small"), id("big")]);
   const repeat = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 2);
@@ -246,7 +260,47 @@ test.each([false, true])(
             },
           },
         );
-      const args = ["run", "--question", "which", "--budget", "0.34"];
+      const args = [
+        "run",
+        "--question",
+        "which",
+        "--budget",
+        "0.34",
+        "--case",
+        "small",
+        "--variants",
+        "a,b",
+        "--judges",
+        "paid/j",
+      ];
+      const narrow = [
+        "run",
+        "demo",
+        "--case",
+        "small",
+        "--variants",
+        "a",
+        "--judges",
+        "paid/j",
+        "--dry-run",
+      ];
+      expect(JSON.parse(cli(...narrow, "--budget", "0.23").stdout.toString())).toMatchObject({
+        cells: 1,
+        estUsd: 0.23,
+        groups: [
+          {
+            caseId: "small",
+            cells: [{ variantId: "a", rep: 1, questions: ["which"] }],
+            judges: [{ model: "paid/j" }],
+          },
+        ],
+      });
+      expect(JSON.parse(cli(...narrow, "--budget", "0.22").stdout.toString()).cells).toBe(0);
+      expect(
+        JSON.parse(
+          cli(...narrow.map((v) => (v === "paid/j" ? "unavailable/judge" : v))).stdout.toString(),
+        ).cells,
+      ).toBe(0);
       expect(JSON.parse(cli(...args, "--dry-run").stdout.toString())).toMatchObject({
         cells: 2,
         estUsd: 0.34,
@@ -329,11 +383,29 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       expect(
         cli("run", "--resume", listRuns(root).find((v) => v !== "prior") ?? "").stdout.toString(),
       ).toContain("0 pending");
-      expect(
-        JSON.parse(
-          cli("run", "demo", "--variants", "a", "--case", "small", "--dry-run").stdout.toString(),
-        ),
-      ).toMatchObject([{ rep: 2 }]);
+      expect(created.spec().questions).toEqual([id("which")]);
+      const gradeArgs = [
+        "grade",
+        listRuns(root).find((v) => v !== "prior") ?? "",
+        "--judges",
+        "paid/j,unavailable/judge",
+        "--seed",
+        "2",
+        "--budget",
+      ];
+      expect(JSON.parse(cli(...gradeArgs, "0.024", "--dry-run").stdout.toString())).toEqual([]);
+      expect(JSON.parse(cli(...gradeArgs, "0.025", "--dry-run").stdout.toString())).toMatchObject([
+        { judge: { model: "paid/j" } },
+      ]);
+      expect(cli(...gradeArgs, "0.024").exitCode).toBe(0);
+      expect(created.grades()).toHaveLength(1);
+      expect(cli(...gradeArgs, "0.025").exitCode).toBe(0);
+      expect(listJobs(root).recent[0]).toMatchObject({
+        budgetUsd: 0.025,
+        spentUsd: 0.01,
+        votes: { planned: 1, done: 1 },
+      });
+      expect(created.grades()).toHaveLength(2);
       writeFileSync(join(root, "questions/which.md"), raw.replace("minCases: 2", "minCases: 3"));
       writeFileSync(
         bin,
@@ -343,7 +415,7 @@ appendFileSync(${JSON.stringify(log)},"stop\\n");
 console.error("HTTP 429");`,
       );
       expect(cli("run", "--question", "which", "--budget", "2").exitCode).toBe(3);
-      expect(readFileSync(log, "utf8")).toBe("paid/b\npaid/a\npaid/j\nstop\n");
+      expect(readFileSync(log, "utf8")).toBe("paid/b\npaid/a\npaid/j\npaid/j\nstop\n");
     } finally {
       rmSync(office, { recursive: true, force: true });
     }

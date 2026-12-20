@@ -1,18 +1,14 @@
-import { judgePrices } from "./core/effort-pricing.ts";
-import { BudgetStop, spendingLimit } from "./core/increment.ts";
-import { increment, questionDetails, questions } from "./adapters/questions.ts";
-import {
-  formatQuestions,
-  summary as questionSummary,
-  matches,
-  includesCase,
-} from "./core/questions.ts";
+import { pricingContext } from "./adapters/pricing.ts";
+import type { PendingGrade } from "./adapters/judges.ts";
+import { BudgetStop, spendingLimit, planner, questionPlan } from "./core/increment.ts";
+import { questionInputs, questionDetails } from "./adapters/questions.ts";
+import { formatQuestions, summary as questionSummary } from "./core/questions.ts";
 import { providerLimits } from "./core/quota.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { id, parseCase, parsePanel, parseVariant, positive, unique, yaml } from "./core/parse.ts";
-import { nextReps, pendingCells, planMatrix, trialKey } from "./core/matrix.ts";
+import { trialKey } from "./core/matrix.ts";
 import type { RunSpec, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
 import { audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
@@ -30,16 +26,14 @@ function print(line: string) {
 const limits = providerLimits();
 let job: JobWriter | undefined;
 const help = `office-eval validate <suite> [--variants v1,v2] [--panel name]
-office-eval run --question id[,id...] --budget USD [--dry-run]
-office-eval questions [id] [--format md|json]
-office-eval run <suite> [--question id] --variants v1,v2 [--reps N] [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
-office-eval run --resume <run-id> [--case id] [--variant id] [--concurrency N] [--timeout S] [--dry-run]
-office-eval grade <run-id> --panel name [--process-ref path] [--seed N] [--dry-run]
+office-eval run [suite] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--timeout S] [--dry-run]
+office-eval run --resume <run-id> [--case id] [--variants id,...] [--budget USD] [--dry-run]
+office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
 Exit 4: budget_stopped. Completed work is retained. Preview the next increment before continuing.
-Exit 3: quota exhausted. Work for that provider stops. Only resume or regrade after owner approval.`;
+Exit 3: quota exhausted. New requests stop. Only resume or regrade after owner approval.`;
 const office = resolve(process.env.OFFICE_DIR || process.cwd());
 const root = join(office, "evals");
 const suiteDir = (suite: Id) => join(root, "suites", suite);
@@ -67,67 +61,31 @@ function panel(name: string | undefined, override?: string) {
     : value.processReference && join(root, value.processReference);
   return { value, reference: path ? readFileSync(path, "utf8") : "" };
 }
-function select<T extends { id: Id }>(values: Array<T>, name?: string) {
-  if (name === undefined) {
-    return values;
-  }
-  const found = values.find((v) => v.id === id(name));
-  if (!found) {
-    throw Error(`Unknown selection: ${name}`);
-  }
-  return [found];
-}
 async function run(
   storage: Store,
   runId: Id,
   spec: RunSpec,
-  options: {
-    resume?: string;
-    case?: string;
-    variant?: string;
-    concurrency?: string;
-    timeout?: string;
-    "dry-run"?: boolean;
-  },
-  meter?: { limit: ReturnType<typeof spendingLimit>; prices: Map<Id, number> },
+  limit: ReturnType<typeof spendingLimit>,
+  prices: Map<string, number | null>,
+  concurrency: number,
+  fresh: boolean,
 ) {
-  const concurrency = positive(Number(options.concurrency ?? 1), "concurrency");
-  const timeout = positive(Number(options.timeout ?? spec.timeout), "timeout");
-  const cases = select(spec.cases, options.case);
-  const variants = select(spec.variants, options.variant);
-  const cells = pendingCells(spec, options.resume ? storage.trials() : [], options);
-  if (options["dry-run"]) {
-    print(JSON.stringify(cells, null, 2));
-    return;
-  }
-  if (!options.resume) {
-    storage.create({ ...spec, cases, variants, cells });
-  }
-  job?.plan(
-    meter
-      ? { runId, suite: spec.suite }
-      : {
-          runId,
-          suite: spec.suite,
-          questions: spec.questions,
-          cells: cells.length,
-        },
-  );
+  const { cases, variants, cells, timeout } = spec;
   print(`Run ${runId}: ${cells.length} pending`);
   const suite = suiteDir(spec.suite);
   const queue = cells.values();
   async function worker() {
     for (const cell of queue) {
+      if (limits.stops.size) {
+        return;
+      }
       const key = trialKey(cell);
       const c = cases.find((c) => c.id === cell.caseId);
       const variant = variants.find((v) => v.id === cell.variantId);
       if (!c || !variant) {
         throw Error("Invalid matrix cell");
       }
-      if (limits.skip(variant.model)) {
-        continue;
-      }
-      meter?.limit.before(meter.prices.get(cell.variantId) ?? 0);
+      limit.before(prices.get(key) ?? null);
       const finish = job?.start({ case: c.id, model: variant.model, variant: variant.id });
       const start = performance.now();
       let outcome: TrialOutcome;
@@ -168,10 +126,10 @@ async function run(
       );
       print(`${key}: ${outcome.status}`);
       if (outcome.status === "completed") {
-        meter?.limit.record(outcome.metrics);
+        limit.record(outcome.metrics);
       } else {
         process.exitCode = 1;
-        if (meter) {
+        if (limit.capped || limits.stops.size) {
           return;
         }
       }
@@ -182,31 +140,92 @@ async function run(
   );
   for (const r of results) {
     if (r.status === "rejected") {
-      if (BudgetStop.is(r.reason)) {
+      if (fresh && BudgetStop.is(r.reason)) {
         storage.releaseUnstartedCells();
       }
       throw r.reason;
     }
   }
 }
-async function runIncrement(names: string, budget: number, dry: boolean) {
-  const ids = unique(names.split(",").map(id), (v) => v);
-  job?.plan({ questions: ids, budgetUsd: budget });
-  const { plan, suites } = increment(root, ids, budget);
+type Batch = {
+  spec: RunSpec;
+  existing?: Id;
+  prices: Map<string, number | null>;
+  estUsd: number | null;
+  panels: Array<
+    ReturnType<typeof panel> & {
+      charges: Array<{ judge: Id; usd: number; variants: Array<Id> }>;
+    }
+  >;
+  pending?: Array<PendingGrade & { usd: number | null }>;
+};
+async function execute(
+  batches: Array<Batch>,
+  budget: number | null,
+  dry: boolean,
+  concurrency: number,
+) {
+  const limit = spendingLimit(budget);
   job?.plan({
-    estimatedUsd: plan.estUsd,
-    cells: plan.cells,
-    votes: plan.groups.reduce((n, g) => n + g.judges.length, 0),
+    budgetUsd: budget,
+    questions: [...new Set(batches.flatMap((b) => b.spec.questions))],
+    cells: batches.reduce((n, b) => n + b.spec.cells.length, 0),
+    votes: batches.reduce(
+      (n, b) => n + (b.pending?.length ?? b.panels.reduce((m, p) => m + p.charges.length, 0)),
+      0,
+    ),
+    estimatedUsd: batches.some((b) => b.estUsd === null)
+      ? null
+      : batches.reduce((n, b) => n + (b.estUsd ?? 0), 0),
   });
+  if (dry) {
+    return;
+  }
+  for (const { spec, existing, prices, panels, pending, estUsd } of batches) {
+    if (estUsd !== 0) {
+      limit.before(estUsd);
+    }
+    const runId = existing ?? id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
+    const storage = store(root, runId);
+    job?.plan({ runId, suite: spec.suite });
+    if (!pending) {
+      if (!existing) {
+        storage.create(spec);
+      }
+      await run(storage, runId, spec, limit, prices, budget === null ? concurrency : 1, !existing);
+      if (limits.stops.size || process.exitCode) {
+        return;
+      }
+    }
+    for (const { value, reference, charges } of panels) {
+      job?.plan({ panel: value.id });
+      const requests =
+        pending ??
+        [
+          ...pendingGrades(office, storage, value, reference, 1, new Set(charges[0].variants)),
+        ].flatMap((item) => {
+          const charge = charges.find((j) => j.judge === item.plan.judge.id);
+          return charge ? [{ ...item, usd: charge.usd }] : [];
+        });
+      const count = await grade(office, storage, requests, spec.timeout, limits, limit, job);
+      print(`Recorded ${count} grades for ${value.id}`);
+      if (limits.stops.size) {
+        return;
+      }
+    }
+  }
+}
+function questionBatches(
+  suites: ReturnType<typeof questionInputs>,
+  work: ReturnType<typeof planner>,
+  timeout: number,
+) {
+  const plan = questionPlan(suites, work);
   print(JSON.stringify(plan, null, 2));
   if (plan.estUsd === null) {
     throw Error("Insufficient price history to budget a complete comparison.");
   }
-  if (!plan.cells) {
-    return;
-  }
-  const timeout = positive(Number(process.env.OFFICE_EVALS_DEFAULT_TIMEOUT ?? 600), "timeout");
-  const batches = plan.groups.map((group) => {
+  return plan.groups.map((group) => {
     const suite = suites.find((s) => s.questions[0].selector.suite === group.suite);
     const c = suite?.catalog.cases.find((c) => c.id === group.caseId);
     if (!suite || !c) {
@@ -233,48 +252,13 @@ async function runIncrement(names: string, budget: number, dry: boolean) {
       reps: 1,
       timeout,
     };
-    return { group, spec, panels };
-  });
-  if (dry) {
-    return;
-  }
-  const limit = spendingLimit(budget);
-  for (const { spec, group, panels } of batches) {
-    limit.before(group.estUsd);
-    const runId = id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
-    const storage = store(root, runId);
-    await run(
-      storage,
-      runId,
+    return {
       spec,
-      {},
-      { limit, prices: new Map(group.cells.map((c) => [c.variantId, c.subject.usd])) },
-    );
-    if (limits.stops.size || process.exitCode) {
-      return;
-    }
-    for (const { value, reference, charges } of panels) {
-      const count = await grade(
-        office,
-        storage,
-        value,
-        reference,
-        1,
-        timeout,
-        limits,
-        {
-          limit,
-          prices: new Map(charges.map((j) => [j.judge, j.usd])),
-          variants: new Set(charges[0].variants),
-        },
-        job,
-      );
-      print(`Recorded ${count} grades for ${value.id}`);
-      if (limits.stops.size) {
-        return;
-      }
-    }
-  }
+      panels,
+      prices: new Map(group.cells.map((c) => [trialKey(c), c.subject.usd])),
+      estUsd: group.estUsd,
+    };
+  });
 }
 async function main() {
   const {
@@ -294,7 +278,7 @@ async function main() {
       variants: { type: "string" },
       suite: { type: "string" },
       runs: { type: "string" },
-      variant: { type: "string" },
+      judges: { type: "string" },
       panel: { type: "string" },
       case: { type: "string" },
       reps: { type: "string" },
@@ -316,12 +300,10 @@ async function main() {
     questions: "format",
     validate: "variants panel",
     run:
-      o.budget !== undefined
-        ? "question budget dry-run"
-        : o.resume !== undefined
-          ? "resume case variant concurrency timeout dry-run"
-          : "question variants reps case variant concurrency timeout dry-run",
-    grade: "panel process-ref seed dry-run",
+      o.resume !== undefined
+        ? "resume case variants budget concurrency timeout dry-run"
+        : "question variants reps case judges budget concurrency timeout dry-run",
+    grade: "panel judges case variants budget process-ref seed dry-run",
     report: "panel format promote",
     audit: "suite runs format",
     serve: "host port base-path web-dir",
@@ -337,13 +319,10 @@ async function main() {
       command === "run"
     ) ||
     rest.length ||
-    (command !== "questions" &&
-      (command === "serve" ||
-      command === "audit" ||
-      o.resume !== undefined ||
-      o.budget !== undefined
-        ? target !== undefined
-        : !target))
+    (command === "run"
+      ? o.resume !== undefined && target !== undefined
+      : command !== "questions" &&
+        (command === "serve" || command === "audit" ? target !== undefined : !target))
   ) {
     throw Error(help);
   }
@@ -411,114 +390,176 @@ async function main() {
     print(body);
     return;
   }
-  if (o.budget !== undefined) {
-    if (!o.question || !/^\d+(?:\.\d+)?$/.test(o.budget)) {
-      throw Error("Expected --question and a positive decimal --budget");
-    }
-    return runIncrement(o.question, Number(o.budget), !!o["dry-run"]);
-  }
-  if (o.resume !== undefined) {
-    const runId = id(o.resume);
-    const storage = store(root, runId);
-    return run(storage, runId, storage.spec(), o);
-  }
+  const dry = !!o["dry-run"];
   const timeout = positive(
     Number(o.timeout ?? process.env.OFFICE_EVALS_DEFAULT_TIMEOUT ?? 600),
     "timeout",
   );
+  const concurrency = positive(Number(o.concurrency ?? 1), "concurrency");
+  const reps = o.reps === undefined ? undefined : positive(Number(o.reps), "reps");
+  const caseId = o.case === undefined ? undefined : id(o.case);
+  const selected = o.variants?.split(",").map(id);
+  const judges = o.judges === undefined ? undefined : unique(o.judges.split(","), (v) => v);
+  const direct = judges
+    ? parsePanel({
+        id: "selected",
+        judges: judges.map((model, i) => ({ id: `judge-${i + 1}`, model })),
+      })
+    : undefined;
+  const suites =
+    command === "run" && !o.resume
+      ? questionInputs(
+          root,
+          unique(o.question?.split(",").map(id) ?? [], (v) => v),
+          target ? id(target) : undefined,
+        )
+      : [];
+  const byQuestion = command === "run" && !o.resume && (suites.length > 0 || !target || !!judges);
+  if (o.budget !== undefined && !/^\d+(?:\.\d+)?$/.test(o.budget)) {
+    throw Error("Expected a positive USD budget");
+  }
+  const budget =
+    o.budget !== undefined
+      ? Number(o.budget)
+      : byQuestion || process.env.OFFICE_EVALS_INCREMENT_BUDGET !== undefined
+        ? Number(process.env.OFFICE_EVALS_INCREMENT_BUDGET ?? 2)
+        : null;
+  const work = planner(
+    command === "validate" ? [] : loadRuns(root, listRuns(root)),
+    command === "validate" ? {} : pricingContext().pricing,
+    budget,
+    {
+      caseId,
+      variants: selected,
+      judges,
+      reps,
+    },
+  );
+  if (byQuestion) {
+    if (!suites.length) {
+      throw Error("No matching questions");
+    }
+    return execute(questionBatches(suites, work, timeout), budget, dry, concurrency);
+  }
   if (command === "grade") {
-    const p = panel(o.panel, o["process-ref"]);
+    const runId = id(target),
+      storage = store(root, runId),
+      spec = storage.spec();
+    const p =
+      o.panel !== undefined
+        ? panel(o.panel, o["process-ref"])
+        : {
+            value: direct,
+            reference: o["process-ref"] ? readFileSync(resolve(o["process-ref"]), "utf8") : "",
+          };
+    if (!p.value) {
+      throw Error("Expected --judges or --panel");
+    }
     const seed = Number(o.seed ?? 1);
     if (!Number.isSafeInteger(seed)) {
       throw Error("Expected integer seed");
     }
-    if (o["dry-run"]) {
-      const storage = store(root, id(target));
-      const priceRequest = judgePrices(loadRuns(root, listRuns(root), storage.spec().suite));
-      print(
-        JSON.stringify(
-          [...pendingGrades(office, storage, p.value, p.reference, seed)].map(
-            ({ plan, c, bundle }) => ({
-              caseId: c.id,
-              judge: plan.judge,
-              seed: plan.seed,
-              candidates: bundle.candidates.length,
-              estimate: priceRequest(plan.judge.model, bundle.candidates.length) ?? null,
-              answerKeyVersion: plan.answerKeyVersion,
-            }),
-          ),
-        ),
-      );
-      return;
-    }
-    const storage = store(root, id(target));
-    const spec = storage.spec();
-    job?.plan({
-      runId: id(target),
-      panel: p.value.id,
-      suite: spec.suite,
-      questions: spec.questions,
-    });
-    print(
-      `Recorded ${await grade(office, storage, p.value, p.reference, seed, timeout, limits, undefined, job)} grades`,
+    const pending = work.requests(
+      spec.suite,
+      pendingGrades(
+        office,
+        storage,
+        p.value,
+        p.reference,
+        seed,
+        selected ? new Set(selected) : undefined,
+      ),
     );
-    return;
+    print(
+      JSON.stringify(
+        pending.map(({ plan, c, bundle, estimate }) => ({
+          caseId: c.id,
+          judge: plan.judge,
+          seed: plan.seed,
+          candidates: bundle.candidates.length,
+          estimate,
+          answerKeyVersion: plan.answerKeyVersion,
+        })),
+      ),
+    );
+    return execute(
+      [
+        {
+          spec: { ...spec, cells: [], timeout },
+          existing: runId,
+          pending,
+          prices: new Map(),
+          estUsd: work.total,
+          panels: [{ value: p.value, reference: p.reference, charges: [] }],
+        },
+      ],
+      budget,
+      dry,
+      concurrency,
+    );
   }
-  const suite = id(target);
-  const dir = suiteDir(suite);
-  const files = readdirSync(join(dir, "cases"))
-    .filter((f) => f.endsWith(".yaml"))
-    .sort();
-  if (!files.length) {
-    throw Error("Suite has no cases");
+  const existing = o.resume === undefined ? undefined : id(o.resume);
+  const saved = existing ? store(root, existing) : undefined;
+  function suiteSpec(): RunSpec {
+    const suite = id(target);
+    const dir = suiteDir(suite);
+    const cases = unique(
+      readdirSync(join(dir, "cases"))
+        .filter((f) => f.endsWith(".yaml"))
+        .sort()
+        .map((file) => load(join(dir, "cases", file), parseCase))
+        .filter((c) => work.task(c.id))
+        .map((c) => pinCase(office, dir, c)),
+      (c) => c.id,
+    );
+    if (!cases.length) {
+      throw Error("No matching cases");
+    }
+    const variants = unique(
+      (selected ?? []).map((name) => named("variants", name, parseVariant)),
+      (v) => v.id,
+    );
+    for (const v of variants) {
+      validateEnvironment(office, v.environment);
+    }
+    return { suite, cases, variants, questions: [], cells: [], timeout, reps: reps ?? 1 };
   }
-  const cases = unique(
-    files.map((file) => pinCase(office, dir, load(join(dir, "cases", file), parseCase))),
-    (c) => c.id,
-  );
-  const variants = unique(
-    o.variants === undefined
-      ? []
-      : o.variants.split(",").map((name) => named("variants", name, parseVariant)),
-    (v) => v.id,
-  );
-  for (const v of variants) {
-    validateEnvironment(office, v.environment);
-  }
+  const spec = saved?.spec() ?? suiteSpec();
   if (command === "validate") {
     if (o.panel !== undefined) {
       panel(o.panel);
     }
-    print(`Valid: ${cases.length} cases, ${variants.length} variants`);
+    print(`Valid: ${spec.cases.length} cases, ${spec.variants.length} variants`);
     return;
   }
-  if (!variants.length) {
+  if (!spec.variants.length) {
     throw Error("Expected --variants");
   }
-  const question = o.question === undefined ? undefined : id(o.question);
-  if (question) {
-    const [q] = questions(root, question);
-    if (
-      !q ||
-      q.references ||
-      q.selector.suite !== suite ||
-      select(variants, o.variant).some((v) => !matches(q, v)) ||
-      select(cases, o.case).some((c) => !includesCase(q, c))
-    ) {
-      throw Error("Unknown question or selection outside question");
+  const cells = work.matrix(spec, saved?.trials());
+  print(JSON.stringify(cells, null, 2));
+  if (!cells.length) {
+    if (!dry) {
+      print("0 pending");
     }
+    return;
   }
-  const runId = id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
-  const reps = positive(Number(o.reps ?? 1), "reps");
-  const next = nextReps(loadRuns(root, listRuns(root), suite));
-  const cells = planMatrix(select(cases, o.case), select(variants, o.variant), reps, []).map(
-    (c) => ({ ...c, rep: next(c.caseId, c.variantId) + c.rep - 1 }),
-  );
-  await run(
-    store(root, runId),
-    runId,
-    { questions: question ? [question] : [], cells, suite, cases, variants, reps, timeout },
-    o,
+  return execute(
+    [
+      {
+        spec: {
+          ...spec,
+          timeout: o.timeout ? timeout : spec.timeout,
+          cells: cells.map(({ caseId, variantId, rep }) => ({ caseId, variantId, rep })),
+        },
+        existing,
+        prices: new Map(cells.map((c) => [trialKey(c), c.subject?.usd ?? null])),
+        panels: [],
+        estUsd: work.total,
+      },
+    ],
+    budget,
+    dry,
+    concurrency,
   );
 }
 try {
@@ -527,10 +568,9 @@ try {
   process.stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
   process.exitCode = BudgetStop.is(error) ? 4 : 1;
 } finally {
-  for (const [provider, stop] of limits.stops) {
-    const unit = process.argv[2] === "grade" ? "votes" : "cells";
+  for (const [provider, model] of limits.stops) {
     process.stderr.write(
-      `Quota exhausted: provider ${provider}, model ${stop.model}; skipped ${stop.skipped} ${unit}. Await owner approval before resuming.\n`,
+      `Quota exhausted: provider ${provider}, model ${model}. New requests stopped. Await owner approval before resuming.\n`,
     );
     process.exitCode = 3;
   }

@@ -358,7 +358,7 @@ test("missing cases, reps, arms and historical votes are priced separately; abse
   expect(summary(evaluateQuestion(q, [], catalog)).gaps.estUsd).toBeNull();
 });
 
-test("CLI, prefixed API and SSE share questions; run tags and new blind grades round trip", async () => {
+test("CLI, prefixed API and SSE share questions; bootstrap trials and new blind grades round trip", async () => {
   const officeDir = mkdtempSync(join(tmpdir(), "questions-")),
     root = join(officeDir, "evals"),
     webDir = join(root, "web");
@@ -367,7 +367,7 @@ test("CLI, prefixed API and SSE share questions; run tags and new blind grades r
     mkdirSync(join(root, folder), { recursive: true });
   }
   const file = join(root, "questions/q.md");
-  writeFileSync(file, raw);
+
   for (const task of spec.cases) {
     writeFileSync(join(root, `suites/demo/cases/${task.id}.yaml`), JSON.stringify(task));
   }
@@ -427,10 +427,10 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     expect(
       cli("run", "demo", "--question", "missing", "--variants", "a", "--dry-run").exitCode,
     ).toBe(1);
-    expect(cli("run", "demo", "--question", "q", "--variants", "a,b").exitCode).toBe(0);
+    expect(cli("run", "demo", "--variants", "a,b").exitCode).toBe(0);
     const runId = id(listRuns(root)[0]);
     const storage = store(root, runId);
-    expect(storage.spec().questions).toEqual([id("q")]);
+    writeFileSync(file, raw);
     expect(cli("grade", runId, "--panel", "p").exitCode).toBe(0);
     expect(storage.grades().flatMap((g) => g.scores)).toHaveLength(4);
     const before = readFileSync(storage.path("run.json"), "utf8");

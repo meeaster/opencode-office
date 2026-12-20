@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quotaSignal } from "../src/adapters/opencode.ts";
-import { providerLimits } from "../src/core/quota.ts";
+
 import { listJobs, listRuns, store, loadRuns } from "../src/adapters/store.ts";
 import { planMatrix } from "../src/core/matrix.ts";
 import { id, parseTrial, parseGrade } from "../src/core/parse.ts";
@@ -62,12 +62,7 @@ test("OpenCode terminal errors and scheduled retries carry quota signals; normal
   expect(quotaSignal("stderr", "Parsed 429 bytes in 402 ms")).toBeUndefined();
 });
 
-test("planning stops the affected provider only; resume keeps recorded failures and reopens quota cells", () => {
-  const limits = providerLimits();
-  limits.block("demo/a#low");
-  expect(limits.skip("demo/b#high")).toBe(true);
-  expect(limits.skip("other/a#low")).toBe(false);
-  expect(providerLimits().skip("demo/a#low")).toBe(false);
+test("matrix preserves recorded failures and leaves quota cells pending", () => {
   const cases = [{ id: id("task") }],
     variants = [{ id: id("v") }];
   const [first, second, third] = planMatrix(cases, variants, 3, []);
@@ -184,7 +179,7 @@ if(model.startsWith("limited/") && mode==="retry"){
     return { code: child.exitCode, err: child.stderr.toString(), out: child.stdout.toString() };
   }
   function calls() {
-    const result = readFileSync(log, "utf8").trim().split("\n");
+    const result = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
     writeFileSync(log, "");
     return result;
   }
@@ -207,13 +202,13 @@ async function reports(
   expect(await auditResponse.json()).toMatchObject({ ops: { ...expected, failureRate: 0 } });
 }
 
-test("run interrupts a pending retry, preserves independent work, records quota and resumes only pending cells", async () => {
+test("run interrupts a pending retry, stops dispatch, records quota and keeps held providers out of resume", async () => {
   const f = fixture();
   f.fake("retry");
   const result = f.cli("run", "demo", "--variants", "a,b,c");
   expect(result.code).toBe(3);
-  expect(result.err).toContain("provider limited, model limited/a#low; skipped 3 cells");
-  expect(f.calls()).toEqual(["limited/a#low", "independent/c", "independent/c"]);
+  expect(result.err).toContain("provider limited, model limited/a#low");
+  expect(f.calls()).toEqual(["limited/a#low"]);
   const run = f.runId(),
     s = store(f.root, run);
   const report = aggregateRun(s.trials(), s.checks(), s.grades());
@@ -229,11 +224,11 @@ test("run interrupts a pending retry, preserves independent work, records quota 
   });
   f.fake("ok");
   expect(f.cli("run", "--resume", run).code).toBe(0);
-  expect(f.calls()).toEqual(["limited/a#low", "limited/b", "limited/a#low", "limited/b"]);
-  expect(s.trials().filter((t) => t.outcome.status === "completed")).toHaveLength(6);
+  expect(f.calls()).toEqual(["independent/c", "independent/c"]);
+  expect(s.trials().filter((t) => t.outcome.status === "completed")).toHaveLength(2);
 });
 
-test("judge stderr quota marks a whole bundle without scores; same seed replaces it and preserves other votes", async () => {
+test("judge stderr quota marks a whole bundle without scores; explicit grading skips the held provider", async () => {
   const f = fixture();
   f.fake("ok");
   expect(f.cli("run", "demo", "--variants", "a,c").code).toBe(0);
@@ -249,30 +244,34 @@ test("judge stderr quota marks a whole bundle without scores; same seed replaces
     runIds: [run],
     panel: "p",
     state: "quota_exhausted",
-    votes: { planned: 6, done: 2, running: [] },
+    votes: { planned: 6, done: 0, running: [] },
   });
-  expect(result.err).toContain("provider limited, model limited/judge; skipped 6 votes");
-  expect(f.calls()).toEqual(["limited/judge", "independent/judge", "independent/judge"]);
+  expect(result.err).toContain("provider limited, model limited/judge");
+  expect(f.calls()).toEqual(["limited/judge"]);
   const grades = s.grades();
-  expect(grades).toHaveLength(3);
+  expect(grades).toHaveLength(1);
   expect(grades.find((g) => g.status === "quota_exhausted")).toMatchObject({
     provider: "limited",
     message: "HTTP 402",
     scores: [],
   });
-  expect(audit(loadRuns(f.root, [run])).judges).toMatchObject([
-    { model: "independent/judge", votes: 4 },
-  ]);
+  expect(audit(loadRuns(f.root, [run])).judges).toEqual([]);
   await reports(f.root, run, {
     quotaExhausted: 0,
     quotaExhaustedGrades: 1,
     quotaExhaustedVotes: 2,
   });
   f.fake("ok");
-  expect(f.cli(...args).code).toBe(0);
-  expect(f.calls()).toEqual(["limited/judge", "limited/other", "limited/judge", "limited/other"]);
-  expect(s.grades()).toHaveLength(6);
-  expect(s.grades().flatMap((g) => g.scores)).toHaveLength(12);
+  const selected = ["grade", run, "--judges", "limited/judge,independent/judge"];
+  const preview = JSON.parse(f.cli(...selected, "--dry-run").out);
+  expect(preview).toMatchObject([
+    { judge: { model: "independent/judge" } },
+    { judge: { model: "independent/judge" } },
+  ]);
+  expect(f.cli(...selected).code).toBe(0);
+  expect(f.calls()).toEqual(["independent/judge", "independent/judge"]);
+  expect(s.grades()).toHaveLength(3);
+  expect(s.grades().flatMap((g) => g.scores)).toHaveLength(4);
   expect(f.cli(...args).out).toContain("Recorded 0 grades");
 });
 

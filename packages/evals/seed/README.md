@@ -46,19 +46,29 @@ office-eval report RUN_ID --panel default
 office-eval report RUN_ID --format md --promote
 ```
 
-`--case` and `--variant` narrow a run. Resume skips completed trials,
-failures and timeouts. Exit 3 means quota exhausted (including HTTP 402/429).
-New work for that provider stops; other planned providers and in-flight work
-can finish. Stop and ask the owner. Never automatically retry, substitute
-another model or fall back to a paid API. Once approved, use the same
-`run --resume` or `grade` inputs to pick up quota-blocked and unstarted work.
-Budget planning excludes providers whose latest recorded success or quota
+The planner applies `--case`, `--variants`, `--judges`, `--question` and
+`--budget` together. With no question ID it considers all questions in
+scope (optionally restricted by suite). An explicit variant list defaults
+to one new repetition per selected case and variant. Use `--reps` to
+raise that limit within the question's remaining needs. Question runs
+include grading. A suite with no registered questions can bootstrap
+review prices with a standalone matrix and grade it separately.
+
+```sh
+office-eval run --question first --case small --variants alternative --budget 0.60 --dry-run
+office-eval grade RUN_ID --judges 'provider/a#medium,provider/b#high' --budget 1 --dry-run
+```
+
+Judges use exact model IDs including effort. On a question or named panel,
+the list narrows its members. Without a panel, grade uses the listed models
+with default agents. Resume skips completed trials, failures and timeouts.
+All plans exclude providers whose latest recorded success or quota
 outcome is a quota stop, across all suites. Completed votes remain evidence.
-A later successful evaluation from the provider clears the planning hold.
-Direct `grade --dry-run` lists missing judges even during a hold because
-direct grading is also the explicit retry path. Check the plan before retrying.
-A successful retry replaces the quota marker; a judge request can cover
-several votes. Run only one writer per run ID. Start a new
+Exit 3 means quota exhausted (including HTTP 402/429). Stop and ask the
+owner. Never automatically retry, substitute another model or fall back
+to a paid API. A later recorded success clears a hold; selecting a model
+explicitly cannot clear it. A judge request can cover several votes.
+Run only one writer per run ID. Start a new
 run after changing inputs. Case and variant definitions and resolved commits
 are saved; keep packet files, checks, instructions and skills unchanged between
 attempts. `grade --dry-run` lists pending judges without model calls. Grading skips matching votes across panels. Use a new seed for another round. The process reference is relative to `evals/`;
@@ -257,8 +267,11 @@ and scales the rest by candidate count relative to the observed mean.
 Effort uplifts compare matching bundles. Per-vote costs in reports allocate
 actual charges and are not used as request prices. Unknown prices block a group. The CLI checks
 remaining funds before each request and stops on incomplete usage, overspend
-or quota. A single request can exceed its estimate. Resume and grade commands
-are separate operations outside this budget. New runs reserve rep numbers
+or quota. A single request can exceed its estimate. Each invocation has its own meter.
+Question plans default to $2. Set `OFFICE_EVALS_INCREMENT_BUDGET` to set
+a default for all commands. Without a default or explicit cap, standalone
+matrices, resume and grade record spend and allow unknown prices. With a
+cap they require estimates and check actual spend before the next request. New runs reserve rep numbers
 across the suite. Set `OFFICE_EVALS_INCREMENT_BUDGET` for the question
 detail preview (default 2 USD).
 
@@ -322,7 +335,7 @@ run keeps one job across its runs and grading phases. A cell is one subject
 trial; a vote in job progress is one judge request for a case, which can
 score several candidates. Only successful work increments `done`. Spending
 includes recorded API charges and subscription API equivalents; missing
-usage cannot be counted. Budget and estimate are null outside budgeted runs.
+usage cannot be counted. A null budget means uncapped; a null estimate means pricing is incomplete.
 
 The CLI publishes progress atomically at each transition and every ten seconds
 while active. A job ends as `completed`, `failed`, `budget_stopped` or `quota_exhausted`.

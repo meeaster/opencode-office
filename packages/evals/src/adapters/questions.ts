@@ -33,14 +33,16 @@ function inputs(root: string, selected: Array<Question>) {
     catalog: { variants, panels, cases: suiteCases(root, suite) },
   }));
 }
-export function increment(root: string, ids: Array<Id>, budget: number) {
-  const selected = ids.map((key) => {
-    const [q] = questions(root, key);
-    if (!q) {
-      throw new InputError(`Unknown question: ${key}`);
-    }
-    return q;
-  });
+export function questionInputs(root: string, ids: Array<Id>, suite?: Id) {
+  const selected = !ids.length
+    ? questions(root).filter((q) => !suite || q.selector.suite === suite)
+    : ids.map((key) => {
+        const [q] = questions(root, key);
+        if (!q || (suite && q.selector.suite !== suite)) {
+          throw new InputError(`Unknown question: ${key}`);
+        }
+        return q;
+      });
   const suites = inputs(root, selected);
   for (const { catalog, questions: group } of suites) {
     for (const q of group) {
@@ -59,13 +61,7 @@ export function increment(root: string, ids: Array<Id>, budget: number) {
       }
     }
   }
-  const plan = planIncrement(
-    suites,
-    loadRuns(root, listRuns(root)),
-    pricingContext().pricing,
-    budget,
-  );
-  return { plan, suites };
+  return suites;
 }
 export type QuestionCache = Map<
   Id,
