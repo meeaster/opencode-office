@@ -1,7 +1,8 @@
+import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { expect, test } from "bun:test";
 import {
   parsePairResponse,
-  previousPairKeys,
+  pairVotes,
   comparisonPlan,
   comparisonPrompt,
   link,
@@ -49,7 +50,7 @@ test("prefer shared runs, pair each repetition once, never cross changes", () =>
 });
 test("pair identity covers run, draw, judge, process and order; prompt contains only blinded evidence", () => {
   const plan = comparisonPlan(pair, judge, id("panel"), "reference", 1);
-  expect(new Set([...previousPairKeys(pair, plan), pairKey(plan)]).size).toBe(4);
+
   const prompt = comparisonPrompt(pair, plan, (r) => ({
     output: r === pair.left ? "alpha" : "beta",
   }));
@@ -129,4 +130,35 @@ test("flat pair responses normalize unsupported findings and reject malformed fi
   ]) {
     expect(() => parsePairResponse({ ...reply, ...bad })).toThrow();
   }
+});
+
+test("paid pairs stay together; only latest eligible draw counts", () => {
+  const plan = comparisonPlan(pair, judge, id("panel"), "ref", 1);
+  const record = {
+    ...plan,
+    status: "completed" as const,
+    voteId: "one",
+    createdAt: 1,
+    sessionId: "s",
+    metrics: summarizeSessionTree([], {}),
+    wallMs: 1,
+    result: pairVerdict({
+      preference: "none",
+      reasons: "tied",
+      differences: [],
+      falseAlarmIndexes: [],
+      whatsDifferent: "similar",
+    }),
+  };
+  const history = [
+    record,
+    { ...record, createdAt: 3, voteId: "two" },
+    { ...record, createdAt: 4, processRef: "changed" },
+    { ...record, createdAt: 5, promptVersion: "old" },
+    { ...record, createdAt: 6, metrics: { ...record.metrics, toolCalls: 1 } },
+  ];
+  expect(matchPairs([pair.left, row("other", "left", 2)], [pair.right], history)).toEqual([pair]);
+  expect(pairVotes(pair, [judge], plan.panel, "ref", history).map((v) => v.voteId)).toEqual([
+    "two",
+  ]);
 });

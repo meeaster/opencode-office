@@ -7,14 +7,19 @@ import { trackRoom, roomReport } from "./adapters/room.ts";
 import { ReserveStop } from "./core/room.ts";
 let tracker: Awaited<ReturnType<typeof trackRoom>> | undefined;
 let plannedStops: Set<string> | undefined;
-import { previousPairKeys, comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
+import { pairVotes, comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
 import { matchups } from "./core/quality.ts";
 import { select } from "./core/questions.ts";
 import { pricingContext } from "./adapters/pricing.ts";
 import type { PendingGrade } from "./adapters/judges.ts";
 import { BudgetStop, spendingLimit } from "./core/budget.ts";
 import { planner, questionPlan } from "./core/increment.ts";
-import { questionInputs, questionDetails, recordDecision } from "./adapters/questions.ts";
+import {
+  reportRun,
+  questionInputs,
+  questionDetails,
+  recordDecision,
+} from "./adapters/questions.ts";
 import { formatQuestions, summary as questionSummary } from "./core/questions.ts";
 import { providerOf, providerLimits } from "./core/quota.ts";
 import { readFileSync, readdirSync } from "node:fs";
@@ -436,7 +441,7 @@ function questionBatches(
     const spec: RunSpec = {
       eval: group.eval,
       questions: [...new Set(group.cells.flatMap((c) => c.questions))],
-      cases: [pinCase(office, evalDir(group.eval), c)],
+      cases: [c],
       variants,
       cells: group.cells.map(({ caseId, variantId, rep }) => ({ caseId, variantId, rep })),
       reps: 1,
@@ -609,14 +614,8 @@ async function main() {
   }
   if (command === "report") {
     const storage = store(root, id(target));
-    const [snapshot] = loadRuns(root, [id(target)]);
-    const report = aggregateRun(
-      snapshot.trials,
-      snapshot.checks,
-      snapshot.grades,
-      o.panel === undefined ? undefined : id(o.panel),
-      snapshot.panels,
-    );
+    const snapshot = reportRun(root, id(target));
+    const report = aggregateRun(snapshot, o.panel === undefined ? undefined : id(o.panel));
     const body = format === "md" ? formatMarkdownReport(report) : formatJsonReport(report);
     if (o.promote) {
       storage.promote(format, body + "\n");
@@ -691,12 +690,8 @@ async function main() {
     if (!Number.isSafeInteger(draw)) {
       throw Error("Expected integer seed");
     }
-    const seen = new Set(
-      history
-        .flatMap((r) => r.pairs ?? [])
-        .filter((p) => p.status === "completed")
-        .map(pairKey),
-    );
+    const records = history.flatMap((r) => r.pairs ?? []);
+    const seen = new Set<string>();
     const only = o["only-keys"] === undefined ? undefined : new Set(o["only-keys"].split(","));
     const blockedKeys: Array<string> = [];
     const permutations = history.flatMap((r) => [
@@ -716,7 +711,7 @@ async function main() {
         if (!q.quality) {
           throw Error("Expected a preference question");
         }
-        const groups = matchups(q, select(q, history, catalog), catalog);
+        const groups = matchups(q, select(q, history, catalog), catalog, records);
         for (const { rule, panel: value, reference, pairs } of groups) {
           for (const { pair, judges: members } of pairs) {
             const { left, right } = pair;
@@ -726,6 +721,7 @@ async function main() {
             ) {
               continue;
             }
+            const completed = pairVotes(pair, members, value.id, reference, records);
             const planned = members
               .filter((j) => !judges || judges.includes(j.model))
               .flatMap((judge) => {
@@ -734,7 +730,12 @@ async function main() {
                 if (
                   skip.delete(key) ||
                   seen.has(key) ||
-                  previousPairKeys(pair, plan).some((previous) => seen.has(previous)) ||
+                  completed.some(
+                    (v) =>
+                      v.draw === draw &&
+                      v.judge.model === judge.model &&
+                      v.judge.agent === judge.agent,
+                  ) ||
                   (only && !only.has(key))
                 ) {
                   return [];

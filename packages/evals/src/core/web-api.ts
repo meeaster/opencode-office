@@ -172,7 +172,7 @@ function routes(
     if (selectedPanel && !availablePanels.includes(selectedPanel)) {
       return error("Panel not found", 404);
     }
-    const report = aggregateRun(run.trials, run.checks, run.grades, selectedPanel, run.panels);
+    const report = aggregateRun(run, selectedPanel);
     return json({
       runId,
       eval: run.spec.eval,

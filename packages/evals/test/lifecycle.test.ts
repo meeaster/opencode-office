@@ -110,7 +110,7 @@ if(process.argv[2]==="run"){
         const home = await Promise.race([
           started.promise,
           child.exited.then(async () => {
-            throw Error(await child.stderr.text());
+            throw Error(await new Response(child.stderr).text());
           }),
         ]);
         const dir = kind === "review" ? home : join(home, "..");

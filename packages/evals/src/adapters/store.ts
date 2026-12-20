@@ -176,7 +176,12 @@ export function store(root: string, run: Id) {
     },
     pairs: () => records("pairs", parsePair),
     savePair(record: PairRecord) {
-      save("pairs/" + pairKey(record), parsePair(record));
+      const key = pairKey(record);
+      const path = join(dir, "pairs", key + ".json");
+      const repeat =
+        existsSync(path) &&
+        parsePair(JSON.parse(readFileSync(path, "utf8"))).status === "completed";
+      save("pairs/" + key + (repeat ? "-" + crypto.randomUUID() : ""), parsePair(record));
     },
     grades: () => records("grades", parseGrade),
     artifact(key: string, kind: "output" | "diff", body: string) {

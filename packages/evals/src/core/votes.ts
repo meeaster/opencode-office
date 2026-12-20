@@ -1,4 +1,12 @@
-import type { GradeRecord, Judge, Panel, Id, Score } from "./types.ts";
+import type {
+  GradePlan,
+  GradeRecord,
+  SessionTreeMetrics,
+  Judge,
+  Panel,
+  Id,
+  Score,
+} from "./types.ts";
 
 export function judgeKey(j: Judge) {
   return JSON.stringify([j.model, j.agent]);
@@ -56,4 +64,31 @@ export function findingsByJudge(
     const rows = group.map((v) => values(v.score)).filter((a) => a.length);
     return rows[0]?.map((_, i) => average(rows.map((a) => a[i]))) ?? [];
   });
+}
+
+type Recorded = GradePlan & {
+  status: string;
+  metrics?: SessionTreeMetrics | null;
+  createdAt?: number | null;
+};
+export function exclusion(
+  record: Recorded,
+  target: Pick<GradePlan, "judge" | "answerKeyVersion" | "promptVersion" | "processRef">,
+) {
+  if (record.status !== "completed") return "not-completed";
+  if (record.metrics?.toolCalls) return "judge-used-tools";
+  if (judgeKey(record.judge) !== judgeKey(target.judge)) return "judge";
+  if (record.answerKeyVersion !== target.answerKeyVersion) return "answer-key";
+  if (record.promptVersion !== target.promptVersion) return "prompt";
+  if (record.processRef !== target.processRef) return "process";
+}
+export function latestVotes<T>(items: ReadonlyArray<T>, record: (item: T) => Recorded) {
+  const latest = new Map<string, T>();
+  for (const item of items) {
+    const vote = record(item);
+    const key = JSON.stringify([judgeKey(vote.judge), vote.draw]);
+    const old = latest.get(key);
+    if (!old || (record(old).createdAt ?? 0) <= (vote.createdAt ?? 0)) latest.set(key, item);
+  }
+  return [...latest.values()];
 }

@@ -1,16 +1,20 @@
-import { previousPairKeys, comparisonPlan, link, matchPairs, pairKey } from "./pairs.ts";
+import { pairVotes, link, matchPairs } from "./pairs.ts";
 import type { PairRecord } from "./pairs.ts";
 import { sampler } from "./confidence.ts";
 import { judgeKey } from "./votes.ts";
 import { family } from "./audit.ts";
-import { exhaustedProviders, providerOf } from "./quota.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
 import type { Catalog, Row } from "./questions.ts";
 import type { Id } from "./types.ts";
 import { InputError } from "./parse.ts";
 
-export function matchups(q: Question, rows: Array<Row>, catalog: Catalog) {
+export function matchups(
+  q: Question,
+  rows: Array<Row>,
+  catalog: Catalog,
+  history: ReadonlyArray<PairRecord> = [],
+) {
   const quality = q.quality;
   if (!quality) {
     return [];
@@ -32,7 +36,7 @@ export function matchups(q: Question, rows: Array<Row>, catalog: Catalog) {
         (r) =>
           r.key === key && (rule.kind !== "preference" || !rule.model || rule.model === r.model),
       );
-    const pairs = matchPairs(side(rule.arm), side(rule.against)).map((pair) => {
+    const pairs = matchPairs(side(rule.arm), side(rule.against), history).map((pair) => {
       const judges = [
         ...new Map(
           panel.judges
@@ -182,28 +186,15 @@ export function qualityEvidence(
   if (!config) {
     return null;
   }
-  const blocked = exhaustedProviders(runs);
   const records = runs.flatMap((r) => r.pairs ?? []).filter((p) => p.status === "completed");
-  const groups = matchups(q, rows, catalog).map(({ rule, panel, reference, pairs }) => {
+  const groups = matchups(q, rows, catalog, records).map(({ rule, panel, reference, pairs }) => {
     const evidence = pairs.map(({ pair, judges }) => {
       const left = link(pair.left),
         right = link(pair.right);
-      const votes = records
-        .values()
-        .filter((record) => {
-          if (!judges.some((j) => judgeKey(j) === judgeKey(record.judge))) {
-            return false;
-          }
-          const plan = comparisonPlan(pair, record.judge, panel.id, reference, record.draw, [
-            record,
-          ]);
-          const key = pairKey(record);
-          return key === pairKey(plan) || previousPairKeys(pair, plan).includes(key);
-        })
-        .map((record) => unblind(record, left))
-        .toArray();
-      const required = judges.filter((j) => !blocked.has(providerOf(j.model)));
-      const missing = required.filter((j) => !votes.some((v) => judgeKey(v.judge) === judgeKey(j)));
+      const votes = pairVotes(pair, judges, panel.id, reference, records).map((record) =>
+        unblind(record, left),
+      );
+      const missing = judges.filter((j) => !votes.some((v) => judgeKey(v.judge) === judgeKey(j)));
       return {
         caseId: pair.left.task.id,
         left,

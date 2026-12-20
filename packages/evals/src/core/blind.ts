@@ -1,4 +1,4 @@
-import { judgeKey } from "./votes.ts";
+import { exclusion, judgeKey } from "./votes.ts";
 import type { Expectation, Rubric, GradePlan, GradeRecord, Panel } from "./types.ts";
 function blindKey(expect?: Expectation): Expectation | undefined {
   if (!expect) {
@@ -25,9 +25,6 @@ export const creditRule =
 const ordinary = "ordinary-v2:" + creditRule;
 export function judgeRevision(revision: string) {
   return "judge-no-tools-v1:" + revision;
-}
-export function previousOrdinaryVersions(rubric?: Rubric) {
-  return [promptVersion(rubric, ordinary), promptVersion(rubric, "v1")];
 }
 export function promptVersion(rubric?: Rubric, revision = judgeRevision(ordinary)) {
   return new Bun.CryptoHasher("sha256")
@@ -93,15 +90,25 @@ export function* planGrades(
   expect?: Expectation,
 ) {
   const seen = new Set<string>();
-  const completed = new Set(
-    history.flatMap((g) => (g.status === "completed" ? [gradeKey(g)] : [])),
-  );
-  const keys = JSON.stringify(candidates.map((c) => c.trialKey).sort());
   for (const judge of panel.judges) {
+    const target = {
+      judge,
+      processRef,
+      answerKeyVersion: answerKeyVersion(expect),
+      promptVersion: promptVersion(rubric),
+    };
+    const done = new Set(
+      history.flatMap((g) =>
+        g.draw === seed && !exclusion(g, target) ? g.scores.map((score) => score.trialKey) : [],
+      ),
+    );
+    const pending = candidates.filter((c) => !done.has(c.trialKey));
+    if (!pending.length) continue;
+    const keys = JSON.stringify(pending.map((c) => c.trialKey).sort());
     // Replays use the recorded permutation, including on a corrected answer key.
     const recorded = history.find(
       (g) =>
-        g.judge.model === judge.model &&
+        judgeKey(g.judge) === judgeKey(judge) &&
         g.draw === seed &&
         JSON.stringify(Object.values(g.unblind).sort()) === keys,
     );
@@ -111,29 +118,19 @@ export function* planGrades(
     }
     seen.add(judgeKey(judge));
     const { bundle, unblind } = buildBlindBundles(
-      candidates,
+      pending,
       rubric,
       processRef,
       effectiveSeed,
       expect,
     );
     const plan = {
+      ...target,
       draw: seed,
-      answerKeyVersion: answerKeyVersion(expect),
-      promptVersion: promptVersion(rubric),
       panel: panel.id,
-      judge,
       seed: effectiveSeed,
-      processRef,
       unblind,
     };
-    if (
-      !completed.has(gradeKey(plan)) &&
-      !previousOrdinaryVersions(rubric).some((version) =>
-        completed.has(gradeKey({ ...plan, promptVersion: version })),
-      )
-    ) {
-      yield { plan, bundle };
-    }
+    yield { plan, bundle };
   }
 }

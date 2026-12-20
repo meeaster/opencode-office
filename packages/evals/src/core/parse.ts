@@ -263,8 +263,12 @@ export function parseCase(value: unknown): Case {
       (w) => w.repo.slice(w.repo.lastIndexOf("/") + 1),
     ),
     packets: list(c.packets === undefined ? [] : c.packets, (v) => {
-      const p = object(v, "from to");
-      return { from: path(p.from), to: path(p.to) };
+      const p = object(v, "from to sha256");
+      return {
+        from: path(p.from),
+        to: path(p.to),
+        sha256: p.sha256 === undefined ? undefined : text(p.sha256, "packet digest"),
+      };
     }),
     checks: named(c.checks === undefined ? [] : c.checks, (v) => {
       const h = object(v, "id command timeoutSeconds");
@@ -332,6 +336,8 @@ export function parseSpec(value: unknown): RunSpec {
   const s = object(value, "cases variants eval timeout reps questions cells");
   const cases = named(s.cases, parseCase),
     variants = named(s.variants, parseVariant);
+  if (cases.some((c) => c.packets.some((p) => !p.sha256 || !/^[a-f0-9]{64}$/.test(p.sha256))))
+    fail("Expected pinned packet digest");
   const cells = unique(
     list(s.cells, (v) => {
       const cell = object(v, "caseId variantId rep");

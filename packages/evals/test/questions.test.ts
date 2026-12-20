@@ -903,6 +903,7 @@ test("cross-family excludes self grades from score and findings, keeps costs and
       ...g,
       status: "completed" as const,
       panel: id("old"),
+      draw: 2,
       scores: g.scores.map((score) => ({
         ...score,
         score: 4,
@@ -1020,4 +1021,36 @@ test("routine review quality survives partial and expensive pricing; value stays
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("all-judge questions ignore empty rows, stale revisions and duplicate draws", () => {
+  const q = parseQuestion(documentFor([compare]));
+  const r = run();
+  const [first, second] = r.grades;
+  const partial = evaluateQuestion(
+    q,
+    [
+      {
+        ...r,
+        grades: [
+          first,
+          first,
+          { ...second, processRef: "other" },
+          { ...second, promptVersion: "old" },
+          { ...second, metrics: { ...metrics(1), toolCalls: 1 } },
+        ],
+      },
+    ],
+    catalog,
+  );
+  expect(partial.criteria[0]).toMatchObject({
+    result: "insufficient",
+    confidence: { coverage: 50, stability: 100 },
+  });
+  expect(partial.arms[0].eligibleVotes).toBe(1);
+  const changed = {
+    ...catalog,
+    cases: catalog.cases.map((c) => ({ ...c, source: "different commit" })),
+  };
+  expect(evaluateQuestion(q, [r], changed).confidence.value).toBe(0);
 });

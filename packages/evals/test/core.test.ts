@@ -93,14 +93,15 @@ test("tree counts each session once, prices reasoning as output, flags unknown p
 });
 test("report distinguishes timeouts and failures and includes counts and variance", () => {
   const [one, two] = planMatrix([task], [variant], 2, []);
-  const report = aggregateRun(
-    [
+  const report = aggregateRun({
+    spec: { cases: [task] },
+    trials: [
       { ...one, outcome: { status: "timed_out", wallMs: 1000 } },
       { ...two, outcome: { status: "failed", wallMs: 20, reason: "process_exit", exitCode: 2 } },
     ],
-    [],
-    [],
-  );
+    checks: [],
+    grades: [],
+  });
   expect(report.variants[0]).toMatchObject({
     failed: 1,
     timedOut: 1,
@@ -128,8 +129,8 @@ test("panel filtering separates votes and leaves the trial denominator unchanged
   ];
   const vote = (panel: string, judge: string, score: number) => ({
     status: "completed" as const,
-    draw: 1,
-    promptVersion: promptVersion(undefined),
+    draw: panel === "first" ? 1 : 2,
+    promptVersion: promptVersion(task.rubric),
     answerKeyVersion: answerKeyVersion(undefined),
     sessionId: null,
     wallMs: null,
@@ -153,11 +154,14 @@ test("panel filtering separates votes and leaves the trial denominator unchanged
     ],
   });
   const grades = [vote("first", "j", 10), vote("second", "j", 2), vote("second", "k", 4)];
-  const report = aggregateRun(trials, [], grades);
+  const report = aggregateRun({ trials, checks: [], grades, spec: { cases: [task] } });
   expect(report.variants[0].scoresByPanel.map((p) => p.score?.mean)).toEqual([6, 5]);
   expect(formatMarkdownReport(report)).toContain("## Panel: first");
   expect(formatMarkdownReport(report)).toContain("## Panel: second");
-  const filtered = aggregateRun(trials, [], grades, id("second"));
+  const filtered = aggregateRun(
+    { trials, checks: [], grades, spec: { cases: [task] } },
+    id("second"),
+  );
   expect(filtered.variants[0]).toMatchObject({
     attempts: 1,
     scoresByPanel: [{ score: { mean: 5, n: 2 } }],
@@ -167,7 +171,9 @@ test("panel filtering separates votes and leaves the trial denominator unchanged
     panels: ["second"],
     grades,
   });
-  expect(() => aggregateRun(trials, [], grades, id("missing"))).toThrow("No grades");
+  expect(() =>
+    aggregateRun({ trials, checks: [], grades, spec: { cases: [task] } }, id("missing")),
+  ).toThrow("No grades");
 });
 
 test("grade identity ignores names but binds the judge, ordered candidates, process, prompt and key", () => {
@@ -188,13 +194,28 @@ test("grade identity ignores names but binds the judge, ordered candidates, proc
     sessionId: "s",
     wallMs: 10,
     metrics: summarizeSessionTree([], {}),
-    scores: [],
+    scores: candidates.map(({ trialKey }) => ({
+      trialKey,
+      score: 8,
+      reason: "ok",
+      voteId: trialKey,
+      defects: [],
+      falseAlarms: [],
+    })),
   };
   const previous = { ...done, promptVersion: promptVersion(rubric, "v1") };
   expect(gradeKey(previous)).not.toBe(key);
   expect([
     ...planGrades(candidates, rubric, panel, "reference", 1, [previous], { kind: "clean" }),
-  ]).toEqual([]);
+  ]).toHaveLength(1);
+  for (const stale of [
+    { ...done, processRef: "old" },
+    { ...done, metrics: { ...done.metrics, toolCalls: 1 } },
+  ]) {
+    expect([
+      ...planGrades(candidates, rubric, panel, "reference", 1, [stale], { kind: "clean" }),
+    ]).toHaveLength(1);
+  }
   expect(plan.seed).toBe(shuffleSeed(judges[0].model, 1));
   expect(plan.seed).not.toBe(shuffleSeed("provider/model#medium", 1));
   const frozen = buildBlindBundles(candidates, rubric, "reference", 12, { kind: "clean" });

@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { audit, formatAuditJson, formatAuditMarkdown } from "../src/core/audit.ts";
+import { family, audit, formatAuditJson, formatAuditMarkdown } from "../src/core/audit.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { id, parseCase, parseVariant } from "../src/core/parse.ts";
@@ -365,4 +365,10 @@ test("judge tendencies unblind reversed sides, separate key versions and require
     audit([{ ...run, grades: [{ ...g, scores, answerKeyVersion: "stale" }] }]).judges[0].tendencies
       .unknownDefects,
   ).toBe(2);
+});
+
+test("family follows model vendors across shared gateways", () => {
+  expect(family("opencode-go/glm-5.4#high")).toBe(family("zai/glm-5.4"));
+  expect(family("opencode-go/deepseek-v4")).not.toBe(family("opencode-go/glm-5.4#high"));
+  expect(family("zen/claude-sonnet")).toBe(family("claude-agent/opus#medium"));
 });

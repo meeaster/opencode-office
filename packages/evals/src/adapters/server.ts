@@ -1,3 +1,4 @@
+import { reportRun } from "./questions.ts";
 import { safeJson } from "./redaction.ts";
 import { evalCatalog } from "./catalog.ts";
 import { cachedUsage, machineReport, roomReport } from "./room.ts";
@@ -7,7 +8,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
 import type { EvalApiDeps } from "../core/web-api.ts";
-import { loadAuditRuns, jobSessions, listJobs, listRuns, loadRuns } from "./store.ts";
+import { loadAuditRuns, jobSessions, listJobs, listRuns } from "./store.ts";
 import { eventChannel } from "./events.ts";
 import { object } from "../core/parse.ts";
 
@@ -24,7 +25,7 @@ function dependencies(officeDir: string): EvalApiDeps {
     jobs: () => listJobs(root),
     questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),
-    loadRun: (runId) => loadRuns(root, [runId])[0],
+    loadRun: (runId) => reportRun(root, runId),
     loadAllRuns: (ids, evalId) => loadAuditRuns(root, ids, evalId),
   };
 }

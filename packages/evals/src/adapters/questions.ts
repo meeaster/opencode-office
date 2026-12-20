@@ -1,3 +1,4 @@
+import { pinCase } from "./workspace.ts";
 import { decisionHistory, decide } from "./decisions.ts";
 import { planIncrement } from "../core/increment.ts";
 import { pricingContext } from "./pricing.ts";
@@ -11,7 +12,8 @@ import { evaluateQuestion, matches } from "../core/questions.ts";
 import { listRuns, loadRuns, definitions, files } from "./store.ts";
 
 export function evalCases(root: string, evalId: Id) {
-  return definitions(join(root, "definitions", evalId, "cases"), parseCase);
+  const dir = join(root, "definitions", evalId);
+  return definitions(join(dir, "cases"), parseCase).map((c) => pinCase(join(root, ".."), dir, c));
 }
 export function questions(root: string, target?: Id) {
   const folder = join(root, "questions");
@@ -31,7 +33,8 @@ function inputs(root: string, selected: Array<Question>) {
   const panels = definitions(join(root, "panels"), parsePanel);
   const references = new Map(
     panels.flatMap((p) =>
-      p.processReference && selected.some((q) => q.quality?.panel === p.id)
+      p.processReference &&
+      selected.some((q) => q.quality?.panel === p.id || [q.selector.panel].flat().includes(p.id))
         ? [[p.id, readFileSync(join(root, p.processReference), "utf8")] as const]
         : [],
     ),
@@ -126,4 +129,16 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
 
 export function recordDecision(root: string, key: Id, value: unknown) {
   return decide(root, key, value, questionDetails(root, key)[0]);
+}
+
+export function reportRun(root: string, runId: Id) {
+  const [run] = loadRuns(root, [runId]);
+  const references = new Map(
+    run.panels.flatMap((p) =>
+      p.processReference
+        ? [[p.id, readFileSync(join(root, p.processReference), "utf8")] as const]
+        : [],
+    ),
+  );
+  return { ...run, currentCases: evalCases(root, run.spec.eval), references };
 }

@@ -233,7 +233,7 @@ test("run interrupts a pending retry, stops dispatch, records quota and keeps he
   expect(f.calls()).toEqual(["limited/a#low"]);
   const run = f.runId(),
     s = store(f.root, run);
-  const report = aggregateRun(s.trials(), s.checks(), s.grades());
+  const report = aggregateRun(loadRuns(f.root, [run])[0]);
   expect(report.variants[0]).toMatchObject({ failed: 0, quotaExhausted: 1, scoresByPanel: [] });
   expect(JSON.stringify(report)).not.toContain("private detail");
   expect(formatMarkdownReport(report)).toContain("Quota exhausted: 1 trials");

@@ -302,7 +302,11 @@ test("drift requires matching grade keys on both sides and a positive baseline",
   high.scores[0].score = 5;
   third.scores[0].score = 5;
   expect(verdict()).toBe("insufficient");
-  const repeat = (g: typeof low, n: number) => ({ ...g, scores: [{ ...g.scores[0], score: n }] });
+  const repeat = (g: typeof low, n: number) => ({
+    ...g,
+    draw: n,
+    scores: [{ ...g.scores[0], score: n }],
+  });
   r.grades.push(
     repeat(low, 7),
     repeat(low, 3),

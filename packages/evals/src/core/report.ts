@@ -1,9 +1,11 @@
+import type { RunSnapshot } from "./audit.ts";
+import { ordinaryVotes, historicalCase } from "./questions.ts";
 import { modelIdentity } from "./model-name.ts";
 import { reportPanels, byJudge, judgeSet, trialVotes, judgeKey } from "./votes.ts";
 import { runCosts, costTable } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
-import type { Trial, Check, GradeRecord, Id, Panel } from "./types.ts";
+import type { Id, Panel, Trial } from "./types.ts";
 
 function stats(values: Array<number>) {
   if (!values.length) {
@@ -14,12 +16,16 @@ function stats(values: Array<number>) {
 }
 
 export function aggregateRun(
-  trials: ReadonlyArray<Trial>,
-  checks: ReadonlyArray<Check>,
-  grades: ReadonlyArray<GradeRecord>,
+  run: Pick<
+    RunSnapshot,
+    "trials" | "checks" | "grades" | "panels" | "currentCases" | "references"
+  > & { spec: Pick<RunSnapshot["spec"], "cases"> },
   panel?: Id,
-  definitions?: ReadonlyArray<Panel>,
 ) {
+  const { trials, checks, grades, panels: definitions } = run;
+  const tasks = new Map(
+    trials.map((t) => [trialKey(t), run.spec.cases.find((c) => c.id === t.caseId)]),
+  );
   const available = reportPanels(grades, definitions).filter(
     (p) => panel === undefined || p.id === panel,
   );
@@ -31,10 +37,21 @@ export function aggregateRun(
   const selected =
     panel === undefined ? grades : grades.filter((g) => members.has(judgeKey(g.judge)));
   const grouped = trialVotes(selected);
+  function votesFor(key: string, panels: ReadonlyArray<Panel>) {
+    const votes = grouped.get(key) ?? [];
+    const task = tasks.get(key);
+    if (!task) return [];
+    return ordinaryVotes(
+      votes,
+      historicalCase(task, run.currentCases ?? []),
+      panels,
+      run.references,
+    );
+  }
   function meanScore(rows: ReadonlyArray<Trial>) {
     const values = rows.flatMap((t) =>
       t.outcome.status === "completed"
-        ? byJudge(grouped.get(trialKey(t)) ?? []).map((v) => v.score)
+        ? byJudge(votesFor(trialKey(t), available)).map((v) => v.score)
         : [],
     );
     return stats(values)?.mean ?? null;
@@ -51,7 +68,12 @@ export function aggregateRun(
     const scoresByPanel = panels.map((id) => {
       const roster = judgeSet(available, [id]);
       const votes = [...keys].flatMap((key) =>
-        byJudge(grouped.get(key) ?? []).flatMap((v) => {
+        byJudge(
+          votesFor(
+            key,
+            available.filter((p) => p.id === id),
+          ),
+        ).flatMap((v) => {
           const judge = roster.get(v.key);
           return judge ? [{ judge: judge.id, model: judge.model, score: v.score }] : [];
         }),

@@ -31,7 +31,7 @@ export type Case = {
   prompt: string;
   source?: string | Record<string, Json>;
   workspace: Array<{ repo: Location; ref: string }>;
-  packets: Array<{ from: string; to: string }>;
+  packets: Array<{ from: string; to: string; sha256?: string }>;
   checks: Array<{ id: Id; command: string; timeoutSeconds?: number }>;
   rubric?: Rubric;
 };

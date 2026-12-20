@@ -28,9 +28,7 @@ function estimate(
   B: number,
 ): Confidence {
   const required = compared(rule, keys);
-  const relevant = rows.filter(
-    (r) => required.includes(r.key) && (q.judgePolicy === "all" || r.votes.length > 0),
-  );
+  const relevant = rows.filter((r) => required.includes(r.key) && r.votes.length > 0);
   const groups = Map.groupBy(relevant, (r) => r.key);
   const { minCases, minReps } = q.settle;
   const paired = [...Map.groupBy(relevant, (r) => r.task.id).values()].flatMap((items) => {

@@ -106,6 +106,10 @@ test("pinned checkout excludes newer objects, refs, remotes and reflogs; capture
     expect(git(w.dir, "reflog")).toBe("");
     expect(() => git(w.dir, "cat-file", "-e", future)).toThrow();
     expect(readFileSync(join(w.dir, "docs/info"), "utf8")).toBe("brief");
+    write(join(office, "packets/info"), "replaced");
+    expect(() => workspace(office, office, id(crypto.randomUUID()), "cell", c)).toThrow(
+      "Packet changed",
+    );
     write(join(w.dir, "new"), "added");
     const diff = w.diff();
     expect(diff).toContain("+added");

@@ -178,7 +178,7 @@ test("report shares one judge bill across variants, cases and panels; audit deno
     grade("q", trials.slice(0, 2), 3),
     grade("p", trials.slice(2), 2),
   ];
-  const report = aggregateRun(trials, [], grades);
+  const report = aggregateRun({ trials, checks: [], grades, spec: { cases: [] } });
   expect(report.costs).toMatchObject({
     subject: { usd: 6, billing: "api" },
     judge: { usd: 6, billing: "subscription" },
@@ -190,7 +190,9 @@ test("report shares one judge bill across variants, cases and panels; audit deno
     { panel: "q", judge: { usd: 1.5 }, total: { usd: 5.5 } },
   ]);
   expect(report.cases.map((c) => c.costs.total.usd)).toEqual([8, 4]);
-  expect(aggregateRun(trials, [], grades, id("q")).costs.judge.usd).toBe(6);
+  expect(
+    aggregateRun({ trials, checks: [], grades, spec: { cases: [] } }, id("q")).costs.judge.usd,
+  ).toBe(6);
   expect(report.grades[0]).toMatchObject({
     wallMs: 300,
     sessionId: "judge",
@@ -218,7 +220,12 @@ test("report shares one judge bill across variants, cases and panels; audit deno
 
 test("uncaptured judge usage is explicitly partial", () => {
   const t = trial("a");
-  const report = aggregateRun([t], [], [grade("p", [t])]);
+  const report = aggregateRun({
+    trials: [t],
+    checks: [],
+    grades: [grade("p", [t])],
+    spec: { cases: [] },
+  });
   expect(report.costs.judge).toMatchObject({
     usd: null,
     partial: true,

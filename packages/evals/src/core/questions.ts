@@ -4,11 +4,18 @@ import { effortData, evidence } from "./profiles.ts";
 import { calibrate, judgeDecision, judgeMetrics } from "./calibration.ts";
 import type { Calibration } from "./calibration.ts";
 import { pairedReviews } from "./effort.ts";
-import { exhaustedProviders, providerOf } from "./quota.ts";
-import { byJudge, judgeSet, judgeKey, trialVotes, findingsByJudge } from "./votes.ts";
+import {
+  exclusion,
+  latestVotes,
+  byJudge,
+  judgeSet,
+  judgeKey,
+  trialVotes,
+  findingsByJudge,
+} from "./votes.ts";
 import type { Vote } from "./votes.ts";
 import { family } from "./audit.ts";
-import { answerKeyVersion, promptVersion, previousOrdinaryVersions } from "./blind.ts";
+import { answerKeyVersion, promptVersion } from "./blind.ts";
 import { recallSaturated } from "./saturation.ts";
 import { confidence, compared } from "./confidence.ts";
 import { modelName, modelIdentity } from "./model-name.ts";
@@ -58,26 +65,51 @@ export function includesCase(q: Question, task: Case) {
     (!size || (task.size !== undefined && task.size >= size.min && task.size <= size.max))
   );
 }
+export function caseRevision(c: Case) {
+  return JSON.stringify([c.id, c.prompt, c.workspace, c.source, c.packets]);
+}
 export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
-  const match = cases.find((c) => c.id === task.id && c.prompt === task.prompt);
+  const match = cases.find((c) => caseRevision(c) === caseRevision(task));
   return match
     ? {
         ...task,
         expect: match.expect,
+        rubric: match.rubric,
       }
     : task;
 }
 export function eligibleJudge(q: Question, subject: string, judge: string) {
   return q.judgePolicy === "all" || family(subject) !== family(judge);
 }
+export function ordinaryVotes(
+  votes: Array<Vote>,
+  task: Case,
+  panels: ReadonlyArray<Panel>,
+  references?: ReadonlyMap<Id, string>,
+) {
+  const revision = {
+    answerKeyVersion: answerKeyVersion(task.expect),
+    promptVersion: promptVersion(task.rubric),
+  };
+  return latestVotes(
+    votes.filter(({ grade }) =>
+      panels.some((panel) => {
+        const processRef = references?.get(panel.id) ?? "";
+        if (panel.processReference && !processRef) return false;
+        return panel.judges.some((judge) => !exclusion(grade, { ...revision, judge, processRef }));
+      }),
+    ),
+    (v) => v.grade,
+  );
+}
 export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
   const rows: Array<Row> = [];
-  const judges = judgeSet(catalog.panels, [q.selector.panel].flat());
+  const panels = catalog.panels.filter((p) => [q.selector.panel].flat().includes(p.id));
   for (const run of runs) {
     if (run.spec.eval !== q.selector.eval) {
       continue;
     }
-    const votes = trialVotes(run.grades.filter((g) => judges.has(judgeKey(g.judge))));
+    const votes = trialVotes(run.grades);
     for (const trial of run.trials) {
       if (trial.outcome.status !== "completed") {
         continue;
@@ -92,16 +124,14 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
       if (!matches(q, variant) || !includesCase(q, enriched)) {
         continue;
       }
-      const version = answerKeyVersion(enriched.expect);
-      const current = (votes.get(trialKey(trial)) ?? []).filter((v) => {
-        const grade = v.grade;
-        return (
-          grade.answerKeyVersion === version &&
-          [promptVersion(task.rubric), ...previousOrdinaryVersions(task.rubric)].includes(
-            grade.promptVersion,
-          )
-        );
-      });
+      if (catalog.cases.some((c) => c.id === task.id && caseRevision(c) !== caseRevision(task)))
+        continue;
+      const current = ordinaryVotes(
+        votes.get(trialKey(trial)) ?? [],
+        enriched,
+        panels,
+        catalog.references,
+      );
       rows.push({
         run: run.runId,
         trial,
@@ -380,17 +410,17 @@ export function evaluateQuestion(
   const calibration = q.references ? calibrate(q, reviews, slots, history) : undefined;
   const rows: Array<Row> = calibration?.rows ?? reviews;
   const effort = q.settle.criteria.filter((c) => c.kind === "reviewer_effort");
-  const blocked = exhaustedProviders(snapshots);
-  const roster = slots.filter((j) => !blocked.has(providerOf(j.model)));
-  const ready = effort.length
-    ? rows.filter((r) =>
-        roster.every(
-          (j) =>
-            !eligibleJudge(q, r.model, j.model) ||
-            r.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j)),
-        ),
-      )
-    : rows;
+  const ready = calibration
+    ? calibration.paired
+    : rows.filter(
+        (r) =>
+          r.votes.length &&
+          slots.every(
+            (j) =>
+              !eligibleJudge(q, r.model, j.model) ||
+              r.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j)),
+          ),
+      );
   const coverage = effort.map((rule) => reviewerCoverage(rule, ready, catalog, q.settle));
   const paired: Array<Row> =
     calibration?.paired ?? (effort.length ? coverage.flatMap((c) => c.paired) : rows);
@@ -406,12 +436,10 @@ export function evaluateQuestion(
   const groups =
     calibration || effort.length
       ? Map.groupBy(paired, (r) => r.key)
-      : q.judgePolicy === "all"
-        ? observedGroups
-        : Map.groupBy(
-            rows.filter((r) => r.votes.length),
-            (r) => r.key,
-          );
+      : Map.groupBy(
+          rows.filter((r) => r.votes.length),
+          (r) => r.key,
+        );
   if (effort.length) {
     for (const rule of effort) {
       for (const key of [rule.arm, rule.against]) {
@@ -551,7 +579,7 @@ export function evaluateQuestion(
             const rate = review(v, task);
             return rate && rate.usd * n;
           }),
-          ...roster.flatMap((j) =>
+          ...slots.flatMap((j) =>
             [singles, pairs].flatMap((requests, i) => {
               if (!requests) {
                 return [];
@@ -675,6 +703,7 @@ export function evaluateQuestion(
       const { result, winner } = check(rule, sample);
       return result === "insufficient" ? null : (winner ?? result);
     });
+  const completeGroups = calibration || effort.length ? groups : Map.groupBy(ready, (r) => r.key);
   const criteria =
     quality?.criteria ??
     rules.map((rule, i) => {
@@ -683,7 +712,7 @@ export function evaluateQuestion(
         winner && q.compare.by === "model" ? arms.find((a) => a.key === winner) : undefined;
       const detail = named ? raw.replace(named.key, () => named.displayName) : raw;
       const item = { id, text, result, detail, confidence: ratings[i] };
-      if (!sufficient(q, rule, groups, keys)) {
+      if (!sufficient(q, rule, completeGroups, keys)) {
         if (!gaps.length) {
           gap(`Need ${minCases} matched cases × ${minReps} reps for ${rule.id}.`);
         }
