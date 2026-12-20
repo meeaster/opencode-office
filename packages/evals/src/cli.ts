@@ -1,3 +1,6 @@
+import { kindLimit, providerLimit } from "./adapters/machine.ts";
+import type { Task } from "./core/dispatch.ts";
+import { dispatcher } from "./core/dispatch.ts";
 import { trackRoom, roomReport } from "./adapters/room.ts";
 import { ReserveStop } from "./core/room.ts";
 let tracker: Awaited<ReturnType<typeof trackRoom>> | undefined;
@@ -83,96 +86,97 @@ async function run(
   prices: Map<string, number | null>,
   concurrency: number,
   fresh: boolean,
+  dispatch: ReturnType<typeof dispatcher>,
 ) {
   const { cases, variants, cells, timeout } = spec;
   print(`Run ${runId}: ${cells.length} pending`);
   const definitionDir = evalDir(spec.eval);
-  const queue = cells.values();
-  async function worker() {
-    for (const cell of queue) {
-      if (limits.stops.size) {
-        return;
-      }
-      const key = trialKey(cell);
-      const c = cases.find((c) => c.id === cell.caseId);
-      const variant = variants.find((v) => v.id === cell.variantId);
-      if (!c || !variant) {
-        throw Error("Invalid matrix cell");
-      }
-      limit.before(prices.get(key) ?? null);
-      await tracker?.start(variant.model, "review", 1);
-      const finish = job?.start({ case: c.id, model: variant.model, variant: variant.id });
-      const start = performance.now();
-      let outcome: TrialOutcome;
-      let usage: TrialOutcome["metrics"];
-      let checks: Array<Check> = [];
-      try {
-        const w = workspace(office, definitionDir, runId, "cell", c);
-        try {
-          const result = await invoke(
-            office,
-            w.dir,
-            variant,
-            c.prompt,
-            timeout,
-            limits.block,
-            finish?.observe,
-          );
-          usage = result.metrics;
-          outcome = capture(result, (body) => storage.artifact(key, "output", body));
-          if (outcome.status === "completed") {
-            const diff = w.diff();
-            if (diff) {
-              outcome.diffPath = storage.artifact(key, "diff", diff);
-            }
-            checks = await runChecks(
-              c.checks,
-              key,
-              w.dir,
-              storage.path(outcome.outputPath),
-              join(definitionDir, "checks"),
-            );
-          }
-        } finally {
-          w.cleanup();
-        }
-      } catch (error) {
-        outcome = {
-          status: "failed",
-          exitCode: null,
-          metrics: usage && {
-            ...usage,
-            partial: true,
-            partialReasons: [...usage.partialReasons, "Postprocessing failed"],
-          },
-          wallMs: Math.round(performance.now() - start),
-          stderrTail: String(error).slice(-4096),
-        };
-      }
-      storage.saveTrial({ ...cell, outcome }, checks);
-      finish?.(outcome.status === "timed_out" ? "failed" : outcome.status, outcome.metrics);
-      print(`${key}: ${outcome.status}`);
-      if (outcome.metrics) {
-        limit.record(outcome.metrics);
-      }
-      if (outcome.status !== "completed") {
-        process.exitCode = 1;
-        if (limit.capped || limits.stops.size) {
+  const tasks = cells.map((cell): Task => {
+    const key = trialKey(cell);
+    const c = cases.find((c) => c.id === cell.caseId);
+    const variant = variants.find((v) => v.id === cell.variantId);
+    if (!c || !variant) {
+      throw Error("Invalid matrix cell");
+    }
+    return {
+      model: variant.model,
+      usd: prices.get(key) ?? null,
+      start: async () => {
+        await tracker?.start(variant.model, "review", 1);
+        if (limits.stops.size) {
           return;
         }
-      }
+        const finish = job?.start({ case: c.id, model: variant.model, variant: variant.id });
+        const start = performance.now();
+        let outcome: TrialOutcome;
+        let usage: TrialOutcome["metrics"];
+        let checks: Array<Check> = [];
+        try {
+          const w = workspace(office, definitionDir, runId, "cell", c);
+          try {
+            const result = await invoke(
+              office,
+              w.dir,
+              variant,
+              c.prompt,
+              timeout,
+              limits.block,
+              finish?.observe,
+              dispatch.halve,
+            );
+            usage = result.metrics;
+            outcome = capture(result, (body) => storage.artifact(key, "output", body));
+            if (outcome.status === "completed") {
+              const diff = w.diff();
+              if (diff) {
+                outcome.diffPath = storage.artifact(key, "diff", diff);
+              }
+              checks = await runChecks(
+                c.checks,
+                key,
+                w.dir,
+                storage.path(outcome.outputPath),
+                join(definitionDir, "checks"),
+              );
+            }
+          } finally {
+            w.cleanup();
+          }
+        } catch (error) {
+          outcome = {
+            status: "failed",
+            exitCode: null,
+            metrics: usage && {
+              ...usage,
+              partial: true,
+              partialReasons: [...usage.partialReasons, "Postprocessing failed"],
+            },
+            wallMs: Math.round(performance.now() - start),
+            stderrTail: String(error).slice(-4096),
+          };
+        }
+        storage.saveTrial({ ...cell, outcome }, checks);
+        finish?.(outcome.status === "timed_out" ? "failed" : outcome.status, outcome.metrics);
+        print(`${key}: ${outcome.status}`);
+        if (outcome.metrics) {
+          limit.record(outcome.metrics);
+        }
+        if (outcome.status !== "completed") {
+          process.exitCode = 1;
+          if (limit.capped && !limits.stops.size) {
+            throw Error("Review failed");
+          }
+        }
+      },
+    };
+  });
+  try {
+    await dispatch.run(tasks, concurrency);
+  } catch (error) {
+    if (fresh && (BudgetStop.is(error) || ReserveStop.is(error))) {
+      storage.releaseUnstartedCells();
     }
-  }
-  const results = await Promise.allSettled(
-    Array.from({ length: Math.min(concurrency, cells.length) }, worker),
-  );
-  for (const r of results) {
-    if (r.status === "rejected") {
-      if (fresh && (BudgetStop.is(r.reason) || ReserveStop.is(r.reason))) {
-        storage.releaseUnstartedCells();
-      }
-      throw r.reason;
-    }
+    throw error;
   }
 }
 type Batch = {
@@ -189,7 +193,7 @@ type Batch = {
 };
 const minutes = (s: number) => Number((s / 60).toFixed(1));
 let estimateTime: ReturnType<typeof wallTime>;
-function schedule(batches: Array<Batch>, workers: number) {
+function schedule(batches: Array<Batch>, workers: number, judgeWorkers: number) {
   const items: Array<TimedItem> = [];
   for (const [index, b] of batches.entries()) {
     const stage = index * 2;
@@ -210,8 +214,8 @@ function schedule(batches: Array<Batch>, workers: number) {
     }
     function vote(model: string, caseId: Id, count: number, pair: boolean) {
       items.push({
-        stage: stage + 1,
-        workers: 1,
+        stage: b.pending ? 1 : stage + 1,
+        workers: judgeWorkers,
         role: "judge",
         model,
         case: caseId,
@@ -248,7 +252,14 @@ async function execute(
   concurrency: number,
 ) {
   const limit = spendingLimit(budget);
-  const items = schedule(batches, budget === null ? concurrency : 1);
+  const judgeWorkers = kindLimit("judge");
+  const dispatch = dispatcher(limit, {
+    capacity: providerLimit,
+    pressure: () => job?.pressure() ?? [],
+    event: (b) => job?.backoff(b),
+    stopped: () => limits.stops.size > 0,
+  });
+  const items = schedule(batches, concurrency, judgeWorkers);
   if (dry) {
     const { finish } = forecast(items, Date.now(), 0);
 
@@ -285,8 +296,9 @@ async function execute(
   if (dry) {
     return;
   }
+  const votes: Array<Task> = [];
   for (const { spec, existing, prices, panels, pending, estUsd } of batches) {
-    if (estUsd !== 0) {
+    if (!pending && estUsd !== 0) {
       limit.before(estUsd, "bundle");
     }
     const runId = existing ?? id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
@@ -296,7 +308,7 @@ async function execute(
       if (!existing) {
         storage.create(spec);
       }
-      await run(storage, runId, spec, limit, prices, budget === null ? concurrency : 1, !existing);
+      await run(storage, runId, spec, limit, prices, concurrency, !existing, dispatch);
       if (limits.stops.size || process.exitCode) {
         return;
       }
@@ -311,22 +323,40 @@ async function execute(
           const charge = charges.find((j) => j.judge === item.plan.judge.id);
           return charge ? [{ ...item, usd: charge.usd }] : [];
         });
-      const count = await grade(
-        office,
-        storage,
-        requests,
-        spec.timeout,
-        limits,
-        limit,
-        job,
-        tracker,
-      );
-      print(`Recorded ${count} grades for ${value.id}`);
+      for (const request of requests) {
+        votes.push({
+          model: request.plan.judge.model,
+          usd: request.usd,
+          start: async () => {
+            const recorded = await grade(
+              office,
+              storage,
+              request,
+              spec.timeout,
+              limits,
+              limit,
+              dispatch.halve,
+              job,
+              tracker,
+            );
+            if (recorded) {
+              print(`Recorded 1 grades for ${value.id}`);
+            }
+          },
+        });
+      }
+      if (!requests.length) {
+        print(`Recorded 0 grades for ${value.id}`);
+      }
+    }
+    if (!pending) {
+      await dispatch.run(votes.splice(0), judgeWorkers);
       if (limits.stops.size) {
         return;
       }
     }
   }
+  await dispatch.run(votes, judgeWorkers);
 }
 function questionBatches(
   evals: ReturnType<typeof questionInputs>,
@@ -547,7 +577,7 @@ async function main() {
     Number(o.timeout ?? process.env.OFFICE_EVALS_DEFAULT_TIMEOUT ?? 600),
     "timeout",
   );
-  const concurrency = positive(Number(o.concurrency ?? 1), "concurrency");
+  const concurrency = positive(Number(o.concurrency ?? kindLimit("review")), "concurrency");
   const reps = o.reps === undefined ? undefined : positive(Number(o.reps), "reps");
   const caseId = o.case === undefined ? undefined : id(o.case);
   const selected = o.variants?.split(",").map(id);

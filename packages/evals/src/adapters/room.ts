@@ -80,6 +80,7 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
     before = await snapshot(root);
   const work: Array<Workload> = [];
   let current = before;
+  let reading: ReturnType<typeof readGo> | undefined;
   const room = headroom(before, samples, models, startedAt);
   const guards = new Map<string, ReturnType<typeof admission>>();
   return {
@@ -89,7 +90,14 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
       if (!["opencode-go", "claude-agent", "openai"].includes(provider)) {
         return;
       }
-      const updated = provider === "opencode-go" ? await readGo() : savedSignals(root);
+      const updated =
+        provider === "opencode-go"
+          ? reservePolicy(provider) === "none"
+            ? []
+            : await (reading ??= readGo().finally(() => {
+                reading = undefined;
+              }))
+          : savedSignals(root);
       if (
         provider === "opencode-go" &&
         reservePolicy(provider) === "daily" &&

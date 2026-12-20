@@ -102,6 +102,15 @@ export function snapshot(...args: Parameters<typeof readSnapshot>) {
     return undefined;
   }
 }
+// A burst of WAL polls shares one host catalog and subscription lookup.
+let pricingSample: { at: number; value: ReturnType<typeof pricingContext> } | undefined;
+function sampledPricing() {
+  const now = Date.now();
+  if (!pricingSample || now - pricingSample.at >= 1500) {
+    pricingSample = { at: now, value: pricingContext() };
+  }
+  return pricingSample.value;
+}
 function readSnapshot(
   path: string,
   session: string,
@@ -112,7 +121,7 @@ function readSnapshot(
 ) {
   const { pricing, subscriptions } = rates
     ? { pricing: rates, subscriptions: new Set<string>() }
-    : pricingContext();
+    : sampledPricing();
   const all: Array<UsageRow> = [];
   const rows = read(path, session);
   if (!rows.length) {

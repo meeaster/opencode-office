@@ -549,8 +549,17 @@ export class BudgetStop extends Error {
 }
 export const requestGuard = 1.3;
 export function spendingLimit(budget: number | null) {
-  let spent = 0;
+  let spent = 0,
+    reserved = 0;
   return {
+    reserve(estimate: number | null) {
+      this.before(estimate);
+      const amount = budget === null ? 0 : (estimate ?? 0) * requestGuard;
+      reserved += amount;
+      return () => {
+        reserved -= amount;
+      };
+    },
     capped: budget !== null,
     before(estimate: number | null, kind: "request" | "bundle" = "request") {
       if (budget === null) {
@@ -562,7 +571,7 @@ export function spendingLimit(budget: number | null) {
       if (!Number.isFinite(estimate) || estimate <= 0) {
         throw Error("Missing request price");
       }
-      if (round(spent + estimate * (kind === "request" ? requestGuard : 1)) > budget) {
+      if (round(spent + reserved + estimate * (kind === "request" ? requestGuard : 1)) > budget) {
         throw new BudgetStop(
           `Budget stop: $${spent.toFixed(4)} recorded; next request would exceed $${budget}.`,
         );

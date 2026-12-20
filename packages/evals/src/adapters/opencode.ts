@@ -435,6 +435,7 @@ export async function invoke(
   seconds: number,
   onQuota?: (model: string) => void,
   observe?: (data: Snapshot) => void,
+  onRate?: (model: string) => void,
 ) {
   const e = v.environment;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -502,10 +503,13 @@ export async function invoke(
     if (observe && home) {
       timer = setInterval(() => sample("running"), 2000);
     }
+    let backedOff = false;
     function detect(source: "stdout" | "stderr", line: string) {
+      let firstRetry = false;
       if (source === "stdout") {
         try {
           const event = object(JSON.parse(line));
+          firstRetry = event.type === "retry" && event.attempt === 1;
           if (typeof event.sessionID === "string") {
             sessionId ??= event.sessionID;
           }
@@ -520,6 +524,17 @@ export async function invoke(
       if (!message) {
         message = quotaSignal(source, line);
         if (message) {
+          if (
+            /429|rate-limit/.test(message) ||
+            (/rate[-_ ]?limit|too many requests/i.test(line) && !line.includes("quota"))
+          ) {
+            onRate?.(v.model);
+            if (!backedOff && firstRetry && !/quota|exhausted/i.test(line) && onRate) {
+              backedOff = true;
+              message = undefined;
+              return false;
+            }
+          }
           onQuota?.(v.model);
         }
       }

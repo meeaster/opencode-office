@@ -180,6 +180,8 @@ if(model.startsWith("limited/") && mode==="retry"){
           HOME: office,
           OFFICE_DIR: office,
           OFFICE_EVALS_OPENCODE_BIN: bin,
+          OFFICE_EVALS_REVIEW_CONCURRENCY: "1",
+          OFFICE_EVALS_JUDGE_CONCURRENCY: "1",
         },
       },
     );
@@ -325,6 +327,8 @@ test("a pending judge is visible until the response arrives and malformed grades
         HOME: office,
         OFFICE_DIR: office,
         OFFICE_EVALS_OPENCODE_BIN: bin,
+        OFFICE_EVALS_REVIEW_CONCURRENCY: "1",
+        OFFICE_EVALS_JUDGE_CONCURRENCY: "1",
         PATH: process.env.PATH,
       },
       stderr: "pipe",

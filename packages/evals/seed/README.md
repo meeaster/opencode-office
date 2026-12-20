@@ -596,7 +596,7 @@ GET /api/jobs adds elapsedS:number, finish:{p10S,p50S,p90S}|null,
 overrun:boolean and basis:string[] to each job. All times are seconds
 from startedAt, including elapsed work. Refresh on SSE jobs. The range
 updates after each request, using the remaining queue, current workers,
-serial judging and the single-worker budget constraint. The final item
+and configured review and judge lanes. The final item
 retains its last forecast for comparison. Overrun stays true once a p90
 is exceeded. No history means null. Historical jobs have no forecast.
 Each cells.running[] and votes.running[] item has duration:{p10S,p50S,p90S}|null
@@ -668,3 +668,16 @@ the root footprint. Historical measurements may be null. Machine fits
 divide available memory and disk above the floors by the largest observed
 footprint per kind and model in running and recent jobs, bounded by the
 provider limit. Treat this as a capacity estimate.
+
+By default up to 16 judge calls and 4 reviews run in parallel within
+each stage. Set OFFICE_EVALS_JUDGE_CONCURRENCY, OFFICE_EVALS_REVIEW_CONCURRENCY
+or a per-provider ceiling such as OFFICE_EVALS_PROVIDER_OPENCODE_GO_CONCURRENCY
+(default 16). The lower limit applies. Run --concurrency overrides review
+lanes. Each dispatch reserves 1.3 times its estimate until actual cost
+is recorded. The runner waits for outstanding reservations before declaring
+a budget stop. Estimates cannot bound an unexpectedly expensive response.
+Rate-limit signals halve the provider ceiling for the job. A first transient
+provider retry can proceed; terminal quota signals stop new work and
+in-flight calls settle. Available memory below OFFICE_EVALS_MEMORY_FLOOR_MIB
+(default 1536) or either disk below OFFICE_EVALS_DISK_FLOOR_MIB (512)
+pauses dispatch until the next healthy sample.
