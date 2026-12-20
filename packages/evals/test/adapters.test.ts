@@ -42,7 +42,7 @@ test("store refuses spec replacement and publishes only explicit snapshots", () 
   const spec = {
     questions: [],
     cells: [],
-    suite: id("demo"),
+    eval: id("demo"),
     cases: [],
     variants: [],
     reps: 1,
@@ -184,7 +184,7 @@ test("CLI validates, dry runs, isolates providers, resumes, grades and promotes"
     );
   }
   write(
-    join(root, "suites/demo/cases/one.yaml"),
+    join(root, "definitions/demo/cases/one.yaml"),
     "id: one\nprompt: hello\nchecks: [{ id: works, command: 'grep answer \"$EVAL_OUTPUT\"' }]",
   );
   write(
@@ -286,8 +286,8 @@ test("personal launch records partial timeout and stream errors; resume skips bo
   const office = fixture(),
     root = join(office, "evals"),
     bin = join(office, "opencode");
-  write(join(root, "suites/sample/cases/one.yaml"), "id: slow\nprompt: slow");
-  write(join(root, "suites/sample/cases/two.yaml"), "id: error\nprompt: error");
+  write(join(root, "definitions/sample/cases/one.yaml"), "id: slow\nprompt: slow");
+  write(join(root, "definitions/sample/cases/two.yaml"), "id: error\nprompt: error");
   write(join(root, "variants/p.yaml"), "id: p\nmodel: test/local\nenvironment: {kind: personal}");
   write(
     bin,
@@ -349,7 +349,7 @@ test("external Claude login uses only subscription credentials and the model cat
     ":models";
   db.run("INSERT INTO kv VALUES (?, 'fixture-models'),('unrelated','private')", [key]);
   db.close();
-  write(join(root, "suites/demo/cases/one.yaml"), "id: one\nprompt: hello");
+  write(join(root, "definitions/demo/cases/one.yaml"), "id: one\nprompt: hello");
   write(
     join(root, "variants/claude.yaml"),
     "id: claude\nmodel: claude-agent/opus#medium\nenvironment: {kind: minimal, skills: [], instructions: [], mcps: [], projectConfig: disable}",

@@ -77,7 +77,7 @@ function cells({ runId, spec, trials, checks, grades }: RunSnapshot) {
     );
     return {
       runId,
-      suite: spec.suite,
+      eval: spec.eval,
       trial,
       key,
       model,
@@ -209,7 +209,7 @@ function caseSignal(rows: Array<Row>) {
     }
     return {
       runId: group[0].runId,
-      suite: group[0].suite,
+      eval: group[0].eval,
       caseId,
       variants,
       min,
@@ -222,7 +222,7 @@ function caseSignal(rows: Array<Row>) {
 }
 
 function alignment(rows: Array<Row>) {
-  return rows.flatMap(({ runId, suite, key, score, checks }) => {
+  return rows.flatMap(({ runId, eval: evalId, key, score, checks }) => {
     const rate = passRate(checks);
     if (rate === null || score === null) {
       return [];
@@ -233,7 +233,9 @@ function alignment(rows: Array<Row>) {
         : rate < 1 && score >= 8
           ? "brittle_check_candidate"
           : null;
-    return [{ runId, suite, trialKey: key, checkPassRate: rate, meanJudgeScore: score, flag }];
+    return [
+      { runId, eval: evalId, trialKey: key, checkPassRate: rate, meanJudgeScore: score, flag },
+    ];
   });
 }
 
@@ -277,8 +279,8 @@ export function audit(runs: ReadonlyArray<RunSnapshot>) {
       const asSubject = trials
         ? {
             ...subjectStats(trials),
-            bySuite: [...Map.groupBy(trials, (r) => r.suite)].map(([suite, items]) => ({
-              suite,
+            byEval: [...Map.groupBy(trials, (r) => r.eval)].map(([evalId, items]) => ({
+              eval: evalId,
               ...subjectStats(items),
             })),
           }
@@ -347,7 +349,7 @@ export function formatAuditMarkdown({
     "",
     ...cases.map(
       (c) =>
-        `- ${c.runId} ${c.suite}/${c.caseId}: ${num(c.min)}–${num(c.max)} (range ${num(c.range)}), rep spread ${num(c.maxRepSpread)}${c.flags.length ? ` · ${c.flags.join(", ")}` : ""}`,
+        `- ${c.runId} ${c.eval}/${c.caseId}: ${num(c.min)}–${num(c.max)} (range ${num(c.range)}), rep spread ${num(c.maxRepSpread)}${c.flags.length ? ` · ${c.flags.join(", ")}` : ""}`,
     ),
     "",
     "## Check alignment",

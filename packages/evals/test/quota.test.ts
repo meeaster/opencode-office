@@ -111,11 +111,11 @@ function fixture() {
   const root = join(office, "evals"),
     bin = join(office, "fake"),
     log = join(office, "calls");
-  for (const dir of ["suites/demo/cases", "variants", "panels"]) {
+  for (const dir of ["definitions/demo/cases", "variants", "panels"]) {
     mkdirSync(join(root, dir), { recursive: true });
   }
   for (const name of ["one", "two"]) {
-    writeFileSync(join(root, `suites/demo/cases/${name}.yaml`), `id: ${name}\nprompt: answer`);
+    writeFileSync(join(root, `definitions/demo/cases/${name}.yaml`), `id: ${name}\nprompt: answer`);
   }
   for (const [name, model] of [
     ["a", "limited/a#low"],
@@ -331,7 +331,7 @@ test("a pending judge is visible until the response arrives and malformed grades
         state: "running",
         panel: "p",
         runIds: [run],
-        suite: "demo",
+        eval: "demo",
         votes: { planned: 3, done: 0, running: [{ case: "one", judge: "first" }] },
       },
     ]);

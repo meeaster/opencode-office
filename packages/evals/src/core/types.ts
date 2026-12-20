@@ -54,7 +54,7 @@ export type Panel = {
 export type RunSpec = {
   questions: Array<Id>;
   cells: Array<Cell>;
-  suite: Id;
+  eval: Id;
   cases: Array<Case>;
   variants: Array<Variant>;
   reps: number;

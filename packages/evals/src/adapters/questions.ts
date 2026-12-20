@@ -10,8 +10,8 @@ import { parseQuestion } from "../core/question-schema.ts";
 import { evaluateQuestion, matches } from "../core/questions.ts";
 import { listRuns, loadRuns, definitions, files } from "./store.ts";
 
-export function suiteCases(root: string, suite: Id) {
-  return definitions(join(root, "suites", suite, "cases"), parseCase);
+export function evalCases(root: string, evalId: Id) {
+  return definitions(join(root, "definitions", evalId, "cases"), parseCase);
 }
 export function questions(root: string, target?: Id) {
   const folder = join(root, "questions");
@@ -36,23 +36,23 @@ function inputs(root: string, selected: Array<Question>) {
         : [],
     ),
   );
-  return [...Map.groupBy(selected, (q) => q.selector.suite)].map(([suite, group]) => ({
+  return [...Map.groupBy(selected, (q) => q.selector.eval)].map(([evalId, group]) => ({
     questions: group,
-    catalog: { variants, panels, references, cases: suiteCases(root, suite) },
+    catalog: { variants, panels, references, cases: evalCases(root, evalId) },
   }));
 }
-export function questionInputs(root: string, ids: Array<Id>, suite?: Id) {
+export function questionInputs(root: string, ids: Array<Id>, evalId?: Id) {
   const selected = !ids.length
-    ? questions(root).filter((q) => !suite || q.selector.suite === suite)
+    ? questions(root).filter((q) => !evalId || q.selector.eval === evalId)
     : ids.map((key) => {
         const [q] = questions(root, key);
-        if (!q || (suite && q.selector.suite !== suite)) {
+        if (!q || (evalId && q.selector.eval !== evalId)) {
           throw new InputError(`Unknown question: ${key}`);
         }
         return q;
       });
-  const suites = inputs(root, selected);
-  for (const { catalog, questions: group } of suites) {
+  const evals = inputs(root, selected);
+  for (const { catalog, questions: group } of evals) {
     for (const q of group) {
       const filter = q.selector.variants;
       if (
@@ -69,7 +69,7 @@ export function questionInputs(root: string, ids: Array<Id>, suite?: Id) {
       }
     }
   }
-  return suites;
+  return evals;
 }
 export type QuestionCache = Map<
   Id,

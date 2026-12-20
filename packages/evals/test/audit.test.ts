@@ -67,7 +67,7 @@ function grade(
 function check(t: Trial, status: Check["status"]): Check {
   return { trialKey: trialKey(t), id: id("quality"), status, output: "private log", wallMs: 1 };
 }
-function snapshot(name: string, n = 2, suite = "demo"): RunSnapshot {
+function snapshot(name: string, n = 2, evalId = "demo"): RunSnapshot {
   const variants = [a, b].map((model, i) =>
     parseVariant({ id: i ? "b" : "a", model, environment: { kind: "personal" } }),
   );
@@ -77,7 +77,7 @@ function snapshot(name: string, n = 2, suite = "demo"): RunSnapshot {
     spec: {
       questions: [],
       cells: trials.map(({ caseId, variantId, rep }) => ({ caseId, variantId, rep })),
-      suite: id(suite),
+      eval: id(evalId),
       cases: [parseCase({ id: "sample", prompt: "task" })],
       variants,
       reps: n,
@@ -225,7 +225,7 @@ test("operational reliability includes all attempts, missing cost and ungraded t
   expect(audit([]).ops.completionRate).toBeNull();
 });
 
-test("evidence tiers count distinct runs independently by role and suite", () => {
+test("evidence tiers count distinct runs independently by role and eval", () => {
   const runs = [snapshot("one", 8), snapshot("two", 6), snapshot("three", 1, "other")];
   const profile = (n: number) => audit(runs.slice(0, n)).models[0];
   expect(profile(1).asJudge?.confidence).toBe("directional");
@@ -239,7 +239,7 @@ test("evidence tiers count distinct runs independently by role and suite", () =>
     totalTokens: 300,
     runIds: ["one", "three", "two"],
   });
-  expect(profile(3).asSubject?.bySuite.map((s) => [s.suite, s.trials, s.confidence])).toEqual([
+  expect(profile(3).asSubject?.byEval.map((s) => [s.eval, s.trials, s.confidence])).toEqual([
     ["demo", 14, "emerging"],
     ["other", 1, "directional"],
   ]);
@@ -284,7 +284,7 @@ test("CLI discovers runs, intersects filters, validates input and leaves reports
       }
     }
     expect(cli(office)).toEqual({ code: 0, out: formatAuditMarkdown(audit(runs)) + "\n", err: "" });
-    const filtered = cli(office, "--format", "json", "--runs", "next,third", "--suite", "demo");
+    const filtered = cli(office, "--format", "json", "--runs", "next,third", "--eval", "demo");
     expect(JSON.parse(filtered.out)).toEqual(audit([runs[2]]));
     for (const args of [
       ["--runs", "../bad"],

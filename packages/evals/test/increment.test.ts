@@ -24,7 +24,7 @@ title: Which?
 area: demo
 purpose: choose
 decision: Pick A or B
-selector: {suite: demo, cases: all, variants: [a,b], panel: pair}
+selector: {eval: demo, cases: all, variants: [a,b], panel: pair}
 compare: {by: skill}
 measures: [score]
 settle:
@@ -39,7 +39,7 @@ const panel = parsePanel({ id: "pair", judges: [{ id: "j", model: "paid/j" }] })
 const spec = parseSpec({
   questions: [],
   cells: [],
-  suite: "demo",
+  eval: "demo",
   reps: 1,
   timeout: 10,
   cases: [
@@ -216,14 +216,14 @@ test.each([false, true])(
       bin = join(office, "fake"),
       log = join(office, "calls");
     try {
-      for (const dir of ["suites/demo/cases", "variants", "panels", "questions"]) {
+      for (const dir of ["definitions/demo/cases", "variants", "panels", "questions"]) {
         mkdirSync(join(root, dir), { recursive: true });
       }
       for (const v of spec.variants) {
         writeFileSync(join(root, `variants/${v.id}.yaml`), JSON.stringify(v));
       }
       for (const c of spec.cases) {
-        writeFileSync(join(root, `suites/demo/cases/${c.id}.yaml`), JSON.stringify(c));
+        writeFileSync(join(root, `definitions/demo/cases/${c.id}.yaml`), JSON.stringify(c));
       }
       const held = { id: id("held"), model: "unavailable/judge" };
       writeFileSync(
@@ -518,11 +518,11 @@ test("the limiting alarm criterion outranks cheaper defects, including provision
   );
   {
     const q = alarms;
-    const suite = { questions: [q], catalog: { ...catalog, cases } };
-    const plan = planIncrement([suite], [graded], {}, 1);
+    const evalId = { questions: [q], catalog: { ...catalog, cases } };
+    const plan = planIncrement([evalId], [graded], {}, 1);
     expect(plan.groups.map((g) => g.caseId)).toEqual([id("big")]);
     expect(plan.groups[0].cells.every((c) => c.subject.source === "observed")).toBe(true);
-    const more = { ...suite, questions: [{ ...q, settle: { ...q.settle, minReps: 2 } }] };
+    const more = { ...evalId, questions: [{ ...q, settle: { ...q.settle, minReps: 2 } }] };
     expect(planIncrement([more], [graded], {}, 5).groups.some((g) => g.caseId === "done")).toBe(
       false,
     );
@@ -540,8 +540,8 @@ test("unseen controls precede repeats even without structured history; confirmed
     ...c,
     expect: { kind: "clean" as const, provisional: c.id !== "big" },
   }));
-  const suite = { questions: [q], catalog: { ...catalog, cases } };
-  const plan = planIncrement([suite], [snapshot], {}, 1);
+  const evalId = { questions: [q], catalog: { ...catalog, cases } };
+  const plan = planIncrement([evalId], [snapshot], {}, 1);
   expect(plan.groups.map((g) => g.caseId)).toEqual([id("big"), id("small")]);
   for (const g of plan.groups) {
     expect(g.cells.map((c) => c.variantId)).toEqual([id("b"), id("a")]);
@@ -551,7 +551,7 @@ test("unseen controls precede repeats even without structured history; confirmed
     expect: { kind: "clean" as const, provisional: true },
   }));
   const equal = planIncrement(
-    [{ ...suite, catalog: { ...catalog, cases: provisional } }],
+    [{ ...evalId, catalog: { ...catalog, cases: provisional } }],
     [snapshot],
     {},
     1,

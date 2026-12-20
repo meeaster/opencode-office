@@ -21,4 +21,4 @@ and date range; otherwise sample the past week and state that scope.
    risks and a proposed hidden check or rubric. Check that a regression test
    distinguishes the starting revision from a known solution where feasible.
 4. Return a ranked shortlist and draft case YAML in the response. Flag missing
-   fixtures and checks. Leave suites untouched for human selection.
+   fixtures and checks. Leave evals untouched for human selection.

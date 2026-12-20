@@ -328,7 +328,7 @@ export function parsePanel(x: unknown): Panel {
 }
 
 export function parseSpec(value: unknown): RunSpec {
-  const s = object(value, "cases variants suite timeout reps questions cells");
+  const s = object(value, "cases variants eval timeout reps questions cells");
   const cases = named(s.cases, parseCase),
     variants = named(s.variants, parseVariant);
   const cells = unique(
@@ -346,7 +346,7 @@ export function parseSpec(value: unknown): RunSpec {
   return {
     cells,
     questions: unique(list(s.questions, id), (v) => v),
-    suite: id(s.suite),
+    eval: id(s.eval),
     cases,
     variants,
     reps: positive(s.reps, "reps"),

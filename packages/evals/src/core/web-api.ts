@@ -12,6 +12,7 @@ import { aggregateRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
+  evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
   decide?: (key: Id, value: unknown) => object;
   room?: () => Promise<Room>;
   jobs?: () => ReturnType<typeof jobHistory>;
@@ -20,7 +21,7 @@ export interface EvalApiDeps {
   events?: () => Response;
   listRuns(): ReadonlyArray<Id>;
   loadRun(runId: Id): RunSnapshot;
-  loadAllRuns(runIds: ReadonlyArray<Id>, suite?: Id): ReadonlyArray<RunSnapshot>;
+  loadAllRuns(runIds: ReadonlyArray<Id>, evalId?: Id): ReadonlyArray<RunSnapshot>;
 }
 
 export function normalizeBasePath(path = "") {
@@ -43,12 +44,12 @@ function panels({ grades, panels }: RunSnapshot) {
   return reportPanels(grades, panels).map((p) => p.id);
 }
 
-function runSummary(run: RunSnapshot) {
+export function runSummary(run: RunSnapshot) {
   const { runId, spec, trials } = run;
   const timestamp = Number(runId.split("-")[0]);
   return {
     runId,
-    suite: spec.suite,
+    eval: spec.eval,
     createdAt: Number.isSafeInteger(timestamp) ? timestamp : null,
     cases: spec.cases.map((c) => c.id),
     models: spec.variants.map((v) => ({ variant: v.id, ...modelIdentity(v.model) })),
@@ -89,6 +90,14 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
   if (path === "/api/health") {
     return json({ ok: true, runsCount: deps.listRuns().length });
   }
+  if (path === "/api/evals") {
+    return json((deps.evals?.() ?? []).map((e) => e.summary));
+  }
+  if (path.startsWith("/api/evals/")) {
+    const key = id(decodeURIComponent(path.slice("/api/evals/".length)));
+    const entry = deps.evals?.(key)[0];
+    return entry ? json(entry.detail) : error("Eval not found", 404);
+  }
   if (path === "/api/runs") {
     const runs = deps.listRuns().map((runId) => runSummary(deps.loadRun(runId)));
     return json(
@@ -112,7 +121,7 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
     const report = aggregateRun(run.trials, run.checks, run.grades, selectedPanel, run.panels);
     return json({
       runId,
-      suite: run.spec.suite,
+      eval: run.spec.eval,
       availablePanels,
       selectedPanel: selectedPanel ?? null,
       ...report,
@@ -127,25 +136,25 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
     });
   }
   if (path === "/api/audit") {
-    const suite = filter(params, "suite");
+    const evalId = filter(params, "eval");
     const runs = filter(params, "runs");
     const known = deps.listRuns();
     const selected = runs === undefined ? known : unique(runs.split(",").map(id), (value) => value);
     if (runs !== undefined && selected.some((runId) => !known.includes(runId))) {
       return error("Run not found", 404);
     }
-    return json(audit(deps.loadAllRuns(selected, suite === undefined ? undefined : id(suite))));
+    return json(audit(deps.loadAllRuns(selected, evalId === undefined ? undefined : id(evalId))));
   }
   if (path === "/api/models" || path.startsWith("/api/models/")) {
     const role = filter(params, "role"),
-      suite = filter(params, "suite");
+      evalId = filter(params, "eval");
     if (role !== undefined && role !== "reviewer" && role !== "judge") {
       throw new InputError("Invalid role");
     }
     const grid = modelGrid(
       deps.questions?.() ?? [],
       role,
-      suite === undefined ? undefined : id(suite),
+      evalId === undefined ? undefined : id(evalId),
     );
     if (path !== "/api/models") {
       if (!role) {

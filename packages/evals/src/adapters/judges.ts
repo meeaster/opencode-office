@@ -3,7 +3,7 @@ import { pairKey, pairVerdict } from "../core/pairs.ts";
 import type { Case, GradePlan } from "../core/types.ts";
 import type { spendingLimit } from "../core/increment.ts";
 import type { Id } from "../core/types.ts";
-import { suiteCases } from "./questions.ts";
+import { evalCases } from "./questions.ts";
 import { historicalCase } from "../core/questions.ts";
 import { join } from "node:path";
 import { readFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -66,7 +66,7 @@ export function* pendingGrades(
   const grades = store.grades();
   const read = (path: string) => readFileSync(store.path(path), "utf8");
 
-  const cases = suiteCases(join(office, "evals"), spec.suite);
+  const cases = evalCases(join(office, "evals"), spec.eval);
   for (const task of spec.cases) {
     const c = historicalCase(task, cases);
     const candidates = trials

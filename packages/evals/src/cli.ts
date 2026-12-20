@@ -32,13 +32,13 @@ function print(line: string) {
 }
 const limits = providerLimits();
 let job: JobWriter | undefined;
-const help = `office-eval validate <suite> [--variants v1,v2] [--panel name]
-office-eval run [suite] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--timeout S] [--dry-run]
+const help = `office-eval validate <eval> [--variants v1,v2] [--panel name]
+office-eval run [eval] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--timeout S] [--dry-run]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--budget USD] [--dry-run]
 office-eval grade --pairwise --question id,... [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
-office-eval audit [--suite <suite>] [--runs <id1,id2,...>] [--format md|json]
+office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
 office-eval questions [id] [--format md|json]
 office-eval decide <question> --group model --setting personal|work --choice high|medium --note text
 office-eval room
@@ -48,7 +48,7 @@ Exit 4: budget_stopped. Completed work is retained. Preview the next increment b
 Exit 3: quota exhausted. New requests stop. Only resume or regrade after owner approval.`;
 const office = resolve(process.env.OFFICE_DIR || process.cwd());
 const root = join(office, "evals");
-const suiteDir = (suite: Id) => join(root, "suites", suite);
+const evalDir = (evalId: Id) => join(root, "definitions", evalId);
 function load<T>(path: string, parse: (v: unknown) => T) {
   try {
     return yaml(readFileSync(path, "utf8"), parse);
@@ -84,7 +84,7 @@ async function run(
 ) {
   const { cases, variants, cells, timeout } = spec;
   print(`Run ${runId}: ${cells.length} pending`);
-  const suite = suiteDir(spec.suite);
+  const definitionDir = evalDir(spec.eval);
   const queue = cells.values();
   async function worker() {
     for (const cell of queue) {
@@ -104,7 +104,7 @@ async function run(
       let outcome: TrialOutcome;
       let checks: Array<Check> = [];
       try {
-        const w = workspace(office, suite, runId, "cell", c);
+        const w = workspace(office, definitionDir, runId, "cell", c);
         try {
           const result = await invoke(office, w.dir, variant, c.prompt, timeout, limits.block);
           outcome = capture(result, (body) => storage.artifact(key, "output", body));
@@ -118,7 +118,7 @@ async function run(
               key,
               w.dir,
               storage.path(outcome.outputPath),
-              join(suite, "checks"),
+              join(definitionDir, "checks"),
             );
           }
         } finally {
@@ -200,7 +200,7 @@ async function execute(
     }
     const runId = existing ?? id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
     const storage = store(root, runId);
-    job?.plan({ runId, suite: spec.suite });
+    job?.plan({ runId, eval: spec.eval });
     if (!pending) {
       if (!existing) {
         storage.create(spec);
@@ -238,23 +238,23 @@ async function execute(
   }
 }
 function questionBatches(
-  suites: ReturnType<typeof questionInputs>,
+  evals: ReturnType<typeof questionInputs>,
   work: ReturnType<typeof planner>,
   timeout: number,
 ) {
-  const plan = questionPlan(suites, work);
+  const plan = questionPlan(evals, work);
   print(JSON.stringify(plan, null, 2));
   if (plan.estUsd === null) {
     throw Error("Insufficient price history to budget a complete comparison.");
   }
   return plan.groups.map((group) => {
-    const suite = suites.find((s) => s.questions[0].selector.suite === group.suite);
-    const c = suite?.catalog.cases.find((c) => c.id === group.caseId);
-    if (!suite || !c) {
-      throw Error("Unknown planned suite or case");
+    const definition = evals.find((s) => s.questions[0].selector.eval === group.eval);
+    const c = definition?.catalog.cases.find((c) => c.id === group.caseId);
+    if (!definition || !c) {
+      throw Error("Unknown planned eval or case");
     }
     const variants = group.cells.map((cell) => {
-      const v = suite.catalog.variants.find((v) => v.id === cell.variantId);
+      const v = definition.catalog.variants.find((v) => v.id === cell.variantId);
       if (!v) {
         throw Error("Missing planned variant");
       }
@@ -266,9 +266,9 @@ function questionBatches(
       charges,
     }));
     const spec: RunSpec = {
-      suite: group.suite,
+      eval: group.eval,
       questions: [...new Set(group.cells.flatMap((c) => c.questions))],
-      cases: [pinCase(office, suiteDir(group.suite), c)],
+      cases: [pinCase(office, evalDir(group.eval), c)],
       variants,
       cells: group.cells.map(({ caseId, variantId, rep }) => ({ caseId, variantId, rep })),
       reps: 1,
@@ -302,7 +302,7 @@ async function main() {
       budget: { type: "string" },
       question: { type: "string" },
       variants: { type: "string" },
-      suite: { type: "string" },
+      eval: { type: "string" },
       runs: { type: "string" },
       judges: { type: "string" },
       pairwise: { type: "boolean" },
@@ -337,7 +337,7 @@ async function main() {
       ? "pairwise question judges case variants budget seed skip-keys dry-run"
       : "panel judges case variants budget process-ref seed dry-run",
     report: "panel format promote",
-    audit: "suite runs format",
+    audit: "eval runs format",
     serve: "host port base-path web-dir",
   };
   if (
@@ -422,7 +422,7 @@ async function main() {
     return;
   }
   if (command === "audit") {
-    const filter = o.suite === undefined ? undefined : id(o.suite);
+    const filter = o.eval === undefined ? undefined : id(o.eval);
     const runs =
       o.runs === undefined ? listRuns(root) : unique(o.runs.split(",").map(id), (v) => v);
     const summary = audit(loadRuns(root, runs, filter));
@@ -462,7 +462,7 @@ async function main() {
         judges: judges.map((model, i) => ({ id: `judge-${i + 1}`, model })),
       })
     : undefined;
-  const suites =
+  const evals =
     command === "run" && !o.resume
       ? questionInputs(
           root,
@@ -470,7 +470,7 @@ async function main() {
           target ? id(target) : undefined,
         )
       : [];
-  const byQuestion = command === "run" && !o.resume && (suites.length > 0 || !target || !!judges);
+  const byQuestion = command === "run" && !o.resume && (evals.length > 0 || !target || !!judges);
   if (o.budget !== undefined && !/^\d+(?:\.\d+)?$/.test(o.budget)) {
     throw Error("Expected a positive USD budget");
   }
@@ -498,10 +498,10 @@ async function main() {
   );
   plannedStops = work.stops;
   if (byQuestion) {
-    if (!suites.length) {
+    if (!evals.length) {
       throw Error("No matching questions");
     }
-    return execute(questionBatches(suites, work, timeout), budget, dry, concurrency);
+    return execute(questionBatches(evals, work, timeout), budget, dry, concurrency);
   }
   if (command === "grade" && o.pairwise) {
     if (!o.question || (!dry && budget === null)) {
@@ -539,7 +539,14 @@ async function main() {
               continue;
             }
             const planned = members.filter(work.judge).flatMap((judge) => {
-              const plan = comparisonPlan(pair, judge, value.id, reference, draw);
+              const plan = comparisonPlan(
+                pair,
+                judge,
+                value.id,
+                reference,
+                draw,
+                history.flatMap((r) => r.pairs ?? []),
+              );
               const key = pairKey(plan);
               if (skip.delete(key) || seen.has(key)) {
                 return [];
@@ -559,7 +566,7 @@ async function main() {
               });
               return [{ plan, pairPrompt, c: left.task }];
             });
-            const pending = work.requests(q.selector.suite, planned);
+            const pending = work.requests(q.selector.eval, planned);
             if (!pending.length) {
               continue;
             }
@@ -630,7 +637,7 @@ async function main() {
       throw Error("Expected integer seed");
     }
     const pending = work.requests(
-      spec.suite,
+      spec.eval,
       pendingGrades(
         office,
         storage,
@@ -670,9 +677,9 @@ async function main() {
   }
   const existing = o.resume === undefined ? undefined : id(o.resume);
   const saved = existing ? store(root, existing) : undefined;
-  function suiteSpec(): RunSpec {
-    const suite = id(target);
-    const dir = suiteDir(suite);
+  function evalSpec(): RunSpec {
+    const evalId = id(target);
+    const dir = evalDir(evalId);
     const cases = unique(
       readdirSync(join(dir, "cases"))
         .filter((f) => f.endsWith(".yaml"))
@@ -692,9 +699,9 @@ async function main() {
     for (const v of variants) {
       validateEnvironment(office, v.environment);
     }
-    return { suite, cases, variants, questions: [], cells: [], timeout, reps: reps ?? 1 };
+    return { eval: evalId, cases, variants, questions: [], cells: [], timeout, reps: reps ?? 1 };
   }
-  const spec = saved?.spec() ?? suiteSpec();
+  const spec = saved?.spec() ?? evalSpec();
   if (command === "validate") {
     if (o.panel !== undefined) {
       panel(o.panel);

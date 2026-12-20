@@ -21,13 +21,13 @@ function git(cwd: string, ...args: Array<string>) {
 function packet(root: string, from: string) {
   const file = realpathSync(join(root, from));
   if (!file.startsWith(realpathSync(root) + sep)) {
-    throw Error(`Packet outside suite: ${from}`);
+    throw Error(`Packet outside eval: ${from}`);
   }
   return file;
 }
-export function pinCase(office: string, suite: string, c: Case): Case {
+export function pinCase(office: string, definitionDir: string, c: Case): Case {
   for (const p of c.packets) {
-    packet(join(suite, "packets"), p.from);
+    packet(join(definitionDir, "packets"), p.from);
   }
   return {
     ...c,
@@ -66,7 +66,7 @@ function snapshot(cwd: string, ref: string) {
   }
 }
 
-export function workspace(office: string, suite: string, run: Id, key: string, c: Case) {
+export function workspace(office: string, definitionDir: string, run: Id, key: string, c: Case) {
   const parent = join("/tmp/opencode/evals", run);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(parent, `${key}-`));
@@ -109,7 +109,7 @@ export function workspace(office: string, suite: string, run: Id, key: string, c
       if (existsSync(target)) {
         throw Error(`Packet target exists: ${p.to}`);
       }
-      cpSync(packet(join(suite, "packets"), p.from), target, {
+      cpSync(packet(join(definitionDir, "packets"), p.from), target, {
         recursive: true,
         errorOnExist: true,
         force: false,

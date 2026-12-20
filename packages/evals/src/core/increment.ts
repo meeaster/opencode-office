@@ -20,14 +20,14 @@ import type { Question } from "./question-schema.ts";
 import type { Id, Variant, Cell, SessionTreeMetrics, RunSpec, Trial } from "./types.ts";
 import { nextReps, planMatrix, pendingCells } from "./matrix.ts";
 
-export type SuiteInput = {
+export type EvalInput = {
   questions: Array<Question>;
   catalog: Catalog;
   details?: ReadonlyMap<Id, QuestionDetail>;
 };
 type PlannedCell = Cell & { model: string; questions: Array<Id>; subject: Estimate };
 type Bundle = {
-  suite: Id;
+  eval: Id;
   caseId: Id;
   cells: Array<PlannedCell>;
   judges: Array<{ panel: Id; judge: Id; variants: Array<Id>; model: string } & Estimate>;
@@ -86,8 +86,8 @@ export function planner(
     total = total === null || usd === null ? null : round(total + usd);
     return true;
   }
-  function suitePrices(suite: Id) {
-    const runs = history.filter((r) => r.spec.suite === suite);
+  function evalPrices(evalId: Id) {
+    const runs = history.filter((r) => r.spec.eval === evalId);
     return {
       runs,
       review: reviewerPrices(runs, pricing),
@@ -102,8 +102,8 @@ export function planner(
       pairPrompt?: string;
       c: { id: Id };
     },
-  >(suite: Id, pending: Iterable<T>) {
-    const { grade } = suitePrices(suite);
+  >(evalId: Id, pending: Iterable<T>) {
+    const { grade } = evalPrices(evalId);
     return [...pending].flatMap((item) => {
       if (!task(item.c.id) || !judge(item.plan.judge)) {
         return [];
@@ -131,7 +131,7 @@ export function planner(
     });
   }
   function matrix(spec: RunSpec, prior?: Array<Trial>) {
-    const { review, next } = suitePrices(spec.suite);
+    const { review, next } = evalPrices(spec.eval);
     const variants = spec.variants.filter(reviewer);
     const cases = spec.cases.filter((c) => task(c.id));
     const cells = prior
@@ -168,7 +168,7 @@ export function planner(
     reviewer,
     judge,
     task,
-    suitePrices,
+    evalPrices,
     fits,
     reserve,
     get total() {
@@ -190,10 +190,10 @@ function bindingCases(q: Question, detail: QuestionDetail) {
   }
   return "all";
 }
-function opportunities(input: SuiteInput, work: Planner) {
+function opportunities(input: EvalInput, work: Planner) {
   const { questions, catalog } = input;
-  const suite = questions[0].selector.suite;
-  const { runs, review, grade, next } = work.suitePrices(suite);
+  const evalId = questions[0].selector.eval;
+  const { runs, review, grade, next } = work.evalPrices(evalId);
   const budget = work.cap;
   const active = questions.flatMap((q) => {
     if (q.conclusion) {
@@ -319,7 +319,7 @@ function opportunities(input: SuiteInput, work: Planner) {
       Math.max(...involved.map(remaining)),
     );
     const chain = JSON.stringify([
-      suite,
+      evalId,
       task.id,
       involved.map((a) => [a.q.id, a.variants.map((v) => v.id)]),
     ]);
@@ -410,7 +410,7 @@ function opportunities(input: SuiteInput, work: Planner) {
       ).length;
       const closing = targets.filter((a) => remaining(a) === depth + 1).length;
       const bundle = {
-        suite,
+        eval: evalId,
         caseId: task.id,
         cells,
         judges,
@@ -434,14 +434,14 @@ function opportunities(input: SuiteInput, work: Planner) {
 }
 
 export function planIncrement(
-  inputs: Array<SuiteInput>,
+  inputs: Array<EvalInput>,
   history: ReadonlyArray<RunSnapshot>,
   pricing: Pricing,
   budget: number,
 ) {
   return questionPlan(inputs, planner(history, pricing, budget));
 }
-export function questionPlan(inputs: Array<SuiteInput>, work: Planner) {
+export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
   const { cap: budget } = work;
   const choices = inputs.flatMap((input) => {
     const ordinary = input.questions.filter(
@@ -474,7 +474,7 @@ export function questionPlan(inputs: Array<SuiteInput>, work: Planner) {
         depth === (progress.get(chain) ?? 0) &&
         !groups.some(
           (g) =>
-            g.suite === b.suite &&
+            g.eval === b.eval &&
             g.caseId === b.caseId &&
             g.cells.some((c) =>
               b.cells.some((v) => v.variantId === c.variantId && v.rep === c.rep),

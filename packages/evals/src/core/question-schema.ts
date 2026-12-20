@@ -164,7 +164,7 @@ export function parseQuestion(raw: string) {
       value,
       "id title area purpose decision selector compare measures settle budget conclusion judgePolicy references referenceStatus quality ruleVersion ownerChoices",
     );
-    const s = object(q.selector, "suite cases variants panel size changeKind");
+    const s = object(q.selector, "eval cases variants panel size changeKind");
     const range = s.size === undefined ? undefined : object(s.size, "min max");
     const size = range && {
       min: range.min === undefined ? 1 : positive(range.min, "min lines"),
@@ -261,7 +261,7 @@ export function parseQuestion(raw: string) {
       purpose: choice(q.purpose, ["choose", "guard", "calibrate", "learn"]),
       decision: text(q.decision, "decision"),
       selector: {
-        suite: id(s.suite),
+        eval: id(s.eval),
         cases,
         variants,
         panel,

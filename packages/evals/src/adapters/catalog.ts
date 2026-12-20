@@ -1,0 +1,107 @@
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { id, object, parsePanel, text, yaml, InputError, list } from "../core/parse.ts";
+import type { Id } from "../core/types.ts";
+import { evalCases, questions } from "./questions.ts";
+import { loadRuns, listRuns, definitions } from "./store.ts";
+import { runSummary } from "../core/web-api.ts";
+import { modelIdentity } from "../core/model-name.ts";
+
+export function evalCatalog(root: string, target?: Id) {
+  const base = join(root, "definitions");
+  if (!existsSync(base)) {
+    return [];
+  }
+  const history = loadRuns(root, listRuns(root), target),
+    registered = questions(root);
+  const panels = definitions(join(root, "panels"), parsePanel);
+  return readdirSync(base, { withFileTypes: true }).flatMap((entry) => {
+    if (!entry.isDirectory() || (target && entry.name !== target)) {
+      return [];
+    }
+    const key = id(entry.name);
+    const path = join(base, key, "eval.yaml");
+    const config = existsSync(path)
+      ? yaml(readFileSync(path, "utf8"), (v) => object(v, "title defaultJudgePanel process"))
+      : {};
+    const title = config.title === undefined ? key : text(config.title, "title");
+    const defaultJudgePanel =
+      config.defaultJudgePanel === undefined ? null : id(config.defaultJudgePanel);
+    if (defaultJudgePanel && !panels.some((p) => p.id === defaultJudgePanel)) {
+      throw new InputError("Unknown default panel");
+    }
+    const process =
+      config.process === undefined
+        ? ["Prepare pinned workspace", "Run OpenCode", "Check output", "Judge blind candidates"]
+        : list(config.process, (v) => text(v, "step"));
+    const cases = evalCases(root, key).map((c) => ({
+      id: c.id,
+      kind: c.expect?.kind ?? null,
+      changeKind: c.changeKind ?? null,
+      size: c.size ?? null,
+      prompt: c.prompt,
+      refs: c.workspace.map((w) => w.ref),
+      expect: c.expect ?? null,
+      rubric: c.rubric ?? null,
+      checks: c.checks.map((x) => x.id),
+    }));
+    const runs = history.filter((r) => r.spec.eval === key);
+    const setups = [
+      ...new Map(
+        runs.flatMap((r) =>
+          r.spec.variants.map(
+            (v) =>
+              [
+                v.id,
+                {
+                  id: v.id,
+                  ...modelIdentity(v.model),
+                  axes: v.axes ?? {},
+                  environment: v.environment.kind,
+                },
+              ] as const,
+          ),
+        ),
+      ).values(),
+    ];
+    const trials = runs.flatMap((r) => r.trials);
+    const coverage = cases.flatMap((c) =>
+      setups.map((v) => {
+        const items = trials.filter((t) => t.caseId === c.id && t.variantId === v.id);
+        return {
+          caseId: c.id,
+          variantId: v.id,
+          completed: items.filter((t) => t.outcome.status === "completed").length,
+          attempts: items.length,
+        };
+      }),
+    );
+    const linked = registered.flatMap((q) =>
+      q.selector.eval === key ? [{ id: q.id, title: q.title }] : [],
+    );
+    const summary = {
+      id: key,
+      title,
+      defaultJudgePanel,
+      caseCount: cases.length,
+      setupCount: setups.length,
+      runCount: runs.length,
+      questionCount: linked.length,
+      completedTrials: trials.filter((t) => t.outcome.status === "completed").length,
+    };
+    return [
+      {
+        summary,
+        detail: {
+          ...summary,
+          process,
+          cases,
+          setups,
+          coverage,
+          questions: linked,
+          runs: runs.map(runSummary).reverse(),
+        },
+      },
+    ];
+  });
+}

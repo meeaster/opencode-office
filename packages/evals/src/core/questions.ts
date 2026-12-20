@@ -74,7 +74,7 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
   const rows: Array<Row> = [];
   const judges = judgeSet(catalog.panels, [q.selector.panel].flat());
   for (const run of runs) {
-    if (run.spec.suite !== q.selector.suite) {
+    if (run.spec.eval !== q.selector.eval) {
       continue;
     }
     const votes = trialVotes(run.grades.filter((g) => judges.has(judgeKey(g.judge))));
@@ -373,7 +373,7 @@ export function evaluateQuestion(
   const q = question,
     reviews = select(q, snapshots, catalog);
   const slots = [...judgeSet(catalog.panels, [q.selector.panel].flat()).values()];
-  const history = snapshots.filter((r) => r.spec.suite === q.selector.suite);
+  const history = snapshots.filter((r) => r.spec.eval === q.selector.eval);
   const calibration = q.references ? calibrate(q, reviews, slots, history) : undefined;
   const rows: Array<Row> = calibration?.rows ?? reviews;
   const effort = q.settle.criteria.filter((c) => c.kind === "reviewer_effort");

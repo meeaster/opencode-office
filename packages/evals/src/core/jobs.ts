@@ -15,7 +15,7 @@ export type Job = {
   endedAt: number | null;
   state: "running" | JobEnd | "stale";
   questions: Array<Id>;
-  suite: Id | null;
+  eval: Id | null;
   runIds: Array<Id>;
   panel: Id | null;
   budgetUsd: number | null;
@@ -36,7 +36,7 @@ export function newJob(kind: Job["kind"], jobId: string, pid: number, now: numbe
     endedAt: null,
     state: "running",
     questions: [],
-    suite: null,
+    eval: null,
     runIds: [],
     panel: null,
     budgetUsd: null,
@@ -49,7 +49,7 @@ export function newJob(kind: Job["kind"], jobId: string, pid: number, now: numbe
   };
 }
 export type JobPlan = Partial<
-  Pick<Job, "suite" | "questions" | "panel" | "budgetUsd" | "estimatedUsd">
+  Pick<Job, "eval" | "questions" | "panel" | "budgetUsd" | "estimatedUsd">
 > & { runId?: Id; cells?: number; votes?: number };
 export type Work = CellWork | VoteWork;
 type Change =

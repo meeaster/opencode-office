@@ -5,7 +5,7 @@ them before running: agents and check commands execute with your user privileges
 
 ## First comparison
 
-Create `suites/answers/cases/units.yaml`:
+Create `definitions/answers/cases/units.yaml`:
 
 ```yaml
 id: units
@@ -48,10 +48,10 @@ office-eval report RUN_ID --format md --promote
 
 The planner applies `--case`, `--variants`, `--judges`, `--question` and
 `--budget` together. With no question ID it considers all questions in
-scope (optionally restricted by suite). An explicit variant list defaults
+scope (optionally restricted by eval). An explicit variant list defaults
 to one new repetition per selected case and variant. Use `--reps` to
 raise that limit within the question's remaining needs. Question runs
-include grading. A suite with no registered questions can bootstrap
+include grading. An eval with no registered questions can bootstrap
 review prices with a standalone matrix and grade it separately.
 
 ```sh
@@ -63,7 +63,7 @@ Judges use exact model IDs including effort. On a question or named panel,
 the list narrows its members. Without a panel, grade uses the listed models
 with default agents. Resume skips completed trials, failures and timeouts.
 All plans exclude providers whose latest recorded success or quota
-outcome is a quota stop, across all suites. Completed votes remain evidence.
+outcome is a quota stop, across all evals. Completed votes remain evidence.
 Exit 3 means quota exhausted (including HTTP 402/429). Stop and ask the
 owner. Never automatically retry, substitute another model or fall back
 to a paid API. A later recorded success clears a hold; selecting a model
@@ -92,8 +92,8 @@ one panel in Markdown or JSON. In JSON, `scoresByPanel` includes panel and judge
 ## Historical audits
 
 `office-eval audit` reads recorded attempts across all runs without launching
-models or writing reports. Combine `--suite NAME` and `--runs ID,ID` to narrow
-the sample. Use `--format json` for per-suite evidence, role-specific confidence
+models or writing reports. Combine `--eval NAME` and `--runs ID,ID` to narrow
+the sample. Use `--format json` for per-eval evidence, role-specific confidence
 and run citations for [audit notes](models/README.md).
 
 Audits pool panels by exact model ID. Scores, family gaps, peer comparisons and question findings average repeats per judge per trial first. Raw vote counts include repeats. Leniency
@@ -128,8 +128,8 @@ checks:
 Each `repo` names a local `repos/` checkout. One repository becomes the working
 directory; multiple repositories occupy named subdirectories. The runner fetches
 only the pinned snapshot into each detached checkout. Supply packet files under
-`suites/<suite>/packets/` and use fresh destinations relative to the trial root.
-Checks run after capture with the trial as their working directory, the suite's
+`definitions/<eval>/packets/` and use fresh destinations relative to the trial root.
+Checks run after capture with the trial as their working directory, the eval's
 `checks/` directory in `EVAL_CHECKS` and the answer file in `EVAL_OUTPUT`.
 Checks default to 60 seconds. Diffs include nonignored new files inside repos.
 
@@ -200,7 +200,7 @@ title: Does the alternative score higher?
 area: answers
 purpose: guard
 decision: Test whether the alternative improves mean score.
-selector: {suite: answers, cases: all, variants: [baseline, alternative], panel: pair}
+selector: {eval: answers, cases: all, variants: [baseline, alternative], panel: pair}
 compare: {by: skill, baseline: baseline}
 measures: [score, total_cost]
 settle:
@@ -259,7 +259,7 @@ preview paired cases with their subject and panel estimates. Remove
 2. `case-effort`: multiply the nearest effort on this case by the matched effort uplift.
 3. `case-model`: scale other models on this case by the target-to-peer cost ratios on shared case and skill combinations. Average the predictions equally across peers. `ratios` lists the factors.
 4. `case-size`: estimate cost from changed lines, allowing fixed overhead.
-5. `global`: average comparable observations within the suite when size is unavailable.
+5. `global`: average comparable observations within the eval when size is unavailable.
 
 When an effort has no observations and no measured uplift, use the conservative effort fallback below. Without model history, reprice comparable single-session tokens at base rates before scaling or averaging. Unknown prices block budgeted work.
 
@@ -276,7 +276,7 @@ Question plans default to $2. Set `OFFICE_EVALS_INCREMENT_BUDGET` to set
 a default for all commands. Without a default or explicit cap, standalone
 matrices, resume and grade record spend and allow unknown prices. With a
 cap they require estimates and check actual spend before the next request. New runs reserve rep numbers
-across the suite. Set `OFFICE_EVALS_INCREMENT_BUDGET` for the question
+across the eval. Set `OFFICE_EVALS_INCREMENT_BUDGET` for the question
 detail preview (default 2 USD).
 
 ### Confidence
@@ -393,7 +393,7 @@ a time. It reuses graded, current-key cells, charges only missing reviews and
 their votes, and prefers one-review completions. Among equally sized effort
 options it favors the model with fewer completed or planned pairs. Dry runs mark prices for unseen efforts `unobserved`. The `uplift` field
 shows the nearest observed effort, multiplier, source and contributing models.
-Within the suite and role, use the median cost ratio across models for the
+Within the eval and role, use the median cost ratio across models for the
 same effort change, matching reviews by case and skill or votes by candidate
 and grading instructions. Without matches, double per step up (minimal, low,
 medium, high, max) and assume no savings going down. With no effort history
@@ -442,7 +442,7 @@ full model ID and a display name with effort. Missing effort is shown as
 
 ### Effort profiles
 
-Use GET /api/models?role=reviewer or ?role=judge, optionally with &suite=ID.
+Use GET /api/models?role=reviewer or ?role=judge, optionally with &eval=ID.
 Open /api/models/ENCODED_MODEL?role=ROLE with the full provider/model#effort
 URL-encoded as one segment. Rows keep each comparison separate. Cells show
 observations; paired metrics and numeric decision reasons use matched evidence.
@@ -547,3 +547,11 @@ Each provider exposes `reserve: "pace" | "none"`. Go defaults to none
 Claude and OpenAI default to pace. Override via
 `OFFICE_EVALS_RESERVE_OPENCODE_GO`, `OFFICE_EVALS_RESERVE_CLAUDE_AGENT`
 or `OFFICE_EVALS_RESERVE_OPENAI` with `pace` or `none` in both server and CLI.
+
+### Eval definitions
+
+An eval lives in `definitions/<id>/` with `cases/`, `checks/`, optional
+`packets/` and optional `eval.yaml` (`title`, `process` list of steps,
+`defaultJudgePanel` panel ID). GET /api/evals lists definitions; append
+/<id> for cases, process, tested setups, coverage, linked questions and
+run history. Questions select an eval with `selector.eval`.

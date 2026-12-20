@@ -138,13 +138,22 @@ export function comparisonPlan(
   panel: GradePlan["panel"],
   processRef: string,
   draw: number,
+  history: ReadonlyArray<GradePlan> = [],
 ) {
   const { left, right } = pair;
   const keys = [link(left), link(right)].sort();
   if (keys[0] === keys[1] || change(left) !== change(right)) {
     throw new InputError("Expected distinct reviews of the same change");
   }
-  const seed = shuffleSeed(JSON.stringify([keys, judge.model, judge.agent]), draw);
+  const recorded = history.find(
+    (g) =>
+      g.draw === draw &&
+      g.judge.model === judge.model &&
+      g.judge.agent === judge.agent &&
+      JSON.stringify(Object.values(g.unblind).sort()) === JSON.stringify(keys),
+  );
+  const seed =
+    recorded?.seed ?? shuffleSeed(JSON.stringify([keys, judge.model, judge.agent]), draw);
   const { unblind } = buildBlindBundles(
     keys.map((key) => ({ trialKey: key, output: "" })),
     undefined,

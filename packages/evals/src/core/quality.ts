@@ -192,7 +192,9 @@ export function qualityEvidence(
           (record) =>
             judges.some((j) => judgeKey(j) === judgeKey(record.judge)) &&
             pairKey(record) ===
-              pairKey(comparisonPlan(pair, record.judge, panel.id, reference, record.draw)),
+              pairKey(
+                comparisonPlan(pair, record.judge, panel.id, reference, record.draw, [record]),
+              ),
         )
         .map((record) => unblind(record, left))
         .toArray();

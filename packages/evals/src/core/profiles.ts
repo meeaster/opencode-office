@@ -312,9 +312,9 @@ export function effortData(
   };
 }
 
-export function modelGrid(details: Array<QuestionDetail>, role?: string, suite?: string) {
+export function modelGrid(details: Array<QuestionDetail>, role?: string, evalId?: string) {
   const scoped = details.filter(
-    (d) => (!role || d.role === role) && (!suite || d.question.selector.suite === suite),
+    (d) => (!role || d.role === role) && (!evalId || d.question.selector.eval === evalId),
   );
   const rows = scoped.flatMap((d) =>
     d.comparisons.map(({ decision, base, candidate, paired }) => {
@@ -349,8 +349,8 @@ export function modelGrid(details: Array<QuestionDetail>, role?: string, suite?:
           ...observed,
           id: identity.model,
           name: decision.group,
-          scope: [d.question.selector.suite, identity.skill ?? d.question.id].join(" · "),
-          suite: d.question.selector.suite,
+          scope: [d.question.selector.eval, identity.skill ?? d.question.id].join(" · "),
+          eval: d.question.selector.eval,
           evidenceSetId: d.evidenceSetId,
           questionIds: evidence.map((e) => e.id),
           criterionId: decision.criterionId,
@@ -366,7 +366,7 @@ export function modelGrid(details: Array<QuestionDetail>, role?: string, suite?:
       return {
         questionId: d.question.id,
         role: d.role,
-        suite: d.question.selector.suite,
+        eval: d.question.selector.eval,
         skill: base.skill,
         evidenceSetId: d.evidenceSetId,
         referenceSetId: d.referenceSetId,

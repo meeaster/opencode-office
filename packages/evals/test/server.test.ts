@@ -23,7 +23,7 @@ afterEach(() => {
   }
 });
 
-function seed(office: string, run: string, suite: string) {
+function seed(office: string, run: string, evalId: string) {
   const s = store(join(office, "evals"), id(run));
   const task = parseCase({ id: "one", prompt: "hello" });
   const variant = parseVariant({
@@ -34,7 +34,7 @@ function seed(office: string, run: string, suite: string) {
   s.create({
     questions: [],
     cells: [1, 2].map((rep) => ({ caseId: task.id, variantId: variant.id, rep })),
-    suite: id(suite),
+    eval: id(evalId),
     cases: [task],
     variants: [variant],
     reps: 2,
@@ -110,7 +110,7 @@ test("pure handler rejects malformed IDs, unknown selections and writes before r
     ["/evals/api/runs/demo?panel=../file", 400],
     ["/evals/api/audit?runs=demo,demo", 400],
     ["/evals/api/audit?runs=missing", 404],
-    ["/evals/api/audit?suite=a&suite=b", 400],
+    ["/evals/api/audit?eval=a&eval=b", 400],
     ["/evals/api/runs/demo", 500],
   ] as const) {
     const response = await handler(new Request(`http://localhost${path}`));
@@ -137,7 +137,7 @@ test("loopback API derives summaries, filtered reports and audits from live run 
     expect(await (await get("/api/runs")).json()).toMatchObject([
       {
         runId: "10-later",
-        suite: "demo",
+        eval: "demo",
         createdAt: 10,
         cases: ["one"],
         variants: ["sample"],
@@ -167,10 +167,11 @@ test("loopback API derives summaries, filtered reports and audits from live run 
     });
     expect((await get("/api/runs/10-later?panel=unknown")).status).toBe(404);
     expect(await (await get("/api/audit")).json()).toMatchObject({ ops: { trials: 2 } });
-    expect(await (await get("/api/audit?suite=demo&runs=9-earlier,10-later")).json()).toMatchObject(
-      { runIds: ["10-later"], ops: { trials: 1 } },
-    );
-    expect(await (await get("/api/audit?suite=demo&runs=9-earlier")).json()).toMatchObject({
+    expect(await (await get("/api/audit?eval=demo&runs=9-earlier,10-later")).json()).toMatchObject({
+      runIds: ["10-later"],
+      ops: { trials: 1 },
+    });
+    expect(await (await get("/api/audit?eval=demo&runs=9-earlier")).json()).toMatchObject({
       runIds: [],
     });
     expect(await (await get("/api/models")).json()).toEqual({ models: [], rows: [] });
@@ -390,7 +391,7 @@ test("new run and job directories notify an already connected viewer", async () 
     const next = async () => new TextDecoder().decode((await reader.read()).value);
     expect(await next()).toContain("event: version");
     expect(await (await get("jobs")).json()).toEqual({ running: [], recent: [] });
-    seed(officeDir, "first", "suite");
+    seed(officeDir, "first", "eval");
     expect(await next()).toContain("event: runs");
     const job = startJob(root, "run");
     try {
@@ -452,5 +453,37 @@ test("a crashed job is stale only after the grace period; reading doesn't finali
       child.kill();
     }
     await child.exited;
+  }
+});
+
+test("eval details link default panel, answer key, setup coverage and history", async () => {
+  const officeDir = fixture(),
+    base = join(officeDir, "evals");
+  seed(officeDir, "first", "demo");
+  atomic(
+    join(base, "definitions/demo/eval.yaml"),
+    "title: Demo\ndefaultJudgePanel: jury\nprocess: [Check, Review]",
+  );
+  atomic(
+    join(base, "definitions/demo/cases/one.yaml"),
+    "id: one\nprompt: hello\nexpect: {kind: clean}",
+  );
+  atomic(join(base, "panels/jury.yaml"), "id: jury\njudges: [{id: j, model: test/j}]");
+  const server = startEvalServer({ officeDir, port: 0 });
+  const get = (suffix: string) => fetch(new URL("/api/evals" + suffix, server.url));
+  try {
+    expect(await (await get("")).json()).toMatchObject([
+      { id: "demo", caseCount: 1, setupCount: 1, runCount: 1 },
+    ]);
+    expect(await (await get("/demo")).json()).toMatchObject({
+      defaultJudgePanel: "jury",
+      process: ["Check", "Review"],
+      cases: [{ kind: "clean" }],
+      coverage: [{ caseId: "one", variantId: "sample", completed: 1 }],
+      runs: [{ eval: "demo", runId: "first" }],
+    });
+    expect((await get("/unknown")).status).toBe(404);
+  } finally {
+    await server.stop(true);
   }
 });

@@ -9,7 +9,7 @@ description: Check pre-registered questions and audit historical office-eval run
    examining new evidence.
    Run `office-eval audit --format json` and `office-eval audit --format md` from
    the office root. Record the run IDs, coverage and missing evidence. Use
-   `--suite NAME` or `--runs ID,ID` to isolate changes in tasks, panels or
+   `--eval NAME` or `--runs ID,ID` to isolate changes in tasks, panels or
    environments. Check failures, timeouts and partial costs before interpreting scores.
 2. Investigate only signals the audit surfaced: high pairwise MAE, shifts in
    leniency, repeat drift, family gaps, saturated or flaky cases, and check
@@ -29,6 +29,6 @@ description: Check pre-registered questions and audit historical office-eval run
    `evals/models/README.md` and `models` in the JSON. Cite exact run IDs for
    each claim, preserve contrary evidence and use the reported confidence per
    role. Mark missing evidence explicitly. Keep raw logs and private answers out.
-5. End with the decision needed from the owner. Never auto-edit skills or suites
+5. End with the decision needed from the owner. Never auto-edit skills or evals
    without owner approval. Never mutate existing panels or rubrics in place;
    propose versioned IDs and preserve the originals even after approval.

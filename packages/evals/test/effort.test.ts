@@ -21,7 +21,7 @@ const panel = parsePanel({ id: "p", judges: [{ id: "j", model: "peer/j#medium" }
 const spec = parseSpec({
   questions: [],
   cells: [],
-  suite: "demo",
+  eval: "demo",
   reps: 2,
   timeout: 60,
   cases: ["a", "b", "clean"].map((name) => ({
@@ -50,7 +50,7 @@ const base = {
   purpose: "choose",
   title: "Effort",
   decision: "choose",
-  selector: { suite: "demo", cases: "all", variants: { axes: { skill: "new" } }, panel: "p" },
+  selector: { eval: "demo", cases: "all", variants: { axes: { skill: "new" } }, panel: "p" },
   compare: { by: "variant" },
   measures: [
     "score",
@@ -337,7 +337,7 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
     loadRun: () => r,
   });
   const get = (path: string) => api(new Request("http://localhost/api/models" + path));
-  const index = await (await get("?role=reviewer&suite=demo")).json();
+  const index = await (await get("?role=reviewer&eval=demo")).json();
   expect(index.rows).toHaveLength(2);
   expect(index.rows[0]).toMatchObject({
     chosen: null,
@@ -367,7 +367,7 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
   expect(profile.evidence[0].voteIds).toHaveLength(1);
   expect((await get("?role=other")).status).toBe(400);
   expect((await get("/unknown?role=judge")).status).toBe(404);
-  expect((await (await get("?role=judge&suite=other")).json()).rows).toHaveLength(0);
+  expect((await (await get("?role=judge&eval=other")).json()).rows).toHaveLength(0);
   const settled = evaluateQuestion(q, [r], catalog);
   expect(settled.decisions[0]).toMatchObject({
     group: "One",

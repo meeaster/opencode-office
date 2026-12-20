@@ -58,7 +58,7 @@ function documentFor(rules: Array<Record<string, Json>>, extra: Record<string, J
       purpose: "guard",
       area: "review",
       decision: "keep or revert",
-      selector: { suite: "demo", cases: "all", variants: ["a", "b"], panel: "p" },
+      selector: { eval: "demo", cases: "all", variants: ["a", "b"], panel: "p" },
       compare: { by: "skill" },
       measures: ["score"],
       settle: {
@@ -76,7 +76,7 @@ const variant = { model: "paid/model", environment: { kind: "personal" } };
 const spec = parseSpec({
   questions: [],
   cells: [],
-  suite: "demo",
+  eval: "demo",
   reps: 1,
   timeout: 10,
   cases: [
@@ -253,7 +253,7 @@ test("arms combine matching runs without trial-key collisions, respect cases, ax
   const q = parseQuestion(
     documentFor([threshold], {
       selector: {
-        suite: "demo",
+        eval: "demo",
         variants: { axes: { skill: "new" } },
         cases: ["clean", "bug"],
         panel: ["p"],
@@ -262,7 +262,7 @@ test("arms combine matching runs without trial-key collisions, respect cases, ax
   );
   const d = evaluateQuestion(
     q,
-    [{ ...a, grades: [...a.grades, extra] }, b, { ...a, spec: { ...spec, suite: id("other") } }],
+    [{ ...a, grades: [...a.grades, extra] }, b, { ...a, spec: { ...spec, eval: id("other") } }],
     catalog,
   );
   expect(d.runs).toEqual([id("r"), id("second")]);
@@ -281,7 +281,7 @@ test("arms combine matching runs without trial-key collisions, respect cases, ax
   expect(d.status).toBe("met");
   const one = parseQuestion(
     documentFor([compare], {
-      selector: { suite: "demo", panel: "p", cases: ["bug"], variants: ["a", "b"] },
+      selector: { eval: "demo", panel: "p", cases: ["bug"], variants: ["a", "b"] },
       settle: { minCases: 1, minReps: 1, criteria: [{ ...compare, id: "c", text: "x" }] },
     }),
   );
@@ -291,7 +291,7 @@ test("size ranges are inclusive and use snapshot sizes", () => {
   const r = run();
   const cases = spec.cases.map((c) => ({ ...c, size: c.id === "bug" ? 100 : 101 }));
   const selector = {
-    suite: "demo",
+    eval: "demo",
     cases: "all",
     variants: ["a", "b"],
     panel: "p",
@@ -357,13 +357,13 @@ test("CLI, prefixed API and SSE share questions; bootstrap trials and new blind 
     root = join(officeDir, "evals"),
     webDir = join(root, "web");
   const bin = join(officeDir, "fake");
-  for (const folder of ["web", "questions", "variants", "panels", "suites/demo/cases"]) {
+  for (const folder of ["web", "questions", "variants", "panels", "definitions/demo/cases"]) {
     mkdirSync(join(root, folder), { recursive: true });
   }
   const file = join(root, "questions/q.md");
 
   for (const task of spec.cases) {
-    writeFileSync(join(root, `suites/demo/cases/${task.id}.yaml`), JSON.stringify(task));
+    writeFileSync(join(root, `definitions/demo/cases/${task.id}.yaml`), JSON.stringify(task));
   }
   for (const v of spec.variants) {
     writeFileSync(
@@ -462,7 +462,7 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
       ...spec.cases[1],
       expect: { kind: "defects", defects: [{ id: "extra", description: "new key" }] },
     };
-    writeFileSync(join(root, "suites/demo/cases/clean.yaml"), JSON.stringify(amended));
+    writeFileSync(join(root, "definitions/demo/cases/clean.yaml"), JSON.stringify(amended));
     expect(await (await get("questions/q")).json()).toMatchObject({
       arms: [{ falseAlarmsPerClean: null }, { falseAlarmsPerClean: null }],
     });
@@ -808,7 +808,7 @@ test("explicit grade keys: provenance is neutral but acceptable findings change 
 const kindSlice = (changeKind: string) =>
   parseQuestion(
     documentFor([threshold], {
-      selector: { suite: "demo", cases: "all", variants: ["a", "b"], panel: "p", changeKind },
+      selector: { eval: "demo", cases: "all", variants: ["a", "b"], panel: "p", changeKind },
     }),
   );
 
@@ -911,7 +911,7 @@ test("cross-family excludes self grades from score and findings, keeps costs and
   const multi = parseQuestion(
     documentFor([compare], {
       judgePolicy: "cross-family",
-      selector: { suite: "demo", cases: "all", variants: ["a", "b"], panel: ["p", "extra"] },
+      selector: { eval: "demo", cases: "all", variants: ["a", "b"], panel: ["p", "extra"] },
     }),
   );
   expect(
@@ -967,7 +967,7 @@ test("routine review quality survives partial and expensive pricing; value stays
     documentFor([threshold, { ...threshold, measure: "defect_recall", op: "gte", value: 0.5 }], {
       ruleVersion: 2,
       ownerChoices: ["routine", "opt-in"],
-      selector: { suite: "demo", cases: "all", variants: ["a"], panel: "p" },
+      selector: { eval: "demo", cases: "all", variants: ["a"], panel: "p" },
       measures: ["total_cost", "wall_ms_per_trial", "defect_recall", "important_false_alarms"],
     }),
   );

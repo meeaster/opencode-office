@@ -193,7 +193,7 @@ test("report shares one judge bill across variants, cases and panels; audit deno
   const spec = parseSpec({
     questions: [],
     cells: [],
-    suite: "demo",
+    eval: "demo",
     reps: 1,
     timeout: 1,
     cases: [],

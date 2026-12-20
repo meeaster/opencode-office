@@ -1,6 +1,6 @@
 ---
 name: eval-run
-description: Pre-register an evaluation question, design a fair model, agent or environment comparison, run or resume an office-eval suite, grade blind outputs and interpret reports.
+description: Pre-register an evaluation question, design a fair model, agent or environment comparison, run or resume an office-eval eval, grade blind outputs and interpret reports.
 ---
 
 Read `evals/README.md` and `office-eval --help` for local formats and flags.
@@ -12,7 +12,7 @@ Read `evals/README.md` and `office-eval --help` for local formats and flags.
    tool access, timeouts and effort constant except for the factor under study.
    Use multiple repetitions and independent cases. Prefer hidden checks for
    verifiable behavior. Review commands and packet provenance before execution.
-2. Validate the suite with the chosen variants and panel. Dry-run the matrix,
+2. Validate the eval with the chosen variants and panel. Dry-run the matrix,
    check its size and confirm that requested model use and cost are authorized.
    Keep concurrency low when resource contention would bias the comparison.
 3. Run the matrix and retain the printed run ID. Resume interrupted work with

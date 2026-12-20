@@ -145,12 +145,12 @@ export function store(root: string, run: Id) {
 }
 export type Store = ReturnType<typeof store>;
 
-export function loadRuns(root: string, runIds: ReadonlyArray<Id>, suite?: Id) {
+export function loadRuns(root: string, runIds: ReadonlyArray<Id>, evalId?: Id) {
   const panels = definitions(join(root, "panels"), parsePanel);
   return runIds.flatMap((runId) => {
     const storage = store(root, runId);
     const spec = storage.spec();
-    if (suite && spec.suite !== suite) {
+    if (evalId && spec.eval !== evalId) {
       return [];
     }
     return [
@@ -227,7 +227,7 @@ function parseJob(value: unknown): Job {
     heartbeatAt: nonnegative(j.heartbeatAt),
     questions: list(j.questions, id),
     runIds: list(j.runIds, id),
-    suite: j.suite === null ? null : id(j.suite),
+    eval: j.eval === null ? null : id(j.eval),
     panel: j.panel === null ? null : id(j.panel),
     budgetUsd: nullable(j.budgetUsd),
     estimatedUsd: nullable(j.estimatedUsd),

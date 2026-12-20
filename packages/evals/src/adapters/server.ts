@@ -1,3 +1,4 @@
+import { evalCatalog } from "./catalog.ts";
 import { roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
 import { questionDetails, recordDecision } from "./questions.ts";
@@ -13,12 +14,13 @@ function dependencies(officeDir: string): EvalApiDeps {
   const root = join(officeDir, "evals");
   const cache: QuestionCache = new Map();
   return {
+    evals: (key) => evalCatalog(root, key),
     room: () => roomReport(root),
     jobs: () => listJobs(root),
     questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),
     loadRun: (runId) => loadRuns(root, [runId])[0],
-    loadAllRuns: (ids, suite) => loadRuns(root, ids, suite),
+    loadAllRuns: (ids, evalId) => loadRuns(root, ids, evalId),
   };
 }
 
