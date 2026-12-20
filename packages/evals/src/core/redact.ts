@@ -13,7 +13,7 @@ export function filterText(value: string, known: Iterable<string> = []) {
       /([?&](?:X-Amz-Signature|X-Goog-Signature|Signature|sig)=)[^&#\s"']+/gi,
       "$1" + hidden,
     )
-    .replaceAll(/(https?:\/\/)[^/\s@]+:[^/\s@]+@/gi, "$1" + hidden + "@")
+    .replaceAll(/(https?:\/\/)[^/?#\s@"']+@/gi, "$1" + hidden + "@")
     .replaceAll(
       /\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,
       hidden,

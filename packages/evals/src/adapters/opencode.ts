@@ -596,6 +596,9 @@ export async function invoke(
       }
       return !!message;
     }
+    if (evidence(prompt) !== prompt) {
+      throw Error("Review prompt changed during credential setup");
+    }
     const result = await execute(
       command,
       args,
@@ -603,7 +606,7 @@ export async function invoke(
       env,
       seconds,
       stop,
-      evidence(prompt),
+      prompt,
       (source, chunk) => {
         if (source === "stderr") {
           const text = diagnostics + chunk;

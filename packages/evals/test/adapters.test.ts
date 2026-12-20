@@ -133,7 +133,7 @@ test("hidden checks run outside scripts with workspace cwd and enforce deadline"
       {
         id: id("fail"),
         command:
-          "echo Bearer check-output-sentinel; echo password=check-error-sentinel >&2; exit 1",
+          "echo GH_TOKEN: gh auth token; echo Bearer check-output-sentinel; echo password=check-error-sentinel >&2; exit 1",
       },
       { id: id("slow"), command: "sleep 15", timeoutSeconds: 1 },
     ],
@@ -142,6 +142,7 @@ test("hidden checks run outside scripts with workspace cwd and enforce deadline"
     join(root, "output"),
     join(root, "checks"),
   );
+  expect(checks[1].output).toContain("GH_TOKEN: gh auth token");
   expect(checks[1].output).not.toContain("sentinel");
   expect(checks.map((c) => c.status)).toEqual(["passed", "failed", "timed_out"]);
 });

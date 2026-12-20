@@ -1,3 +1,7 @@
+import { grade, pendingGrades } from "../src/adapters/judges.ts";
+import { judgeExecutor } from "../src/adapters/judge-executor.ts";
+import { spendingLimit } from "../src/core/budget.ts";
+import { providerLimits } from "../src/core/quota.ts";
 import { sha256 } from "../src/core/identity.ts";
 import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
@@ -447,4 +451,25 @@ test("a terminal judge failure leaves the next queued session runnable", () => {
     reason: "partial_judge_failure",
     votes: { done: 1 },
   });
+});
+
+test("a judge that cannot start a session records a failed attempt without charging the reservation", async () => {
+  const f = fixture();
+  f.fake("ok");
+  expect(f.cli("run", "demo", "--variants", "c", "--case", "one").code).toBe(0);
+  const office = join(f.root, ".."),
+    s = store(f.root, f.runId());
+  const panel = { id: id("p"), judges: [{ id: id("first"), model: "limited/judge" }] };
+  const [request] = pendingGrades(office, s, panel, "", 1);
+  const limit = spendingLimit(1);
+  await using executor = judgeExecutor(
+    office,
+    { quota: () => {}, rate: () => {} },
+    join(office, "missing"),
+  );
+  expect(await grade(executor, s, { ...request, usd: 0.2 }, 5, providerLimits(), limit)).toBe(
+    false,
+  );
+  expect(limit.balance().spent).toBe(0);
+  expect(s.attempts()).toMatchObject([{ status: "failed" }]);
 });
