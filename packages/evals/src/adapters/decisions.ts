@@ -58,6 +58,12 @@ export function decisionHistory(root: string, key: Id) {
   return { previous, records };
 }
 function choices(d: QuestionDetail, group: string) {
+  if (d.question.ownerChoices) {
+    if (group !== "overall") {
+      throw new InputError("Expected group overall");
+    }
+    return { group: id(group), allowed: d.question.ownerChoices.map(String) };
+  }
   if (d.question.references) {
     const item = d.comparisons.find(
       (c) => c.decision.criterionId === group || c.decision.modelId === group,
@@ -94,8 +100,11 @@ function choices(d: QuestionDetail, group: string) {
 export function decide(root: string, key: Id, value: unknown, d: QuestionDetail | undefined) {
   const data = object(value, "group setting choice note");
 
-  if (!d?.question.ruleVersion || (!d.quality && !d.question.references)) {
-    throw new InputError("Expected a comparison question");
+  if (
+    !d?.question.ruleVersion ||
+    (!d.quality && !d.question.references && !d.question.ownerChoices)
+  ) {
+    throw new InputError("Expected a versioned decision question");
   }
   const { group, allowed } = choices(d, text(data.group, "group"));
   const choice = text(data.choice, "choice");

@@ -208,16 +208,6 @@ function measure(rows: Array<Row>, name: Question["measures"][number]) {
       return a.falseAlarmsPerClean;
     case "important_false_alarms":
       return alarms(rows, true);
-    case "wall_ms_per_trial":
-      return a.wallMsPerTrial;
-    case "cost_per_trial":
-      return a.costPerTrial;
-    case "judge_cost_per_trial":
-      return a.judgeCostPerTrial;
-    case "total_cost":
-      return a.costPerTrial === null || a.judgeCostPerTrial === null
-        ? null
-        : a.costPerTrial + a.judgeCostPerTrial;
     default:
       return null;
   }
@@ -504,12 +494,7 @@ export function evaluateQuestion(
   }
   const needsBugs = required.has("defect_recall"),
     needsClean = required.has("false_alarms") || required.has("important_false_alarms");
-  const needsVotes =
-    needsBugs ||
-    needsClean ||
-    required.has("score") ||
-    required.has("judge_cost_per_trial") ||
-    required.has("total_cost");
+  const needsVotes = needsBugs || needsClean || required.has("score");
   const cases = new Set(
     q.selector.cases === "all" || q.selector.size || q.selector.changeKind
       ? [
@@ -670,18 +655,6 @@ export function evaluateQuestion(
       );
     }
   }
-  const partialSubject = !calibration && !effort.length && subjectCost.partial;
-  const partialJudge = arms.some((a) => a.judgePartial);
-  if ((required.has("cost_per_trial") || required.has("total_cost")) && partialSubject) {
-    gap("Subject pricing is partial.");
-  }
-  if (
-    (required.has("judge_cost_per_trial") || required.has("total_cost")) &&
-    partialJudge &&
-    rows.some((r) => (r.billed ?? r.votes).some((v) => judgeCosts([v.grade]).cost.partial))
-  ) {
-    gap("Judge pricing is partial.");
-  }
   const quality = qualityEvidence(q, reviews, catalog, snapshots);
   const { criteria: ratings, overall } =
     (quality
@@ -710,17 +683,6 @@ export function evaluateQuestion(
           ...item,
           result: "insufficient" as const,
           leaning: item.result === "met" ? ("toward_met" as const) : ("toward_not_met" as const),
-        };
-      }
-      const costMeasure = "measure" in rule ? rule.measure : undefined;
-      if (
-        (partialSubject && (costMeasure === "total_cost" || costMeasure === "cost_per_trial")) ||
-        (partialJudge && (costMeasure === "total_cost" || costMeasure === "judge_cost_per_trial"))
-      ) {
-        return {
-          ...item,
-          result: "insufficient" as const,
-          detail: "Incomplete pricing. " + item.detail,
         };
       }
       if (item.result === "insufficient" && !gaps.length) {

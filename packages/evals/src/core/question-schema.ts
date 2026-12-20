@@ -29,17 +29,20 @@ function reference(x: unknown) {
     version: text(r.version, "version"),
   };
 }
-const measures = [
-  "wall_ms_per_trial",
+const qualityMeasures = [
   "score",
   "defect_recall",
   "false_alarms",
   "important_false_alarms",
+] as const;
+const measures = [
+  ...qualityMeasures,
+  "wall_ms_per_trial",
   "cost_per_trial",
   "judge_cost_per_trial",
   "total_cost",
 ] as const;
-type Measure = (typeof measures)[number];
+type Measure = (typeof qualityMeasures)[number];
 type Criterion = { id: Id; text: string } & (
   | { kind: "threshold"; arm: Id; measure: Measure; op: "gte" | "lte"; value: number }
   | {
@@ -99,7 +102,7 @@ function criterion(x: unknown): Criterion {
         ...base,
         kind: c.kind,
         arm: id(c.arm),
-        measure: choice(c.measure, measures),
+        measure: choice(c.measure, qualityMeasures),
         op: choice(c.op, ["gte", "lte"]),
         value: amount(c.value),
       };
@@ -141,7 +144,7 @@ function criterion(x: unknown): Criterion {
       return {
         ...pair,
         kind: c.kind,
-        measure: choice(c.measure, measures),
+        measure: choice(c.measure, qualityMeasures),
         op: choice(c.op, ["gt", "lte", "gte"]),
         margin: amount(c.margin ?? 0),
         scope: choice(c.scope ?? "overall", ["overall", "any_model"]),
@@ -159,7 +162,7 @@ export function parseQuestion(raw: string) {
   return yaml(parts[1], (value) => {
     const q = object(
       value,
-      "id title area purpose decision selector compare measures settle budget conclusion judgePolicy references referenceStatus quality ruleVersion",
+      "id title area purpose decision selector compare measures settle budget conclusion judgePolicy references referenceStatus quality ruleVersion ownerChoices",
     );
     const s = object(q.selector, "suite cases variants panel size changeKind");
     const range = s.size === undefined ? undefined : object(s.size, "min max");
@@ -208,6 +211,10 @@ export function parseQuestion(raw: string) {
       }
     }
     const judge = c.by === "judge";
+    const ownerChoices = q.ownerChoices === undefined ? null : ids(q.ownerChoices);
+    if (ownerChoices && (ownerChoices.length < 2 || criteria.some((r) => r.kind !== "threshold"))) {
+      throw new InputError("Expected at least two owner choices for a threshold question");
+    }
     if (
       criteria.some((v) => (v.kind === "judge_effort") !== judge) ||
       (!judge && q.references !== undefined)
@@ -239,8 +246,9 @@ export function parseQuestion(raw: string) {
     }
     return {
       quality,
+      ownerChoices,
       ruleVersion:
-        judge || quality || q.ruleVersion !== undefined
+        judge || quality || ownerChoices || q.ruleVersion !== undefined
           ? positive(q.ruleVersion, "rule version")
           : null,
       id: id(q.id),

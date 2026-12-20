@@ -1,3 +1,4 @@
+import { decide, decisionHistory } from "../src/adapters/decisions.ts";
 import { audit } from "../src/core/audit.ts";
 import { modelName } from "../src/core/model-name.ts";
 import type { Json } from "../src/core/types.ts";
@@ -949,4 +950,60 @@ test("a missing neutral judge blocks verdicts and paired coverage, including wit
     confidence: { coverage: 50 },
   });
   expect(partial.arms[0].eligibleVotes).toBe(1);
+});
+
+test("routine review quality survives partial and expensive pricing; value stays per setting", () => {
+  for (const measure of [
+    "total_cost",
+    "cost_per_trial",
+    "judge_cost_per_trial",
+    "wall_ms_per_trial",
+  ]) {
+    for (const rule of [threshold, compare]) {
+      expect(() => parseQuestion(documentFor([{ ...rule, measure }]))).toThrow();
+    }
+  }
+  const q = parseQuestion(
+    documentFor([threshold, { ...threshold, measure: "defect_recall", op: "gte", value: 0.5 }], {
+      ruleVersion: 2,
+      ownerChoices: ["routine", "opt-in"],
+      selector: { suite: "demo", cases: "all", variants: ["a"], panel: "p" },
+      measures: ["total_cost", "wall_ms_per_trial", "defect_recall", "important_false_alarms"],
+    }),
+  );
+  const r = run();
+  for (const t of r.trials) {
+    if (t.outcome.status === "completed") {
+      t.outcome.metrics = { ...metrics(10), partial: true };
+    }
+  }
+  const d = evaluateQuestion(q, [r], catalog);
+  expect(d.status).toBe("met");
+  expect(d.arms[0]).toMatchObject({ partial: true, costPerTrial: 10, usageWindowShare: null });
+  const root = mkdtempSync(join(tmpdir(), "routine-"));
+  try {
+    for (const setting of ["personal", "work"]) {
+      decide(
+        root,
+        q.id,
+        {
+          group: "overall",
+          setting,
+          choice: setting === "work" ? "routine" : "opt-in",
+          note: "fixture",
+        },
+        d,
+      );
+    }
+    expect(
+      decisionHistory(root, q.id)
+        .records.map((r) => r.ownerDecision.choice)
+        .sort(),
+    ).toEqual(["opt-in", "routine"]);
+    expect(() =>
+      decide(root, q.id, { group: "overall", setting: "work", choice: "high", note: "fixture" }, d),
+    ).toThrow();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

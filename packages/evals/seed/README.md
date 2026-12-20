@@ -199,7 +199,7 @@ id: better
 title: Does the alternative score higher?
 area: answers
 purpose: guard
-decision: Adopt the alternative only if both checks pass.
+decision: Test whether the alternative improves mean score.
 selector: {suite: answers, cases: all, variants: [baseline, alternative], panel: pair}
 compare: {by: skill, baseline: baseline}
 measures: [score, total_cost]
@@ -208,7 +208,6 @@ settle:
   minReps: 2
   criteria:
     - {id: gain, text: Raise mean score., kind: compare, arm: alternative, against: baseline, measure: score, op: gt}
-    - {id: cap, text: Stay within budget., kind: threshold, arm: alternative, measure: total_cost, op: lte, value: 0.25}
 budget: {maxUsd: 10}
 conclusion: null
 ---
@@ -481,3 +480,8 @@ this version), `decisionHistory` (all records with evidence), and `ruleHistory`.
 Before replacing a rule, save its definition, dated verdict and evidence in
 `questions/<id>.history.json` as an array of snapshots with `version`, `at`,
 `rule`, `status` and `criteria`. Increment the registered version.
+For a threshold question, register `ruleVersion: 2` and
+`ownerChoices: [routine, opt-in]`. Use `--group overall` with either choice.
+Only score, recall and false-alarm measures can be threshold or comparison
+criteria. Price, elapsed time and usage are context. Incomplete pricing is
+flagged on the arm and cannot veto quality. Request budgets still apply.
