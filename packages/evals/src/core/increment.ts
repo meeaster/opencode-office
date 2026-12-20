@@ -37,6 +37,7 @@ type Bundle = {
 const round = (value: number) => Math.round(value * 1e8) / 1e8;
 
 export type Filters = {
+  bootstrapUsd?: number;
   releases?: ReadonlyMap<string, number>;
   caseId?: Id;
   variants?: Array<Id>;
@@ -54,6 +55,20 @@ export function planner(
   if (budget !== null && (!Number.isFinite(budget) || budget <= 0)) {
     throw Error("Expected a positive USD budget");
   }
+  const usd = filters.bootstrapUsd;
+  if (
+    usd !== undefined &&
+    (!Number.isFinite(usd) ||
+      usd <= 0 ||
+      budget === null ||
+      !filters.caseId ||
+      (filters.reps ?? 1) !== 1)
+  )
+    throw Error(
+      "--bootstrap-usd requires a positive per-request estimate, --budget, --case and one repetition",
+    );
+  const bootstrap: Estimate | undefined =
+    usd === undefined ? undefined : { usd, source: "unobserved", basis: "bootstrap" };
   const factor = guardFactor(history);
   const blocked = exhaustedProviders(history, filters.releases);
   const check = room ? admission(room) : undefined;
@@ -107,10 +122,13 @@ export function planner(
   }
   function evalPrices(evalId: Id) {
     const runs = history.filter((r) => r.spec.eval === evalId);
+    const review = reviewerPrices(runs, pricing),
+      grade = judgePrices(runs, "usd", allowPeakPrice ? pricing : undefined);
     return {
       runs,
-      review: reviewerPrices(runs, pricing),
-      grade: judgePrices(runs, "usd", allowPeakPrice ? pricing : undefined),
+      review: (...args: Parameters<typeof review>) => review(...args) ?? bootstrap,
+      grade: (...args: Parameters<typeof grade>) =>
+        grade(...args) ?? (args[2] ? undefined : bootstrap),
       next: nextReps(runs),
     };
   }
@@ -337,7 +355,7 @@ function opportunities(input: EvalInput, work: Planner) {
     const remaining = (a: (typeof active)[number]) =>
       a.q.settle.minReps - (a.counts.find((c) => c.task === task)?.count ?? 0);
     const max = Math.min(
-      work.filters.reps ?? (work.filters.variants ? 1 : Infinity),
+      work.filters.reps ?? (work.filters.variants || work.filters.bootstrapUsd ? 1 : Infinity),
       Math.max(...involved.map(remaining)),
     );
     const chain = JSON.stringify([

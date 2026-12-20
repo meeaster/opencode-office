@@ -202,6 +202,20 @@ test("next reps reserve planned and recorded indexes independently and resume ex
   const repeat = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 4);
   expect(repeat.groups.find((g) => g.caseId === "done")?.cells.map((c) => c.rep)).toEqual([2, 2]);
 });
+test("first comparison uses an explicit guarded price only for missing observations", () => {
+  const filters = { caseId: id("small"), bootstrapUsd: 0.25 };
+  const preview = (budget: number) => questionPlan([input], planner([], {}, budget, filters));
+  expect(() => planner([], {}, null, filters)).toThrow("--budget");
+  expect(() => planner([], {}, 2, { ...filters, reps: 2 })).toThrow("one repetition");
+  expect(preview(1.49).cells).toBe(0);
+  const plan = preview(1.5);
+  expect(plan).toMatchObject({ cells: 2, estUsd: 0.75, guard: { reservedUsd: 1.5 } });
+  const group = plan.groups[0];
+  for (const price of [...group.cells.map((c) => c.subject), ...group.judges])
+    expect(price).toMatchObject({ usd: 0.25, source: "unobserved", basis: "bootstrap" });
+  expect(questionPlan([input], planner([snapshot], {}, 2, filters)).estUsd).toBe(0.34);
+});
+
 test("measured spend blocks further calls and incomplete pricing fails closed", () => {
   const limit = spendingLimit(1);
   limit.record(usage(0.8));

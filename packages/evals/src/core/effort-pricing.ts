@@ -17,6 +17,7 @@ export type Estimate = {
   ratios?: Array<{ model: string; factor: number }>;
   repriced?: boolean;
   basis?:
+    | "bootstrap"
     | "same-case"
     | "case-effort"
     | "case-model"

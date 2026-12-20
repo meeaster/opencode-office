@@ -18,10 +18,19 @@ office-eval run --question better --budget 2 --concurrency 1 --dry-run
 
 **Stop for owner approval.** Show the exact cases, candidates and judges
 (including efforts), estimates, reservations and proposed dollar budget.
-A fresh office can lack price history. If the preview reports missing prices,
-no complete comparison or a policy stop, report the gap and stop. There is
-no uncapped bootstrap step. A budget limits dispatch; an in-flight request
-can still cost more than its reservation.
+If the only gap is missing prices, the owner can supply a conservative USD
+estimate per unpriced review or ordinary judge request for one case and one
+repetition. For example, preview a $0.25 estimate per request:
+
+```sh
+office-eval run --question better --case units --bootstrap-usd 0.25 --budget 2 --dry-run
+```
+
+These estimates are marked `unobserved` with basis `bootstrap`. Observed
+prices take precedence. Use this flag only for initial calibration, with
+explicit approval of the estimate and budget. The same reservation factor
+(at least 2×) applies. A budget limits dispatch; an in-flight request can
+still cost more than its reservation. Stop on a policy stop or empty plan.
 
 Only if the owner approves that exact $2 plan, repeat it without `--dry-run`:
 

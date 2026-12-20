@@ -67,6 +67,8 @@ office-eval room
 office-eval release-quota <provider> (owner only)
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
 Live run and grade require --budget USD. Preview with --dry-run.
+First comparison: --bootstrap-usd USD per unpriced review or ordinary judge request
+requires --budget, --case and one repetition. Estimates are unobserved.
 Exit 5: reserve_stopped. Subscription reserve protected.
 Exit 4: budget_stopped. Completed work is retained. Preview the next increment before continuing.
 Exit 3: quota exhausted. New requests stop. Only resume or regrade after owner approval.`;
@@ -484,6 +486,7 @@ async function main() {
       "base-path": { type: "string" },
       "web-dir": { type: "string" },
       budget: { type: "string" },
+      "bootstrap-usd": { type: "string" },
       question: { type: "string" },
       variants: { type: "string" },
       eval: { type: "string" },
@@ -517,12 +520,12 @@ async function main() {
     validate: "variants panel",
     run:
       o.resume !== undefined
-        ? "resume case variants budget concurrency timeout dry-run"
-        : "question variants reps case judges budget concurrency timeout dry-run",
+        ? "resume case variants budget bootstrap-usd concurrency timeout dry-run"
+        : "question variants reps case judges budget bootstrap-usd concurrency timeout dry-run",
     "release-quota": "",
     grade: o.pairwise
       ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run"
-      : "panel judges case variants budget process-ref seed dry-run",
+      : "panel judges case variants budget bootstrap-usd process-ref seed dry-run",
     report: "panel format promote",
     audit: "eval runs format",
     serve: "host port base-path web-dir",
@@ -558,6 +561,11 @@ async function main() {
       throw Error(`Unexpected --${flag} for ${command}`);
     }
   }
+  if (
+    o["bootstrap-usd"] !== undefined &&
+    (!o.budget || !o.case || !/^\d+(?:\.\d+)?$/.test(o["bootstrap-usd"]))
+  )
+    throw Error("--bootstrap-usd requires --budget, --case and a positive USD estimate");
   if (o["allow-peak-price"] && (!o["only-keys"] || !o.budget || !o.judges)) {
     throw Error("--allow-peak-price requires --only-keys, --judges and --budget");
   }
@@ -697,6 +705,7 @@ async function main() {
       caseId,
       variants: selected,
       releases: quotaReleases(root),
+      bootstrapUsd: o["bootstrap-usd"] === undefined ? undefined : Number(o["bootstrap-usd"]),
       judges,
       reps,
     },
