@@ -202,8 +202,8 @@ test("next reps reserve planned and recorded indexes independently and resume ex
 test("measured spend blocks further calls and incomplete pricing fails closed", () => {
   const limit = spendingLimit(1);
   limit.record(usage(0.8));
-  expect(() => limit.before(0.15)).not.toThrow();
-  expect(() => limit.before(0.16)).toThrow(BudgetStop);
+  expect(() => limit.beforeBundle(0.2)).not.toThrow();
+  expect(() => limit.beforeBundle(0.21)).toThrow(BudgetStop);
   expect(() => limit.record(usage(0.21))).toThrow(BudgetStop);
   expect(() => spendingLimit(1).record(summarizeSessionTree([], {}))).toThrow("incomplete");
 });

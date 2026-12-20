@@ -177,7 +177,7 @@ export async function grade(
       } else {
         store.saveGrade({ ...plan, ...result, scores: [] as const });
       }
-      finish?.("quota_exhausted", result.metrics);
+      finish?.("quota_stopped", result.metrics);
       limit.record(result.metrics);
       return;
     }

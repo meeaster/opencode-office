@@ -333,7 +333,7 @@ every required arm and budgets the full panel for new blind bundles.
 ## Live jobs
 
 `GET /api/jobs` returns all running jobs and the ten most recent finished or
-stale jobs. Each `run` or `grade` execution creates one job; dry runs are
+interrupted jobs. Each `run` or `grade` execution creates one job; dry runs are
 read-only. Resuming creates a new job counting only pending work. A budgeted
 run keeps one job across its runs and grading phases. A cell is one subject
 trial; a vote in job progress is one judge request for a case, which can
@@ -341,13 +341,13 @@ score several candidates. Only successful work increments `done`. Spending
 includes recorded API charges and subscription API equivalents; missing
 usage cannot be counted. A null budget means uncapped; a null estimate means pricing is incomplete.
 
-The CLI publishes progress atomically at each transition and every ten seconds
-while active. A job ends as `completed`, `failed`, `budget_stopped` or `quota_exhausted`.
+The CLI publishes progress atomically at each transition and every two seconds
+while active. A job ends as `completed`, `cancelled`, `failed`, `budget_stopped`, `reserve_stopped` or `quota_stopped`.
 `budget_stopped` (exit 4) means the next request would exceed the cap or a
 completed request took spending over it. Completed evidence stays on disk.
 Unstarted cells have no trial or reserved repetition. Preview the next increment
 with `--dry-run`. Missing cost capture is a failure (exit 1); quota is exit 3.
-If a process disappears without finalizing, the reader shows `stale` after
+If a process disappears without finalizing, the reader shows `failed` with reason `worker_lost` after
 60 seconds without a heartbeat. History stays on disk. Subscribe to
 `/api/events` and refetch `/api/jobs` on `jobs` events or `/api/runs` on
 `runs` events. Both streams work before the first run.
@@ -681,3 +681,9 @@ provider retry can proceed; terminal quota signals stop new work and
 in-flight calls settle. Available memory below OFFICE_EVALS_MEMORY_FLOOR_MIB
 (default 1536) or either disk below OFFICE_EVALS_DISK_FLOOR_MIB (512)
 pauses dispatch until the next healthy sample.
+
+Job state includes a reason. The jobs API derives limits.byKind and
+limits.byProvider from the job's captured configuration, rate-limit
+events and active requests. Each entry has configured, current and
+running counts. Limits are null if no schedule was captured. A fit
+includes samples and confidence: low below five measurements, ok otherwise.

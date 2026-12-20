@@ -1,6 +1,6 @@
 import { kindLimit, providerLimit } from "./adapters/machine.ts";
-import type { Task } from "./core/dispatch.ts";
-import { dispatcher } from "./core/dispatch.ts";
+import type { Task } from "./adapters/dispatch.ts";
+import { dispatcher } from "./adapters/dispatch.ts";
 import { trackRoom, roomReport } from "./adapters/room.ts";
 import { ReserveStop } from "./core/room.ts";
 let tracker: Awaited<ReturnType<typeof trackRoom>> | undefined;
@@ -13,7 +13,7 @@ import type { PendingGrade } from "./adapters/judges.ts";
 import { BudgetStop, spendingLimit, planner, questionPlan } from "./core/increment.ts";
 import { questionInputs, questionDetails, recordDecision } from "./adapters/questions.ts";
 import { formatQuestions, summary as questionSummary } from "./core/questions.ts";
-import { providerLimits } from "./core/quota.ts";
+import { providerOf, providerLimits } from "./core/quota.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -84,7 +84,6 @@ async function run(
   spec: RunSpec,
   limit: ReturnType<typeof spendingLimit>,
   prices: Map<string, number | null>,
-  concurrency: number,
   fresh: boolean,
   dispatch: ReturnType<typeof dispatcher>,
 ) {
@@ -156,7 +155,14 @@ async function run(
           };
         }
         storage.saveTrial({ ...cell, outcome }, checks);
-        finish?.(outcome.status === "timed_out" ? "failed" : outcome.status, outcome.metrics);
+        finish?.(
+          outcome.status === "timed_out"
+            ? "failed"
+            : outcome.status === "quota_exhausted"
+              ? "quota_stopped"
+              : outcome.status,
+          outcome.metrics,
+        );
         print(`${key}: ${outcome.status}`);
         if (outcome.metrics) {
           limit.record(outcome.metrics);
@@ -171,7 +177,7 @@ async function run(
     };
   });
   try {
-    await dispatch.run(tasks, concurrency);
+    await dispatch.run(tasks, "review");
   } catch (error) {
     if (fresh && (BudgetStop.is(error) || ReserveStop.is(error))) {
       storage.releaseUnstartedCells();
@@ -253,13 +259,23 @@ async function execute(
 ) {
   const limit = spendingLimit(budget);
   const judgeWorkers = kindLimit("judge");
+  const items = schedule(batches, concurrency, judgeWorkers);
+  const config = {
+    byKind: { review: concurrency, judge: judgeWorkers },
+    byProvider: Object.fromEntries(
+      items.map((i) => {
+        const p = providerOf(i.model);
+        return [p, providerLimit(p)];
+      }),
+    ),
+  };
   const dispatch = dispatcher(limit, {
-    capacity: providerLimit,
+    limits: config,
     pressure: () => job?.pressure() ?? [],
     event: (b) => job?.backoff(b),
     stopped: () => limits.stops.size > 0,
   });
-  const items = schedule(batches, concurrency, judgeWorkers);
+
   if (dry) {
     const { finish } = forecast(items, Date.now(), 0);
 
@@ -280,7 +296,7 @@ async function execute(
         "\n",
     );
   }
-  job?.schedule(items);
+  job?.schedule(items, config);
   job?.plan({
     budgetUsd: budget,
     questions: [...new Set(batches.flatMap((b) => b.spec.questions))],
@@ -299,7 +315,7 @@ async function execute(
   const votes: Array<Task> = [];
   for (const { spec, existing, prices, panels, pending, estUsd } of batches) {
     if (!pending && estUsd !== 0) {
-      limit.before(estUsd, "bundle");
+      limit.beforeBundle(estUsd);
     }
     const runId = existing ?? id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
     const storage = store(root, runId);
@@ -308,7 +324,7 @@ async function execute(
       if (!existing) {
         storage.create(spec);
       }
-      await run(storage, runId, spec, limit, prices, concurrency, !existing, dispatch);
+      await run(storage, runId, spec, limit, prices, !existing, dispatch);
       if (limits.stops.size || process.exitCode) {
         return;
       }
@@ -350,13 +366,13 @@ async function execute(
       }
     }
     if (!pending) {
-      await dispatch.run(votes.splice(0), judgeWorkers);
+      await dispatch.run(votes.splice(0), "judge");
       if (limits.stops.size) {
         return;
       }
     }
   }
-  await dispatch.run(votes, judgeWorkers);
+  await dispatch.run(votes, "judge");
 }
 function questionBatches(
   evals: ReturnType<typeof questionInputs>,
@@ -909,7 +925,7 @@ try {
   }
   job?.end(
     limits.stops.size
-      ? "quota_exhausted"
+      ? "quota_stopped"
       : process.exitCode === 5
         ? "reserve_stopped"
         : process.exitCode === 4
@@ -917,6 +933,6 @@ try {
           : process.exitCode
             ? "failed"
             : "completed",
-    limits.stops.size ? "quota" : reserveReason,
+    limits.stops.size ? "quota: " + [...limits.stops.keys()].join(", ") : reserveReason,
   );
 }

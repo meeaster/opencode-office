@@ -1,10 +1,30 @@
-import type { Backoff, Footprint, Peaks } from "../adapters/machine.ts";
+import type { Backoff, Limits } from "./dispatch.ts";
+import type { Footprint, Peaks } from "../adapters/machine.ts";
 import type { RangeS } from "./timing.ts";
 import type { Snapshot } from "../adapters/session-db.ts";
 import type { SessionTreeMetrics, Id } from "./types.ts";
 
-export type WorkEnd = "completed" | "failed" | "quota_exhausted";
-export type JobEnd = WorkEnd | "cancelled" | "budget_stopped" | "reserve_stopped";
+export type WorkEnd = "completed" | "failed" | "quota_stopped";
+export type JobEnd =
+  | "completed"
+  | "cancelled"
+  | "budget_stopped"
+  | "reserve_stopped"
+  | "quota_stopped"
+  | "failed";
+type Status =
+  | { state: "running"; reason: string; endedAt: null }
+  | { state: JobEnd; reason: string; endedAt: number }
+  | { state: "failed"; reason: "worker_lost"; endedAt: null };
+export function status(state: "running" | JobEnd, reason: string, endedAt: number | null): Status {
+  if (state === "running" && endedAt === null) {
+    return { state, reason, endedAt };
+  }
+  if (state !== "running" && endedAt !== null) {
+    return { state, reason, endedAt };
+  }
+  throw Error("Invalid stored job lifecycle");
+}
 type Identity = { model: string; displayName: string; duration: RangeS | null; basis: string };
 type CellWork = Identity & { case: Id; variant: Id; startedAt: number };
 type VoteWork = Identity & { case: Id; judge: Id; startedAt: number };
@@ -16,7 +36,8 @@ export type JobSession = Omit<Snapshot["sessions"][number], "tools"> & {
   role: string;
   observedAt: number;
 };
-export type Job = {
+export type Job = Status & {
+  limits: Limits | null;
   machinePeaks: Peaks | null;
   backoffs: Array<Backoff>;
   sessions: Array<JobSession>;
@@ -29,8 +50,7 @@ export type Job = {
   pid: number;
   startedAt: number;
   heartbeatAt: number;
-  endedAt: number | null;
-  state: "running" | JobEnd | "stale";
+
   questions: Array<Id>;
   eval: Id | null;
   runIds: Array<Id>;
@@ -46,6 +66,8 @@ export type Job = {
 export function newJob(kind: Job["kind"], jobId: string, pid: number, now: number): Job {
   return {
     kind,
+    limits: null,
+    reason: "planning",
     machinePeaks: null,
     backoffs: [],
     sessions: [],
@@ -78,7 +100,8 @@ export type JobPlan = Partial<
 export type Work = CellWork | VoteWork;
 type Change =
   | { plan: JobPlan }
-  | { work: Work; result?: WorkEnd; metrics?: SessionTreeMetrics }
+  | { work: Work; state: "running"; reason: "dispatch" }
+  | { work: Work; state: WorkEnd; reason: string; metrics?: SessionTreeMetrics }
   | { end: JobEnd; reason?: string };
 export function progress(job: Job, now: number, change?: Change): Job {
   const elapsedS = Math.max(0, (now - job.startedAt) / 1000);
@@ -105,6 +128,7 @@ export function progress(job: Job, now: number, change?: Change): Job {
     return {
       ...next,
       state: change.end,
+      reason: change.reason ?? change.end,
       endedAt: now,
       cells: { ...job.cells, running: [] },
       votes: { ...job.votes, running: [] },
@@ -114,7 +138,9 @@ export function progress(job: Job, now: number, change?: Change): Job {
           : `${change.end}: ${change.reason ?? job.lastEvent}`,
     };
   }
-  const { work, result, metrics } = change;
+  const { work } = change;
+  const result = change.state === "running" ? undefined : change.state;
+  const metrics = change.state === "running" ? undefined : change.metrics;
   function update<T extends Work>(p: Progress<T>, item: T) {
     // Concurrent repetitions can have identical IDs and timestamps. Match the original work object.
     return {
@@ -133,6 +159,9 @@ export function progress(job: Job, now: number, change?: Change): Job {
   }
   if (metrics) {
     next.spentUsd += metrics.estimatedCost + metrics.reportedCost;
+  }
+  if (next.state === "running") {
+    next.reason = change.reason;
   }
   next.lastEvent = `${work.displayName} ${result ?? "started"} ${work.case}`;
   return next;
@@ -153,7 +182,9 @@ export function jobHistory(jobs: ReadonlyArray<Job>, now: number, alive: (pid: n
     } else if (now - job.heartbeatAt > staleAfterMs && !alive(job.pid)) {
       recent.push({
         ...job,
-        state: "stale",
+        state: "failed",
+        reason: "worker_lost",
+        endedAt: null,
         cells: { ...job.cells, running: [] },
         votes: { ...job.votes, running: [] },
       });

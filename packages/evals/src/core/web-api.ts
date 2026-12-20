@@ -1,3 +1,4 @@
+import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
 import { modelGrid } from "./profiles.ts";
 import { modelIdentity } from "./model-name.ts";
@@ -83,6 +84,12 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
     const summaryRows = (jobs: typeof running) =>
       jobs.map((job) => ({
         ...job,
+        limits: job.limits
+          ? effective(job.limits, job.backoffs, {
+              review: job.cells.running,
+              judge: job.votes.running,
+            })
+          : null,
         sessions: job.sessions.map(({ tools, ...summary }) => summary),
       }));
     return json({ running: summaryRows(running), recent: summaryRows(recent) });

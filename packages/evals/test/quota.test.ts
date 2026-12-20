@@ -252,7 +252,7 @@ test("judge stderr quota marks a whole bundle without scores; explicit grading s
     kind: "grade",
     runIds: [run],
     panel: "p",
-    state: "quota_exhausted",
+    state: "quota_stopped",
     votes: { planned: 6, done: 0, running: [] },
   });
   expect(result.err).toContain("provider limited, model limited/judge");

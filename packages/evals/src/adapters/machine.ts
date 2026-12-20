@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, statfsSync } from "node:fs";
 import type { Job } from "../core/jobs.ts";
 import { providerOf } from "../core/quota.ts";
 export type Footprint = { peakRssBytes: number; cpuSeconds: number; diskBytes: number };
-export type Backoff = { at: number; reason: string; provider: string | null; limit: number | null };
+
 function setting(key: string, fallback: number) {
   const n = Number(process.env["OFFICE_EVALS_" + key] ?? fallback);
   if (!Number.isSafeInteger(n) || n < 1) {
@@ -149,7 +149,15 @@ export function fits(s: Sample, jobs: Array<Job>) {
           ),
         ),
       );
-      return { kind, model, samples: rows.length, footprint, providerLimit: limit, parallel };
+      return {
+        kind,
+        model,
+        samples: rows.length,
+        confidence: rows.length >= 5 ? "ok" : "low",
+        footprint,
+        providerLimit: limit,
+        parallel: s.pressure.length ? 0 : parallel,
+      };
     },
   );
 }

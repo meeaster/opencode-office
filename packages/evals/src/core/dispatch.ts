@@ -1,91 +1,115 @@
-import { setTimeout as delay } from "node:timers/promises";
-import { BudgetStop } from "./increment.ts";
-import type { spendingLimit } from "./increment.ts";
 import { providerOf } from "./quota.ts";
-import type { Backoff } from "../adapters/machine.ts";
+import { requestGuard } from "./increment.ts";
 
-export type Task = { model: string; usd: number | null; start: () => Promise<void> };
-export function dispatcher(
-  limit: ReturnType<typeof spendingLimit>,
-  options: {
-    capacity: (provider: string) => number;
-    stopped: () => boolean;
-    pressure: () => Array<string>;
-    event: (b: Backoff) => void;
-    wait?: () => Promise<void>;
+export type Kind = "review" | "judge";
+export type Limits = { byKind: Record<Kind, number>; byProvider: Record<string, number> };
+export type Backoff = { at: number; reason: string; provider: string | null; limit: number | null };
+export type Request = { model: string; usd: number | null };
+type Reservation = { provider: string; amount: number };
+export type Pool = { limits: Limits; active: ReadonlyMap<number, Reservation> };
+type Event =
+  | { type: "rate"; provider: string }
+  | { type: "settle"; id: number }
+  | { type: "start"; id: number; reservation: Reservation };
+export function transition(state: Pool, event: Event): Pool {
+  if (event.type === "rate") {
+    const { provider } = event,
+      { limits } = state;
+    return {
+      ...state,
+      limits: {
+        ...limits,
+        byProvider: {
+          ...limits.byProvider,
+          [provider]: Math.max(1, Math.floor(limits.byProvider[provider] / 2)),
+        },
+      },
+    };
+  }
+  const active = new Map(state.active);
+  if (event.type === "start") {
+    active.set(event.id, event.reservation);
+  } else {
+    active.delete(event.id);
+  }
+  return { ...state, active };
+}
+export type Decision =
+  | { action: "wait" | "done" | "budget_stopped" | "quota_stopped" | "unpriced" }
+  | { action: "pause"; reason: string }
+  | { action: "dispatch"; index: number; reservation: Reservation };
+export function decide(
+  state: Pool,
+  input: {
+    pending: ReadonlyArray<Request>;
+    kind: Kind;
+    pressure: Array<string>;
+    stopped: boolean;
+    budget: number | null;
+    spent: number;
   },
+): Decision {
+  const { pending, kind, pressure, stopped, budget, spent } = input;
+  if (stopped) {
+    return { action: "quota_stopped" };
+  }
+  if (!pending.length) {
+    return { action: "done" };
+  }
+  if (state.active.size >= state.limits.byKind[kind]) {
+    return { action: "wait" };
+  }
+  if (pressure.length) {
+    return { action: "pause", reason: pressure.join(", ") };
+  }
+  const counts = new Map<string, number>();
+  let reserved = 0;
+  for (const { provider, amount } of state.active.values()) {
+    counts.set(provider, (counts.get(provider) ?? 0) + 1);
+    reserved += amount;
+  }
+  for (const [index, task] of pending.entries()) {
+    const provider = providerOf(task.model),
+      cap = state.limits.byProvider[provider];
+    if (!cap) {
+      throw Error("Missing provider limit");
+    }
+    if ((counts.get(provider) ?? 0) >= cap) {
+      continue;
+    }
+    if (budget !== null && (!task.usd || task.usd < 0 || !Number.isFinite(task.usd))) {
+      return { action: "unpriced" };
+    }
+    const amount = budget === null ? 0 : (task.usd ?? 0) * requestGuard;
+    if (budget !== null && spent + reserved + amount > budget + 1e-12) {
+      return { action: state.active.size ? "wait" : "budget_stopped" };
+    }
+    return { action: "dispatch", index, reservation: { amount, provider } };
+  }
+  return { action: "wait" };
+}
+export function effective(
+  limits: Limits,
+  events: ReadonlyArray<Backoff>,
+  running: { judge: ReadonlyArray<{ model: string }>; review: ReadonlyArray<{ model: string }> },
 ) {
-  const caps = new Map<string, number>();
-  const cap = (provider: string) => caps.get(provider) ?? options.capacity(provider);
-  function halve(model: string) {
-    const provider = providerOf(model),
-      next = Math.max(1, Math.floor(cap(provider) / 2));
-    caps.set(provider, next);
-    options.event({ at: Date.now(), provider, reason: "rate_limit", limit: next });
-  }
-  async function run(tasks: Array<Task>, workers: number) {
-    const pending = [...tasks],
-      active = new Set<Promise<void>>(),
-      counts = new Map<string, number>();
-    let error: Error | undefined,
-      paused = false;
-    try {
-      while (pending.length && !options.stopped() && !error) {
-        const index = pending.findIndex((t) => {
-          const p = providerOf(t.model);
-          return (counts.get(p) ?? 0) < cap(p);
-        });
-        if (index < 0 || active.size >= workers) {
-          await Promise.race(active);
-          continue;
-        }
-        const pressure = options.pressure();
-        if (pressure.length) {
-          if (!paused) {
-            options.event({
-              at: Date.now(),
-              provider: null,
-              reason: pressure.join(", "),
-              limit: null,
-            });
-            paused = true;
-          }
-          await (options.wait?.() ?? delay(2000));
-          continue;
-        }
-        paused = false;
-        const task = pending[index],
-          provider = providerOf(task.model);
-        let release: () => void;
-        try {
-          release = limit.reserve(task.usd);
-        } catch (error_) {
-          if (!BudgetStop.is(error_) || !active.size) {
-            throw error_;
-          }
-          await Promise.race(active);
-          continue;
-        }
-        pending.splice(index, 1);
-        counts.set(provider, (counts.get(provider) ?? 0) + 1);
-        const current = Promise.resolve()
-          .then(task.start)
-          .catch((error_: unknown) => {
-            error ??= Error.isError(error_) ? error_ : Error(String(error_));
-          })
-          .finally(() => {
-            release();
-            active.delete(current);
-            counts.set(provider, (counts.get(provider) ?? 1) - 1);
-          });
-        active.add(current);
-      }
-    } finally {
-      await Promise.all(active);
-    }
-    if (error) {
-      throw error;
-    }
-  }
-  return { run, halve, cap };
+  const all = [...running.review, ...running.judge];
+  const kind = (k: Kind) => ({
+    configured: limits.byKind[k],
+    current: limits.byKind[k],
+    running: running[k].length,
+  });
+  return {
+    byKind: { judge: kind("judge"), review: kind("review") },
+    byProvider: Object.fromEntries(
+      Object.entries(limits.byProvider).map(([p, configured]) => [
+        p,
+        {
+          configured,
+          current: events.findLast((b) => b.provider === p)?.limit ?? configured,
+          running: all.filter((v) => providerOf(v.model) === p).length,
+        },
+      ]),
+    ),
+  };
 }

@@ -6,12 +6,13 @@ import type { GradePlan } from "../core/types.ts";
 import { pairKey, parsePair } from "../core/pairs.ts";
 import type { PairRecord } from "../core/pairs.ts";
 import { modelIdentity } from "../core/model-name.ts";
-import type { Backoff } from "./machine.ts";
+import type { Backoff, Limits } from "../core/dispatch.ts";
 import { sampler, peaks } from "./machine.ts";
-import { staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
+import { status, staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
 import type { Job, JobEnd, JobPlan, WorkEnd } from "../core/jobs.ts";
 import { gradeKey } from "../core/blind.ts";
 import {
+  positive,
   yaml,
   unique,
   text,
@@ -272,13 +273,14 @@ function parseSession(value: unknown): Job["sessions"][number] {
     c = object(s.context),
     a = object(s.subagents);
   return {
-    footprint: s.footprint
-      ? {
-          peakRssBytes: nonnegative(object(s.footprint).peakRssBytes),
-          diskBytes: nonnegative(object(s.footprint).diskBytes),
-          cpuSeconds: nonnegative(object(s.footprint).cpuSeconds),
-        }
-      : null,
+    footprint:
+      s.footprint !== null
+        ? {
+            peakRssBytes: nonnegative(object(s.footprint).peakRssBytes),
+            diskBytes: nonnegative(object(s.footprint).diskBytes),
+            cpuSeconds: nonnegative(object(s.footprint).cpuSeconds),
+          }
+        : null,
     sessionId: text(s.sessionId, "session"),
     parentId: str(s.parentId),
     rootId: text(s.rootId, "root"),
@@ -316,6 +318,16 @@ function range(value: unknown) {
   const r = object(value);
   return { p10S: nonnegative(r.p10S), p50S: nonnegative(r.p50S), p90S: nonnegative(r.p90S) };
 }
+function parseLimits(value: unknown) {
+  const s = object(value),
+    k = object(s.byKind);
+  return {
+    byKind: { judge: positive(k.judge, "judge"), review: positive(k.review, "review") },
+    byProvider: Object.fromEntries(
+      Object.entries(object(s.byProvider)).map(([name, n]) => [name, positive(n, "provider")]),
+    ),
+  };
+}
 function parseJob(value: unknown): Job {
   const j = object(value);
   const { kind, phase, state } = j;
@@ -324,7 +336,7 @@ function parseJob(value: unknown): Job {
     (phase !== "reviewing" && phase !== "grading") ||
     (state !== "running" &&
       state !== "completed" &&
-      state !== "quota_exhausted" &&
+      state !== "quota_stopped" &&
       state !== "budget_stopped" &&
       state !== "reserve_stopped" &&
       state !== "cancelled" &&
@@ -336,20 +348,21 @@ function parseJob(value: unknown): Job {
     throw Error("Invalid job");
   }
   return {
-    machinePeaks: j.machinePeaks
-      ? {
-          samples: nonnegative(object(j.machinePeaks).samples),
-          load1: nonnegative(object(j.machinePeaks).load1),
-          minAvailableMemoryBytes: nonnegative(object(j.machinePeaks).minAvailableMemoryBytes),
-          minTempFreeBytes: nonnegative(object(j.machinePeaks).minTempFreeBytes),
-          minWorktreeFreeBytes: nonnegative(object(j.machinePeaks).minWorktreeFreeBytes),
-          memoryUsedBytes: nonnegative(object(j.machinePeaks).memoryUsedBytes),
-          tempUsedBytes: nonnegative(object(j.machinePeaks).tempUsedBytes),
-          worktreeUsedBytes: nonnegative(object(j.machinePeaks).worktreeUsedBytes),
-          cpuPercent: nullable(object(j.machinePeaks).cpuPercent),
-        }
-      : null,
-    backoffs: list(j.backoffs ?? [], (v) => {
+    machinePeaks:
+      j.machinePeaks !== null
+        ? {
+            samples: nonnegative(object(j.machinePeaks).samples),
+            load1: nonnegative(object(j.machinePeaks).load1),
+            minAvailableMemoryBytes: nonnegative(object(j.machinePeaks).minAvailableMemoryBytes),
+            minTempFreeBytes: nonnegative(object(j.machinePeaks).minTempFreeBytes),
+            minWorktreeFreeBytes: nonnegative(object(j.machinePeaks).minWorktreeFreeBytes),
+            memoryUsedBytes: nonnegative(object(j.machinePeaks).memoryUsedBytes),
+            tempUsedBytes: nonnegative(object(j.machinePeaks).tempUsedBytes),
+            worktreeUsedBytes: nonnegative(object(j.machinePeaks).worktreeUsedBytes),
+            cpuPercent: nullable(object(j.machinePeaks).cpuPercent),
+          }
+        : null,
+    backoffs: list(j.backoffs, (v) => {
       const b = object(v);
       return {
         at: nonnegative(b.at),
@@ -366,10 +379,11 @@ function parseJob(value: unknown): Job {
     sessions: list(j.sessions, parseSession),
     kind,
     pid: j.pid,
-    state,
+    ...status(state, text(j.reason, "reason"), nullable(j.endedAt)),
+    limits: j.limits === null ? null : parseLimits(j.limits),
     phase,
     startedAt: nonnegative(j.startedAt),
-    endedAt: nullable(j.endedAt),
+
     heartbeatAt: nonnegative(j.heartbeatAt),
     questions: list(j.questions, id),
     runIds: list(j.runIds, id),
@@ -438,7 +452,8 @@ export function startJob(root: string, kind: Job["kind"]) {
       current.backoffs.push(b);
       publish();
     },
-    schedule(items: Array<TimedItem>) {
+    schedule(items: Array<TimedItem>, config: Limits) {
+      current.limits = config;
       queue = items;
       update();
       publish();
@@ -462,7 +477,7 @@ export function startJob(root: string, kind: Job["kind"]) {
       if (active) {
         active.startedAt = work.startedAt;
       }
-      publish({ work });
+      publish({ work, state: "running", reason: "dispatch" });
       return Object.assign(
         (result: WorkEnd, metrics?: SessionTreeMetrics) => {
           if (active) {
@@ -472,7 +487,7 @@ export function startJob(root: string, kind: Job["kind"]) {
             }
             update();
           }
-          publish({ work, result, metrics });
+          publish({ work, state: result, reason: result, metrics });
         },
         {
           observe(this: void, data: Snapshot) {

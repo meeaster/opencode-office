@@ -407,11 +407,23 @@ test("new run and job directories notify an already connected viewer", async () 
           stage: 0,
           workers: 1,
         })),
+        { byKind: { judge: 16, review: 1 }, byProvider: { openai: 16 } },
       );
+      job.backoff({ at: Date.now(), reason: "rate_limit", provider: "openai", limit: 8 });
       const complete = job.start({
         case: id("one"),
         variant: id("sample"),
         model: "openai/gpt-6.2-sol#high",
+      });
+      expect(await (await get("jobs")).json()).toMatchObject({
+        running: [
+          {
+            limits: {
+              byKind: { review: { configured: 1, current: 1, running: 1 } },
+              byProvider: { openai: { configured: 16, current: 8, running: 1 } },
+            },
+          },
+        ],
       });
       expect(listJobs(root).running[0].cells.running[0]).toMatchObject({
         basis: "same-case",
@@ -450,7 +462,7 @@ test("new run and job directories notify an already connected viewer", async () 
   }
 });
 
-test("a crashed job is stale only after the grace period; reading doesn't finalize it", async () => {
+test("a crashed job is marked lost only after the grace period; reading doesn't finalize it", async () => {
   const root = fixture();
   const child = Bun.spawn(
     [
@@ -470,7 +482,7 @@ test("a crashed job is stale only after the grace period; reading doesn't finali
     child.kill("SIGKILL");
     await child.exited;
     expect(listJobs(root, job.heartbeatAt + 60_001).recent).toMatchObject([
-      { state: "stale", endedAt: null },
+      { state: "failed", reason: "worker_lost", endedAt: null },
     ]);
     expect(listJobs(root, job.heartbeatAt + 60_000).running).toEqual([
       { ...job, elapsedS: (job.heartbeatAt + 60_000 - job.startedAt) / 1000 },
@@ -644,7 +656,9 @@ test("session detail distinguishes a captured tool-less judge from pre-capture h
     });
     const room = await fetch(new URL("/api/room", server.url));
     expect(await room.json()).toMatchObject({
-      machine: { fits: [{ model: "p/m", kind: "judge", samples: 1, footprint }] },
+      machine: {
+        fits: [{ model: "p/m", kind: "judge", samples: 1, confidence: "low", footprint }],
+      },
     });
 
     const [stored] = listJobs(root).recent;

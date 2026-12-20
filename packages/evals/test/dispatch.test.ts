@@ -1,10 +1,11 @@
 import { test, expect } from "bun:test";
-import { dispatcher } from "../src/core/dispatch.ts";
+import { dispatcher } from "../src/adapters/dispatch.ts";
+import { decide, transition } from "../src/core/dispatch.ts";
 import { spendingLimit, BudgetStop } from "../src/core/increment.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
-import type { Backoff } from "../src/adapters/machine.ts";
+import type { Backoff, Pool } from "../src/core/dispatch.ts";
 const normal = {
-  capacity: () => 16,
+  limits: { byKind: { judge: 16, review: 4 }, byProvider: { p: 16, other: 16 } },
   pressure: () => [],
   stopped: () => false,
   event: (_b: Backoff) => {},
@@ -25,7 +26,7 @@ test("parallel reservations include the guard, settle actual usage and drain bef
   const result = await pool
     .run(
       Array.from({ length: 6 }, () => ({ model: "p/j", usd: 0.25, start })),
-      16,
+      "judge",
     )
     .catch((error: unknown) => error);
   expect(result).toBeInstanceOf(BudgetStop);
@@ -46,7 +47,7 @@ test("pressure holds dispatch; a rate signal halves only that provider across st
     event: (b) => events.push(b),
   });
   pool.halve("p/j");
-  expect(pool.cap("other")).toBe(16);
+
   const start = async () => {
     expect(tight).toBe(false);
     peak = Math.max(peak, ++active);
@@ -54,14 +55,14 @@ test("pressure holds dispatch; a rate signal halves only that provider across st
     active--;
   };
   const tasks = Array.from({ length: 17 }, () => ({ model: "p/j", usd: null, start }));
-  await pool.run(tasks, 16);
+  await pool.run(tasks, "judge");
   expect(peak).toBe(8);
   expect(events).toMatchObject([
     { provider: "p", limit: 8 },
     { provider: null, reason: "memory" },
   ]);
   peak = 0;
-  await pool.run(tasks, 4);
+  await pool.run(tasks, "review");
   expect(peak).toBe(4);
 });
 test("quota stops pending work while preserving in-flight completions", async () => {
@@ -78,7 +79,57 @@ test("quota stops pending work while preserving in-flight completions", async ()
         completed++;
       },
     })),
-    16,
+    "judge",
   );
   expect(completed).toBe(16);
+});
+
+test("decision traces obey budget, independent ceilings and idempotent settlement", () => {
+  for (let seed = 1; seed <= 32; seed++) {
+    let random = seed;
+    const draw = () => {
+      random = (Math.imul(random, 1_664_525) + 1_013_904_223) >>> 0;
+      return random / 2 ** 32;
+    };
+    const limits = { byKind: { judge: 1 + (seed % 8), review: 4 }, byProvider: { p: 4, other: 3 } };
+    let state: Pool = { limits, active: new Map() },
+      spent = 0;
+    for (let id = 0; id < 60; id++) {
+      if (draw() < 0.1) {
+        state = transition(state, { type: "rate", provider: "p" });
+      }
+      if (draw() < 0.45 && state.active.size) {
+        const [key, reservation] = [...state.active][Math.floor(draw() * state.active.size)];
+        spent += reservation.amount * draw();
+        const settle = { type: "settle" as const, id: key };
+        state = transition(state, settle);
+        expect(transition(state, settle)).toEqual(state);
+      }
+      const pending = [
+        { model: "p/j", usd: 0.05 },
+        { model: "other/j", usd: 0.02 },
+      ];
+      const pressure = draw() < 0.2 ? ["temp"] : [];
+      const choice = decide(state, {
+        kind: "judge",
+        pending,
+        pressure,
+        stopped: false,
+        budget: 1,
+        spent,
+      });
+      if (choice.action === "dispatch") {
+        expect(pressure).toHaveLength(0);
+        const p = choice.reservation.provider;
+        expect([...state.active.values()].filter((v) => v.provider === p).length).toBeLessThan(
+          state.limits.byProvider[p],
+        );
+        state = transition(state, { type: "start", id, reservation: choice.reservation });
+      }
+      expect(state.active.size).toBeLessThanOrEqual(limits.byKind.judge);
+      expect(
+        [...state.active.values()].reduce((sum, r) => sum + r.amount, spent),
+      ).toBeLessThanOrEqual(1 + 1e-12);
+    }
+  }
 });
