@@ -63,10 +63,11 @@ export function planner(
       budget === null ||
       !filters.caseId ||
       (filters.reps ?? 1) !== 1)
-  )
+  ) {
     throw Error(
       "--bootstrap-usd requires a positive per-request estimate, --budget, --case and one repetition",
     );
+  }
   const bootstrap: Estimate | undefined =
     usd === undefined ? undefined : { usd, source: "unobserved", basis: "bootstrap" };
   const factor = guardFactor(history);
@@ -303,8 +304,9 @@ function opportunities(input: EvalInput, work: Planner) {
     }
     const required = judges.filter((j) => variants.some((v) => eligibleJudge(q, v.model, j.model)));
     if (required.some((j) => !work.judge(j))) {
-      if (work.filters.judges && required.some((j) => !work.filters.judges?.includes(j.model)))
+      if (work.filters.judges && required.some((j) => !work.filters.judges?.includes(j.model))) {
         work.stops.add("Missing required judge for " + q.id);
+      }
       return [];
     }
     return [

@@ -14,7 +14,9 @@ function startTicks(pid: number) {
   const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
   // Field 22 follows a parenthesized process name that can contain spaces and ')'.
   const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-  if (!/^\d+$/.test(ticks)) throw Error("Missing process start time");
+  if (!/^\d+$/.test(ticks)) {
+    throw Error("Missing process start time");
+  }
   return ticks;
 }
 export function temporaryRoot(kind: "home" | "server", base = temp) {
@@ -51,7 +53,9 @@ export function sweepOrphans(base = temp) {
         continue;
       }
       try {
-        if (startTicks(pid) !== ticks) rmSync(dir, { recursive: true, force: true });
+        if (startTicks(pid) !== ticks) {
+          rmSync(dir, { recursive: true, force: true });
+        }
       } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") {
           rmSync(dir, { recursive: true, force: true });

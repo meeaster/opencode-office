@@ -238,8 +238,9 @@ function routes(
 
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
 export function createEvalApi(deps: EvalApiDeps, basePath = "", serveHost?: string) {
-  if (serveHost !== undefined && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/i.test(serveHost))
+  if (serveHost !== undefined && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/i.test(serveHost)) {
     throw Error("Expected a Serve hostname without port");
+  }
   const prefix = normalizeBasePath(basePath);
   const json = response(deps.encode ?? filteredJson);
   return (request: Request, serveAsset?: (path: string) => Response | Promise<Response>) => {
@@ -249,8 +250,9 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "", serveHost?: stri
     if (
       !name ||
       !(loopback.has(name) || (request.method === "GET" && name === serveHost?.toLowerCase()))
-    )
+    ) {
       return error("Unrecognized host", 403);
+    }
     const { pathname, searchParams } = url;
     if (prefix && pathname !== prefix && !pathname.startsWith(`${prefix}/`)) {
       return error("Not found", 404);

@@ -279,8 +279,9 @@ export function comparisonPrompt(
       new Map(candidatesRead.map((r) => [r.trialKey, reviewDigest(r)])),
       plan,
     ) !== plan.packetDigest
-  )
+  ) {
     throw new InputError("Judge packet changed");
+  }
   const { bundle, unblind } = buildBlindBundles(
     candidatesRead,
     c.rubric,

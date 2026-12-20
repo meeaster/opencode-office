@@ -96,7 +96,9 @@ export function exclusion(
   if (record.processRef !== target.processRef) {
     return "process";
   }
-  if (record.packetDigest !== target.packetDigest) return "packet";
+  if (record.packetDigest !== target.packetDigest) {
+    return "packet";
+  }
 }
 export function latestVotes<T>(items: ReadonlyArray<T>, record: (item: T) => Recorded) {
   const latest = new Map<string, T>();

@@ -176,7 +176,9 @@ async function open(
         split < 0
           ? safeOutput(prompt)
           : evidence(prompt.slice(0, split)) + "\n" + safeOutput(prompt.slice(split + 1));
-      if (filtered !== prompt) throw Error("Judge packet changed during credential setup");
+      if (filtered !== prompt) {
+        throw Error("Judge packet changed during credential setup");
+      }
       stop.throwIfAborted();
       const started = Date.now(),
         deadline = AbortSignal.timeout(seconds * 1000);
@@ -360,7 +362,9 @@ export function judgeExecutor(
       let server = servers.get(key);
       if (!server) {
         const evict = () => {
-          if (servers.get(key) === server) servers.delete(key);
+          if (servers.get(key) === server) {
+            servers.delete(key);
+          }
         };
         server = open(office, request.judge, signals, stop, command, evict);
         opened.add(server);

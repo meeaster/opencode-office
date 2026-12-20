@@ -80,7 +80,11 @@ export function dispatcher(
       }
     } finally {
       await Promise.all(active);
-      if (options.signal?.aborted) for (const task of pending) task.onCancel?.();
+      if (options.signal?.aborted) {
+        for (const task of pending) {
+          task.onCancel?.();
+        }
+      }
     }
     if (error) {
       throw error;

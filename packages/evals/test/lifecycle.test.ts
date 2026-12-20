@@ -137,11 +137,12 @@ if(process.argv[2]==="run"){
           ).toMatchObject({
             outcome: { reason: "interrupted", metrics: { tokens: { input: 1 } } },
           });
-        } else
+        } else {
           expect(prior.attempts()).toMatchObject([
             { status: "interrupted" },
             { status: "interrupted" },
           ]);
+        }
         expect(listJobs(root).recent[0]).toMatchObject({
           state: "cancelled",
           spentUsd: 0.01,

@@ -564,8 +564,9 @@ async function main() {
   if (
     o["bootstrap-usd"] !== undefined &&
     (!o.budget || !o.case || !/^\d+(?:\.\d+)?$/.test(o["bootstrap-usd"]))
-  )
+  ) {
     throw Error("--bootstrap-usd requires --budget, --case and a positive USD estimate");
+  }
   if (o["allow-peak-price"] && (!o["only-keys"] || !o.budget || !o.judges)) {
     throw Error("--allow-peak-price requires --only-keys, --judges and --budget");
   }
@@ -579,12 +580,15 @@ async function main() {
   }
   if (command === "release-quota") {
     const provider = id(target);
-    if (!process.stdin.isTTY || !process.stderr.isTTY)
+    if (!process.stdin.isTTY || !process.stderr.isTTY) {
       throw Error("Quota release requires interactive terminal confirmation");
+    }
     const terminal = createInterface({ input: process.stdin, output: process.stderr });
     try {
       const answer = await terminal.question(`Type ${provider} to release its quota hold: `);
-      if (answer !== provider) throw Error("Quota release cancelled");
+      if (answer !== provider) {
+        throw Error("Quota release cancelled");
+      }
       print(JSON.stringify(releaseQuota(root, provider)));
     } finally {
       terminal.close();
@@ -1020,12 +1024,15 @@ try {
   }
   for (const stop of plannedStops ?? []) {
     diagnostic(stop + "\n");
-    if (stop.startsWith("Missing required judge")) process.exitCode ||= 1;
+    if (stop.startsWith("Missing required judge")) {
+      process.exitCode ||= 1;
+    }
     if (
       stop.startsWith("quota_exhausted:") &&
       (!process.exitCode || process.exitCode === 4 || process.exitCode === 5)
-    )
+    ) {
       process.exitCode = 3;
+    }
     if (job && !process.exitCode && stop.startsWith("budget_stopped")) {
       process.exitCode = 4;
     }

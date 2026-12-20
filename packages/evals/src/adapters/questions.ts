@@ -29,7 +29,9 @@ export function reportCases(root: string, evalId: Id, snapshots: ReadonlyArray<C
       return [];
     }
   });
-  for (const task of current) saved.set(task.id, task);
+  for (const task of current) {
+    saved.set(task.id, task);
+  }
   return [...saved.values()];
 }
 export function questions(root: string, target?: Id) {

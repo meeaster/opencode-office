@@ -519,7 +519,9 @@ export function parseChecks(value: unknown): Array<Check> {
   });
 }
 function fingerprint(value: unknown) {
-  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) fail("Expected SHA-256 digest");
+  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) {
+    fail("Expected SHA-256 digest");
+  }
   return value;
 }
 export function parseGradePlan(g: Record<string, Json>) {

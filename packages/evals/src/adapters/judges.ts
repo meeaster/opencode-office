@@ -166,7 +166,9 @@ export async function grade(
   if (result.status !== "completed") {
     store.saveAttempt(plan, result.status, result.wallMs, result.metrics, result.sessionId);
     finish?.("failed", result.metrics);
-    if (result.sessionId) limit.recordFailure(result.metrics, request.usd);
+    if (result.sessionId) {
+      limit.recordFailure(result.metrics, request.usd);
+    }
     return executor.cancelled ? undefined : false;
   }
   const completed = {

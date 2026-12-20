@@ -211,8 +211,9 @@ test("first comparison uses an explicit guarded price only for missing observati
   const plan = preview(1.5);
   expect(plan).toMatchObject({ cells: 2, estUsd: 0.75, guard: { reservedUsd: 1.5 } });
   const group = plan.groups[0];
-  for (const price of [...group.cells.map((c) => c.subject), ...group.judges])
+  for (const price of [...group.cells.map((c) => c.subject), ...group.judges]) {
     expect(price).toMatchObject({ usd: 0.25, source: "unobserved", basis: "bootstrap" });
+  }
   expect(questionPlan([input], planner([snapshot], {}, 2, filters)).estUsd).toBe(0.34);
 });
 

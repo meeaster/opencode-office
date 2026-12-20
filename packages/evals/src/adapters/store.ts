@@ -107,8 +107,9 @@ export function store(root: string, run: Id) {
           })
       : [];
   }
+  const read = (path: string) => evidence(readFileSync(join(dir, path), "utf8"));
   function saveSpec(value: RunSpec) {
-    const clean: RunSpec = JSON.parse(safeJson(value));
+    const clean = parseSpec(JSON.parse(safeJson(value)));
     save("run", { ...clean, caseRevisions: clean.cases.map(caseRevision) });
   }
   return {
@@ -120,8 +121,9 @@ export function store(root: string, run: Id) {
     spec(): RunSpec {
       const { caseRevisions, ...data } = object(JSON.parse(readFileSync(spec, "utf8")));
       const parsed = parseSpec(data);
-      if (JSON.stringify(caseRevisions) !== JSON.stringify(parsed.cases.map(caseRevision)))
+      if (JSON.stringify(caseRevisions) !== JSON.stringify(parsed.cases.map(caseRevision))) {
         throw Error("Case revision mismatch");
+      }
       return parsed;
     },
     releaseUnstartedCells() {
@@ -148,8 +150,9 @@ export function store(root: string, run: Id) {
     trials: () =>
       records("trials", parseTrial).map((t): Trial => {
         const o = t.outcome;
-        if (o.status !== "completed") return t;
-        const read = (path: string) => evidence(readFileSync(join(dir, path), "utf8"));
+        if (o.status !== "completed") {
+          return t;
+        }
         try {
           return {
             ...t,
@@ -159,7 +162,9 @@ export function store(root: string, run: Id) {
             }),
           };
         } catch (error) {
-          if (error instanceof Error && "code" in error && error.code === "ENOENT") return t;
+          if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+            return t;
+          }
           throw error;
         }
       }),
