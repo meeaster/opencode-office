@@ -345,6 +345,10 @@ pub struct Arm {
 }
 
 pub enum Page {
+    Audits(Vec<crate::audits::Summary>),
+    AuditReport(crate::audits::Report),
+    Changes(Vec<crate::audits::Change>),
+    Baseline(Vec<crate::audits::Judge>),
     Room(crate::room::Room),
     Session(String, crate::session::Detail),
     Home(Vec<Summary>),
@@ -375,6 +379,12 @@ async fn judge_audit(role: &str) -> Result<Option<Audit>, String> {
 }
 pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
     match route.split_once('/') {
+        Some(("audit-report", id)) => get(&format!(
+            "./api/audits/{}",
+            js_sys::encode_uri_component(id)
+        ))
+        .await
+        .map(Page::AuditReport),
         Some(("job", _)) => get("./api/machine").await.map(Page::Machine),
         Some(("session", tail)) => {
             let (job, sid) = tail.split_once('/').ok_or("Unknown session")?;
@@ -435,6 +445,9 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
             }
         }
         _ => match route {
+            "audits" => get("./api/audits").await.map(Page::Audits),
+            "changes" => get("./api/changes").await.map(Page::Changes),
+            "baseline" => get("./api/judge-baseline").await.map(Page::Baseline),
             "audit" => get("./api/audit").await.map(Page::JudgeAudit),
             "room" => get("./api/room").await.map(Page::Room),
             "evals" => get("./api/evals").await.map(Page::Evals),

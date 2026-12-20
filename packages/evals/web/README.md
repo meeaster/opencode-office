@@ -22,6 +22,17 @@ questions and runs behind it. The all-run calibration table is under
 requests across all runs. Tap the effort for the counts. In compact labels, L, M and H stand for low, medium
 and high effort.
 
+**Audits** lists investigations and their participant costs. Open a date
+for the outcome. Tap a proposal for evidence, the challenge and the reason
+for its disposition. **Changes** lists applied changes with the claim to
+check and its latest result. These pages are read-only.
+
+**Models → Judges → Reference checks** shows the selected development
+pass by model and effort. Counts are observations, including repeat draws
+on the same examples. “In prose” marks a catch confirmed by independent
+review while structured grading remained unresolved. Small samples are
+unsuitable for ranking judges.
+
 **Too early** means the
 evidence requirement is unmet. A blind comparison leans toward a side if
 it currently clears both the preference and false-alarm bars. A narrow
@@ -166,7 +177,7 @@ arrives on connection and after publication. **Update available** offers
 **Reload** without interrupting the current view. Returning to a visible tab
 also checks `./api/version` once. Both endpoints bypass caches. The server
 sends a heartbeat comment every 25 seconds. Run changes (including judge attempts),
-eval changes and question changes refresh the visible page. A `jobs` event
+eval changes and question changes refresh the visible page. An `audits` event refreshes the ledger and changes. A `jobs` event
 refreshes `./api/jobs` and any open session. Job detail and Machine refresh
 `./api/machine` independently of provider usage. A `room` event refreshes
 open subscription readings. Elapsed times advance locally while a job runs.

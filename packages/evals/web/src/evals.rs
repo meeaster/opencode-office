@@ -117,7 +117,7 @@ struct Question {
 pub fn case_name(id: &str) -> String {
     crate::id_name(id)
 }
-fn arrow(dark: bool) -> El {
+pub(super) fn arrow(dark: bool) -> El {
     rune::icon(&oc::icons::CHEVRON_RIGHT, 18.).color(oc::kit(dark).c.text_base)
 }
 fn line(a: &str, b: &str, dark: bool) -> El {

@@ -428,6 +428,13 @@ pub fn grid(
     }
     if audit.is_some() {
         page = page.child(crate::evals::entry(
+            "Reference checks",
+            "baseline".into(),
+            "Planted errors and clean reviews",
+            "",
+            dark,
+        ));
+        page = page.child(crate::evals::entry(
             "All-run audit",
             "audit".into(),
             "Compare judges across all runs",

@@ -21,7 +21,7 @@ let edge;
 addEventListener("touchstart", event => {
   const touch = event.touches[0];
   edge = event.touches.length === 1 && touch.clientX < 10 &&
-    history.state?.evalLink && (location.hash === "#room" || location.hash === "#audit" || /^#(question|matchup|report|run|job|model|eval|case|evidence|session)\//.test(location.hash))
+    history.state?.evalLink && (location.hash === "#room" || ["#audit","#changes","#baseline"].includes(location.hash) || /^#(audit-report|question|matchup|report|run|job|model|eval|case|evidence|session)\//.test(location.hash))
     ? {x: touch.clientX, y: touch.clientY, hash: location.hash} : null;
 }, {capture: true, passive: true});
 addEventListener("touchcancel", () => edge = null, true);
@@ -58,7 +58,7 @@ globalThis.watchEvalBuild = (notify, refresh, jobs, preview) => {
     events.addEventListener("version", event => version(JSON.parse(event.data)));
     events.addEventListener("jobs", jobs);
     events.addEventListener("room", () => { if (location.hash === "#room") refresh(); });
-    for (const type of ["runs", "evals", "questions"]) {
+    for (const type of ["runs", "evals", "questions", "audits"]) {
       events.addEventListener(type, refresh);
     }
     events.onerror = () => {

@@ -1,4 +1,5 @@
 mod api;
+mod audits;
 #[cfg(test)]
 mod contract_tests;
 mod evals;
@@ -402,9 +403,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let w = width - if width < 370. { 20. } else { 36. };
     let mut bar = row().w_full().center_y();
     let section = s.route.split('/').next().unwrap_or("");
-    if matches!(
+    let detail_page = matches!(
         section,
         "audit"
+            | "audit-report"
+            | "changes"
+            | "baseline"
             | "question"
             | "report"
             | "matchup"
@@ -416,8 +420,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             | "evidence"
             | "session"
             | "room"
-    ) {
-        let target = if section == "audit" {
+    );
+    if detail_page {
+        let target = if matches!(section, "audit-report" | "changes") {
+            "audits"
+        } else if matches!(section, "audit" | "baseline") {
             "models/judge"
         } else if section == "room" {
             "models"
@@ -447,9 +454,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         let mut tabs = row().role("tablist").label("Sections");
         for (name, path, width) in [
-            ("Questions", "questions", 93.),
-            ("Evals", "evals", 62.),
-            ("Models", "models", 76.),
+            ("Questions", "questions", 85.),
+            ("Evals", "evals", 54.),
+            ("Models", "models", 66.),
+            ("Audits", "audits", 60.),
         ] {
             let active = section == path || (section.is_empty() && path == "questions");
             tabs = tabs.child(
@@ -476,7 +484,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         bar = bar.child(tabs);
     }
     bar = bar.child(el().grow(1.));
-    if s.preview && (w >= 335. || s.route.contains('/')) {
+    if s.preview && (w >= 367. || detail_page) {
         bar = bar.child(
             s.detail_button("Unadmitted local preview".into())
                 .w(58.)
@@ -579,6 +587,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         page = match &s.data {
             Some(Page::Machine(_)) => page,
+            Some(Page::Audits(a)) => audits::list(page, a, dark),
+            Some(Page::AuditReport(a)) => audits::report(page, a, s, dark),
+            Some(Page::Changes(a)) => audits::changes(page, a, dark),
+            Some(Page::Baseline(a)) => audits::baseline(page, a, dark),
             Some(Page::JudgeAudit(audit)) => judges(
                 s,
                 page.child(questions::heading("All-run audit", dark)),
