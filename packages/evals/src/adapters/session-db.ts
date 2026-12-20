@@ -36,6 +36,7 @@ function usage(session: string, data: string, toolCalls: number, errors: number)
 type Row = {
   session: string;
   parent: string | null;
+  created: number | null;
   busy: number | null;
   idle: number | null;
   boundary: string | null;
@@ -73,6 +74,7 @@ function read(path: string, session: string) {
         .query<{ name: string }, []>(`pragma table_info(${table})`)
         .all()
         .some((r) => r.name === col);
+    const created = has("session_v2", "time_created") ? "s.time_created" : "NULL";
     const state = has("session_v2", "time_busy")
       ? "s.time_busy busy,s.time_idle idle,json_extract(s.revert,'$.messageID') boundary"
       : "NULL busy,NULL idle,NULL boundary";
@@ -82,7 +84,7 @@ function read(path: string, session: string) {
       .query<Row, [string]>(`WITH RECURSIVE tree(id) AS (
  SELECT id FROM session_v2 WHERE id=?
  UNION SELECT s.id FROM session_v2 s JOIN tree ON s.parent_id=tree.id)
- SELECT s.id session,s.parent_id parent,${state},m.id,m.type,m.data,
+ SELECT s.id session,s.parent_id parent,${created} created,${state},m.id,m.type,m.data,
  (SELECT json_group_array(json_object(
  'name',json_extract(p.data,'$.name'),
  'status',json_extract(p.data,'$.state.status'),
@@ -187,6 +189,8 @@ function readSnapshot(
       metrics.partialReasons.push("Interrupted request");
     }
     return {
+      startedAt: first.created ?? first.busy,
+      endedAt: active === false ? first.idle : null,
       sessionId: sid,
       parentId: root ? null : first.parent,
       rootId: session,

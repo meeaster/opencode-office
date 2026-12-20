@@ -574,6 +574,9 @@ test("WAL snapshots isolate live tools, post-compaction context and retained chi
     const get = async () =>
       await (await fetch(new URL("/api/jobs/" + job.jobId + "/sessions/ses_a", server.url))).json();
     expect(await get()).toMatchObject({
+      startedAt: expect.any(Number),
+      endedAt: null,
+      wallMs: expect.any(Number),
       context: { percent: 25 },
       steps: 2,
       currentTool: "read",
@@ -610,7 +613,19 @@ test("WAL snapshots isolate live tools, post-compaction context and retained chi
     finish.observe(final);
     finish("completed", live.metrics);
     job.end("completed");
+    const stored = listJobs(root).recent[0].sessions.find((s) => s.sessionId === "ses_a")!;
+    expect(stored).not.toHaveProperty("wallMs");
+    const timing = {
+      startedAt: stored.startedAt,
+      endedAt: stored.endedAt,
+      wallMs: stored.endedAt! - stored.startedAt!,
+    };
+    expect(await (await fetch(new URL("/api/jobs", server.url))).json()).toMatchObject({
+      recent: [{ sessions: [timing, { startedAt: 2, endedAt: 5, wallMs: 3 }] }],
+    });
     expect(await get()).toMatchObject({
+      ...timing,
+      children: [{ startedAt: 2, endedAt: 5, wallMs: 3 }],
       status: "completed",
       tools: [
         { name: "grep", error: true },

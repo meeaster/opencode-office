@@ -687,3 +687,14 @@ limits.byProvider from the job's captured configuration, rate-limit
 events and active requests. Each entry has configured, current and
 running counts. Limits are null if no schedule was captured. A fit
 includes samples and confidence: low below five measurements, ok otherwise.
+
+### Session elapsed time
+GET /api/jobs session rows and GET /api/jobs/:id/sessions/:sid (including
+children) expose startedAt, endedAt and wallMs, all nullable numbers in
+milliseconds. Root sessions span request dispatch to final observation;
+children use creation (or busy) to idle. Timestamps are Unix milliseconds.
+Running sessions have null endedAt. wallMs is derived through endedAt or
+the latest running observation. Missing or inverted bounds yield null.
+Use wallMs for elapsed time and footprint.cpuSeconds for CPU consumption.
+Historical root start times were reconstructed from recorded pair wall time
+and completion timestamps.

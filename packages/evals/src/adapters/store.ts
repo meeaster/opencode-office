@@ -281,6 +281,8 @@ function parseSession(value: unknown): Job["sessions"][number] {
             cpuSeconds: nonnegative(object(s.footprint).cpuSeconds),
           }
         : null,
+    startedAt: nullable(s.startedAt),
+    endedAt: nullable(s.endedAt),
     sessionId: text(s.sessionId, "session"),
     parentId: str(s.parentId),
     rootId: text(s.rootId, "root"),
@@ -494,6 +496,8 @@ export function startJob(root: string, kind: Job["kind"]) {
             const observedAt = Date.now();
             const sessions = data.sessions.map((s) => ({
               ...s,
+              startedAt: s.parentId ? s.startedAt : work.startedAt,
+              endedAt: s.parentId ? s.endedAt : s.status === "running" ? null : observedAt,
               footprint: s.parentId ? null : (data.footprint ?? null),
               case: item.case,
               role: s.parentId ? "subagent" : "judge" in item ? "judge" : "review",

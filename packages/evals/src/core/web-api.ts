@@ -70,13 +70,23 @@ function filter(params: URLSearchParams, key: string) {
   return values.length ? values[0] : undefined;
 }
 
+function timedSession(s: JobSession) {
+  const end = s.endedAt ?? (s.status === "running" ? s.observedAt : null);
+  return {
+    ...s,
+    wallMs: s.startedAt !== null && end !== null && end >= s.startedAt ? end - s.startedAt : null,
+  };
+}
 function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
   const detail = /^\/api\/jobs\/([^/]+)\/sessions\/([^/]+)$/.exec(path);
   if (detail) {
     const all = deps.sessions?.(id(detail[1])) ?? [],
       s = all.find((v) => v.sessionId === detail[2]);
     return s
-      ? json({ ...s, children: all.filter((v) => v.parentId === s.sessionId) })
+      ? json({
+          ...timedSession(s),
+          children: all.filter((v) => v.parentId === s.sessionId).map(timedSession),
+        })
       : error("Session not found", 404);
   }
   if (path === "/api/jobs") {
@@ -90,7 +100,7 @@ function routes(path: string, params: URLSearchParams, deps: EvalApiDeps) {
               judge: job.votes.running,
             })
           : null,
-        sessions: job.sessions.map(({ tools, ...summary }) => summary),
+        sessions: job.sessions.map(timedSession).map(({ tools, ...summary }) => summary),
       }));
     return json({ running: summaryRows(running), recent: summaryRows(recent) });
   }
