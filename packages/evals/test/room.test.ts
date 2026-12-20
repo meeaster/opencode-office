@@ -69,15 +69,15 @@ test("Go selects only allowance counters; Claude selects latest native window pe
 });
 
 const window = (usedPercent: number, observedAt: number): WindowReading => ({
-  provider: "opencode-go",
+  provider: "openai",
   window: "5h",
   observedAt,
   resetsAt: 1000,
   usedPercent,
-  source: "go.usage",
+  source: "x-codex",
 });
 test("learning excludes rounded, reset, mixed and outside movement; conservative capacity honors all windows", () => {
-  const item = { model: "opencode-go/m#high", role: "vote" as const, count: 4 };
+  const item = { model: "openai/m#high", role: "vote" as const, count: 4 };
   const sample = (i: number, a: number, b: number): Sample => ({
     jobId: String(i),
     work: [item],
@@ -95,7 +95,7 @@ test("learning excludes rounded, reset, mixed and outside movement; conservative
     "contaminated",
   ]);
   expect(
-    headroom([window(10, 50)], jobs, [item], 51).providers[0].windows?.[0].fits[0].count,
+    headroom([window(10, 50)], jobs, [item], 51).providers[2].windows?.[0].fits[0].count,
   ).toBeNull();
   jobs.push(sample(5, 8, 9));
   const report = headroom(
@@ -104,7 +104,7 @@ test("learning excludes rounded, reset, mixed and outside movement; conservative
     [item],
     61,
   );
-  expect(report.providers[0].windows?.[0].fits[0]).toMatchObject({ count: 20, jobs: 3 });
+  expect(report.providers[2].windows?.[0].fits[0]).toMatchObject({ count: 20, jobs: 3 });
   const check = admission(report);
   expect(check([item])).toBeNull();
   expect(check([item])).toContain("weekly");
@@ -114,7 +114,7 @@ test("learning excludes rounded, reset, mixed and outside movement; conservative
   const mixed = sample(7, 1, 2);
   mixed.work.push({ ...item, role: "review" });
   expect(deltas([mixed])[0].status).toBe("insufficient");
-  expect(headroom([window(68, 60)], jobs, [item], 1001).providers[0].windows).toBeNull();
+  expect(headroom([window(68, 60)], jobs, [item], 1001).providers[2].windows).toBeNull();
 });
 
 test("pace lines grant elapsed share, handle calendar boundaries, and forecast the next point", () => {
@@ -137,7 +137,22 @@ test("pace lines grant elapsed share, handle calendar boundaries, and forecast t
   expect(allowance({ ...weekly, window: "5h" }, reset - day, 1).nextFitsAt).toBe(reset);
   expect(
     admission(headroom([weekly], [], [], reset - day))([
-      { model: "opencode-go/a", role: "vote", count: 1 },
+      { model: "openai/a", role: "vote", count: 1 },
     ]),
   ).toContain("pace");
+});
+
+test("Go has no reserve on any window, including just after reset", () => {
+  const windows = (["5h", "weekly", "monthly"] as const).map((name) => ({
+    ...window(99, 1),
+    provider: "opencode-go" as const,
+    window: name,
+    source: "go.usage" as const,
+  }));
+  const report = headroom(windows, [], [], 2);
+  expect(report.providers[0].reserve).toBe("none");
+  expect(report.providers[0].windows?.map((w) => w.ceilingPercent)).toEqual([100, 100, 100]);
+  expect(
+    admission(report)([1, 2].map(() => ({ model: "opencode-go/m", role: "vote", count: 1 }))),
+  ).toBeNull();
 });

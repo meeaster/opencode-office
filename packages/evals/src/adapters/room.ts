@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { readGo, savedSignals, parseWindow } from "./signals.ts";
 import { atomic, files, listRuns, loadRuns } from "./store.ts";
-import { headroom, admission, ReserveStop } from "../core/room.ts";
+import { reservePolicy, headroom, admission, ReserveStop } from "../core/room.ts";
 import type { Sample, Workload, WindowReading } from "../core/room.ts";
 import type { RunSnapshot } from "../core/audit.ts";
 import { list, object, positive, text } from "../core/parse.ts";
@@ -85,7 +85,11 @@ export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, 
         return;
       }
       const updated = provider === "opencode-go" ? await readGo() : savedSignals(root);
-      if (provider === "opencode-go" && updated.length !== 3) {
+      if (
+        provider === "opencode-go" &&
+        reservePolicy(provider) === "pace" &&
+        updated.length !== 3
+      ) {
         throw new ReserveStop("Go allowance unavailable");
       }
       current = [

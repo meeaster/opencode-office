@@ -516,7 +516,7 @@ observed per-unit delta including one percentage point for rounding.
 `OFFICE_EVALS_ROOM_LIMIT` sets the flat ceiling (default 70). Plans project consumption across
 requests. At dispatch check each available window, refreshing Go and
 using the latest session signals. Allow one point per request during
-cold start. Go dispatch requires a reading; providers with no session
+cold start. With Go pacing enabled a missing reading blocks dispatch; providers with no session
 signal still rely on quota stops. This is predictive and cannot guarantee
 the limit when counters lag or a request is unusually large. Plan `stops`
 (or stderr for array plans) distinguishes `reserve_stopped` (exit 5)
@@ -541,3 +541,9 @@ a one-point request; each fit also supplies it for its estimated unit.
 Now means it fits; null means no forecast in this window. A flat window
 may list its reset. Forecasts assume unchanged use. Plans and job
 `lastEvent` identify pace, flat or quota stops.
+
+Each provider exposes `reserve: "pace" | "none"`. Go defaults to none
+(`rule: "quota"`, ceiling 100 on all windows; provider quota still stops).
+Claude and OpenAI default to pace. Override via
+`OFFICE_EVALS_RESERVE_OPENCODE_GO`, `OFFICE_EVALS_RESERVE_CLAUDE_AGENT`
+or `OFFICE_EVALS_RESERVE_OPENAI` with `pace` or `none` in both server and CLI.

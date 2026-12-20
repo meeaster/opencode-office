@@ -253,7 +253,10 @@ fi
       "--panel",
       "jury",
     ],
-    { cwd: office, env: { ...env, OFFICE_EVALS_ROOM_LIMIT: "10" } },
+    {
+      cwd: office,
+      env: { ...env, OFFICE_EVALS_RESERVE_OPENCODE_GO: "pace", OFFICE_EVALS_ROOM_LIMIT: "10" },
+    },
   );
   expect(stopped.exitCode).toBe(5);
   expect(stopped.stderr.toString()).toContain("reserve_stopped");
@@ -263,7 +266,7 @@ fi
       expect.objectContaining({
         provider: "opencode-go",
         windows: expect.arrayContaining([
-          expect.objectContaining({ remainingPercent: 90, availablePercent: 60 }),
+          expect.objectContaining({ remainingPercent: 90, availablePercent: 90 }),
         ]),
       }),
     ]),

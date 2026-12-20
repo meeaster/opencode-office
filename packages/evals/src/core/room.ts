@@ -24,6 +24,14 @@ export function ceiling() {
   }
   return value;
 }
+export function reservePolicy(provider: string) {
+  const name = "OFFICE_EVALS_RESERVE_" + provider.toUpperCase().replaceAll("-", "_");
+  const policy = process.env[name] ?? (provider === "opencode-go" ? "none" : "pace");
+  if (policy !== "none" && policy !== "pace") {
+    throw Error("Expected pace or none for " + name);
+  }
+  return policy;
+}
 const day = 86_400_000;
 function previousMonth(reset: number) {
   const start = new Date(reset);
@@ -37,6 +45,14 @@ function previousMonth(reset: number) {
 }
 export function allowance(w: WindowReading, now: number, points: number, limit = ceiling()) {
   const reset = w.resetsAt;
+  if (reservePolicy(w.provider) === "none") {
+    return {
+      rule: "quota",
+      ceilingPercent: 100,
+      availablePercent: 100 - w.usedPercent,
+      nextFitsAt: w.usedPercent + points <= 100 ? now : reset,
+    };
+  }
   const start =
     reset === null || w.window === "5h"
       ? null
@@ -162,7 +178,12 @@ export function headroom(
           : provider === "claude-agent"
             ? "no unexpired eval rateLimit"
             : "Go usage unavailable";
-    return { provider, windows: windows.length ? windows : null, reason };
+    return {
+      provider,
+      reserve: reservePolicy(provider),
+      windows: windows.length ? windows : null,
+      reason,
+    };
   });
   return {
     limit,
@@ -186,6 +207,9 @@ export function admission(room: Room) {
       const { model, role, count } = item;
       const windows = room.providers.find((p) => model.startsWith(p.provider + "/"))?.windows ?? [];
       for (const w of windows) {
+        if (w.rule === "quota") {
+          continue;
+        }
         const key = w.provider + "/" + w.window;
         const rate = w.fits.find((f) => f.model === model && f.role === role)?.percentPerUnit;
         const used =
