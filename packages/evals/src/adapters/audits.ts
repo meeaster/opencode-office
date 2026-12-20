@@ -1,3 +1,4 @@
+import { judgeBaseline } from "./reference-report.ts";
 import { snapshotAudit, replayAudit } from "./audit-replay.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -39,6 +40,16 @@ function update(root: string, key: string, action: string, path: string) {
     input = { ...header, manifest: { ...source, ...snapshotAudit(root) } };
   }
   const next = editAudit(current, action, input);
+  if (action === "create" && next.baseline) {
+    try {
+      judgeBaseline(root, next.baseline);
+    } catch (error) {
+      throw new InputError(
+        "Invalid development baseline: check the run, fingerprint and adjudications",
+        { cause: error },
+      );
+    }
+  }
   if (next.id !== key) {
     throw new InputError("Audit ID mismatch");
   }

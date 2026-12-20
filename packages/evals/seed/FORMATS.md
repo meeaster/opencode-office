@@ -208,7 +208,8 @@ Only this ledger changes. Counts, status and the change log are derived.
   Explain any null usage or missing model in `missing`.
   `baseline` is null or `{eval,run,proseCatches}`: a development pass and
   score IDs independently judged caught in prose while structured alarms
-  remained unresolved. This annotation is for display only.
+  remained unresolved. Creation checks the development run, fingerprint
+  and matching prose catches before saving. This annotation is for display only.
 - `audits propose ID`: `{id,kind,area,title,summary,raisedBy,citations,check,
   challenger,retirement}`. Use `fix` or `improvement`; areas are `judges`,
   `judge sessions`, `cases`, `reviewer runs`, `questions and bars`, `method`,

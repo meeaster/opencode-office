@@ -171,6 +171,12 @@ export function judgeBaseline(
 ) {
   const set = loadReferences(root, selection.eval, "dev", "baseline");
   const { judges } = referenceReport(set, selection.run, new Set(selection.proseCatches)).splits[0];
+  if (
+    !judges.some((j) => j.attempts > 0) ||
+    judges.reduce((n, j) => n + j.prose, 0) !== selection.proseCatches.length
+  ) {
+    throw Error("Missing baseline attempts or unmatched prose catches");
+  }
   return judges.map((j) => {
     return {
       model: j.model,

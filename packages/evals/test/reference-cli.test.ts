@@ -19,7 +19,7 @@ import { serveFixture } from "./judge-server.fixture.ts";
 import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { fixtureCli } from "./cli.fixture.ts";
 
-test("dev refuses replay of a checked pass and keeps both draws private", async () => {
+test("dev refuses replay, keeps both draws private and rejects a mistyped replacement baseline", async () => {
   const officeDir = mkdtempSync(join(tmpdir(), "reference-")),
     root = join(officeDir, "evals"),
     bin = join(officeDir, "fake");
@@ -200,6 +200,35 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
       votes: { done: 6 },
     });
     const run = jobs.recent[0].runIds[0];
+    const selectBaseline = (key: string, date: string, result: string) => {
+      const path = join(officeDir, "header.json");
+      atomic(
+        path,
+        JSON.stringify({
+          id: key,
+          date,
+          scope: "Review",
+          manifest: { branch: "main", commit: "123abcd" },
+          participants: ["auditor", "checker", "challenger"].map((role) => ({
+            id: role,
+            role,
+            model: "local/model#high",
+            tokens: 1,
+            usd: 0,
+          })),
+          baseline: { eval: "demo", run: result, proseCatches: [] },
+        }),
+      );
+      return cli("audits", "create", key, "--input", path);
+    };
+    expect(selectBaseline("first", "2026-01-01", run).exitCode).toBe(0);
+    const baseline = await get("judge-baseline");
+    expect(JSON.parse(baseline)).toMatchObject([{ run, model: "local/judge" }]);
+    expect(selectBaseline("later", "2026-01-02", "typo").stderr.toString()).toContain(
+      "Invalid development baseline",
+    );
+    expect(await get("judge-baseline")).toBe(baseline);
+    expect(existsSync(join(root, "audits/later.json"))).toBe(false);
     const pairs = store(join(dir, "results/dev"), id(run)).pairs();
     expect(pairs).toHaveLength(2);
     expect(pairs[0].unblind.A).toBe(pairs[1].unblind.B);
