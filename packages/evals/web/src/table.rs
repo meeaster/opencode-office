@@ -35,6 +35,7 @@ pub struct Table {
     fixed: El,
     body: El,
     widths: Vec<f32>,
+    columns: Vec<String>,
     viewport: f32,
     content: f32,
     height: f32,
@@ -49,6 +50,7 @@ impl Table {
             .iter()
             .map(|h| base.max(20. + h.short.chars().count() as f32 * 7.4))
             .collect();
+        let columns = headers.iter().map(|h| h.full.clone()).collect();
         let content = widths.iter().sum();
         let mut line = row().w(content).h(44.);
         for (h, &width) in headers.into_iter().zip(&widths) {
@@ -67,6 +69,7 @@ impl Table {
             fixed,
             body: col().w(content).child(line).child(rule(dark)),
             widths,
+            columns,
             viewport,
             content,
             height: 45.,
@@ -112,6 +115,7 @@ impl Table {
         )
         .w_full()
         .truncate_fade();
+        let context = detail.as_deref().unwrap_or(name).to_owned();
         let left = if let Some(full) = detail {
             button(&full)
                 .w_full()
@@ -120,26 +124,37 @@ impl Table {
         } else {
             row().h(height).w_full().center_y().child(text)
         };
-        self.custom(left, height, |i, width| {
-            let ink = if highlights
+        self.custom(left, height, |i, width, column| {
+            let best = highlights
                 .as_ref()
-                .is_some_and(|flags| flags.get(i) == Some(&true))
-            {
+                .is_some_and(|flags| flags.get(i) == Some(&true));
+            let ink = if best {
                 c.success.fg.mix(c.text_strong, 0.22)
             } else {
                 c.text_strong
             };
-            label(values.get(i).map_or("—", String::as_str), 14., weight, ink)
+            let value = values.get(i).map_or("—", String::as_str);
+            let text = if best {
+                format!("✓ {value}")
+            } else {
+                value.to_string()
+            };
+            label(text, 14., weight, ink)
+                .role("cell")
+                .label(format!(
+                    "{context}, {column}: {value}{}",
+                    if best { ", best" } else { "" }
+                ))
                 .w(width)
                 .align(Align::Center)
                 .truncate_fade()
         });
     }
 
-    pub fn custom(&mut self, left: El, height: f32, cell: impl Fn(usize, f32) -> El) {
+    pub fn custom(&mut self, left: El, height: f32, cell: impl Fn(usize, f32, &str) -> El) {
         let mut line = row().w(self.content).h(height).center_y();
         for (i, &width) in self.widths.iter().enumerate() {
-            line = line.child(cell(i, width));
+            line = line.child(cell(i, width, &self.columns[i]));
         }
         self.fixed.push_child(left).push_child(rule(self.dark));
         self.body.push_child(line).push_child(rule(self.dark));
@@ -175,5 +190,5 @@ pub fn compact(name: &str) -> String {
         "unspecified" => "?",
         other => other,
     };
-    format!("{} · {level}", short_model(base))
+    format!("{base} · {level}")
 }

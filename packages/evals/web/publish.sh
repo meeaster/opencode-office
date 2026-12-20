@@ -17,9 +17,22 @@ rm "$stage/assets/index.html"
 find "$stage/assets" -type f \( -name '*.wasm' -o -name '*.js' \) -exec gzip -nk -6 {} +
 printf '{"buildId":"%s"}\n' "$id" > "$stage/build.json"
 
+exec 9<"$out"
+flock -x 9
+
 # Publish complete files by rename. Only announce a build once Reload can load it.
 if [[ ! -d "$out/assets/$id" ]]; then
   mv -T "$stage/assets" "$out/assets/$id"
 fi
 mv -T "$stage/index.html" "$out/index.html"
 mv -T "$stage/build.json" "$out/build.json"
+
+# A republished hash becomes current again. Keep two earlier bundles for open tabs.
+touch "$out/assets/$id"
+kept=0
+while read -r _ hash; do
+  [[ "$hash" != "$id" && "$hash" =~ ^[0-9a-f]{64}$ ]] || continue
+  if (( ++kept > 2 )); then
+    rm -rf -- "$out/assets/$hash"
+  fi
+done < <(find "$out/assets" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' | LC_ALL=C sort -nr)

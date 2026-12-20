@@ -1,3 +1,4 @@
+use crate::api::{Billing, Factor, Leaning, Reference, Status};
 use crate::{
     State, button,
     table::{Header, Table, compact},
@@ -11,17 +12,18 @@ use rune_theme_opencode as oc;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-fn status(value: &str, dark: bool, leaning: Option<&str>) -> El {
+pub(super) fn status(value: Status, dark: bool, leaning: Option<Leaning>) -> El {
     let c = &oc::kit(dark).c;
     let (caption, tone) = match value {
-        "met" => ("Met", c.success.fg),
-        "not_met" => ("Not met", c.danger.fg),
-        "answered" => ("Answered", c.info.fg),
-        "mixed" => ("Mixed", c.info.fg),
-        _ => ("Insufficient", c.warning.fg),
+        Status::Met => ("Met", c.success.fg),
+        Status::NotMet => ("Not met", c.danger.fg),
+        Status::Answered => ("Answered", c.info.fg),
+        Status::Mixed => ("Mixed", c.info.fg),
+        Status::Insufficient => ("Insufficient", c.warning.fg),
+        Status::Unknown => ("Unknown", c.text_base),
     };
     let caption = match (value, direction(leaning)) {
-        ("insufficient", Some(d)) => format!("{caption} · leaning {d}"),
+        (Status::Insufficient, Some(d)) => format!("{caption} · leaning {d}"),
         _ => caption.to_string(),
     };
     let ink = tone.mix(c.text_strong, if dark { 0.22 } else { 0.43 });
@@ -41,12 +43,12 @@ pub(super) fn money(amount: Option<f64>) -> String {
     }
 }
 
-pub fn cost_label<'a>(values: impl Iterator<Item = &'a str>) -> &'static str {
+pub fn cost_label(values: impl Iterator<Item = Billing>) -> &'static str {
     let mut api = false;
     let mut subscription = false;
     for mode in values {
-        api |= matches!(mode, "api" | "mixed");
-        subscription |= matches!(mode, "subscription" | "mixed");
+        api |= matches!(mode, Billing::Api | Billing::Mixed);
+        subscription |= matches!(mode, Billing::Subscription | Billing::Mixed);
     }
     match (api, subscription) {
         (true, true) => "API-equivalent + spend",
@@ -67,50 +69,23 @@ pub(super) fn price(value: Option<f64>, partial: bool) -> String {
     result
 }
 
-fn gap_text(text: &str) -> String {
-    text.replace("1 more model arm(s)", "another model")
-        .replace("model arm(s)", "models")
-        .replace("1 more trial(s) ", "1 more trial ")
-        .replace("trial(s)", "trials")
-}
-
-fn direction(value: Option<&str>) -> Option<&'static str> {
+fn direction(value: Option<Leaning>) -> Option<&'static str> {
     match value {
-        Some("toward_met") => Some("yes"),
-        Some("toward_not_met") => Some("no"),
+        Some(Leaning::TowardMet) => Some("yes"),
+        Some(Leaning::TowardNotMet) => Some("no"),
         _ => None,
     }
 }
 
-fn confidence(leaning: Option<&str>, score: f64) -> String {
+fn confidence(leaning: Option<Leaning>, score: f64) -> String {
     let caption = match leaning {
-        Some("toward_met") => "Leaning yes",
-        Some("toward_not_met") => "Leaning no",
-        Some("mixed") => "Mixed signals",
+        Some(Leaning::TowardMet) => "Leaning yes",
+        Some(Leaning::TowardNotMet) => "Leaning no",
+        Some(Leaning::Mixed) => "Mixed signals",
         _ if score == 0. => "No data yet",
         _ => "Confidence",
     };
     format!("{caption} · {score:.0}/100")
-}
-
-fn friendly(text: &str, a: &Answer) -> String {
-    let mut result = gap_text(text);
-    for arm in &a.arms {
-        for m in &arm.models {
-            result = result.replace(&m.model, &m.display_name);
-        }
-        if a.question.compare.by == "model" {
-            result = result.replace(&arm.key, &arm.display_name);
-        }
-    }
-    if a.question.compare.by == "model"
-        && let Some(key) = result.strip_prefix("Missing arm: ")
-    {
-        let key = key.trim_end_matches('.');
-        let name = key.replace('-', " ");
-        return format!("Missing model: {}", title(&name));
-    }
-    result
 }
 
 fn history(a: &Answer, dark: bool) -> El {
@@ -145,7 +120,7 @@ fn outlook(mut page: El, a: &Answer, dark: bool, info: bool) -> El {
             .gap(8.)
             .child(
                 label(
-                    confidence(a.leaning.as_deref(), a.confidence.value),
+                    confidence(a.leaning, a.confidence.value),
                     16.,
                     600.,
                     c.text_strong,
@@ -157,6 +132,7 @@ fn outlook(mut page: El, a: &Answer, dark: bool, info: bool) -> El {
             .child(history(a, dark))
             .child(
                 button("About confidence")
+                    .expanded(info)
                     .w(44.)
                     .child(
                         el().w(19.)
@@ -172,7 +148,9 @@ fn outlook(mut page: El, a: &Answer, dark: bool, info: bool) -> El {
     );
     if info {
         if let Some(item) = a.criteria.iter().find(|item| item.id == limit.criterion_id) {
-            let why = if limit.factor == "coverage" {
+            let why = if limit.factor == Factor::Unknown {
+                "unknown factor"
+            } else if limit.factor == Factor::Coverage {
                 "not enough cases or repeats yet"
             } else if item.confidence.as_ref().is_some_and(|r| r.reason.is_some()) {
                 "not enough evidence to measure stability"
@@ -238,7 +216,7 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
             let mut meta = row().w_full().center_y().gap(8.).child(
                 label(
                     if q.decisions.is_empty() {
-                        confidence(q.leaning.as_deref(), q.confidence.value)
+                        confidence(q.leaning, q.confidence.value)
                     } else {
                         crate::models::summary(&q.decisions)
                     },
@@ -257,8 +235,8 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
                 );
                 meta = meta.child(label(cost, 13., 500., c.text_base));
             }
-            if q.status != "insufficient" {
-                meta = meta.child(status(&q.status, dark, None));
+            if q.status != Status::Insufficient {
+                meta = meta.child(status(q.status, dark, None));
             }
             page = page
                 .child(
@@ -283,35 +261,28 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
                         .child(
                             label(
                                 if !q.decisions.is_empty() {
-                                    if q.reference_status.as_deref() == Some("draft") {
+                                    if q.reference_status == Some(Reference::Draft) {
                                         "Judge · Draft".into()
                                     } else {
                                         "Effort by model".into()
                                     }
+                                } else if q.status == Status::Insufficient
+                                    && q.headline.chars().count() > 100
+                                {
+                                    format!(
+                                        "{} trials · {} runs",
+                                        q.evidence.trials, q.evidence.runs
+                                    )
                                 } else {
-                                    if let Some(a) = q
-                                        .detail
-                                        .as_ref()
-                                        .filter(|_| q.headline.chars().count() > 140)
-                                    {
-                                        format!(
-                                            "{} criteria · {} gaps",
-                                            a.criteria.len(),
-                                            q.gaps.count
-                                        )
-                                    } else {
-                                        q.detail.as_ref().map_or_else(
-                                            || gap_text(&q.headline),
-                                            |a| friendly(&q.headline, a),
-                                        )
-                                    }
+                                    q.headline.clone()
                                 },
                                 14.,
                                 450.,
                                 c.text_base,
                             )
                             .w_full()
-                            .wrap(),
+                            .wrap()
+                            .max_lines(2),
                         )
                         .child(meta.pt(2.)),
                 )
@@ -322,7 +293,7 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
         questions
             .iter()
             .filter(|q| q.gaps.est_usd.is_some_and(|v| v > 0.))
-            .map(|q| q.gaps.billing.as_str()),
+            .map(|q| q.gaps.billing),
     );
     if mode != "Billing unknown" {
         page = page.child(label(format!("≈ {mode}"), 12.5, 450., c.text_base).pt(10.));
@@ -424,12 +395,12 @@ fn comparison(page: El, a: &Answer, w: f32, dark: bool) -> El {
     );
     let mode = cost_label(
         arms.iter()
-            .flat_map(|a| [a.billing.as_str(), a.judge_billing.as_str()])
+            .flat_map(|a| [a.billing, a.judge_billing])
             .chain(
                 a.gaps
                     .iter()
                     .filter(|g| g.est_usd.is_some_and(|v| v > 0.))
-                    .map(|g| g.billing.as_str()),
+                    .map(|g| g.billing),
             ),
     );
     let partial = if arms.iter().any(|a| a.partial || a.judge_partial) {
@@ -459,29 +430,47 @@ pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El
             .pt(16.)
             .pb(12.),
     );
+    page = crate::quality::owner(page, a, state, dark);
+    if let Some(quality) = &a.quality {
+        page = quality.view(page, a, state, w, dark);
+        page = outlook(page, a, dark, state.info);
+        if a.decisions.is_empty() && !a.arms.is_empty() {
+            page = comparison(page, a, w, dark);
+        }
+    }
     if !a.decisions.is_empty() {
+        page = page.child(heading(
+            if a.quality.is_some() {
+                "Paired measures"
+            } else {
+                "Quality"
+            },
+            dark,
+        ));
         page = crate::models::decisions(page, a, w, dark, state);
-        if a.next_increment.as_ref().is_some_and(|step| step.cells > 0) {
+        if a.quality.is_none() && a.next_increment.as_ref().is_some_and(|step| step.cells > 0) {
             page = next_step(page, a, dark);
         }
-    } else {
-        if a.status != "insufficient" {
-            page = page.child(row().child(status(&a.status, dark, None)));
+    } else if a.quality.is_none() {
+        page = page.child(heading("Quality", dark));
+        if a.status != Status::Insufficient {
+            page = page.child(row().child(status(a.status, dark, None)));
         }
         if let Some(answer) = a
             .conclusion
             .as_ref()
-            .or_else(|| (a.status != "insufficient").then_some(&a.headline))
+            .or_else(|| (a.status != Status::Insufficient).then_some(&a.headline))
         {
-            page = page.child(body(&friendly(answer, a)).pt(6.));
+            page = page.child(body(answer).pt(6.));
         }
-        page = page.child(body(&a.question.decision));
+
         page = outlook(page, a, dark, state.info);
         if !a.criteria.is_empty() {
             let expand = a.criteria.len() > 1 || state.criteria;
             if a.criteria.len() == 1 {
                 page = page.child(
                     button("Criterion")
+                        .expanded(expand)
                         .w_full()
                         .on_press(|s: &mut State| s.criteria = !s.criteria)
                         .child(
@@ -490,7 +479,7 @@ pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El
                                 .center_y()
                                 .gap(8.)
                                 .child(label("Criterion", 15., 550., c.text_strong).grow(1.))
-                                .child(status(&a.criteria[0].result, dark, None))
+                                .child(status(a.criteria[0].result, dark, None))
                                 .child(label(
                                     if expand { "−" } else { "+" },
                                     19.,
@@ -511,9 +500,9 @@ pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El
                     );
                     if a.criteria.len() > 1 {
                         let mut verdict = row().w_full().center_y().gap(10.).child(status(
-                            &criterion.result,
+                            criterion.result,
                             dark,
-                            criterion.leaning.as_deref(),
+                            criterion.leaning,
                         ));
                         if let Some(rating) = &criterion.confidence {
                             verdict = verdict.child(label(
@@ -531,7 +520,7 @@ pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El
                         .filter(|t| !t.is_empty() && *t != "Not recorded for all required arms.")
                     {
                         copy = copy.child(
-                            label(friendly(detail, a), 13.5, 450., c.text_base)
+                            label(detail, 13.5, 450., c.text_base)
                                 .w_full()
                                 .wrap_anywhere(),
                         );
@@ -553,6 +542,7 @@ pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El
         };
         page = page.child(
             button("What’s missing")
+                .expanded(state.gaps)
                 .w_full()
                 .on_press(|s: &mut State| s.gaps = !s.gaps)
                 .child(
@@ -590,7 +580,7 @@ pub fn detail(mut page: El, a: &Answer, w: f32, dark: bool, state: &State) -> El
                         .py(11.)
                         .gap(12.)
                         .child(
-                            label(friendly(&gap.text, a), 14., 450., c.text_strong)
+                            label(&gap.text, 14., 450., c.text_strong)
                                 .grow(1.)
                                 .shrink()
                                 .wrap(),

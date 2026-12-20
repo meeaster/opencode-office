@@ -11,19 +11,21 @@ pub struct Room {
 #[derive(Deserialize)]
 struct Provider {
     provider: String,
-    reserve: String,
+    reserve: Reserve,
     windows: Option<Vec<Window>>,
     reason: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Window {
-    window: String,
+    window: Period,
     used_percent: Option<f64>,
     ceiling_percent: Option<f64>,
     available_percent: Option<f64>,
     resets_at: Option<f64>,
-    rule: String,
+    observed_at: Option<f64>,
+    next_step_at: Option<f64>,
+    rule: Rule,
 }
 fn percent(n: Option<f64>) -> String {
     n.map_or_else(
@@ -37,13 +39,13 @@ fn percent(n: Option<f64>) -> String {
         },
     )
 }
-fn reset(ms: Option<f64>) -> String {
+fn timestamp(name: &str, ms: Option<f64>) -> String {
     let Some(ms) = ms else {
-        return "Reset —".into();
+        return format!("{name} —");
     };
     let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
     format!(
-        "Reset {}/{} {:02}:{:02}",
+        "{name} {}/{} {:02}:{:02}",
         date.get_month() + 1,
         date.get_date(),
         date.get_hours(),
@@ -52,15 +54,27 @@ fn reset(ms: Option<f64>) -> String {
 }
 pub fn view(mut page: El, room: &Room, machine: bool, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
-    let mut tabs = row().w_full().px(3.).py(3.).radius(9.).fill(c.layer_01);
+    let mut tabs = row()
+        .role("tablist")
+        .w_full()
+        .px(3.)
+        .py(3.)
+        .radius(9.)
+        .fill(c.layer_01);
     for (name, on) in [("Subscriptions", false), ("Machine", true)] {
         let active = on == machine;
-        let mut tab = crate::button(name).grow(1.).w(0.).radius(7.).child(label(
-            name,
-            14.,
-            550.,
-            if active { c.text_strong } else { c.text_base },
-        ));
+        let mut tab = crate::button(name)
+            .role("tab")
+            .checked(active)
+            .grow(1.)
+            .w(0.)
+            .radius(7.)
+            .child(label(
+                name,
+                14.,
+                550.,
+                if active { c.text_strong } else { c.text_base },
+            ));
         if active {
             tab = tab.fill(c.bg_base)
         } else {
@@ -109,7 +123,13 @@ pub fn view(mut page: El, room: &Room, machine: bool, w: f32, dark: bool) -> El 
             );
         }
         for x in windows {
-            let policy = if p.reserve == "none" { "none" } else { &x.rule };
+            let policy = match (&p.reserve, &x.rule) {
+                (Reserve::None, _) => "none",
+                (_, Rule::Flat) => "flat",
+                (_, Rule::Quota) => "quota",
+                (_, Rule::Daily) => "daily",
+                _ => "unknown",
+            };
             let used = x.used_percent.unwrap_or_default().clamp(0., 100.) as f32 * w / 100.;
             let ceiling = x.ceiling_percent.unwrap_or_default().clamp(0., 100.) as f32 * w / 100.;
             let color = if x.available_percent == Some(0.) {
@@ -154,10 +174,7 @@ pub fn view(mut page: El, room: &Room, machine: bool, w: f32, dark: bool) -> El 
                                 .w_full()
                                 .center_y()
                                 .gap(8.)
-                                .child(
-                                    label(crate::title(&x.window), 14., 580., c.text_strong)
-                                        .grow(1.),
-                                )
+                                .child(label(x.window.name(), 14., 580., c.text_strong).grow(1.))
                                 .child(label(
                                     format!(
                                         "{} / {}",
@@ -179,7 +196,31 @@ pub fn view(mut page: El, room: &Room, machine: bool, w: f32, dark: bool) -> El 
                         .child(
                             row()
                                 .w_full()
-                                .child(label(reset(x.resets_at), 12.5, 450., c.text_base).grow(1.))
+                                .child(
+                                    label(
+                                        timestamp("Read", x.observed_at),
+                                        12.5,
+                                        450.,
+                                        c.text_base,
+                                    )
+                                    .grow(1.),
+                                )
+                                .child(label(
+                                    x.next_step_at.map_or_else(String::new, |at| {
+                                        timestamp("Next step", Some(at))
+                                    }),
+                                    12.5,
+                                    450.,
+                                    c.text_base,
+                                )),
+                        )
+                        .child(
+                            row()
+                                .w_full()
+                                .child(
+                                    label(timestamp("Reset", x.resets_at), 12.5, 450., c.text_base)
+                                        .grow(1.),
+                                )
                                 .child(label(
                                     format!("Policy · {policy}"),
                                     12.5,
@@ -192,4 +233,43 @@ pub fn view(mut page: El, room: &Room, machine: bool, w: f32, dark: bool) -> El 
         }
     }
     page
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Reserve {
+    Daily,
+    None,
+    #[serde(other)]
+    Unknown,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Rule {
+    Daily,
+    Flat,
+    Quota,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Period {
+    #[serde(rename = "5h")]
+    FiveHours,
+    Weekly,
+    Monthly,
+    #[serde(other)]
+    Unknown,
+}
+impl Period {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::FiveHours => "5h",
+            Self::Weekly => "Weekly",
+            Self::Monthly => "Monthly",
+            Self::Unknown => "Unknown",
+        }
+    }
 }

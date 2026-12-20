@@ -11,7 +11,10 @@ use serde::Deserialize;
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub session_id: String,
-    role: String,
+    role: Role,
+    server_id: Option<String>,
+    wall_ms: Option<u64>,
+    status_reason: Option<String>,
     case: String,
     model: Option<String>,
     status: Option<Status>,
@@ -92,6 +95,8 @@ enum Status {
     Failed,
     TimedOut,
     QuotaExhausted,
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -100,11 +105,13 @@ enum ToolStatus {
     Pending,
     Completed,
     Error,
+    #[serde(other)]
+    Unknown,
 }
 impl Session {
     fn status(&self) -> &'static str {
         match self.status {
-            None => "Unknown",
+            None | Some(Status::Unknown) => "Unknown",
             Some(Status::Queued) => "Queued",
             Some(Status::Cancelled) => "Cancelled",
             Some(Status::Running) => "Running",
@@ -134,7 +141,7 @@ impl Session {
             Some(
                 Status::Failed | Status::TimedOut | Status::QuotaExhausted | Status::Cancelled,
             ) => Group::Problems,
-            Some(Status::Idle) | None => Group::Other,
+            Some(Status::Idle | Status::Unknown) | None => Group::Other,
         }
     }
 }
@@ -150,6 +157,42 @@ fn cost<'a>(sessions: impl Iterator<Item = &'a Session>) -> String {
     format!("{prefix}{}", price(Some(usd), partial))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Role {
+    Review,
+    Judge,
+    Subagent,
+    #[serde(other)]
+    Unknown,
+}
+impl Role {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Review => "Review",
+            Self::Judge => "Judge",
+            Self::Subagent => "Subagent",
+            Self::Unknown => "Unknown",
+        }
+    }
+}
+fn mean_cpu(rows: &[&Session]) -> Option<f64> {
+    let mut servers = std::collections::HashMap::new();
+    let (mut seconds, mut count) = (0., 0);
+    for s in rows {
+        let Some(f) = &s.footprint else { continue };
+        if let Some(id) = &s.server_id {
+            // CPU is cumulative; earlier sessions may carry earlier server samples.
+            let peak = servers.entry(id).or_insert(0_f64);
+            *peak = peak.max(f.cpu_seconds);
+        } else {
+            seconds += f.cpu_seconds;
+            count += 1;
+        }
+    }
+    count += servers.len();
+    (count > 0).then(|| (seconds + servers.values().sum::<f64>()) / count as f64)
+}
 pub fn groups(mut page: El, job: &str, sessions: &[Session], open: bool, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     for (group, name) in [
@@ -166,20 +209,12 @@ pub fn groups(mut page: El, job: &str, sessions: &[Session], open: bool, w: f32,
         let caption = format!("{name} · {}", rows.len());
         if group == Group::Completed {
             let total = cost(rows.iter().copied());
-            let mut count = 0;
-            let mut seconds = 0.;
-            for f in rows.iter().filter_map(|s| s.footprint.as_ref()) {
-                count += 1;
-                seconds += f.cpu_seconds;
-            }
-            let mean = if count == 0 {
-                "Mean CPU —".into()
-            } else {
-                format!("Mean CPU {:.1}s", seconds / count as f64)
-            };
+            let mean =
+                mean_cpu(&rows).map_or("Mean CPU —".to_owned(), |v| format!("Mean CPU {v:.1}s"));
             let id = job.to_owned();
             page = page.child(rule(dark)).child(
                 crate::button(&format!("{caption} · {total} · {mean}"))
+                    .expanded(open)
                     .w_full()
                     .h(52.)
                     .on_press(move |s: &mut crate::State| {
@@ -196,6 +231,10 @@ pub fn groups(mut page: El, job: &str, sessions: &[Session], open: bool, w: f32,
                             .child(label(if open { "−" } else { "+" }, 18., 500., c.text_base)),
                     ),
             );
+            if rows.iter().any(|s| s.server_id.is_some()) {
+                page = page
+                    .child(label("Shared servers counted once", 12.5, 450., c.text_base).pb(6.));
+            }
             if !open {
                 continue;
             }
@@ -225,6 +264,10 @@ pub fn model_name(m: &str) -> String {
     format!("{name} · {effort}")
 }
 impl Session {
+    fn elapsed(&self) -> String {
+        self.wall_ms
+            .map_or_else(|| "—".into(), |ms| format!("{:.1}s", ms as f64 / 1000.))
+    }
     fn model(&self) -> String {
         self.model
             .as_deref()
@@ -264,7 +307,7 @@ impl Session {
             self.subagents.total
         );
         link(
-            &format!("{} · {name} · {}", self.role, self.case),
+            &format!("{} · {name} · {}", self.role.name(), self.case),
             format!("session/{job}/{}", self.session_id),
         )
         .py(12.)
@@ -289,7 +332,7 @@ impl Session {
                 .gap(6.)
                 .child(
                     label(
-                        format!("{} · {}", title(&self.role), case_name(&self.case)),
+                        format!("{} · {}", self.role.name(), case_name(&self.case)),
                         13.,
                         480.,
                         c.text_base,
@@ -298,7 +341,12 @@ impl Session {
                     .shrink()
                     .wrap(),
                 )
-                .child(label(status, 13., 550., c.text_base)),
+                .child(label(
+                    format!("{status} · {}", self.elapsed()),
+                    13.,
+                    550.,
+                    c.text_base,
+                )),
         )
         .child(line(
             &format!(
@@ -414,7 +462,7 @@ impl Detail {
                     .wrap_anywhere(),
             )
             .child(line(
-                &format!("{} · {}", title(&s.role), case_name(&s.case)),
+                &format!("{} · {}", s.role.name(), case_name(&s.case)),
                 &cost(std::iter::once(s)),
                 dark,
             ))
@@ -424,12 +472,23 @@ impl Detail {
                 dark,
             ))
             .child(rule(dark));
+        if let Some(reason) = &s.status_reason {
+            page = page.child(
+                label(reason, 14., 450., c.text_base)
+                    .w_full()
+                    .wrap_anywhere(),
+            );
+        }
+        page = page.child(line("Elapsed", &s.elapsed(), dark));
         if let (Some(used), Some(limit)) = (s.context.used, s.context.limit) {
             page = page.child(line("Context", &format!("{used} / {limit}"), dark));
         } else if let Some(reason) = &s.context.reason {
             page = page.child(line(reason, "—", dark));
         }
         if let Some(f) = &s.footprint {
+            if s.server_id.is_some() {
+                page = page.child(heading("Shared server", dark));
+            }
             page = page.child(rule(dark)).child(f.view(dark));
         }
         page = page.child(heading("Tokens", dark));
@@ -455,4 +514,29 @@ impl Detail {
         }
         page
     }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_cpu_counts_once_but_costs_remain_per_session() {
+    let sample = |id: Option<&str>, cpu: u64| {
+        serde_json::from_value::<Session>(serde_json::json!({
+            "sessionId":"s","role":"judge","case":"c","serverId":id,"wallMs":1250,
+            "status":"completed","steps":1,"context":{},"subagents":{"total":0},
+            "footprint":{"peakRssBytes":0,"cpuSeconds":cpu,"diskBytes":0},
+            "metrics":{"tokens":{"input":1,"output":1,"reasoning":0,"cacheRead":0,"cacheWrite":0},
+                "toolCalls":0,"estimatedCost":0,"reportedCost":1,"partial":false}
+        }))
+        .unwrap()
+    };
+    let sessions = [
+        sample(Some("a"), 1),
+        sample(Some("a"), 2),
+        sample(Some("b"), 4),
+        sample(None, 6),
+        sample(None, 8),
+    ];
+    let rows: Vec<_> = sessions.iter().collect();
+    assert_eq!(mean_cpu(&rows), Some(5.));
+    assert_eq!(cost(sessions.iter()), "$5.00");
 }

@@ -1,8 +1,11 @@
 mod api;
+#[cfg(test)]
+mod contract_tests;
 mod evals;
 mod jobs;
 mod machine;
 mod models;
+mod quality;
 mod room;
 mod session;
 mod table;
@@ -36,6 +39,7 @@ struct State {
     info: bool,
     gaps: bool,
     criteria: bool,
+    disclosure: quality::Disclosure,
     group: Option<usize>,
     metric: [usize; 2],
     jobs: Option<jobs::Jobs>,
@@ -100,6 +104,7 @@ impl State {
             self.info = false;
             self.gaps = false;
             self.criteria = false;
+            self.disclosure = Default::default();
             self.group = None;
             self.recent = false;
             self.machine = false;
@@ -118,10 +123,15 @@ impl State {
         self.refresh_jobs();
         self.busy = true;
         let sequence = self.sequence;
+        let machine_only = self.machine && route == "room";
         let panel = self.panel.clone();
         let handle = self.handle.clone();
         js_sys::futures::spawn_local(async move {
-            let result = api::load(route.split('?').next().unwrap_or_default(), &panel).await;
+            let result = if machine_only {
+                api::get("./api/machine").await.map(Page::Machine)
+            } else {
+                api::load(route.split('?').next().unwrap_or_default(), &panel).await
+            };
             handle.update_if(move |s, tx| {
                 if sequence != s.sequence {
                     return false;
@@ -129,6 +139,11 @@ impl State {
                 tx.instant();
                 s.busy = false;
                 match result {
+                    Ok(Page::Machine(m)) if s.route == "room" => {
+                        if let Some(Page::Room(room)) = &mut s.data {
+                            room.machine = Some(m);
+                        }
+                    }
                     Ok(data) => s.data = Some(data),
                     Err(message) => s.error = Some(message),
                 }
@@ -229,6 +244,7 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
     page = page
         .child(
             button(&format!("Judges: {title}"))
+                .expanded(s.choosing)
                 .w_full()
                 .on_press(|s: &mut State| s.choosing = !s.choosing)
                 .child(
@@ -255,12 +271,13 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
             page = page
                 .child(
                     button(&name)
+                        .checked(on)
                         .w_full()
                         .on_press(move |s: &mut State| {
                             s.choosing = false;
-                            if !on {
-                                s.panel = key.clone();
-                                s.refresh();
+                            if !on || s.panel != key {
+                                let route = s.route.split('?').next().unwrap_or_default();
+                                navigate(&format!("{route}?panel={key}"), false);
                             }
                         })
                         .child(
@@ -333,7 +350,7 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
         columns.iter().map(|v| v.time.clone()).collect(),
         false,
     );
-    let prices: Vec<_> = columns.iter().map(|v| v.prices(active)).collect();
+    let prices: Vec<_> = columns.iter().map(|v| v.prices()).collect();
     for (i, name) in ["Subject", "Judges", "Total"].iter().enumerate() {
         grid.line(name, prices.iter().map(|p| p[i].clone()).collect(), i == 2);
     }
@@ -424,14 +441,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             ("Evals", "evals", 62.),
             ("Models", "models", 76.),
         ] {
-            let active = section == path
-                || (section == "judges" && path == "models")
-                || (section.is_empty() && path == "questions");
+            let active = section == path || (section.is_empty() && path == "questions");
             bar = bar.child(
                 col()
                     .w(width)
                     .child(
                         button(name)
+                            .checked(active)
                             .w_full()
                             .on_press(move |_: &mut State| navigate(path, false))
                             .child(label(
@@ -529,7 +545,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 page,
                 id,
                 match &s.data {
-                    Some(Page::Room(room)) => room.machine.as_ref(),
+                    Some(Page::Machine(m)) => Some(m),
                     _ => None,
                 },
                 s.expanded_job.as_deref() == Some(id),
@@ -544,6 +560,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             page = jobs.home(page, w, dark);
         }
         page = match &s.data {
+            Some(Page::Machine(_)) => page,
             Some(Page::Room(room)) => room::view(page, room, s.machine, w, dark),
             Some(Page::Session(job, detail)) => detail.view(page, job, w, dark),
             Some(Page::Home(questions)) => questions::home(page, questions, dark),
@@ -646,6 +663,7 @@ pub fn start() {
         info: false,
         gaps: false,
         criteria: false,
+        disclosure: Default::default(),
         group: None,
         metric: [0, 0],
         jobs: None,

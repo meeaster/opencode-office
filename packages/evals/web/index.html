@@ -8,11 +8,6 @@
 <main>Loading questions…</main>
 <script type="module">
 const buildId = "__BUILD_ID__";
-globalThis.evalKeyVersion = async text => {
-  if (!crypto.subtle) return "";
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
-};
 globalThis.evalNavigate = (route, back) => {
   if (back && history.state?.evalLink) return history.back();
   if (back) location.replace("#" + route);
@@ -40,7 +35,7 @@ addEventListener("touchend", event => {
 }, true);
 globalThis.watchEvalBuild = (notify, refresh, jobs) => {
   addEventListener("hashchange", refresh);
-  const events = new EventSource("./api/events");
+
   let notified = false;
   function version({buildId: latest}) {
     if (notified || !/^[a-f0-9]{64}$/.test(latest) || latest === buildId) return;
@@ -48,18 +43,31 @@ globalThis.watchEvalBuild = (notify, refresh, jobs) => {
     document.removeEventListener("visibilitychange", check);
     notify();
   }
-  events.addEventListener("version", event => version(JSON.parse(event.data)));
-  events.addEventListener("jobs", jobs);
-  events.addEventListener("room", () => { if (location.hash === "#room") refresh(); });
-  events.addEventListener("runs", refresh);
-  events.addEventListener("evals", refresh);
-  events.addEventListener("questions", refresh);
   let reconnecting = false;
-  events.onerror = () => { reconnecting = true; };
-  events.onopen = () => {
-    if (reconnecting) refresh();
-    reconnecting = false;
-  };
+  let delay = 1000;
+  function connect() {
+    const events = new EventSource("./api/events");
+    events.addEventListener("version", event => version(JSON.parse(event.data)));
+    events.addEventListener("jobs", jobs);
+    events.addEventListener("room", () => { if (location.hash === "#room") refresh(); });
+    for (const type of ["runs", "evals", "questions"]) {
+      events.addEventListener(type, refresh);
+    }
+    events.onerror = () => {
+      reconnecting = true;
+      // CONNECTING retries natively. A proxy 502 can close the stream permanently.
+      if (events.readyState !== EventSource.CLOSED) return;
+      events.onerror = null;
+      setTimeout(connect, delay);
+      delay = Math.min(delay * 2, 30000);
+    };
+    events.onopen = () => {
+      delay = 1000;
+      if (reconnecting) refresh();
+      reconnecting = false;
+    };
+  }
+  connect();
   async function check() {
     if (document.hidden || notified) return;
     try {

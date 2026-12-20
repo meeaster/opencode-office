@@ -15,18 +15,27 @@ pub struct Summary {
     pub title: String,
     pub default_judge_panel: Option<String>,
     case_count: usize,
+    clean_count: usize,
+    defect_count: usize,
+    covered_cells: usize,
+    total_cells: usize,
+    latest_run_id: Option<String>,
+    cost: Spend,
     setup_count: usize,
     question_count: usize,
 }
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 pub struct Spend {
     usd: Option<f64>,
     partial: bool,
-    billing: String,
+    billing: crate::api::Billing,
 }
 impl Spend {
     fn text(&self) -> String {
-        let approx = if matches!(self.billing.as_str(), "subscription" | "mixed") {
+        let approx = if matches!(
+            self.billing,
+            crate::api::Billing::Subscription | crate::api::Billing::Mixed
+        ) {
             "≈ "
         } else {
             ""
@@ -52,36 +61,30 @@ pub struct Definition {
 #[derive(Deserialize)]
 struct Case {
     id: String,
-    kind: Option<String>,
+    kind: Option<CaseKind>,
     prompt: String,
     refs: Vec<String>,
     expect: Option<Key>,
     checks: Vec<String>,
     rubric: Option<Rubric>,
-    #[serde(skip)]
-    version: String,
+    #[serde(rename = "answerKeyVersion")]
+    answer_key_version: String,
 }
 #[derive(Deserialize)]
 struct Rubric {
     criteria: Vec<String>,
     notes: Option<String>,
 }
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Deserialize)]
 struct Key {
-    kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: CaseKind,
     defects: Option<Vec<Finding>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     acceptable: Option<Vec<Finding>>,
-    #[serde(skip_serializing)]
     provisional: Option<bool>,
 }
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Deserialize)]
 struct Finding {
-    id: String,
     description: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    why: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,19 +114,6 @@ struct Question {
     id: String,
     title: String,
 }
-#[derive(Deserialize)]
-struct Prices {
-    costs: Total,
-}
-#[derive(Deserialize)]
-struct Total {
-    total: Spend,
-}
-#[wasm_bindgen::prelude::wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen::prelude::wasm_bindgen(js_name=evalKeyVersion)]
-    fn key_version(text: &str) -> js_sys::Promise;
-}
 pub fn case_name(id: &str) -> String {
     match id {
         "github-zizmor-offline" => "Zizmor offline".into(),
@@ -133,46 +123,6 @@ pub fn case_name(id: &str) -> String {
         "upstream-clone-lock" => "Clone lock".into(),
         _ => crate::title(&id.trim_end_matches("-control").replace('-', " ")),
     }
-}
-pub async fn load(id: &str, history: bool, keys: bool) -> Result<Definition, String> {
-    let mut d: Definition =
-        crate::api::get(&format!("./api/evals/{}", js_sys::encode_uri_component(id))).await?;
-    if keys {
-        for case in &mut d.cases {
-            // Match the grading key projection, excluding provenance and provisional status.
-            if let Some(key) = &mut case.expect {
-                if key.acceptable.as_ref().is_some_and(Vec::is_empty) {
-                    key.acceptable = None;
-                }
-                let json = serde_json::to_string(key).map_err(|_| "Invalid case key")?;
-                case.version = js_sys::futures::JsFuture::from(key_version(&json))
-                    .await
-                    .ok()
-                    .and_then(|v| v.as_string())
-                    .unwrap_or_default();
-            }
-        }
-    }
-    if history {
-        for run in &mut d.runs {
-            let path = format!("./api/runs/{}", js_sys::encode_uri_component(&run.run_id));
-            run.cost = crate::api::get::<Prices>(&path)
-                .await
-                .map(|p| p.costs.total)
-                .unwrap_or_else(|_| Spend {
-                    partial: true,
-                    ..Default::default()
-                });
-        }
-    }
-    Ok(d)
-}
-pub async fn index() -> Result<Vec<Definition>, String> {
-    let mut items = vec![];
-    for s in crate::api::get::<Vec<Summary>>("./api/evals").await? {
-        items.push(load(&s.id, true, false).await?);
-    }
-    Ok(items)
 }
 fn arrow(dark: bool) -> El {
     rune::icon(&oc::icons::CHEVRON_RIGHT, 18.).color(oc::kit(dark).c.text_base)
@@ -186,10 +136,10 @@ fn line(a: &str, b: &str, dark: bool) -> El {
         .child(label(a, 13.5, 500., c.text_strong).grow(1.).shrink().wrap())
         .child(label(b, 13.5, 500., c.text_base))
 }
-fn coverage(d: &Definition, w: f32, dark: bool) -> El {
+fn coverage(d: &Summary, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
-    let eligible = d.cases.len() * d.setups.len();
-    let ratio = d.covered() as f32 / eligible.max(1) as f32;
+    let eligible = d.total_cells;
+    let ratio = d.covered_cells as f32 / eligible.max(1) as f32;
     let pct = if eligible == 0 {
         "—".to_owned()
     } else {
@@ -208,38 +158,17 @@ fn coverage(d: &Definition, w: f32, dark: bool) -> El {
             ),
         )
 }
-pub fn list(mut page: El, items: &[Definition], w: f32, dark: bool) -> El {
+pub fn list(mut page: El, items: &[Summary], w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     if items.is_empty() {
         return page.child(label("No evals yet", 16., 500., c.text_base).pt(22.));
     }
-    for d in items {
-        let s = &d.summary;
-        let defects = d
-            .cases
-            .iter()
-            .filter(|k| k.kind.as_deref() == Some("defects"))
-            .count();
-        let clean = d
-            .cases
-            .iter()
-            .filter(|k| k.kind.as_deref() == Some("clean"))
-            .count();
-        let date = d
-            .runs
-            .first()
-            .and_then(|r| run_date(&r.run_id))
+    for s in items {
+        let date = s
+            .latest_run_id
+            .as_deref()
+            .and_then(run_date)
             .unwrap_or_else(|| "—".into());
-        let mut spend = Spend::default();
-        for r in &d.runs {
-            if let Some(v) = r.cost.usd {
-                *spend.usd.get_or_insert(0.) += v;
-            }
-            spend.partial |= r.cost.partial;
-            if matches!(r.cost.billing.as_str(), "mixed" | "subscription") {
-                spend.billing = r.cost.billing.clone();
-            }
-        }
         page = page.child(
             col().w_full().pt(14.).child(
                 link(&s.title, format!("eval/{}", s.id))
@@ -263,15 +192,15 @@ pub fn list(mut page: El, items: &[Definition], w: f32, dark: bool) -> El {
                     .child(line(
                         &format!(
                             "{} cases · {} defect · {} clean",
-                            s.case_count, defects, clean
+                            s.case_count, s.defect_count, s.clean_count
                         ),
                         &format!("{} setups", s.setup_count),
                         dark,
                     ))
-                    .child(coverage(d, w - 30., dark))
+                    .child(coverage(s, w - 30., dark))
                     .child(line(
                         &format!("{} questions", s.question_count),
-                        &format!("Spend  {}", spend.text()),
+                        &format!("Spend  {}", s.cost.text()),
                         dark,
                     ))
                     .child(rule(dark))
@@ -309,6 +238,7 @@ fn fold(name: &str, hint: &str, text: &str, idx: usize, s: &State, dark: bool) -
     let open = s.group == Some(idx);
     let mut box_ = col().w_full().child(
         button(name)
+            .expanded(open)
             .w_full()
             .on_press(move |s: &mut State| s.group = if open { None } else { Some(idx) })
             .child(
@@ -333,7 +263,7 @@ fn fold(name: &str, hint: &str, text: &str, idx: usize, s: &State, dark: bool) -
 impl Case {
     fn badge(&self, dark: bool) -> El {
         let c = &oc::kit(dark).c;
-        let clean = self.kind.as_deref() == Some("clean");
+        let clean = self.kind == Some(CaseKind::Clean);
         let tone = if clean { c.success.fg } else { c.warning.fg };
         el().px(7.)
             .h(24.)
@@ -341,7 +271,7 @@ impl Case {
             .center()
             .fill(c.bg_base.mix(tone, 0.12))
             .child(label(
-                if self.kind.is_none() {
+                if matches!(self.kind, None | Some(CaseKind::Unknown)) {
                     "—"
                 } else if clean {
                     "Clean"
@@ -354,12 +284,18 @@ impl Case {
             ))
     }
     fn version(&self) -> String {
-        self.version.chars().take(7).collect()
+        self.answer_key_version.chars().take(7).collect()
     }
 }
 impl Definition {
-    fn covered(&self) -> usize {
-        self.coverage.iter().filter(|x| x.completed > 0).count()
+    fn run_path(&self, s: &State, id: &str) -> String {
+        let path = format!("run/{id}");
+        if s.panel.is_empty()
+            && let Some(panel) = &self.summary.default_judge_panel
+        {
+            return format!("{path}?panel={panel}");
+        }
+        s.with_panel(path)
     }
     pub fn setup(&self, id: &str) -> String {
         self.setups.iter().find(|v| v.id == id).map_or_else(
@@ -396,14 +332,16 @@ impl Definition {
                 format!("{} cases", r.cases.len())
             };
             let sub = format!(
-                "{caption} · {}/{} trial{}",
+                "{caption} · {}/{} cells · {}/{} trial{}",
+                r.covered_cells,
+                r.total_cells,
                 r.completed_trials,
                 r.total_trials,
                 if r.total_trials == 1 { "" } else { "s" }
             );
             page = page.child(entry(
                 &run_date(&r.run_id).unwrap_or_else(|| r.run_id.clone()),
-                s.with_panel(format!("run/{}", r.run_id)),
+                self.run_path(s, &r.run_id),
                 &sub,
                 &r.cost.text(),
                 dark,
@@ -423,13 +361,12 @@ impl Definition {
         let c = &oc::kit(dark).c;
         let summary = &self.summary;
         page = page
-            .child(col().w_full().pt(15.).child(coverage(self, w, dark)))
+            .child(col().w_full().pt(15.).child(coverage(summary, w, dark)))
             .child(
                 label(
                     format!(
                         "{} / {} combinations · Reps per setup",
-                        self.covered(),
-                        self.cases.len() * self.setups.len()
+                        summary.covered_cells, summary.total_cells
                     ),
                     13.,
                     480.,
@@ -462,11 +399,13 @@ impl Definition {
                         .w(114.)
                         .truncate_fade(),
                 );
-            table.custom(left, 44., |i, width| {
+            table.custom(left, 44., |i, width, column| {
                 let Some(cell) = self.coverage.iter().find(|x| {
                     x.case_id == case.id && x.variant_id == self.setups[i].id && x.completed > 0
                 }) else {
                     return el()
+                        .role("cell")
+                        .label(format!("{}, {column}: no data", case_name(&case.id)))
                         .w(width)
                         .h(44.)
                         .center()
@@ -481,7 +420,7 @@ impl Definition {
                     .map(|r| &r.run_id)
                     .collect();
                 let target = match ids.as_slice() {
-                    [id] => s.with_panel(format!("run/{id}")),
+                    [id] => self.run_path(s, id),
                     _ => path.clone(),
                 };
                 button(&format!(
@@ -551,7 +490,7 @@ impl Definition {
                 ));
             if let Some(key) = &k.expect {
                 let mut lines = vec![];
-                if key.kind == "clean" {
+                if key.kind == CaseKind::Clean {
                     lines.push("Clean".to_owned());
                 }
                 for f in key.defects.iter().flatten() {
@@ -631,6 +570,7 @@ impl Definition {
                     .w(w * portion)
                     .child(
                         button(name)
+                            .checked(on)
                             .w_full()
                             .on_press(move |_: &mut State| navigate(&path, false))
                             .child(label(
@@ -722,4 +662,13 @@ impl Definition {
             }
         }
     }
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum CaseKind {
+    Defects,
+    Clean,
+    #[serde(other)]
+    Unknown,
 }

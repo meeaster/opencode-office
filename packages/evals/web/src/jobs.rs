@@ -10,29 +10,34 @@ enum JobState {
     Completed,
     Cancelled,
     Failed,
-    Stale,
-    #[serde(alias = "quota_exhausted")]
     QuotaStopped,
     BudgetStopped,
     ReserveStopped,
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Phase {
     Reviewing,
     Grading,
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Review,
     Judge,
+    #[serde(other)]
+    Unknown,
 }
 impl Kind {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Review => "Review",
             Self::Judge => "Judge",
+            Self::Unknown => "Unknown",
         }
     }
 }
@@ -48,7 +53,6 @@ struct Job {
     job_id: String,
     sessions: Vec<crate::session::Session>,
     machine_peaks: Option<crate::machine::Peaks>,
-    #[serde(default)]
     backoffs: Vec<crate::machine::Backoff>,
     elapsed_s: f64,
     finish: Option<Finish>,
@@ -56,6 +60,8 @@ struct Job {
     basis: Vec<String>,
     state: JobState,
     phase: Phase,
+    reason: String,
+    limits: Option<Limits>,
     started_at: u64,
     ended_at: Option<u64>,
     heartbeat_at: u64,
@@ -71,6 +77,23 @@ struct Job {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Limits {
+    by_kind: Kinds,
+    by_provider: std::collections::BTreeMap<String, Lane>,
+}
+#[derive(Deserialize)]
+struct Kinds {
+    review: Lane,
+    judge: Lane,
+}
+#[derive(Deserialize)]
+struct Lane {
+    running: usize,
+    current: usize,
+    configured: usize,
+}
+#[derive(Deserialize)]
 struct Progress {
     planned: usize,
     done: usize,
@@ -80,7 +103,6 @@ struct Progress {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Work {
-    model: String,
     display_name: String,
     case: String,
     started_at: u64,
@@ -202,11 +224,12 @@ impl Job {
             JobState::Running => match self.phase {
                 Phase::Reviewing => "Reviewing",
                 Phase::Grading => "Grading",
+                Phase::Unknown => "Running",
             },
             JobState::Completed => "Completed",
             JobState::Cancelled => "Cancelled",
             JobState::Failed => "Failed",
-            JobState::Stale => "Stale",
+            JobState::Unknown => "Unknown",
             JobState::QuotaStopped => "Quota stopped",
             JobState::BudgetStopped => "Budget stopped",
             JobState::ReserveStopped => "Reserve stopped",
@@ -339,6 +362,23 @@ impl Job {
                 )
                 .child(label(elapsed(self.started_at, end), 16., 550., c.text_base)),
         );
+        if !self.reason.is_empty()
+            && !self
+                .caption()
+                .eq_ignore_ascii_case(&self.reason.replace('_', " "))
+        {
+            page = page.child(
+                label(
+                    title(&self.reason.replace('_', " ")),
+                    14.,
+                    500.,
+                    c.text_base,
+                )
+                .w_full()
+                .wrap_anywhere()
+                .pt(4.),
+            );
+        }
         if !context.is_empty() {
             page = page.child(
                 label(context, 15., 500., c.text_base)
@@ -359,47 +399,38 @@ impl Job {
             }
         }
         let live = machine.filter(|_| self.active());
-        if self.active() {
-            let mut lanes = vec![];
-            let mut providers = std::collections::BTreeMap::new();
-            for (kind, p) in [("Review", &self.cells), ("Judge", &self.votes)] {
-                if p.planned > 0 || !p.running.is_empty() {
-                    lanes.push((kind, p.running.len(), None));
-                }
-                for work in &p.running {
-                    if let Some((id, _)) = work.model.split_once('/') {
-                        *providers.entry(id).or_insert(0) += 1;
-                    }
-                }
-            }
-            for (id, n) in providers {
-                let limit = self
-                    .backoffs
+        if let Some(limits) = &self.limits {
+            page = page.child(crate::questions::heading(
+                "Running / current · configured",
+                dark,
+            ));
+            let kinds = [
+                ("Review", &limits.by_kind.review),
+                ("Judge", &limits.by_kind.judge),
+            ];
+            for (key, lane) in kinds.into_iter().chain(
+                limits
+                    .by_provider
                     .iter()
-                    .rev()
-                    .find(|b| b.provider.as_deref() == Some(id))
-                    .and_then(|b| b.limit);
-                lanes.push((crate::machine::provider(id), n, limit));
-            }
-            if !lanes.is_empty() {
-                page = page.child(crate::questions::heading("Running / limit", dark));
-                for (key, n, limit) in lanes {
-                    page = page.child(rule(dark)).child(
-                        row()
-                            .w_full()
-                            .py(6.)
-                            .child(label(key, 14., 500., c.text_base).grow(1.))
-                            .child(label(
-                                format!(
-                                    "{n} / {}",
-                                    limit.map_or_else(|| "—".into(), |n| n.to_string())
-                                ),
-                                14.,
-                                600.,
-                                c.text_strong,
-                            )),
-                    );
-                }
+                    .map(|(id, l)| (crate::machine::provider(id), l)),
+            ) {
+                page = page.child(rule(dark)).child(
+                    row()
+                        .w_full()
+                        .py(6.)
+                        .child(
+                            label(key, 14., 500., c.text_base)
+                                .grow(1.)
+                                .shrink()
+                                .wrap_anywhere(),
+                        )
+                        .child(label(
+                            format!("{} / {} · {}", lane.running, lane.current, lane.configured),
+                            14.,
+                            600.,
+                            c.text_strong,
+                        )),
+                );
             }
         }
         page = crate::machine::job(
@@ -562,6 +593,7 @@ impl Jobs {
         page = page
             .child(
                 button("Recent jobs")
+                    .expanded(open)
                     .w_full()
                     .on_press(|s: &mut State| s.recent = !s.recent)
                     .child(

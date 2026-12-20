@@ -21,6 +21,15 @@ struct Fit {
     model: String,
     parallel: usize,
     samples: usize,
+    confidence: Confidence,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Confidence {
+    Low,
+    Ok,
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,7 +148,8 @@ impl Machine {
             return page.child(label("Insufficient data", 14., 450., c.text_base));
         }
         for f in &self.fits {
-            let estimate = (f.samples > 0).then_some(f.parallel);
+            let estimate =
+                (matches!(f.kind, crate::jobs::Kind::Judge) || f.samples > 0).then_some(f.parallel);
             let n = estimate.map_or_else(|| "Insufficient".into(), |n| format!("≈ {n}"));
             let mut right = col()
                 .gap(3.)
@@ -147,9 +157,14 @@ impl Machine {
             if estimate.is_some() {
                 right = right.child(label(
                     format!(
-                        "{} sample{}",
+                        "{} sample{} · {}",
                         f.samples,
-                        if f.samples == 1 { " · low" } else { "s" }
+                        if f.samples == 1 { "" } else { "s" },
+                        match f.confidence {
+                            Confidence::Low => "low",
+                            Confidence::Ok => "ok",
+                            Confidence::Unknown => "—",
+                        }
                     ),
                     12.5,
                     470.,

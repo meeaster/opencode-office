@@ -1,3 +1,4 @@
+use crate::api::{Billing, Reference, Role};
 use crate::{
     State,
     api::{Answer, Audit, Calibration},
@@ -20,7 +21,7 @@ pub struct Index {
 #[serde(rename_all = "camelCase")]
 struct Comparison {
     question_id: String,
-    reference_status: Option<String>,
+    reference_status: Option<Reference>,
     cells: Vec<Cell>,
     confidence: Option<f64>,
 }
@@ -32,7 +33,7 @@ impl Comparison {
             .map_or("", |c| c.scope.as_str())
             .replace("code-review", "Code review")
             .replace("judge-effort", "judge effort");
-        if self.reference_status.as_deref() == Some("draft") {
+        if self.reference_status == Some(Reference::Draft) {
             format!("{scope} · Draft key")
         } else {
             scope
@@ -44,7 +45,7 @@ struct Cell {
     id: String,
     name: String,
     effort: String,
-    role: String,
+    role: Role,
     selected: bool,
     scope: String,
     #[serde(flatten)]
@@ -59,7 +60,7 @@ struct Measures {
     known_bugs: Option<usize>,
     important_false_alarms_per_clean: Option<f64>,
     cost: Option<f64>,
-    billing: String,
+    billing: Billing,
     partial: bool,
     wall_ms: Option<f64>,
     judge_metrics: Option<JudgeMetrics>,
@@ -91,23 +92,19 @@ pub struct Paired {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Verdict {
-    criterion_id: String,
-    group: String,
+    pub criterion_id: String,
+    pub group: String,
     base_effort: String,
     candidate_effort: String,
     chosen: Option<String>,
     provisional: bool,
-    reason_code: String,
+    reason_code: ReasonCode,
     reason: Reason,
     confidence: Option<f64>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Reason {
-    extra_defect_cases: Option<i64>,
-    score_delta: Option<f64>,
-    cost_ratio: Option<f64>,
-    alarm_delta: Option<f64>,
     mae_delta: Option<f64>,
     classification_delta: Option<f64>,
     drift_ratio: Option<f64>,
@@ -115,10 +112,10 @@ struct Reason {
 impl Verdict {
     fn explanation(&self, pair: Option<&Paired>, judge: bool) -> String {
         let r = &self.reason;
-        match self.reason_code.as_str() {
-            "preference" => Some("Judge preference".into()),
-            "cost" => r.cost_ratio.map(|v| format!("{v:.2}× cost · over limit")),
-            "coverage" => pair.map(|p| {
+        match self.reason_code {
+            ReasonCode::Preference => Some("Judge preference".into()),
+            ReasonCode::PreferenceCoverage => Some("Partial preference coverage".into()),
+            ReasonCode::Coverage => pair.map(|p| {
                 let unit = if judge { "votes" } else { "reviews" };
                 if p.base.n == 0 {
                     format!("No paired {unit} yet")
@@ -126,18 +123,12 @@ impl Verdict {
                     format!("{} paired {unit}", p.base.n)
                 }
             }),
-            "repeats" => Some("Needs repeat votes".into()),
-            "pricing" => Some("Incomplete pricing".into()),
-            "alarms" => r
-                .alarm_delta
-                .map(|v| format!("{v:+.2} alarms / clean review")),
-            "defects" => r.extra_defect_cases.map(|v| format!("{v:+} defect cases")),
-            "score" => r.score_delta.map(|v| format!("{v:+.2} score")),
-            "classification" => r
+            ReasonCode::Repeats => Some("Needs repeat votes".into()),
+            ReasonCode::Classification => r
                 .classification_delta
                 .map(|v| format!("{:+.1} pp accuracy", 100. * v)),
-            "mae" => r.mae_delta.map(|v| format!("{v:+.2} MAE")),
-            "drift" => r.drift_ratio.map(|v| format!("{v:.2}× repeat drift")),
+            ReasonCode::Mae => r.mae_delta.map(|v| format!("{v:+.2} MAE")),
+            ReasonCode::Drift => r.drift_ratio.map(|v| format!("{v:.2}× repeat drift")),
             _ => None,
         }
         .unwrap_or_else(|| "Needs more evidence".into())
@@ -260,16 +251,20 @@ pub fn grid(
     dark: bool,
 ) -> El {
     let c = &oc::kit(dark).c;
-    let judge = matches!(s.route.as_str(), "models/judge" | "judges");
+    let judge = s.route == "models/judge";
     let mut switch = row().w_full().px(3.).py(3.).radius(9.).fill(c.layer_01);
     for j in [false, true] {
         let active = judge == j;
-        let mut tab = button(role(j)).w((w - 6.) / 2.).radius(7.).child(label(
-            role(j),
-            14.,
-            600.,
-            if active { c.text_strong } else { c.text_base },
-        ));
+        let mut tab = button(role(j))
+            .checked(active)
+            .w((w - 6.) / 2.)
+            .radius(7.)
+            .child(label(
+                role(j),
+                14.,
+                600.,
+                if active { c.text_strong } else { c.text_base },
+            ));
         if active {
             tab = tab.fill(c.bg_base)
         } else {
@@ -334,6 +329,7 @@ pub fn grid(
                     .w(w / metrics.len() as f32)
                     .child(
                         button(metric)
+                            .checked(on)
                             .w_full()
                             .on_press(move |s: &mut State| s.metric[usize::from(judge)] = i)
                             .child(label(
@@ -394,9 +390,11 @@ pub fn grid(
                     )
                     .w_full(),
                 );
-            grid.custom(left, 70., |i, width| {
+            grid.custom(left, 70., |i, width, column| {
                 let Some(cell) = items.iter().find(|m| m.effort == *efforts[i]) else {
                     return el()
+                        .role("cell")
+                        .label(format!("{}, {column}: no data", name))
                         .w(width)
                         .h(70.)
                         .center()
@@ -404,7 +402,11 @@ pub fn grid(
                 };
                 let path = format!(
                     "model/{}/{}",
-                    cell.role,
+                    match cell.role {
+                        Role::Reviewer => "reviewer",
+                        Role::Judge => "judge",
+                        Role::Unknown => return el().w(width),
+                    },
                     js_sys::encode_uri_component(&cell.id)
                 );
                 let issue = invalid(audit, cell);
@@ -435,7 +437,13 @@ pub fn grid(
                         450.,
                         c.text_base,
                     ));
-                let mut caption = format!("{} · {}", name, cell.effort);
+                let mut caption = format!(
+                    "{} · {} · {metric} {} · {second} {}",
+                    name,
+                    cell.effort,
+                    value(&cell.observed, metric, judge),
+                    value(&cell.observed, second, judge)
+                );
                 if let Some(j) = issue {
                     inner = inner.child(invalid_chip(j, dark));
                     caption.push_str(&format!(" · {} of {} invalid", j.invalid, j.requests));
@@ -476,7 +484,7 @@ fn billing<'a>(values: impl Iterator<Item = &'a Measures>) -> String {
     let mut partial = false;
     let mode = cost_label(values.map(|a| {
         partial |= a.partial;
-        a.billing.as_str()
+        a.billing
     }));
     if partial {
         format!("{mode} · * Partial")
@@ -528,7 +536,7 @@ fn measures_table(
 pub fn profile(mut page: El, p: &Profile, audit: Option<&Audit>, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     let cell = &p.cell;
-    let judge = cell.role == "judge";
+    let judge = cell.role == Role::Judge;
     page = page
         .child(label(role(judge), 14., 500., c.text_base).pt(18.))
         .child(
@@ -654,8 +662,8 @@ pub fn summary(groups: &[Verdict]) -> String {
 
 pub fn decisions(mut page: El, a: &Answer, w: f32, dark: bool, s: &State) -> El {
     let c = &oc::kit(dark).c;
-    let judge = a.role == "judge";
-    let mode = if a.reference_status.as_deref() == Some("draft") {
+    let judge = a.role == Role::Judge;
+    let mode = if a.reference_status == Some(Reference::Draft) {
         " · Draft"
     } else {
         ""
@@ -680,7 +688,7 @@ pub fn decisions(mut page: El, a: &Answer, w: f32, dark: bool, s: &State) -> El 
         } else if g.provisional {
             format!("Favors {}", g.chosen.as_deref().unwrap_or_default())
         } else {
-            format!("Use {}", g.chosen.as_deref().unwrap_or_default())
+            format!("Winner: {}", g.chosen.as_deref().unwrap_or_default())
         };
         let ink = if pending || g.provisional {
             c.warning.fg
@@ -691,6 +699,7 @@ pub fn decisions(mut page: El, a: &Answer, w: f32, dark: bool, s: &State) -> El 
             col()
                 .w_full()
                 .role("button")
+                .expanded(open)
                 .focusable(true)
                 .label(format!(
                     "{} · {efforts}: {caption}. {}",
@@ -765,29 +774,22 @@ pub fn decisions(mut page: El, a: &Answer, w: f32, dark: bool, s: &State) -> El 
             );
         }
     }
-    page = page.child(rule(dark)).child(
-        button("Decision rule")
-            .w_full()
-            .on_press(|s: &mut State| s.criteria = !s.criteria)
-            .child(
-                row()
-                    .w_full()
-                    .child(label("Decision rule", 14., 550., c.text_base).grow(1.))
-                    .child(label(
-                        if s.criteria { "−" } else { "+" },
-                        16.,
-                        500.,
-                        c.text_base,
-                    )),
-            ),
-    );
-    if s.criteria {
-        page = page.child(
-            label(&a.question.decision, 14., 450., c.text_base)
-                .w_full()
-                .wrap()
-                .pb(12.),
-        );
-    }
+    page = page.child(rule(dark));
     page
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ReasonCode {
+    Preference,
+    #[serde(rename = "preference coverage")]
+    PreferenceCoverage,
+    Coverage,
+    Repeats,
+    Classification,
+    Mae,
+    Drift,
+    Evidence,
+    #[serde(other)]
+    Unknown,
 }
