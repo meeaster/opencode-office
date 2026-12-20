@@ -181,7 +181,11 @@ test("dry run is read-only; execution records paired trials and one blind bundle
     for (const c of spec.cases) {
       writeFileSync(join(root, `suites/demo/cases/${c.id}.yaml`), JSON.stringify(c));
     }
-    writeFileSync(join(root, "panels/pair.yaml"), JSON.stringify(panel));
+    const held = { id: id("held"), model: "unavailable/judge" };
+    writeFileSync(
+      join(root, "panels/pair.yaml"),
+      JSON.stringify({ ...panel, judges: [held, ...panel.judges] }),
+    );
     writeFileSync(join(root, "questions/which.md"), raw);
     const prior = store(root, snapshot.runId);
     prior.create(spec);
@@ -189,6 +193,16 @@ test("dry run is read-only; execution records paired trials and one blind bundle
       prior.saveTrial(t, []);
     }
     prior.saveGrade(snapshot.grades[0]);
+    prior.saveGrade({
+      ...snapshot.grades[0],
+      judge: held,
+      model: held.model,
+      status: "quota_exhausted",
+      provider: "unavailable",
+      message: "quota",
+      wallMs: 1,
+      scores: [],
+    });
     const cli = (...args: Array<string>) =>
       Bun.spawnSync(
         [
@@ -254,6 +268,7 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         votes: { planned: 1, done: 1 },
       },
     ]);
+    expect(created.grades()).toMatchObject([{ judge: { id: "j" }, seed: 2 }]);
     expect(created.grades()[0].scores).toHaveLength(2);
     expect(
       cli("run", "--resume", listRuns(root).find((v) => v !== "prior") ?? "").stdout.toString(),
@@ -361,4 +376,41 @@ test("planning counts eligible neutral judges only and avoids unjudgeable paired
   expect(plan.groups.map((g) => g.caseId)).toEqual([id("small")]);
   expect(plan.groups[0].judges).toHaveLength(2);
   expect(plan.estUsd).toBe(0.38);
+});
+
+test("budget planning holds a quota-exhausted provider across panels until a later success", () => {
+  const peer = { id: id("peer"), model: "other/reviewer" };
+  const mixed = {
+    ...input,
+    catalog: { ...catalog, panels: [{ ...panel, judges: [peer, ...panel.judges] }] },
+  };
+  const old = { ...snapshot.grades[0], judge: peer, createdAt: 1 };
+  const stop = {
+    ...old,
+    judge: { id: id("blocked"), model: "other/different" },
+    createdAt: 2,
+    status: "quota_exhausted" as const,
+    provider: "other",
+    model: "other/different",
+    wallMs: 1,
+    message: "quota",
+    scores: [] as const,
+  };
+  const plan = (createdAt: number) =>
+    planIncrement(
+      [mixed],
+      [{ ...snapshot, grades: [stop, ...snapshot.grades, { ...old, createdAt }] }],
+      {},
+      2,
+    );
+  expect(plan(1).groups[0].judges.map((j) => j.judge)).toEqual([id("j")]);
+  expect(plan(3).groups[0].judges.map((j) => j.judge)).toEqual([id("peer"), id("j")]);
+  const neutral = {
+    ...mixed,
+    questions: [parseQuestion(raw.replace("id: which", "id: which\njudgePolicy: cross-family"))],
+  };
+  expect(
+    planIncrement([neutral], [{ ...snapshot, grades: [old, stop, ...snapshot.grades] }], {}, 2)
+      .cells,
+  ).toBe(0);
 });

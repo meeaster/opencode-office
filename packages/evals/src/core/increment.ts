@@ -1,3 +1,4 @@
+import { exhaustedProviders, providerOf } from "./quota.ts";
 import { judgeKey } from "./votes.ts";
 import { judgeCosts } from "./costs.ts";
 import type { Pricing } from "./metrics.ts";
@@ -136,6 +137,8 @@ function opportunities(
   const { questions, catalog } = input;
   const suite = questions[0].selector.suite;
   const runs = history.filter((r) => r.spec.suite === suite);
+  const blocked = exhaustedProviders(history);
+  const available = (judge: { model: string }) => !blocked.has(providerOf(judge.model));
   const costs = estimates(runs, catalog, pricing);
   const next = nextReps(runs);
   const active = questions.flatMap((q) => {
@@ -144,9 +147,11 @@ function opportunities(
     }
     const variants = catalog.variants.filter((v) => matches(q, v));
     const panels = [q.selector.panel].flat();
-    const judges = panels.flatMap((key) => catalog.panels.find((p) => p.id === key)?.judges ?? []);
+    const judges = panels.flatMap(
+      (key) => catalog.panels.find((p) => p.id === key)?.judges.filter(available) ?? [],
+    );
     if (
-      q.judgePolicy === "cross-family" &&
+      !judges.length ||
       variants.some((v) => !judges.some((j) => eligibleJudge(q, v.model, j.model)))
     ) {
       return [];
@@ -160,6 +165,9 @@ function opportunities(
           c.measure.includes("alarm") ||
           c.measure === "defect_recall",
       );
+    if (variants.some((v) => !available(v))) {
+      return [];
+    }
     const rows = select(q, runs, catalog);
     const saturated = wantsFindings ? saturatedCases(rows) : new Set<Id>();
     const usable = rows.filter((r) =>
@@ -167,6 +175,7 @@ function opportunities(
         const panel = catalog.panels.find((p) => p.id === key);
         return panel?.judges.every(
           (j) =>
+            !available(j) ||
             !eligibleJudge(q, r.model, j.model) ||
             r.votes.some(
               (v) =>
@@ -264,7 +273,15 @@ function opportunities(
         involved.some((a) => a.panels.includes(key) && a.variants.includes(v)) ? [v.id] : [],
       );
       for (const [index, judge] of panel.judges.entries()) {
-        const request = JSON.stringify([judgeKey(judge), index, panel.processReference, ids]);
+        if (!available(judge)) {
+          continue;
+        }
+        const request = JSON.stringify([
+          judgeKey(judge),
+          judge.seedOffset ?? index,
+          panel.processReference,
+          ids,
+        ]);
         if (requests.has(request)) {
           continue;
         }

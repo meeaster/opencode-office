@@ -116,6 +116,9 @@ export async function grade(
   job?.plan(meter ? { panel: panel.id } : { panel: panel.id, votes: planned.length });
   for (const { plan, bundle, c, task } of planned) {
     const { judge, unblind } = plan;
+    if (meter && !meter.prices.has(judge.id)) {
+      continue;
+    }
     if (limits.skip(judge.model, bundle.candidates.length)) {
       continue;
     }

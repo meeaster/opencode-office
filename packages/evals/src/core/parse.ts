@@ -312,7 +312,17 @@ export function parseVariant(x: unknown): Variant {
 }
 export function parsePanel(x: unknown): Panel {
   const p = object(x, "id judges processReference");
-  const judges = named(p.judges, (v) => judge(v));
+  const judges = named(p.judges, (v) => {
+    const { seedOffset, ...data } = object(v);
+    const entry = judge(data);
+    if (seedOffset === undefined) {
+      return entry;
+    }
+    if (typeof seedOffset !== "number" || !Number.isSafeInteger(seedOffset) || seedOffset < 0) {
+      return fail("Expected nonnegative judge seedOffset");
+    }
+    return { ...entry, seedOffset };
+  });
   if (!judges.length) {
     fail("Empty judge panel");
   }

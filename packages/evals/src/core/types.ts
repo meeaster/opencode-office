@@ -46,7 +46,11 @@ export type Environment =
     };
 export type Judge = { id: Id; model: string; agent?: string };
 export type Variant = Judge & { axes?: Record<string, Id>; environment: Environment };
-export type Panel = { id: Id; judges: Array<Judge>; processReference?: string };
+export type Panel = {
+  id: Id;
+  judges: Array<Judge & { seedOffset?: number }>;
+  processReference?: string;
+};
 export type RunSpec = {
   question?: Id;
   questions?: Array<Id>;

@@ -87,7 +87,11 @@ export function* planGrades(
   expect?: Expectation,
 ) {
   const seen = new Set<string>();
-  for (const [index, judge] of panel.judges.entries()) {
+  for (const [index, { seedOffset, ...judge }] of panel.judges.entries()) {
+    const effectiveSeed = seed + (seedOffset ?? index);
+    if (!Number.isSafeInteger(effectiveSeed)) {
+      throw Error("Invalid effective judge seed");
+    }
     if (seen.has(judgeKey(judge))) {
       continue;
     }
@@ -96,7 +100,7 @@ export function* planGrades(
       candidates,
       rubric,
       processRef,
-      seed + index,
+      effectiveSeed,
       expect,
     );
     const plan = versionedGrade(
@@ -104,7 +108,7 @@ export function* planGrades(
         promptVersion: promptVersion(rubric),
         panel: panel.id,
         judge,
-        seed: seed + index,
+        seed: effectiveSeed,
         processRef,
         unblind,
       },

@@ -159,6 +159,23 @@ test("grade identity ignores names but binds the judge, ordered candidates, proc
   expect([
     ...planGrades(candidates, rubric, renamed, "reference", 1, new Set([key]), { kind: "clean" }),
   ]).toEqual([]);
+  const expanded = parsePanel({
+    id: "expanded",
+    judges: [
+      { id: "new", model: "other/judge" },
+      { ...judges[0], seedOffset: 0 },
+    ],
+  });
+  expect(
+    [
+      ...planGrades(candidates, rubric, expanded, "reference", 1, new Set([key]), {
+        kind: "clean",
+      }),
+    ].map((g) => g.plan.judge.id),
+  ).toEqual([id("new")]);
+  expect(() => parsePanel({ id: "bad", judges: [{ ...judges[0], seedOffset: -1 }] })).toThrow(
+    "seedOffset",
+  );
   for (const patch of [
     { judge: { ...judges[0], model: "provider/model#low" } },
     { judge: { ...judges[0], agent: "reviewer" } },

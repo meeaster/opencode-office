@@ -52,6 +52,11 @@ New work for that provider stops; other planned providers and in-flight work
 can finish. Stop and ask the owner. Never automatically retry, substitute
 another model or fall back to a paid API. Once approved, use the same
 `run --resume` or `grade` inputs to pick up quota-blocked and unstarted work.
+Budget planning excludes providers whose latest recorded success or quota
+outcome is a quota stop, across all suites. Completed votes remain evidence.
+A later successful evaluation from the provider clears the planning hold.
+Direct `grade --dry-run` lists missing judges even during a hold because
+direct grading is also the explicit retry path. Check the plan before retrying.
 A successful retry replaces the quota marker; a judge request can cover
 several votes. Run only one writer per run ID. Start a new
 run after changing inputs. Case and variant definitions and resolved commits
@@ -63,7 +68,9 @@ Within a run, vote identity includes the exact model and variant, agent,
 answer key, rubric and judge instruction revision, process reference contents,
 shuffle seed and label-to-trial mapping. The immutable trial keys identify
 the candidate artifacts. The effective seed is the requested seed plus judge
-position; reordering can therefore request a different shuffle. The reader
+position (zero-based). Set `seedOffset` on a panel judge to override the position
+when combining panels with different orders. Keep the original offset to reuse
+that judge’s existing shuffle. The reader
 infers missing versions from the run snapshot and original instruction revision.
 Panel IDs and judge aliases are provenance only.
 
