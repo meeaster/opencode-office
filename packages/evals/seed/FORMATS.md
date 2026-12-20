@@ -137,6 +137,11 @@ a blinded adjudicator supplies `adjudications.json` beside `pass.json`:
 an object keyed by score `voteId`, each value an array of claim IDs or null
 in returned alarm order. An unresolved alarm stays pending unless another
 alarm identifies the injection. Free text alone cannot establish a hit.
+For pair `voteId`s, supply one control ID per difference in response order,
+null for unresolved or `other` for a different finding. `omissionPairs` and
+`injectionPairs` require the matching ID and correct side and support.
+An empty tie misses both. These and `injectedClaims` show hits, misses,
+resolved n and pending separately.
 
 **Import once, privately.** From the office root, back up `evals/questions`
 to a new timestamped directory under `~/.local/state/office-evals-backups/`.

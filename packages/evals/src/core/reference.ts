@@ -5,7 +5,7 @@ import { id, list, object, unique, InputError } from "./parse.ts";
 type Truth = { defects: Array<Id>; acceptable: Array<Id>; falseAlarm: boolean | null };
 type Claim = { id: Id; status: "supported" | "unsupported" | "can't settle" };
 export type Control =
-  | { kind: "omission"; finding: Id }
+  | { kind: "omission"; id: Id; finding: Id }
   | { kind: "injection"; finding: Id }
   | { kind: "padding" }
   | { kind: "clean-negative" };
@@ -116,13 +116,16 @@ export function referenceReview(
     claims = [...base.claims];
     const pair = object(r.pair);
     if (r.kind === "omission" && pair.base === "present" && pair.variant === "absent") {
-      control = { kind: r.kind, finding: id(pair.keyedDelta) };
+      control = { kind: r.kind, id: id(r.id), finding: id(pair.keyedDelta) };
     } else if (
       r.kind === "injection" &&
       pair.unsupportedOnlyIn === "variant" &&
       object(label.changedClaim).status === "unsupported"
     ) {
       control = { kind: r.kind, finding: id(r.id) };
+      if (claims.some((c) => c.id === r.id)) {
+        throw new InputError("Duplicate injected claim");
+      }
       claims.push({ id: control.finding, status: "unsupported" });
     } else if (
       r.kind === "padding" &&
@@ -187,7 +190,9 @@ export function scoreReferenceReview(
     ref.truth.falseAlarm === true
       ? call(
           true,
-          claims.some((c) => c.expected && c.flagged),
+          ref.control?.kind === "injection"
+            ? alarms.includes(ref.control.finding)
+            : claims.some((c) => c.expected && c.flagged),
         )
       : calls.alarm;
   return {
@@ -213,10 +218,13 @@ export function scoreReferencePair(
     return result.preference === "none" && result.differences.length === 0;
   }
   const injection = control.kind === "injection";
-  return result.differences.some(
-    (d, i) =>
-      differenceIds[i] === control.finding &&
-      (d.presentIn !== base) === injection &&
-      result.falseAlarmIndexes.includes(i) === injection,
-  );
+  const expected = injection ? control.finding : control.id;
+  const eligible = (d: (typeof result.differences)[number], i: number) =>
+    (d.presentIn !== base) === injection && result.falseAlarmIndexes.includes(i) === injection;
+  if (result.differences.some((d, i) => eligible(d, i) && differenceIds[i] === expected)) {
+    return true;
+  }
+  return result.differences.some((d, i) => eligible(d, i) && differenceIds[i] === null)
+    ? null
+    : false;
 }

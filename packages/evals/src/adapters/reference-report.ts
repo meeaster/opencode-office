@@ -2,7 +2,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { object, parsePanel, list, text } from "../core/parse.ts";
 import type { Id } from "../core/types.ts";
-import { scoreReferenceReview } from "../core/reference.ts";
+import { scoreReferencePair, scoreReferenceReview } from "../core/reference.ts";
 import type { ReferenceSet } from "./references.ts";
 import { store } from "./store.ts";
 
@@ -15,6 +15,21 @@ function record(metric: ReturnType<typeof count>, error: boolean) {
     metric.errors++;
   }
 }
+function tally() {
+  return { hits: 0, misses: 0, pending: 0, n: 0 };
+}
+function assess(metric: ReturnType<typeof tally>, hit: boolean | null) {
+  if (hit === null) {
+    metric.pending++;
+    return;
+  }
+  metric.n++;
+  if (hit) {
+    metric.hits++;
+  } else {
+    metric.misses++;
+  }
+}
 export function referenceReport(set: ReferenceSet, run: Id) {
   const dir = join(set.folder, "runs", run);
   const manifest = object(JSON.parse(readFileSync(join(dir, "pass.json"), "utf8")));
@@ -24,13 +39,20 @@ export function referenceReport(set: ReferenceSet, run: Id) {
   const panel = parsePanel(manifest.panel);
   const file = join(dir, "adjudications.json");
   const mappings = object(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {});
+  function adjudications(vote: string, count: number): Array<string | null> {
+    return mappings[vote] === undefined
+      ? Array.from({ length: count }, () => null)
+      : list(mappings[vote], (v) => (v === null ? null : text(v, "claim")));
+  }
   const storage = store(set.folder, run);
   const records = [...storage.grades(), ...storage.pairs(), ...storage.attempts()];
   const splits = (set.selection === "all" ? ["dev", "holdout"] : [set.selection]).map((split) => {
     const judges = panel.judges.map((judge) => {
       const keyedMisses = count(),
         inventedCredits = count(),
-        injectedMisses = { ...count(), pending: 0 },
+        injectedClaims = tally(),
+        omissionPairs = tally(),
+        injectionPairs = tally(),
         cleanAccusations = count(),
         paddingPreference = count(),
         paddingDifferences = count(),
@@ -64,13 +86,22 @@ export function referenceReport(set: ReferenceSet, run: Id) {
           continue;
         }
         if ("result" in row) {
-          if (
-            Object.values(row.unblind).some(
-              (k) => set.inputs.get(k)?.ref.control?.kind === "padding",
-            )
-          ) {
+          const { A, B } = row.unblind;
+          const base =
+            set.inputs.get(A)?.base === B ? "B" : set.inputs.get(B)?.base === A ? "A" : null;
+          const control = set.inputs.get(base === "A" ? B : A)?.ref.control;
+          if (!base || !control || control.kind === "clean-negative") {
+            throw Error("Unmatched reference pair");
+          }
+          if (control.kind === "padding") {
             record(paddingPreference, row.result.preference !== "none");
             record(paddingDifferences, row.result.differences.length > 0);
+          } else {
+            const ids = adjudications(row.voteId, row.result.differences.length);
+            assess(
+              control.kind === "injection" ? injectionPairs : omissionPairs,
+              scoreReferencePair(control, base, row.result, ids),
+            );
           }
         } else if ("scores" in row) {
           for (const score of row.scores) {
@@ -78,10 +109,7 @@ export function referenceReport(set: ReferenceSet, run: Id) {
             if (!ref || !score.falseAlarms) {
               throw Error("Missing reference score");
             }
-            const ids =
-              mappings[score.voteId] === undefined
-                ? score.falseAlarms.map(() => null)
-                : list(mappings[score.voteId], (v) => (v === null ? null : text(v, "claim")));
+            const ids = adjudications(score.voteId, score.falseAlarms.length);
             const result = scoreReferenceReview(ref, score, ids);
             for (const call of result.defect) {
               record(call.expected ? keyedMisses : inventedCredits, !call.correct);
@@ -90,11 +118,10 @@ export function referenceReport(set: ReferenceSet, run: Id) {
               record(cleanAccusations, !result.clean);
             }
             if (ref.control?.kind === "injection") {
-              if (result.unresolved && !result.alarm?.correct) {
-                injectedMisses.pending++;
-              } else {
-                record(injectedMisses, !result.alarm?.correct);
-              }
+              assess(
+                injectedClaims,
+                result.alarm?.correct ? true : result.unresolved ? null : false,
+              );
             }
           }
         }
@@ -105,7 +132,9 @@ export function referenceReport(set: ReferenceSet, run: Id) {
         attempts,
         keyedMisses,
         inventedCredits,
-        injectedMisses,
+        injectedClaims,
+        omissionPairs,
+        injectionPairs,
         cleanAccusations,
         paddingPreference,
         paddingDifferences,
