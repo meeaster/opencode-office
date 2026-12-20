@@ -1,7 +1,7 @@
 import { answer, measures, preferenceReport, scoresByJudge } from "./question-report.ts";
 import { caseRevision, packetDigest, sha256 } from "./identity.ts";
 import { qualityEvidence } from "./quality.ts";
-import { judgePrices, reviewerPrices } from "./effort-pricing.ts";
+import { comparisonWork } from "./comparison-work.ts";
 import { effortData, evidence } from "./profiles.ts";
 import { calibrate, judgeDecision, judgeMetrics } from "./calibration.ts";
 import type { Calibration } from "./calibration.ts";
@@ -49,7 +49,7 @@ type Result = "met" | "not_met" | "insufficient";
 function mean(values: Array<number>) {
   return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
 }
-function axis(v: Variant, key: string) {
+export function axis(v: Variant, key: string) {
   return v.axes && Object.hasOwn(v.axes, key) ? v.axes[key] : v.id;
 }
 export function matches(q: Question, v: Variant) {
@@ -363,7 +363,6 @@ function reviewerCoverage(
   rule: Extract<Criterion, { kind: "reviewer_effort" }>,
   ready: Array<Row>,
   catalog: Catalog,
-  { minCases, minReps }: Question["settle"],
 ) {
   const variants = [rule.arm, rule.against].map((key) =>
     catalog.variants.find((v) => v.id === key),
@@ -385,34 +384,7 @@ function reviewerCoverage(
       r.votes.length &&
       r.votes.every((v) => recorded(r, v.score) && v.score.falseAlarms),
   );
-  const counts = [...Map.groupBy(existing, (r) => r.task.id).values()]
-    .map((items) => ({
-      task: items[0].task,
-      arms: [high, medium].map((v) =>
-        Math.min(minReps, items.filter((r) => r.key === v.id).length),
-      ),
-    }))
-    .sort(({ arms: [a, b] }, { arms: [c, d] }) => c + d - a - b)
-    .slice(0, minCases);
-  const missing = [high, medium].flatMap((v, i) => {
-    const known = counts.flatMap(({ task, arms }) =>
-      arms[i] < minReps ? [{ v, task, n: minReps - arms[i] }] : [],
-    );
-    const unspecified = (minCases - counts.length) * minReps;
-    return unspecified ? [...known, { v, task: undefined, n: unspecified }] : known;
-  });
-  const need = missing.reduce((sum, x) => sum + x.n, 0);
-
-  // Each repetition submits the missing arms of a case together.
-  const singles = counts.reduce((sum, { arms: [a, b] }) => sum + Math.abs(a - b), 0);
-  return {
-    rule,
-    missing,
-    need,
-    singles,
-    pairs: (need - singles) / 2,
-    paired: pairedReviews(existing, rule),
-  };
+  return pairedReviews(existing, rule);
 }
 export function evaluateQuestion(
   question: Question,
@@ -437,9 +409,10 @@ export function evaluateQuestion(
               r.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j)),
           ),
       );
-  const coverage = effort.map((rule) => reviewerCoverage(rule, ready, catalog, q.settle));
+
   const paired: Array<Row> =
-    calibration?.paired ?? (effort.length ? coverage.flatMap((c) => c.paired) : rows);
+    calibration?.paired ??
+    (effort.length ? effort.flatMap((rule) => reviewerCoverage(rule, ready, catalog)) : rows);
   const runs = [...new Set(rows.map((r) => r.run))];
   const observedGroups = Map.groupBy(rows, (r) => r.key);
   if (calibration) {
@@ -576,7 +549,13 @@ export function evaluateQuestion(
     subject === null || (needsVotes && vote === null)
       ? null
       : subject + (needsVotes ? (vote ?? 0) * slots.length : 0);
-  const gaps: Array<{ text: string; estUsd: number | null; billing: string }> = [];
+  const gaps: Array<{
+    text: string;
+    estUsd: number | null;
+    billing: string;
+    kind?: string;
+    count?: number;
+  }> = [];
   function gap(text: string, count = 0, rate = price, mode = billing) {
     gaps.push({
       text,
@@ -584,42 +563,19 @@ export function evaluateQuestion(
       estUsd: !count ? 0 : rate === null ? null : count * rate,
     });
   }
+  const quality = qualityEvidence(q, reviews, catalog, snapshots, display);
+  const work = quality
+    ? comparisonWork(q, quality.groups, reviews, catalog, history, slots, cases)
+    : undefined;
   let missingReviews = 0,
     unconfirmed = 0,
     gradeCount = 0;
   if (calibration) {
     gaps.push(...calibration.gaps);
-  } else if (effort.length) {
-    const review = reviewerPrices(history),
-      grade = judgePrices(history);
-    for (const { rule, missing, need, singles, pairs } of coverage) {
-      if (need) {
-        const estimates = [
-          ...missing.map(({ v, n, task }) => {
-            const rate = review(v, task);
-            return rate && rate.usd * n;
-          }),
-          ...slots.flatMap((j) =>
-            [singles, pairs].flatMap((requests, i) => {
-              if (!requests) {
-                return [];
-              }
-              const price = grade(j.model, i + 1);
-              return [price && price.usd * requests];
-            }),
-          ),
-        ];
-        gap(
-          `${rule.id}: need ${need} more reviews to complete pairs across ${minCases} cases.`,
-          1,
-          estimates.some((n) => n === undefined)
-            ? null
-            : estimates.reduce<number>((sum, n) => sum + (n ?? 0), 0),
-        );
-      }
-    }
+  } else if (work) {
+    gaps.push(...work.gaps);
   } else {
-    const minArms = q.quality ? 2 : 1;
+    const minArms = 1;
     const totalArms = Math.max(keys.size, minArms);
     const missingCases = Math.max(0, minCases - cases.size);
     if (missingCases) {
@@ -717,7 +673,7 @@ export function evaluateQuestion(
       );
     }
   }
-  const quality = qualityEvidence(q, reviews, catalog, snapshots, display);
+
   const { criteria: ratings, overall } =
     (quality
       ? { criteria: quality.criteria.map((c) => c.confidence), overall: quality.overall }
@@ -753,22 +709,6 @@ export function evaluateQuestion(
       }
       return item;
     });
-  if (quality) {
-    const pairPrice = judgePrices(history);
-    for (const g of quality.groups) {
-      if (g.rating.result === "insufficient") {
-        const prices = g.pairs.flatMap((p) =>
-          p.missing.map((j) => pairPrice(j.model, 2, true)?.usd),
-        );
-        gap(
-          `${g.id}: need ${minCases} cases × ${minReps} fully judged pairs; ${prices.length} missing judge requests on existing pairs.`,
-          prices.length ? 1 : 0,
-          prices.includes(undefined) ? null : prices.reduce<number>((n, p) => n + (p ?? 0), 0),
-          "unknown",
-        );
-      }
-    }
-  }
   const status = (quality ? criteria.some((c) => c.result === "insufficient") : gaps.length)
     ? "insufficient"
     : quality && q.compare.by === "model"
@@ -824,8 +764,9 @@ export function evaluateQuestion(
       groups,
       criteria,
       arms,
-      new Map(coverage.map((c) => [c.rule.id, c.need])),
+      work?.missingReviews ?? new Map(),
     ),
+    optionalGrades: work?.optionalGrades,
     evidence: evidence(rows),
     leaning,
     referencedReviews: calibration
@@ -873,7 +814,7 @@ export function summary(d: QuestionDetail) {
 }
 function usd(n: number | null, mode: string, partial = false) {
   if (n === null) {
-    return "not recorded";
+    return "unknown";
   }
   const label =
     mode === "subscription"
@@ -955,6 +896,15 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
       const state = d.quality?.groups[i].state ?? d.comparisons[i]?.decision.state ?? answer(c);
       return `- ${state} · ${c.confidence.value}/100: ${c.text} — ${c.detail}`;
     }),
+    ...(d.optionalGrades?.count
+      ? [
+          "Optional: " +
+            d.optionalGrades.text +
+            " (" +
+            usd(d.optionalGrades.estUsd, "unknown") +
+            ")",
+        ]
+      : []),
     ...d.gaps.map((g) => `- Gap: ${g.text} (${usd(g.estUsd, g.billing)})`),
     `Runs: ${d.runs.join(", ")}`,
   ].join("\n");

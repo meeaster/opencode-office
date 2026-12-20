@@ -6,9 +6,21 @@ import { family } from "./audit.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
 import type { Catalog, Row } from "./questions.ts";
-import type { Id } from "./types.ts";
+import type { Id, Panel } from "./types.ts";
 import { InputError } from "./parse.ts";
 
+export function pairJudges(q: Question, panel: Panel, subjects: string[]) {
+  return [
+    ...new Map(
+      panel.judges
+        .filter(
+          (j) =>
+            q.judgePolicy === "all" || subjects.every((model) => family(model) !== family(j.model)),
+        )
+        .map((j) => [judgeKey(j), j]),
+    ).values(),
+  ];
+}
 export function matchups(
   q: Question,
   rows: Array<Row>,
@@ -37,17 +49,7 @@ export function matchups(
           r.key === key && (rule.kind !== "preference" || !rule.model || rule.model === r.model),
       );
     const pairs = matchPairs(side(rule.arm), side(rule.against), history).map((pair) => {
-      const judges = [
-        ...new Map(
-          panel.judges
-            .filter(
-              (j) =>
-                q.judgePolicy === "all" ||
-                [pair.left, pair.right].every((r) => family(r.model) !== family(j.model)),
-            )
-            .map((j) => [judgeKey(j), j]),
-        ).values(),
-      ];
+      const judges = pairJudges(q, panel, [pair.left.model, pair.right.model]);
       return { pair, judges };
     });
     return { rule, panel, reference, pairs };

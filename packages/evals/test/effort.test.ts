@@ -484,7 +484,7 @@ test("judge estimates use nearest effort, median matched uplift and compounded f
   expect(price("p/unknown#max", 1)).toBeUndefined();
 });
 
-test("reviewer coverage excludes stale votes but keeps measured costs and eligible scores", () => {
+test("reviewer coverage reuses reviews with stale votes but keeps measured costs and eligible scores", () => {
   const r = sample();
   const trials = r.trials.filter((t) => t.variantId === "one-medium");
   const first = trials[0].outcome;
@@ -496,8 +496,16 @@ test("reviewer coverage excludes stale votes but keeps measured costs and eligib
   const grades = r.grades.map((g, i) => (i === 1 ? g : { ...g, answerKeyVersion: "stale" }));
   const detail = evaluateQuestion(q, [{ ...r, trials, grades }], catalog);
   const comparison = detail.comparisons[0];
-  expect(comparison.paired.missing).toBe(10);
-  expect(detail.gaps[0].text).toContain("need 10 more reviews");
+  expect(comparison.paired.missing).toBe(6);
+  expect(detail.gaps[0].text).toContain("need 6 more reviews");
+  expect(detail.gaps[1].text).toContain("6 missing pair votes including 6 future pairs");
+  expect(detail.optionalGrades?.count).toBeGreaterThan(0);
+  const cold = evaluateQuestion(q, [], catalog);
+  expect(cold.gaps.slice(0, 2)).toMatchObject([
+    { kind: "reviews", count: 12, estUsd: null },
+    { kind: "pairVotes", count: 6, estUsd: null },
+  ]);
+  expect(cold.optionalGrades?.estUsd).toBeNull();
   const arm = detail.arms.find((a) => a.key === "one-medium");
   expect(arm).toMatchObject({ score: 8, costPerTrial: 1, partial: true });
   expect(comparison.base.observed).toMatchObject({
@@ -670,6 +678,9 @@ test("blind preference, not cost or score, settles each model with paired confid
   expect(partial.criteria[0].result).toBe("insufficient");
   expect(partial.quality?.groups[0]).toMatchObject({ state: "Too early · leaning high", total: 5 });
   expect(partial.confidence.value).toBe(83);
+  expect(partial.gaps).toMatchObject([
+    { kind: "pairVotes", count: 1, estUsd: expect.closeTo(0.1, 8) },
+  ]);
 });
 
 test("a quota hold cannot turn a partly judged comparison into a settled decision", () => {

@@ -335,6 +335,14 @@ For `compare.by: model` register each unordered matchup once. Cross-family
 comparisons exclude judges related to either reviewer. A model must win
 against every rival. Without such a winner the result is inconclusive.
 
+Preference gaps estimate one route to minimum coverage per matchup. Keep
+fully judged pairs first, then reuse matched and single reviews. Count shared
+new reviews once. Price missing pair votes on existing and future pairs with
+the eligible roster. Required gaps include `kind` (reviews, pairVotes or setup)
+and `count`; a null estimate means unknown. Detail `optionalGrades` prices
+missing ordinary votes individually, outside the required total. Question
+runs include ordinary grading, so check actual bundles and caps in a dry run.
+
 Collect pair judgments separately from the individual scores, including
 when the two reviews came from different runs. This avoids scoring saved
 work twice. Preview all pending comparisons without a cap:
