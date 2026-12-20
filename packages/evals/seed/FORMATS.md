@@ -84,7 +84,13 @@ that panel; an empty file is a valid reference.
 
 Each preview prints a SHA-256 plan ID on stderr. The digest binds the
 resolved requests, pinned inputs, judges, process references, reservations,
-concurrency, bootstrap estimate and cap. Only section hashes are cached
+concurrency, bootstrap estimate and cap. For minimal variants the runner
+resolves instruction contents, selected skills (including supporting files
+for named skills), MCP entries and selected model settings before approval
+and uses those in-memory values for every launch. Judges use the same
+snapshot rule for model settings. Authentication is provisioned separately.
+Personal mode delegates to the normal launcher; its running service and
+ambient settings remain external, as do inherited project settings. Only section hashes are cached
 under the user cache directory for mismatch explanations. Every live run
 and grade requires the owner-approved ID. The job records `planId`; null
 means no plan was recorded (including jobs predating plan approval).

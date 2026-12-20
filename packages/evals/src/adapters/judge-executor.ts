@@ -9,6 +9,7 @@ import { judgeKey } from "../core/votes.ts";
 import { providerOf } from "../core/quota.ts";
 import type { Judge, Json } from "../core/types.ts";
 import { object, text } from "../core/parse.ts";
+import type { Launch } from "./opencode.ts";
 import { judgeEnvironment, quotaSignal } from "./opencode.ts";
 import { monitor } from "./machine.ts";
 import { snapshot, judgeUsage } from "./session-db.ts";
@@ -23,6 +24,7 @@ type Request = {
   observe?: (data: Snapshot) => void;
 };
 type Signals = {
+  launches?: ReadonlyMap<string, Launch>;
   signal?: AbortSignal;
   quota: (model: string) => void;
   rate: (model: string) => void;
@@ -69,7 +71,15 @@ async function open(
   try {
     mkdirSync(cwd);
     mkdirSync(home);
-    const env = await judgeEnvironment(home, office, judge.model, command, cwd, stop);
+    const env = await judgeEnvironment(
+      home,
+      office,
+      judge.model,
+      command,
+      cwd,
+      stop,
+      signals.launches?.get(judge.model),
+    );
     stop.throwIfAborted();
     const password = crypto.randomUUID();
     protect(password);
@@ -381,7 +391,14 @@ export function judgeExecutor(
             reclaim(server);
           }
         };
-        server = open(office, request.judge, signals, stop, command, evict);
+        server = open(
+          office,
+          request.judge,
+          signals,
+          stop,
+          signals.launches?.get(request.judge.model)?.command ?? command,
+          evict,
+        );
         void server.catch(evict);
         servers.set(key, server);
       }

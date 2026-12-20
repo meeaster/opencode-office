@@ -45,7 +45,9 @@ import type { TimedItem } from "./core/timing.ts";
 import { loadAuditRuns, startJob, listRuns, loadRuns, store } from "./adapters/store.ts";
 import type { JobWriter, Store } from "./adapters/store.ts";
 import { pinCase, sealCase, workspace } from "./adapters/workspace.ts";
-import { capture, invoke, validateEnvironment } from "./adapters/opencode.ts";
+import type { Launch } from "./adapters/opencode.ts";
+import type { Variant } from "./core/types.ts";
+import { capture, invoke, resolveLaunch, validateEnvironment } from "./adapters/opencode.ts";
 import { runChecks } from "./adapters/checks.ts";
 import { judgeExecutor } from "./adapters/judge-executor.ts";
 import { grade, pendingGrades } from "./adapters/judges.ts";
@@ -111,6 +113,7 @@ async function run(
   limit: ReturnType<typeof spendingLimit>,
   prices: Map<string, number | null>,
   fresh: boolean,
+  launches: ReadonlyMap<Variant, Launch>,
   dispatch: ReturnType<typeof dispatcher>,
 ) {
   const { cases, variants, cells, timeout } = spec;
@@ -149,6 +152,7 @@ async function run(
               finish?.observe,
               dispatch.halve,
               lifetime?.signal,
+              launches.get(variant),
             );
             usage = result.metrics;
             outcome = capture(result, (body) => storage.artifact(key, "output", body));
@@ -334,6 +338,20 @@ async function execute(
       }),
     ),
   };
+  const reviews = new Map<Variant, Launch>();
+  for (const { spec } of batches) {
+    for (const variant of spec.variants) {
+      if (spec.cells.some((c) => c.variantId === variant.id) && !reviews.has(variant)) {
+        reviews.set(variant, resolveLaunch(office, variant.model, variant.environment));
+      }
+    }
+  }
+  const judges = new Map(
+    [...new Set(items.filter((i) => i.role === "judge").map((i) => i.model))].map((model) => [
+      model,
+      resolveLaunch(office, model),
+    ]),
+  );
   const planId = checkPlan(
     {
       command: action.kind,
@@ -343,14 +361,15 @@ async function execute(
       cases: batches.map((b) =>
         b.spec.cases.map((c) => [caseRevision(c), c, promptVersion(c.rubric)]),
       ),
-      variants: batches.map((b) => b.spec.variants),
+      variants: batches.map((b) => b.spec.variants.map((v) => [v, reviews.get(v)])),
+      judgeConfig: [...judges],
       requests: batches.map((b) => [
         b.existing,
         b.spec.eval,
         b.spec.questions,
         b.spec.timeout,
         b.spec.cells,
-        b.pending?.map((r) => r.plan),
+        b.pending?.map((r) => [r.plan, r.c, "pairPrompt" in r ? r.pairPrompt : r.bundle]),
       ]),
       judges: batches.map((b) =>
         b.panels.map((p) => [
@@ -381,6 +400,7 @@ async function execute(
   job = startJob(root, action.kind);
   job.plan({ planId });
   await using executor = judgeExecutor(office, {
+    launches: judges,
     quota: limits.block,
     rate: (model) => dispatch.halve(model),
     signal: lifetime?.signal,
@@ -418,7 +438,7 @@ async function execute(
       if (!existing) {
         storage.create(spec);
       }
-      await run(storage, runId, spec, limit, prices, !existing, dispatch);
+      await run(storage, runId, spec, limit, prices, !existing, reviews, dispatch);
       if (executor.cancelled || limits.stops.size || process.exitCode) {
         return;
       }
@@ -493,7 +513,6 @@ function questionBatches(
       if (!v) {
         throw Error("Missing planned variant");
       }
-      validateEnvironment(office, v.environment);
       return v;
     });
     const panels = [...Map.groupBy(group.judges, (j) => j.panel)].map(([key, charges]) => ({
@@ -1014,9 +1033,6 @@ async function main() {
       (selected ?? []).map((name) => named("variants", name, parseVariant)),
       (v) => v.id,
     );
-    for (const v of variants) {
-      validateEnvironment(office, v.environment);
-    }
     return {
       eval: evalId,
       cases: cases.map(sealCase),
@@ -1029,6 +1045,9 @@ async function main() {
   }
   const spec = saved?.spec() ?? evalSpec();
   if (command === "validate") {
+    for (const v of spec.variants) {
+      validateEnvironment(office, v.environment);
+    }
     if (o.panel !== undefined) {
       panel(o.panel);
     }

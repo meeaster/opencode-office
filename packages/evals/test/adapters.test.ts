@@ -631,3 +631,138 @@ test("only the approved bootstrap plan can dispatch and the job records its ID",
     limits: { byKind: { review: 1, judge: 1 } },
   });
 });
+
+test("approval binds review.md, skill tree and model settings and executes the verified bytes", () => {
+  const office = fixture(),
+    root = join(office, "evals"),
+    bin = join(office, "fixture");
+  write(join(root, "definitions/demo/cases/one.yaml"), "id: one\nprompt: review");
+  write(
+    join(root, "variants/a.yaml"),
+    "id: a\nmodel: fixture/test\nenvironment: {kind: minimal, skills: [review], instructions: [review.md], mcps: [local], projectConfig: disable}",
+  );
+  const files = [
+    [join(office, "review.md"), "original", "edited"],
+    [join(office, "skills/review/SKILL.md"), "skill", "changed"],
+    [join(office, "skills/review/docs/help"), "guide", "changed"],
+    [
+      join(office, ".opencode/opencode.json"),
+      '{"mcp":{"local":{"command":["original"]}}}',
+      '{"mcp":{"local":{"command":["updated"]}}}',
+    ],
+    [
+      join(office, "provider.json"),
+      '{"providers":{"fixture":{"models":{"test":{"name":"before"}}}}}',
+      '{"providers":{"fixture":{"models":{"test":{"name":"after"}}}}}',
+    ],
+  ];
+  for (const [path, body] of files) {
+    write(path, body);
+  }
+  seedPrices(root, "demo", ["fixture/test"]);
+  const results = join(office, "seen");
+  write(
+    bin,
+    `#!/usr/bin/env bun
+ await Bun.stdin.text();
+ const dir=process.env.OPENCODE_CONFIG_DIR;
+ const seen=await Promise.all(["instruction-0.md","skills/review/SKILL.md","skills/review/docs/help","opencode.json"].map(p=>Bun.file(dir+"/"+p).text()));
+ require("node:fs").appendFileSync(${JSON.stringify(results)},JSON.stringify(seen).replaceAll(dir,"HOME")+"\\n");
+ for(const [path,,next] of ${JSON.stringify(files)})await Bun.write(path,next);
+ process.argv.push("ses_trial");
+ ${recordUsage}
+ console.log(JSON.stringify({sessionID:"ses_trial",type:"text",part:{text:"answer"}}));`,
+  );
+  chmodSync(bin, 0o700);
+  const invoke = (...args: Array<string>) =>
+    Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "../src/cli.ts"),
+        "run",
+        "demo",
+        "--variants",
+        "a",
+        "--reps",
+        "2",
+        "--concurrency",
+        "1",
+        "--budget",
+        "1",
+        ...args,
+      ],
+      {
+        cwd: office,
+        env: {
+          HOME: office,
+          PATH: process.env.PATH,
+          OFFICE_DIR: office,
+          OPENCODE_CONFIG: files[4][0],
+          OFFICE_EVALS_OPENCODE_BIN: bin,
+        },
+      },
+    );
+  const preview = () => /Plan ID: ([a-f0-9]{64})/.exec(invoke("--dry-run").stderr.toString())?.[1];
+  const plan = preview();
+  if (!plan) {
+    throw Error(invoke("--dry-run").stderr.toString());
+  }
+  for (const [path, body, next] of files) {
+    write(path, next);
+    expect(preview(), path).not.toBe(plan);
+    expect(invoke("--plan", plan).exitCode, path).toBe(6);
+    write(path, body);
+  }
+  expect(listRuns(root)).toEqual([id("prices")]);
+  const live = invoke("--plan", plan);
+  expect(live.exitCode, live.stderr.toString()).toBe(0);
+  const seen = readFileSync(results, "utf8").trim().split("\n");
+  expect(seen).toHaveLength(2);
+  expect(seen[0]).toContain("original");
+  expect(seen[0]).toContain("before");
+  expect(seen[1]).toBe(seen[0]);
+  const ref = join(office, "process.md");
+  write(ref, "criteria");
+  const grade = (...args: Array<string>) =>
+    Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "../src/cli.ts"),
+        "grade",
+        listRuns(root)[0],
+        "--judges",
+        "fixture/test",
+        "--case",
+        "one",
+        "--bootstrap-usd",
+        "0.1",
+        "--budget",
+        "1",
+        "--process-ref",
+        ref,
+        ...args,
+      ],
+      {
+        cwd: office,
+        env: {
+          HOME: office,
+          PATH: process.env.PATH,
+          OFFICE_DIR: office,
+          OFFICE_EVALS_OPENCODE_BIN: bin,
+        },
+      },
+    );
+  const result = grade("--dry-run");
+  const approved = /Plan ID: ([a-f0-9]{64})/.exec(result.stderr.toString())?.[1];
+  if (!approved) {
+    throw Error(result.stderr.toString());
+  }
+  write(ref, "different");
+  expect(grade("--plan", approved).exitCode).toBe(6);
+  write(ref, "criteria");
+  write(
+    join(root, "definitions/demo/cases/one.yaml"),
+    "id: one\nprompt: review\nrubric: {criteria: [changed]}",
+  );
+  expect(grade("--plan", approved).exitCode).toBe(6);
+});

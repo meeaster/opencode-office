@@ -29,6 +29,7 @@ export function checkPlan(
     variants: Array<object>;
     requests: Array<object>;
     judges: Array<object>;
+    judgeConfig: Array<object>;
     reservations: Array<object>;
   },
   approved?: string,

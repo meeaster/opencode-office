@@ -5,7 +5,15 @@ import { providerOf } from "../core/quota.ts";
 import { object } from "../core/parse.ts";
 import { monitor } from "./machine.ts";
 import { Database } from "bun:sqlite";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  statSync,
+  readdirSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { homedir } from "node:os";
 import type { Environment, Json, Variant, TrialOutcome } from "../core/types.ts";
@@ -18,6 +26,20 @@ const config = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "
 
 type Minimal = Extract<Environment, { kind: "minimal" }>;
 
+type SkillFile = { path: string; data: string; mode: number };
+function skillFiles(root: string, path = ""): Array<SkillFile> {
+  const full = join(root, path),
+    stat = statSync(full);
+  if (stat.isDirectory()) {
+    return readdirSync(full)
+      .sort()
+      .flatMap((name) => skillFiles(root, join(path, name)));
+  }
+  if (!stat.isFile()) {
+    throw Error("Expected regular skill file");
+  }
+  return [{ path, data: readFileSync(full).toString("base64"), mode: stat.mode & 0o777 }];
+}
 function resources(office: string, e: Minimal) {
   const dirs = [
     process.env.OPENCODE_CONFIG_DIR,
@@ -31,7 +53,10 @@ function resources(office: string, e: Minimal) {
       if (!file.trim()) {
         throw Error(`Empty skill ${name}`);
       }
-      return { name: basename(dirname(name)), file };
+      return {
+        name: basename(dirname(name)),
+        files: [{ path: "SKILL.md", data: Buffer.from(file).toString("base64"), mode: 0o600 }],
+      };
     }
     const source = [join(office, "skills"), ...dirs.map((d) => join(d, "skills"))]
       .map((p) => join(p, name))
@@ -39,7 +64,7 @@ function resources(office: string, e: Minimal) {
     if (!source) {
       throw Error(`Missing skill ${name}`);
     }
-    return { source, name };
+    return { name, files: skillFiles(source) };
   });
   const instructions = e.instructions.map((file) => readFileSync(join(office, file), "utf8"));
   const servers = Object.fromEntries(
@@ -267,9 +292,25 @@ function customModel(provider: string, model: string) {
   return {};
 }
 
+export function resolveLaunch(office: string, modelRef: string, environment?: Environment) {
+  const provider = providerOf(modelRef);
+  const model = modelRef.slice(provider.length + 1).split("#")[0];
+  const settings = customModel(provider, model);
+  const command =
+    environment?.kind === "personal"
+      ? "opencode"
+      : process.env.OFFICE_EVALS_OPENCODE_BIN || "opencode";
+  const inputs =
+    environment?.kind === "minimal"
+      ? resources(office, environment)
+      : { skills: [], instructions: [], servers: {} };
+  return { settings, command, inputs };
+}
+export type Launch = ReturnType<typeof resolveLaunch>;
+
 async function isolated(
   home: string,
-  office: string,
+  launch: Launch,
   e: Minimal & { judge?: true },
   modelRef: string,
   command: string,
@@ -279,8 +320,7 @@ async function isolated(
 ): Promise<NodeJS.ProcessEnv> {
   const dir = join(home, "config/opencode");
   const provider = providerOf(modelRef);
-  const model = modelRef.slice(provider.length + 1).split("#")[0];
-  const { skills, instructions, servers } = resources(office, e);
+  const { skills, instructions, servers } = launch.inputs;
   protectCredentials(servers);
   mkdirSync(dir, { recursive: true });
   if (provider === "openai") {
@@ -288,11 +328,10 @@ async function isolated(
   }
   for (const skill of skills) {
     const target = join(dir, "skills", skill.name);
-    if (skill.file !== undefined) {
-      mkdirSync(target, { recursive: true });
-      writeFileSync(join(target, "SKILL.md"), skill.file);
-    } else {
-      cpSync(skill.source, target, { recursive: true, dereference: true });
+    for (const { path, data, mode } of skill.files) {
+      const dest = join(target, path);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, Buffer.from(data, "base64"), { mode });
     }
   }
   const files = instructions.map((body, i) => {
@@ -305,7 +344,7 @@ async function isolated(
     JSON.stringify({
       instructions: files,
       mcp: { servers },
-      ...customModel(provider, model),
+      ...launch.settings,
       permissions: e.judge ? [{ action: "*", resource: "*", effect: "deny" }] : undefined,
     }),
     { mode: 0o600 },
@@ -471,10 +510,11 @@ export function judgeEnvironment(
   command: string,
   cwd: string,
   stop?: AbortSignal,
+  launch = resolveLaunch(office, model),
 ) {
   return isolated(
     home,
-    office,
+    launch,
     {
       kind: "minimal",
       judge: true,
@@ -500,15 +540,16 @@ export async function invoke(
   observe?: (data: Snapshot) => void,
   onRate?: (model: string) => void,
   stop?: AbortSignal,
+  launch = resolveLaunch(office, v.model, v.environment),
 ) {
   const e = v.environment;
   let timer: ReturnType<typeof setInterval> | undefined;
   const home = e.kind === "minimal" ? temporaryRoot("home") : undefined;
   try {
-    const command = home ? process.env.OFFICE_EVALS_OPENCODE_BIN || "opencode" : "opencode";
+    const { command } = launch;
     const env =
       home && e.kind === "minimal"
-        ? await isolated(home, office, e, v.model, command, cwd, seconds, stop)
+        ? await isolated(home, launch, e, v.model, command, cwd, seconds, stop)
         : process.env;
     const args = [
       "run",
@@ -528,7 +569,7 @@ export async function invoke(
     let sessionId: string | undefined, last: Snapshot | undefined;
     const steps = new Set<string>();
     const name = v.model.split("/").slice(1).join("/").split("#")[0];
-    const configLimit = customModel(provider, name).providers?.[provider]?.models[name]?.limit;
+    const configLimit = launch.settings.providers?.[provider]?.models[name]?.limit;
     const custom =
       configLimit && configLimit.context
         ? { model: v.model.split("#")[0], limit: configLimit.context }
