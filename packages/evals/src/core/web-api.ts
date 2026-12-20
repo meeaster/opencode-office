@@ -7,7 +7,7 @@ import type { JobSession, jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
 import type { QuestionDetail } from "./questions.ts";
 import { summary } from "./questions.ts";
-import { audit } from "./audit.ts";
+import { questionVotes, audit } from "./audit.ts";
 import type { RunSnapshot } from "./audit.ts";
 import { id, InputError, unique } from "./parse.ts";
 import { runCosts } from "./costs.ts";
@@ -207,7 +207,12 @@ function routes(
     if (runs !== undefined && selected.some((runId) => !known.includes(runId))) {
       return error("Run not found", 404);
     }
-    return json(audit(deps.loadAllRuns(selected, evalId === undefined ? undefined : id(evalId))));
+    return json(
+      audit(
+        deps.loadAllRuns(selected, evalId === undefined ? undefined : id(evalId)),
+        questionVotes(deps.questions?.() ?? []),
+      ),
+    );
   }
   if (path === "/api/models" || path.startsWith("/api/models/")) {
     const role = filter(params, "role"),

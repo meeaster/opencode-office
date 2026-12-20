@@ -1,8 +1,9 @@
+import { audit } from "./audit.fixture.ts";
 import { fixtureCli } from "./cli.fixture.ts";
 import { sha256, packetDigest } from "../src/core/identity.ts";
 import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
-import { audit } from "../src/core/audit.ts";
+
 import { modelName } from "../src/core/model-name.ts";
 import type { Json } from "../src/core/types.ts";
 import { test, expect } from "bun:test";

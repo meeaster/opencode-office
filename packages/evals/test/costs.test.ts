@@ -1,3 +1,4 @@
+import { audit } from "./audit.fixture.ts";
 import { sha256 } from "../src/core/identity.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { expect, test } from "bun:test";
@@ -7,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pricingContext, claudeModelsKey } from "../src/adapters/pricing.ts";
 import { metrics } from "../src/adapters/session-db.ts";
-import { audit, formatAuditMarkdown } from "../src/core/audit.ts";
+import { formatAuditMarkdown } from "../src/core/audit.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { billingMode, summarizeSessionTree } from "../src/core/metrics.ts";
 import { id, parseGrade, parseTrial, parseSpec } from "../src/core/parse.ts";

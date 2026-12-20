@@ -95,7 +95,12 @@ models or writing reports. Combine `--eval NAME` and `--runs ID,ID` to narrow
 the sample. Use `--format json` for per-eval evidence, role-specific confidence
 and run citations for [audit notes](models/README.md).
 
-Audits pool panels by exact model ID. Scores, family gaps, peer comparisons and question findings average repeats per judge per trial first. Raw vote counts include repeats. Leniency
+Current statistics use the union of question votes by vote ID, intersected
+with the requested runs. `eligible` and `historical` count ordinary scores and
+pair votes; `history` separates all completed records by kind and prompt hash.
+Each historical comparison uses only that version (pair history has no ordinary
+annotations). Request failures, spending and execution statistics cover all records.
+Judge confidence describes eligible ordinary scores. Audits group panels by exact model ID. Scores, family gaps, peer comparisons and question findings average repeats per judge per trial first. Raw vote counts include repeats. Leniency
 is the mean difference from other judges on shared trials. Drift is the mean
 score range for repeated identical vote keys. Family uses provider as a proxy, grouping
 Claude Agent with Anthropic. A same-minus-cross score gap needs three votes

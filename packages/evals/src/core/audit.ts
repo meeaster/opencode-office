@@ -1,3 +1,4 @@
+import type { QuestionDetail } from "./questions.ts";
 import { tendencies } from "./tendencies.ts";
 import type { GradePlan, SessionTreeMetrics } from "./types.ts";
 import type { PairRecord } from "./pairs.ts";
@@ -298,9 +299,95 @@ function reliability(rows: Array<Row>) {
   };
 }
 
-export function audit(runs: ReadonlyArray<RunSnapshot>) {
-  const batches = runs.map(cells);
+export function questionVotes(details: ReadonlyArray<QuestionDetail>) {
+  return {
+    ordinary: new Set(details.flatMap((d) => d.evidence.flatMap((e) => e.voteIds))),
+    pairs: new Set(
+      details.flatMap(
+        (d) =>
+          d.quality?.groups.flatMap((g) => g.pairs.flatMap((p) => p.votes.map((v) => v.voteId))) ??
+          [],
+      ),
+    ),
+  };
+}
+
+function sample(
+  runs: ReadonlyArray<RunSnapshot>,
+  include: (kind: "ordinary" | "pairs", version: string, id: string) => boolean,
+) {
+  const batches = runs.map((run) =>
+    cells({
+      ...run,
+      grades: run.grades.flatMap((g) =>
+        g.status === "completed"
+          ? [
+              {
+                ...g,
+                scores: g.scores.filter((v) => include("ordinary", g.promptVersion, v.voteId)),
+              },
+            ]
+          : [],
+      ),
+    }),
+  );
   const rows = batches.flat();
+  const pairs = runs
+    .flatMap((r) => r.pairs ?? [])
+    .filter((v) => v.status === "completed")
+    .filter((v) => include("pairs", v.promptVersion, v.voteId));
+  const judgeTendencies = tendencies(
+    new Map(rows.map((r) => [r.runId + "/" + r.key, r])),
+    pairs,
+    family,
+  );
+  const observed = Map.groupBy(observations(rows), (r) => r.judge);
+  const stats = (model: string) => ({
+    model,
+    ...judgeStats(observed.get(model) ?? []),
+    tendencies: judgeTendencies(model),
+  });
+  const models = new Set([...observed.keys(), ...pairs.map((p) => p.judge.model)]);
+  return {
+    batches,
+    rows,
+    models,
+    stats,
+    counts: { ordinary: sum(rows.map((r) => r.votes.length)), pairs: pairs.length },
+  };
+}
+
+export function audit(
+  runs: ReadonlyArray<RunSnapshot>,
+  eligible: ReturnType<typeof questionVotes>,
+) {
+  const seen = new Set<string>();
+  const current = sample(runs, (kind, _, id) => {
+    if (!eligible[kind].has(id) || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  const { batches, rows } = current;
+  const history = (["ordinary", "pairs"] as const).flatMap((kind) => {
+    const versions = new Set(
+      runs.flatMap((r) =>
+        (kind === "ordinary" ? r.grades : (r.pairs ?? [])).flatMap((v) =>
+          v.status === "completed" ? [v.promptVersion] : [],
+        ),
+      ),
+    );
+    return [...versions].sort().map((promptVersion) => {
+      const past = sample(runs, (k, v) => k === kind && v === promptVersion);
+      return {
+        kind,
+        promptVersion,
+        votes: past.counts[kind],
+        judges: [...past.models].map(past.stats),
+      };
+    });
+  });
+  const historical = (kind: string) =>
+    sum(history.filter((h) => h.kind === kind).map((h) => h.votes));
   const subjects = Map.groupBy(rows, (r) => r.model);
   const grades = Map.groupBy(
     runs.flatMap((r) => r.grades),
@@ -317,24 +404,15 @@ export function audit(runs: ReadonlyArray<RunSnapshot>) {
       counts.set(g.judge.model, n);
     }
   }
-  const judgeTendencies = tendencies(
-    new Map(rows.map((r) => [r.runId + "/" + r.key, r])),
-    runs.flatMap((r) => r.pairs ?? []).filter((v) => v.status === "completed"),
-    family,
-  );
-  const observed = Map.groupBy(observations(rows), (r) => r.judge);
-  const judges = [...new Set([...observed.keys(), ...counts.keys()])].map((model) => {
-    const items = observed.get(model) ?? [];
+  const judges = [...new Set([...current.models, ...counts.keys()])].map((model) => {
     const { valid, invalid } = counts.get(model) ?? { valid: 0, invalid: 0 };
     const requests = valid + invalid;
     return {
       requests,
       invalid,
-      tendencies: judgeTendencies(model),
+      ...current.stats(model),
       invalidRate: requests ? invalid / requests : null,
-      model,
       displayName: modelName(model),
-      ...judgeStats(items),
       ...judgeCosts(grades.get(model) ?? []),
     };
   });
@@ -355,6 +433,9 @@ export function audit(runs: ReadonlyArray<RunSnapshot>) {
       return { model, displayName: modelName(model), asSubject, asJudge };
     });
   return {
+    eligible: current.counts,
+    historical: { ordinary: historical("ordinary"), pairs: historical("pairs") },
+    history,
     runIds: runs.map((r) => r.runId),
     judges,
     cases: batches.flatMap(caseSignal),
@@ -380,6 +461,9 @@ const num = (n: number | null) => (n === null ? "—" : n.toFixed(2));
 const pct = (n: number | null) => (n === null ? "—" : `${Number((100 * n).toFixed(1))}%`);
 
 export function formatAuditMarkdown({
+  eligible,
+  historical,
+  history,
   runIds,
   judges,
   cases,
@@ -396,7 +480,9 @@ export function formatAuditMarkdown({
     "",
     `Quota exhausted: ${ops.quotaExhausted} trials, ${ops.quotaExhaustedGrades} judge requests (${ops.quotaExhaustedVotes} votes).`,
     "",
-    "## Judges",
+    `Eligible / all completed votes: ordinary ${eligible.ordinary}/${historical.ordinary}, pairs ${eligible.pairs}/${historical.pairs}. Costs and failures include all records.`,
+    ...history.map((h) => `- Historical ${h.kind} · ${h.promptVersion}: ${h.votes} votes`),
+    "## Judges · eligible evidence",
     "",
     ...judges.map(
       (j) =>

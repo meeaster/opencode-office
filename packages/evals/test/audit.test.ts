@@ -1,3 +1,5 @@
+import { audit } from "./audit.fixture.ts";
+import { audit as reportAudit, questionVotes } from "../src/core/audit.ts";
 import { sha256 } from "../src/core/identity.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import type { RunSnapshot } from "../src/core/audit.ts";
@@ -5,7 +7,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { family, audit, formatAuditJson, formatAuditMarkdown } from "../src/core/audit.ts";
+import { family, formatAuditJson, formatAuditMarkdown } from "../src/core/audit.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { id, parseCase, parseVariant } from "../src/core/parse.ts";
@@ -285,9 +287,13 @@ test("CLI discovers runs, intersects filters, validates input and leaves reports
         s.saveGrade(g);
       }
     }
-    expect(cli(office)).toEqual({ code: 0, out: formatAuditMarkdown(audit(runs)) + "\n", err: "" });
+    expect(cli(office)).toEqual({
+      code: 0,
+      out: formatAuditMarkdown(reportAudit(runs, questionVotes([]))) + "\n",
+      err: "",
+    });
     const filtered = cli(office, "--format", "json", "--runs", "next,third", "--eval", "demo");
-    expect(JSON.parse(filtered.out)).toEqual(audit([runs[2]]));
+    expect(JSON.parse(filtered.out)).toEqual(reportAudit([runs[2]], questionVotes([])));
     for (const args of [
       ["--runs", "../bad"],
       ["--runs", "first,first"],
@@ -350,6 +356,18 @@ test("judge tendencies unblind reversed sides, separate key versions and require
       pair("other/m", false, "A", 2),
     ],
   };
+  const retired = { ...run.pairs[1], promptVersion: "old", voteId: "old" };
+  const current = run.pairs[0];
+  const filtered = reportAudit([{ ...run, pairs: [current, current, retired] }], {
+    ordinary: new Set([scores[0].voteId]),
+    pairs: new Set([current.voteId]),
+  });
+  expect(filtered.eligible).toEqual({ ordinary: 1, pairs: 1 });
+  expect(filtered.historical).toEqual({ ordinary: 2, pairs: 3 });
+  expect(filtered.judges.find((j) => j.model === a)?.tendencies.agreement).toEqual([]);
+  expect(
+    filtered.history.find((h) => h.promptVersion === "old")?.judges[0].tendencies.agreement,
+  ).toEqual([]);
   const report = audit([run]).judges.find((j) => j.model === a)?.tendencies;
   expect(report).toMatchObject({
     scoreLength: { n: 2, r: 1 },

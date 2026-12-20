@@ -23,12 +23,7 @@ import { pricingContext } from "./adapters/pricing.ts";
 import type { PendingGrade } from "./adapters/judges.ts";
 import { BudgetStop, spendingLimit } from "./core/budget.ts";
 import { planner, questionPlan } from "./core/increment.ts";
-import {
-  evalCases,
-  reportRun,
-  questionInputs,
-  questionDetails,
-} from "./adapters/questions.ts";
+import { evalCases, reportRun, questionInputs, questionDetails } from "./adapters/questions.ts";
 import { formatQuestions, summary as questionSummary } from "./core/questions.ts";
 import { exhaustedProviders, providerOf, providerLimits } from "./core/quota.ts";
 import { readFileSync, readdirSync } from "node:fs";
@@ -38,7 +33,7 @@ import { id, parseCase, parsePanel, parseVariant, positive, unique, yaml } from 
 import { pendingCells, trialKey } from "./core/matrix.ts";
 import type { RunSpec, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
-import { audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
+import { questionVotes, audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
 import { startEvalServer } from "./adapters/server.ts";
 import { forecast, wallTime } from "./core/timing.ts";
 import type { TimedItem } from "./core/timing.ts";
@@ -751,7 +746,7 @@ async function main() {
     const filter = o.eval === undefined ? undefined : id(o.eval);
     const runs =
       o.runs === undefined ? listRuns(root) : unique(o.runs.split(",").map(id), (v) => v);
-    const summary = audit(loadAuditRuns(root, runs, filter));
+    const summary = audit(loadAuditRuns(root, runs, filter), questionVotes(questionDetails(root)));
     print(format === "md" ? formatAuditMarkdown(summary) : formatAuditJson(summary));
     return;
   }

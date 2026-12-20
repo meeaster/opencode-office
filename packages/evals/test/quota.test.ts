@@ -1,3 +1,4 @@
+import { audit } from "./audit.fixture.ts";
 import { fixtureCommand, fixtureCli, startFixture } from "./cli.fixture.ts";
 import { grade, pendingGrades } from "../src/adapters/judges.ts";
 import { judgeExecutor } from "../src/adapters/judge-executor.ts";
@@ -19,7 +20,7 @@ import { releaseQuota, listJobs, listRuns, store, loadRuns } from "../src/adapte
 import { planMatrix } from "../src/core/matrix.ts";
 import { parseSpec, id, parseTrial, parseGrade } from "../src/core/parse.ts";
 import { aggregateRun, formatMarkdownReport } from "../src/core/report.ts";
-import { audit, formatAuditMarkdown } from "../src/core/audit.ts";
+import { formatAuditMarkdown } from "../src/core/audit.ts";
 import { createEvalApi } from "../src/core/web-api.ts";
 
 test("OpenCode terminal errors and scheduled retries carry quota signals; normal content is ignored", () => {
