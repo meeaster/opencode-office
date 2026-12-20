@@ -1,3 +1,4 @@
+import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { expect, test, afterEach } from "bun:test";
@@ -138,6 +139,12 @@ judges:
  - {id: second, model: limited/other}
  - {id: third, model: independent/judge}`,
   );
+  seedPrices(
+    root,
+    "demo",
+    ["limited/a#low", "limited/b", "independent/c"],
+    ["limited/judge", "limited/other", "independent/judge"],
+  );
   function fake(mode: "retry" | "stderr" | "ok") {
     writeFileSync(
       bin,
@@ -160,6 +167,8 @@ if(model.startsWith("limited/") && mode==="retry"){
   console.error("HTTP 402 private detail");
   process.exitCode=1;
 }else{
+  process.argv.push("ses_example");
+  ${recordUsage}
   const text=prompt==="answer"?"quota is a word":JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,score:8,reason:"ok"})));
   console.log(JSON.stringify({type:"text",sessionID:"ses_example",part:{text}}));
 }`,
@@ -174,6 +183,8 @@ if(model.startsWith("limited/") && mode==="retry"){
         "--config=/dev/null",
         join(import.meta.dir, "../src/cli.ts"),
         ...args,
+        "--budget",
+        "1",
       ],
       {
         cwd: office,
@@ -284,7 +295,7 @@ test("judge stderr quota marks a whole bundle without scores; explicit grading s
   expect(f.calls()).toEqual(["independent/judge", "independent/judge"]);
   expect(s.grades()).toHaveLength(3);
   expect(s.grades().flatMap((g) => g.scores)).toHaveLength(4);
-  expect(f.cli(...args).out).toContain("Recorded 0 grades");
+  expect(f.cli(...args).err).toContain("quota_exhausted");
 });
 
 test("a pending judge is visible until the response arrives and malformed grades finish failed", async () => {
@@ -325,6 +336,8 @@ ${serveFixture}
       "p",
       "--judges",
       "limited/judge,limited/other",
+      "--budget",
+      "1",
     ],
     {
       cwd: office,

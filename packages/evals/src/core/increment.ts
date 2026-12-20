@@ -1,3 +1,4 @@
+import { admission as price, guardFactor, risk } from "./budget.ts";
 import { admission } from "./room.ts";
 import type { Room, Workload } from "./room.ts";
 import { exhaustedProviders, providerOf } from "./quota.ts";
@@ -17,7 +18,7 @@ import {
 import type { Catalog, QuestionDetail } from "./questions.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
-import type { Id, Variant, Cell, SessionTreeMetrics, RunSpec, Trial } from "./types.ts";
+import type { Id, Variant, Cell, RunSpec, Trial } from "./types.ts";
 import { nextReps, planMatrix, pendingCells } from "./matrix.ts";
 
 export type EvalInput = {
@@ -47,6 +48,7 @@ export function planner(
   if (budget !== null && (!Number.isFinite(budget) || budget <= 0)) {
     throw Error("Expected a positive USD budget");
   }
+  const factor = guardFactor(history);
   const blocked = exhaustedProviders(history);
   const check = room ? admission(room) : undefined;
   const stops = new Set<string>();
@@ -78,13 +80,19 @@ export function planner(
   const cap = budget ?? Infinity;
   let total: number | null = 0;
   function fits(usd: number | null) {
-    return budget === null || (usd !== null && total !== null && round(total + usd) <= budget);
+    if (budget === null) return true;
+    const amount = price({ budget, spent: 0, factor }, (total ?? 0) * factor, usd);
+    return typeof amount === "number";
+  }
+  function withinBudget(usd: number | null, label: string) {
+    if (fits(usd)) return true;
+    stops.add(
+      `budget_stopped: ${label} blocked; ${usd === null ? "missing price" : `requires $${(usd * factor).toFixed(6)} reserved`}`,
+    );
+    return false;
   }
   function reserve(usd: number | null) {
-    if (!fits(usd)) {
-      return false;
-    }
-    total = total === null || usd === null ? null : round(total + usd);
+    total = total === null || usd === null ? null : total + usd;
     return true;
   }
   function evalPrices(evalId: Id) {
@@ -115,10 +123,7 @@ export function planner(
           item.bundle?.candidates.length ?? 2,
           item.pairPrompt !== undefined,
         ) ?? null;
-      if (!estimate && budget !== null) {
-        throw Error("Insufficient price history for " + item.plan.judge.model);
-      }
-      return fits(estimate?.usd ?? null) &&
+      return withinBudget(estimate?.usd ?? null, `${item.c.id} ${item.plan.judge.model}`) &&
         admit([
           {
             model: item.plan.judge.model,
@@ -148,10 +153,10 @@ export function planner(
         return [];
       }
       const subject = review(v, c) ?? null;
-      if (!subject && budget !== null) {
-        throw Error("Insufficient price history for " + v.model);
-      }
-      return fits(subject?.usd ?? null) &&
+      return withinBudget(
+        subject?.usd ?? null,
+        `${cell.caseId} ${cell.variantId} rep ${cell.rep}`,
+      ) &&
         admit([{ model: v.model, role: "review", count: 1 }]) &&
         reserve(subject?.usd ?? null)
         ? [{ ...cell, subject, model: v.model, questions: spec.questions }]
@@ -160,6 +165,10 @@ export function planner(
   }
   return {
     matrix,
+    factor,
+    get guard() {
+      return { factor, reservedUsd: total === null ? null : total * factor, risk };
+    },
     admit,
     stops,
     requests,
@@ -195,7 +204,6 @@ function opportunities(input: EvalInput, work: Planner) {
   const { questions, catalog } = input;
   const evalId = questions[0].selector.eval;
   const { runs, review, grade, next } = work.evalPrices(evalId);
-  const budget = work.cap;
   const active = questions.flatMap((q) => {
     if (q.conclusion) {
       return [];
@@ -325,7 +333,6 @@ function opportunities(input: EvalInput, work: Planner) {
       involved.map((a) => [a.q.id, a.variants.map((v) => v.id)]),
     ]);
     const planned = new Map<Id, number>();
-    let cumulative = 0;
     for (let depth = 0; depth < max; depth++) {
       const targets = involved.filter((a) => remaining(a) > depth);
       const needs = (a: (typeof active)[number], v: Variant) => {
@@ -399,8 +406,7 @@ function opportunities(input: EvalInput, work: Planner) {
       const estUsd = round(
         cells.reduce((s, c) => s + c.subject.usd, 0) + judges.reduce((s, j) => s + j.usd, 0),
       );
-      cumulative = round(cumulative + estUsd);
-      if (!estUsd || cumulative > budget) {
+      if (!estUsd) {
         break;
       }
       for (const c of cells) {
@@ -481,13 +487,22 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
               b.cells.some((v) => v.variantId === c.variantId && v.rep === c.rep),
             ),
         ) &&
-        work.fits(b.estUsd) &&
-        targets.some((a) => a.remaining > 0) &&
+        targets.some((a) => a.remaining > 0),
+    );
+    const affordable = eligible.filter(
+      ({ bundle, targets }) =>
+        work.fits(bundle.estUsd) &&
         targets.every(
-          (a) => round((used.get(a.q.id) ?? 0) + b.estUsd) <= (a.q.budget?.maxUsd ?? budget),
+          (a) =>
+            !a.q.budget ||
+            typeof price(
+              { budget: a.q.budget.maxUsd, spent: 0, factor: work.factor },
+              (used.get(a.q.id) ?? 0) * work.factor,
+              bundle.estUsd,
+            ) === "number",
         ),
     );
-    eligible.sort(
+    affordable.sort(
       (a, b) =>
         b.binding - a.binding ||
         Number(b.bundle.cells.length === 1 && b.targets[0].variants.length > 1) -
@@ -503,8 +518,10 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
         b.closing - a.closing ||
         a.bundle.caseId.localeCompare(b.bundle.caseId),
     );
-    const best = eligible[0];
+    const best = affordable[0];
     if (!best) {
+      if (eligible.length)
+        work.stops.add("budget_stopped: no remaining complete comparison fits the guarded budget");
       break;
     }
     const { bundle, depth, targets } = best;
@@ -535,51 +552,10 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
   const cells = groups.reduce((n, g) => n + g.cells.length, 0);
   return {
     budget,
+    guard: work.guard,
     stops: [...work.stops],
     cells,
     estUsd: !cells && choices.some((c) => c.unknown) ? null : work.total,
     groups,
-  };
-}
-export class BudgetStop extends Error {
-  readonly name = "BudgetStop";
-  static is(error: unknown) {
-    return Error.isError(error) && error.name === "BudgetStop";
-  }
-}
-export const requestGuard = 1.3;
-export function spendingLimit(budget: number | null) {
-  let spent = 0;
-  return {
-    balance: () => ({ budget, spent }),
-    capped: budget !== null,
-    beforeBundle(estimate: number | null) {
-      if (budget === null) {
-        return;
-      }
-      if (estimate === null) {
-        throw Error("Missing request price");
-      }
-      if (!Number.isFinite(estimate) || estimate <= 0) {
-        throw Error("Missing request price");
-      }
-      if (round(spent + estimate) > budget) {
-        throw new BudgetStop(
-          `Budget stop: $${spent.toFixed(4)} recorded; next request would exceed $${budget}.`,
-        );
-      }
-    },
-    record(metrics: SessionTreeMetrics) {
-      spent = round(spent + metrics.estimatedCost + metrics.reportedCost);
-      if (budget === null) {
-        return;
-      }
-      if (metrics.partial) {
-        throw Error("Budget error: incomplete cost capture. Inspect the run before continuing.");
-      }
-      if (spent > budget) {
-        throw new BudgetStop(`Budget stop: measured $${spent.toFixed(4)} exceeds $${budget}.`);
-      }
-    },
   };
 }

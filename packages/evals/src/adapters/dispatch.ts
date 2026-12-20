@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { BudgetStop } from "../core/increment.ts";
-import type { spendingLimit } from "../core/increment.ts";
+import { BudgetStop } from "../core/budget.ts";
+import type { spendingLimit } from "../core/budget.ts";
 import { providerOf } from "../core/quota.ts";
 import { decide, transition } from "../core/dispatch.ts";
 import type { Backoff, Kind, Limits, Pool, Request } from "../core/dispatch.ts";

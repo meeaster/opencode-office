@@ -1,3 +1,4 @@
+import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
 import { decide, decisionHistory } from "../src/adapters/decisions.ts";
 import { audit } from "../src/core/audit.ts";
@@ -386,6 +387,8 @@ test("CLI, prefixed API and SSE share questions; bootstrap trials and new blind 
     bin,
     `#!/usr/bin/env bun
 ${serveFixture}
+process.argv.push("ses_fixture");
+${recordUsage}
 const prompt=await Bun.stdin.text();
 let text="review";
 if(prompt.startsWith("Evaluate")){
@@ -396,7 +399,15 @@ if(prompt.startsWith("Evaluate")){
 console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`,
   );
   chmodSync(bin, 0o700);
+  seedPrices(
+    root,
+    "demo",
+    spec.variants.map((v) => v.model),
+    ["paid/judge"],
+  );
   function cli(...args: Array<string>) {
+    if (["run", "grade"].includes(args[0]) && !args.includes("--dry-run"))
+      args.push("--budget", "1");
     return Bun.spawnSync(
       [
         process.execPath,

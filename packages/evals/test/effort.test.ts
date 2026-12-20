@@ -156,8 +156,8 @@ test("reuse priced medium votes, balance groups and charge only missing reps", (
   };
   const plan = (budget: number) =>
     planIncrement([{ questions: [q], catalog }], [prior], {}, budget);
-  const small = plan(4.4);
-  expect(plan(2.1).cells).toBe(0);
+  const small = plan(8.8);
+  expect(plan(4.2).cells).toBe(0);
   expect(small.groups[0].cells[0].subject).toMatchObject({
     source: "unobserved",
     usd: 2,
@@ -175,7 +175,7 @@ test("reuse priced medium votes, balance groups and charge only missing reps", (
     true,
   );
   expect(small.estUsd).toBeCloseTo(4 + (2 * (1 / 3) * (1 + 1 / 8)) / 2);
-  const full = plan(40);
+  const full = plan(80);
   expect(full.cells).toBe(20);
   const pair = full.groups.filter(
     (g) => g.caseId === "a" && g.cells.some((c) => c.variantId === "one-high"),
@@ -525,7 +525,7 @@ test("review prices use same-case evidence before scaling or averaging", () => {
   const filtered = { ...catalog, cases, variants: spec.variants };
   const plan = questionPlan(
     [{ questions: [q], catalog: filtered }],
-    planner([prior], {}, 4, { caseId: a.id, variants: [high.id] }),
+    planner([prior], {}, 8, { caseId: a.id, variants: [high.id] }),
   );
   expect(plan.groups).toMatchObject([
     { cells: [{ variantId: high.id, subject: { basis: "case-effort", usd: 3 } }] },

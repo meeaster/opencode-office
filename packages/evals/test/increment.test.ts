@@ -4,13 +4,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  BudgetStop,
-  planIncrement,
-  planner,
-  questionPlan,
-  spendingLimit,
-} from "../src/core/increment.ts";
+import { BudgetStop, spendingLimit, guardFactor } from "../src/core/budget.ts";
+import { planIncrement, planner, questionPlan } from "../src/core/increment.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { parseSpec, id, parsePanel } from "../src/core/parse.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
@@ -122,8 +117,8 @@ const snapshot: RunSnapshot = {
 };
 const input = { questions: [question], catalog };
 test("budget includes judges, prices size, pairs arms, and deduplicates shared cases and panel votes", () => {
-  expect(planIncrement([input], [snapshot], {}, 0.3399).cells).toBe(0);
-  const exact = planIncrement([input], [snapshot], {}, 0.34);
+  expect(planIncrement([input], [snapshot], {}, 0.6799).cells).toBe(0);
+  const exact = planIncrement([input], [snapshot], {}, 0.68);
   expect(exact).toMatchObject({
     cells: 2,
     estUsd: 0.34,
@@ -140,7 +135,7 @@ test("budget includes judges, prices size, pairs arms, and deduplicates shared c
       ),
     ],
   };
-  const shared = planIncrement([two], [snapshot], {}, 1);
+  const shared = planIncrement([two], [snapshot], {}, 2);
   expect(shared.groups[0]).toMatchObject({
     caseId: "big",
     estUsd: 0.64,
@@ -166,7 +161,7 @@ test("cold arms use measured tokens at their own rate; unknown prices never prod
       variants: catalog.variants.map((v) => (v.id === "a" ? { ...v, model: "paid/c" } : v)),
     },
   };
-  const plan = planIncrement([cold], [snapshot], { "paid/c": { input: 500 } }, 1);
+  const plan = planIncrement([cold], [snapshot], { "paid/c": { input: 500 } }, 2);
   expect(plan.groups[0]).toMatchObject({
     caseId: "done",
     estUsd: 0.53,
@@ -195,16 +190,16 @@ test("next reps reserve planned and recorded indexes independently and resume ex
     cells: 1,
     groups: [{ cells: [{ variantId: "b", rep: 1 }], judges: [{ model: "paid/j" }] }],
   });
-  const plan = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 1);
+  const plan = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 2);
   expect(plan.groups.map((g) => g.caseId)).toEqual([id("small"), id("big")]);
-  const repeat = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 2);
+  const repeat = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 4);
   expect(repeat.groups.find((g) => g.caseId === "done")?.cells.map((c) => c.rep)).toEqual([2, 2]);
 });
 test("measured spend blocks further calls and incomplete pricing fails closed", () => {
   const limit = spendingLimit(1);
   limit.record(usage(0.8));
-  expect(() => limit.beforeBundle(0.2)).not.toThrow();
-  expect(() => limit.beforeBundle(0.21)).toThrow(BudgetStop);
+  expect(() => limit.beforeBundle(0.1)).not.toThrow();
+  expect(() => limit.beforeBundle(0.11)).toThrow(BudgetStop);
   expect(() => limit.record(usage(0.21))).toThrow(BudgetStop);
   expect(() => spendingLimit(1).record(summarizeSessionTree([], {}))).toThrow("incomplete");
 });
@@ -271,12 +266,19 @@ test.each([false, true])(
             },
           },
         );
+      for (const args of [
+        ["run", "demo", "--variants", "a"],
+        ["grade", "prior", "--panel", "pair"],
+        ["run", "--question", "which"],
+      ]) {
+        expect(cli(...args).stderr.toString()).toContain("require --budget");
+      }
       const args = [
         "run",
         "--question",
         "which",
         "--budget",
-        "0.34",
+        "0.68",
         "--case",
         "small",
         "--variants",
@@ -295,7 +297,7 @@ test.each([false, true])(
         "paid/j",
         "--dry-run",
       ];
-      const timePreview = cli(...narrow, "--budget", "0.23");
+      const timePreview = cli(...narrow, "--budget", "0.46");
       expect(timePreview.stderr.toString()).toContain("basis:");
       expect(JSON.parse(timePreview.stdout.toString())).toMatchObject({
         cells: 1,
@@ -308,7 +310,7 @@ test.each([false, true])(
           },
         ],
       });
-      expect(JSON.parse(cli(...narrow, "--budget", "0.22").stdout.toString()).cells).toBe(0);
+      expect(JSON.parse(cli(...narrow, "--budget", "0.45").stdout.toString()).cells).toBe(0);
       expect(
         JSON.parse(
           cli(...narrow.map((v) => (v === "paid/j" ? "unavailable/judge" : v))).stdout.toString(),
@@ -335,7 +337,7 @@ db.run("create table session_v2(id,parent_id)");
 db.run("create table session_message(id,session_id,type,data)");
 db.run("create table session_part(message_id,type,data)");
 db.run("insert into session_v2 values ('s',NULL)");
-db.run("insert into session_message values ('m','s','assistant',?)",[JSON.stringify({model:{providerID:"paid",id:"a"},cost:${stop ? 0.25 : 0.01},tokens:{input:1,output:0,reasoning:0,cache:{read:0,write:0}}})]);
+db.run("insert into session_message values ('m','s','assistant',?)",[JSON.stringify({model:{providerID:"paid",id:"a"},cost:${stop ? 0.32 : 0.01},tokens:{input:1,output:0,reasoning:0,cache:{read:0,write:0}}})]);
 db.close();
 const text=prompt.startsWith("Compare")?"\\x60\\x60\\x60json\\n"+JSON.stringify({winner:"none",differences:[],summary:"No difference."})+"\\n\\x60\\x60\\x60":prompt.startsWith("Evaluate")?JSON.stringify(JSON.parse(prompt.split("\\n")[1]).candidates.map(({label})=>({label,reason:"ok",score:8}))):"answer";
 console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
@@ -348,7 +350,7 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         const job = listJobs(root).recent[0];
         expect(job).toMatchObject({
           state: "budget_stopped",
-          spentUsd: 0.25,
+          spentUsd: 0.32,
           cells: { planned: 2, done: 1, running: [] },
           votes: { planned: 1, done: 0, running: [] },
         });
@@ -384,7 +386,7 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         {
           kind: "run",
           state: "completed",
-          budgetUsd: 0.34,
+          budgetUsd: 0.68,
           estimatedUsd: 0.34,
           spentUsd: 0.03,
           questions: ["which"],
@@ -395,7 +397,13 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       expect(created.grades()).toMatchObject([{ judge: { id: "j" }, draw: 1 }]);
       expect(created.grades()[0].scores).toHaveLength(2);
       expect(
-        cli("run", "--resume", listRuns(root).find((v) => v !== "prior") ?? "").stdout.toString(),
+        cli(
+          "run",
+          "--budget",
+          "1",
+          "--resume",
+          listRuns(root).find((v) => v !== "prior") ?? "",
+        ).stdout.toString(),
       ).toContain("0 pending");
       expect(created.spec().questions).toEqual([id("which")]);
       const gradeArgs = [
@@ -408,16 +416,16 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
         "--budget",
       ];
       expect(JSON.parse(cli(...gradeArgs, "0.024", "--dry-run").stdout.toString())).toEqual([]);
-      expect(JSON.parse(cli(...gradeArgs, "0.025", "--dry-run").stdout.toString())).toMatchObject([
+      expect(JSON.parse(cli(...gradeArgs, "0.05", "--dry-run").stdout.toString())).toMatchObject([
         { judge: { model: "paid/j" } },
       ]);
-      expect(cli(...gradeArgs, "0.024").exitCode).toBe(0);
+      expect(cli(...gradeArgs, "0.024").exitCode).toBe(4);
       expect(created.grades()).toHaveLength(1);
       expect(cli(...gradeArgs, "0.025").exitCode).toBe(4);
       expect(created.grades()).toHaveLength(1);
-      expect(cli(...gradeArgs, "0.0325").exitCode).toBe(0);
+      expect(cli(...gradeArgs, "0.05").exitCode).toBe(0);
       expect(listJobs(root).recent[0]).toMatchObject({
-        budgetUsd: 0.0325,
+        budgetUsd: 0.05,
         spentUsd: 0.01,
         votes: { planned: 1, done: 1 },
       });
@@ -475,6 +483,14 @@ console.log(JSON.stringify({type:"text",sessionID:"s",part:{text}}));`,
       ).toMatchObject({ votes: 0 });
       expect(cli(...compare, "--skip-keys", "typo", "--dry-run").exitCode).toBe(1);
       expect(cli(...compare, "--only-keys", "missing", "--dry-run").exitCode).toBe(1);
+      const blocked = cli(
+        ...compare.slice(0, -1),
+        "0.001",
+        "--only-keys",
+        preview.requests[0].judges[0].key,
+      );
+      expect(blocked.exitCode).toBe(4);
+      expect(blocked.stderr.toString()).toContain("keys blocked");
       expect(cli(...compare, "--only-keys", preview.requests[0].judges[0].key).exitCode).toBe(0);
       expect(created.pairs()).toMatchObject([
         { status: "completed", result: { preference: "none" } },
@@ -559,7 +575,7 @@ test("the limiting alarm criterion outranks cheaper defects, including provision
   {
     const q = alarms;
     const evalId = { questions: [q], catalog: { ...catalog, cases } };
-    const plan = planIncrement([evalId], [graded], {}, 1);
+    const plan = planIncrement([evalId], [graded], {}, 2);
     expect(plan.groups.map((g) => g.caseId)).toEqual([id("big")]);
     expect(plan.groups[0].cells.every((c) => c.subject.source === "observed")).toBe(true);
     const more = { ...evalId, questions: [{ ...q, settle: { ...q.settle, minReps: 2 } }] };
@@ -581,7 +597,7 @@ test("unseen controls precede repeats even without structured history; confirmed
     expect: { kind: "clean" as const, provisional: c.id !== "big" },
   }));
   const evalId = { questions: [q], catalog: { ...catalog, cases } };
-  const plan = planIncrement([evalId], [snapshot], {}, 1);
+  const plan = planIncrement([evalId], [snapshot], {}, 2);
   expect(plan.groups.map((g) => g.caseId)).toEqual([id("big"), id("small")]);
   for (const g of plan.groups) {
     expect(g.cells.map((c) => c.variantId)).toEqual([id("b"), id("a")]);
@@ -594,7 +610,7 @@ test("unseen controls precede repeats even without structured history; confirmed
     [{ ...evalId, catalog: { ...catalog, cases: provisional } }],
     [snapshot],
     {},
-    1,
+    2,
   );
   expect(equal.groups.map((g) => g.caseId)).toEqual([id("small"), id("big")]);
 });
@@ -652,4 +668,30 @@ test("budget planning holds a quota-exhausted provider across panels until a lat
     planIncrement([neutral], [{ ...snapshot, grades: [old, stop, ...snapshot.grades] }], {}, 2)
       .cells,
   ).toBe(0);
+});
+
+test("matrix preview and dispatch agree at the cap and with a high historical peak", () => {
+  const costly = {
+    ...snapshot,
+    trials: [
+      ...trials,
+      ...trials,
+      ...trials,
+      { ...trials[0], outcome: { ...trials[0].outcome, metrics: usage(4) } },
+    ],
+  };
+  const factor = guardFactor([costly]);
+  expect(factor).toBeGreaterThan(3);
+  for (let i = 1; i <= 80; i++) {
+    const cap = i / 10;
+    const work = planner([costly], {}, cap);
+    const cells = work.matrix(spec);
+    const limit = spendingLimit(cap, factor);
+    expect(work.guard.reservedUsd ?? Infinity).toBeLessThanOrEqual(cap + 1e-12);
+    for (const c of cells.reverse()) {
+      limit.beforeBundle(c.subject?.usd ?? null);
+      limit.record(usage((c.subject?.usd ?? 0) * factor * 0.99));
+    }
+    if (cells.length < 6) expect([...work.stops].join()).toContain("budget_stopped");
+  }
 });

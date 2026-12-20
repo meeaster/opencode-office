@@ -1,7 +1,7 @@
 import type { trackRoom } from "./room.ts";
 import { pairKey, parsePairResponse } from "../core/pairs.ts";
 import type { Case, GradePlan } from "../core/types.ts";
-import type { spendingLimit } from "../core/increment.ts";
+import type { spendingLimit } from "../core/budget.ts";
 import type { Id } from "../core/types.ts";
 import { evalCases } from "./questions.ts";
 import { historicalCase } from "../core/questions.ts";

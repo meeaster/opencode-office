@@ -1,3 +1,4 @@
+import { seedPrices, recordUsage } from "./prices.fixture.ts";
 import { serveFixture } from "./judge-server.fixture.ts";
 import { expect, test, afterEach } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -173,6 +174,8 @@ test("CLI validates, dry runs, isolates providers, resumes, grades and promotes"
     `const original=globalThis.fetch;globalThis.fetch=async(url,...args)=>String(url).startsWith("http://127.0.0.1:")?original(url,...args):Response.json({usage:Object.fromEntries(["rolling","weekly","monthly"].map(key=>[key,{percent:10,resetsAt:new Date(Date.now()+60000).toISOString()}]))});`,
   );
   function cli(...args: Array<string>) {
+    if (["run", "grade"].includes(args[0]) && !args.includes("--dry-run"))
+      args.push("--budget", "1");
     return execFileSync(
       process.execPath,
       ["--preload", preload, join(import.meta.dir, "../src/cli.ts"), ...args],
@@ -225,6 +228,7 @@ if [ "$prompt" = hello ]; then
  grep -q rules "$OPENCODE_CONFIG_DIR/instruction-0.md"
  grep -q safe "$OPENCODE_CONFIG_DIR/opencode.json"
  if grep -q hidden "$OPENCODE_CONFIG_DIR/opencode.json"; then exit 7; fi
+ bun -e '${recordUsage}' ses_trial
  echo '{"sessionID":"ses_trial","type":"text","part":{"text":"answer"}}'
 else
  test ! -e "$OPENCODE_CONFIG_DIR/skills/demo"
@@ -233,6 +237,7 @@ else
  if printf '%s' "$prompt" | grep -q plain; then exit 8; fi
  grep -q '"opencode":' "$XDG_DATA_HOME/opencode/auth.json"
  grep -q from-db-fixture "$XDG_DATA_HOME/opencode/auth.json"
+ bun -e '${recordUsage}' ses_judge
  echo '{"sessionID":"ses_judge","type":"text","part":{"text":"[{\\\\"label\\\\":\\\\"Candidate A\\\\",\\\\"score\\\\":8,\\\\"reason\\\\":\\\\"ok\\\\"}]"}}'
 fi
 `,
@@ -244,6 +249,7 @@ fi
     JSON.parse(cli("run", "demo", "--variants", "plain", "--dry-run", "--reps", "2")),
   ).toHaveLength(2);
   expect(existsSync(join(root, "runs"))).toBe(false);
+  seedPrices(root, "demo", ["test/model"], ["opencode-go/judge"]);
   expect(cli("run", "demo", "--variants", "plain")).toContain("completed");
   const [run] = listRuns(root);
   expect(cli("run", "--resume", run)).toContain("0 pending");
@@ -257,6 +263,8 @@ fi
       run,
       "--panel",
       "jury",
+      "--budget",
+      "1",
     ],
     {
       cwd: office,
@@ -307,6 +315,7 @@ fi`,
   );
   chmodSync(bin, 0o700);
   function cli(...args: Array<string>) {
+    args.push("--budget", "1");
     return Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), ...args], {
       cwd: office,
       env: {
@@ -316,6 +325,7 @@ fi`,
       },
     });
   }
+  seedPrices(root, "sample", ["test/local"]);
   const first = cli("run", "sample", "--variants", "p", "--concurrency", "2");
   expect(first.exitCode).toBe(1);
   const [run] = listRuns(root);
@@ -376,13 +386,23 @@ if [ "$1" = auth ]; then
 else
  cat >/dev/null
  bun -e 'import {Database} from "bun:sqlite";const rows=new Database(process.env.OPENCODE_DB,{readonly:true}).query("SELECT value FROM kv").all();if(rows.length!==1||rows[0].value!=="fixture-models")process.exit(1)'
+ bun -e '${recordUsage}' ses_claude
  echo '{"sessionID":"ses_claude","type":"text","part":{"text":"ok"}}'
 fi`,
   );
   chmodSync(bin, 0o700);
+  seedPrices(root, "demo", ["claude-agent/opus#medium"]);
   const result = execFileSync(
     process.execPath,
-    [join(import.meta.dir, "../src/cli.ts"), "run", "demo", "--variants", "claude"],
+    [
+      join(import.meta.dir, "../src/cli.ts"),
+      "run",
+      "demo",
+      "--variants",
+      "claude",
+      "--budget",
+      "1",
+    ],
     {
       cwd: office,
       encoding: "utf8",

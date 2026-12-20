@@ -1,5 +1,5 @@
 import { providerOf } from "./quota.ts";
-import { requestGuard } from "./increment.ts";
+import { admission, type Balance } from "./budget.ts";
 
 export type Kind = "review" | "judge";
 export type Limits = {
@@ -43,16 +43,14 @@ export type Decision =
   | { action: "dispatch"; index: number; reservation: Reservation };
 export function decide(
   state: Pool,
-  input: {
+  input: Balance & {
     pending: ReadonlyArray<Request>;
     kind: Kind;
     pressure: Array<string>;
     stopped: boolean;
-    budget: number | null;
-    spent: number;
   },
 ): Decision {
-  const { pending, kind, pressure, stopped, budget, spent } = input;
+  const { pending, kind, pressure, stopped } = input;
   if (stopped) {
     return { action: "quota_stopped" };
   }
@@ -80,12 +78,9 @@ export function decide(
     if ((counts.get(provider) ?? 0) >= cap) {
       continue;
     }
-    if (budget !== null && (!task.usd || task.usd < 0 || !Number.isFinite(task.usd))) {
-      return { action: "unpriced" };
-    }
-    const amount = budget === null ? 0 : (task.usd ?? 0) * requestGuard;
-    if (budget !== null && spent + reserved + amount > budget + 1e-12) {
-      return { action: state.active.size ? "wait" : "budget_stopped" };
+    const amount = admission(input, reserved, task.usd);
+    if (typeof amount === "string") {
+      return { action: amount === "budget_stopped" && state.active.size ? "wait" : amount };
     }
     return { action: "dispatch", index, reservation: { amount, provider } };
   }

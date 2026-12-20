@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { dispatcher } from "../src/adapters/dispatch.ts";
 import { decide, transition } from "../src/core/dispatch.ts";
-import { spendingLimit, BudgetStop } from "../src/core/increment.ts";
+import { spendingLimit, BudgetStop } from "../src/core/budget.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import type { Backoff, Pool } from "../src/core/dispatch.ts";
 const normal = {
@@ -30,14 +30,14 @@ test("parallel reservations include the guard, settle actual usage and drain bef
     )
     .catch((error: unknown) => error);
   expect(result).toBeInstanceOf(BudgetStop);
-  expect([peak, started, active]).toEqual([3, 3, 0]);
+  expect([peak, started, active]).toEqual([2, 3, 0]);
 });
 test("pressure holds dispatch; a rate signal halves only that provider across stages", async () => {
   let tight = true,
     peak = 0,
     active = 0;
   const events: Array<Backoff> = [];
-  const pool = dispatcher(spendingLimit(null), {
+  const pool = dispatcher(spendingLimit(100), {
     ...normal,
     pressure: () => (tight ? ["memory"] : []),
     wait: async () => {
@@ -54,7 +54,7 @@ test("pressure holds dispatch; a rate signal halves only that provider across st
     await Promise.resolve();
     active--;
   };
-  const tasks = Array.from({ length: 17 }, () => ({ model: "p/j", usd: null, start }));
+  const tasks = Array.from({ length: 17 }, () => ({ model: "p/j", usd: 1, start }));
   await pool.run(tasks, "judge");
   expect(peak).toBe(8);
   expect(events).toMatchObject([
@@ -68,11 +68,11 @@ test("pressure holds dispatch; a rate signal halves only that provider across st
 test("quota stops pending work while preserving in-flight completions", async () => {
   let blocked = false,
     completed = 0;
-  const pool = dispatcher(spendingLimit(null), { ...normal, stopped: () => blocked });
+  const pool = dispatcher(spendingLimit(100), { ...normal, stopped: () => blocked });
   await pool.run(
     Array.from({ length: 20 }, () => ({
       model: "p/j",
-      usd: null,
+      usd: 1,
       start: async () => {
         blocked = true;
         await Promise.resolve();
@@ -119,6 +119,7 @@ test("decision traces obey budget, independent ceilings and idempotent settlemen
         pressure,
         stopped: false,
         budget: 1,
+        factor: 2,
         spent,
       });
       if (choice.action === "dispatch") {
@@ -141,7 +142,7 @@ test("judge lanes span independent providers without a global ceiling", async ()
   const limits = { byKind: { review: 1, judge: ["p", "other"] }, byProvider: { p: 16, other: 3 } };
   let active = 0,
     peak = 0;
-  const pool = dispatcher(spendingLimit(null), { ...normal, limits });
+  const pool = dispatcher(spendingLimit(100), { ...normal, limits });
   await pool.run(
     Array.from({ length: 20 }, (_, i) => ({
       model: i < 17 ? "p/j" : "other/j",
@@ -155,4 +156,23 @@ test("judge lanes span independent providers without a global ceiling", async ()
     "judge",
   );
   expect(peak).toBe(19);
+});
+
+test("two $0.30 estimates settling at $0.60 cannot jointly spend $1.20 under a $1 cap", async () => {
+  const limit = spendingLimit(1);
+  let started = 0;
+  const task = {
+    model: "p/j",
+    usd: 0.3,
+    start: async () => {
+      started++;
+      await Promise.resolve();
+      limit.record({ ...summarizeSessionTree([], {}), partial: false, reportedCost: 0.6 });
+    },
+  };
+  await expect(dispatcher(limit, normal).run([task, task], "judge")).rejects.toBeInstanceOf(
+    BudgetStop,
+  );
+  expect(started).toBe(1);
+  expect(limit.balance().spent).toBe(0.6);
 });

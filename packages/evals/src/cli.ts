@@ -10,7 +10,8 @@ import { matchups } from "./core/quality.ts";
 import { select } from "./core/questions.ts";
 import { pricingContext } from "./adapters/pricing.ts";
 import type { PendingGrade } from "./adapters/judges.ts";
-import { BudgetStop, spendingLimit, planner, questionPlan } from "./core/increment.ts";
+import { BudgetStop, spendingLimit } from "./core/budget.ts";
+import { planner, questionPlan } from "./core/increment.ts";
 import { questionInputs, questionDetails, recordDecision } from "./adapters/questions.ts";
 import { formatQuestions, summary as questionSummary } from "./core/questions.ts";
 import { providerOf, providerLimits } from "./core/quota.ts";
@@ -50,6 +51,7 @@ office-eval questions [id] [--format md|json]
 office-eval decide <question> --group model --setting personal|work --choice high|medium --note text
 office-eval room
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
+Live run and grade require --budget USD. Preview with --dry-run.
 Exit 5: reserve_stopped. Subscription reserve protected.
 Exit 4: budget_stopped. Completed work is retained. Preview the next increment before continuing.
 Exit 3: quota exhausted. New requests stop. Only resume or regrade after owner approval.`;
@@ -171,7 +173,7 @@ async function run(
         }
         if (outcome.status !== "completed") {
           process.exitCode = 1;
-          if (limit.capped && !limits.stops.size) {
+          if (!limits.stops.size) {
             throw Error("Review failed");
           }
         }
@@ -253,14 +255,45 @@ function schedule(batches: Array<Batch>, workers: number) {
   }
   return items;
 }
+function previewTime(items: Array<TimedItem>) {
+  const { finish } = forecast(items, Date.now(), 0);
+
+  const label = finish
+    ? `≈ ${minutes(finish.p50S)} min (${minutes(finish.p10S)}–${minutes(finish.p90S)})`
+    : items.length
+      ? "Time unavailable"
+      : "≈ 0 min (0–0)";
+  process.stderr.write(
+    label +
+      "\n" +
+      items
+        .map(
+          (i) =>
+            `${i.case} ${i.model} ${i.role}: ${i.finish ? `${i.finish.p50S.toFixed(1)}s (${i.finish.p10S.toFixed(1)}–${i.finish.p90S.toFixed(1)})` : "unknown"}; basis: ${i.basis}`,
+        )
+        .join("\n") +
+      "\n",
+  );
+}
+
 async function execute(
   batches: Array<Batch>,
-  budget: number | null,
+  work: ReturnType<typeof planner>,
   dry: boolean,
   concurrency: number,
 ) {
-  const limit = spendingLimit(budget);
+  const { budget, guard } = work;
+  if (budget !== null)
+    process.stderr.write(
+      `Budget $${budget}; guard ${guard.factor.toFixed(3)}×; reserved $${guard.reservedUsd?.toFixed(6) ?? "unknown"}. ${guard.risk}\n`,
+    );
   const items = schedule(batches, concurrency);
+  if (dry) {
+    previewTime(items);
+    return;
+  }
+  if (budget === null) throw Error("Live execution requires --budget");
+  const limit = spendingLimit(budget, guard.factor);
   const config = {
     byKind: {
       review: concurrency,
@@ -287,26 +320,6 @@ async function execute(
     stopped: () => limits.stops.size > 0 || executor.cancelled,
   });
 
-  if (dry) {
-    const { finish } = forecast(items, Date.now(), 0);
-
-    const label = finish
-      ? `≈ ${minutes(finish.p50S)} min (${minutes(finish.p10S)}–${minutes(finish.p90S)})`
-      : items.length
-        ? "Time unavailable"
-        : "≈ 0 min (0–0)";
-    process.stderr.write(
-      label +
-        "\n" +
-        items
-          .map(
-            (i) =>
-              `${i.case} ${i.model} ${i.role}: ${i.finish ? `${i.finish.p50S.toFixed(1)}s (${i.finish.p10S.toFixed(1)}–${i.finish.p90S.toFixed(1)})` : "unknown"}; basis: ${i.basis}`,
-          )
-          .join("\n") +
-        "\n",
-    );
-  }
   job?.schedule(items, config);
   job?.plan({
     budgetUsd: budget,
@@ -320,9 +333,7 @@ async function execute(
       ? null
       : batches.reduce((n, b) => n + (b.estUsd ?? 0), 0),
   });
-  if (dry) {
-    return;
-  }
+  if (!items.length && work.stops.size) return;
   const votes: Array<Task> = [];
   for (const { spec, existing, prices, panels, pending, estUsd } of batches) {
     if (!pending && estUsd !== 0) {
@@ -523,6 +534,7 @@ async function main() {
     throw Error("--allow-peak-price requires --only-keys, --judges and --budget");
   }
   if ((command === "run" || command === "grade") && !o["dry-run"]) {
+    if (!o.budget) throw Error("Live run and grade require --budget USD");
     job = startJob(root, command);
   }
   if (command === "room") {
@@ -655,7 +667,7 @@ async function main() {
     if (!evals.length) {
       throw Error("No matching questions");
     }
-    return execute(questionBatches(evals, work, timeout), budget, dry, concurrency);
+    return execute(questionBatches(evals, work, timeout), work, dry, concurrency);
   }
   if (command === "grade" && o.pairwise) {
     if (!o.question || (!dry && budget === null)) {
@@ -672,6 +684,7 @@ async function main() {
         .map(pairKey),
     );
     const only = o["only-keys"] === undefined ? undefined : new Set(o["only-keys"].split(","));
+    const blockedKeys: string[] = [];
     const permutations = history.flatMap((r) => [
       ...(r.pairs ?? []),
       ...(r.attempts ?? []).filter((a) => a.status === "invalid" && a.unblind.A && a.unblind.B),
@@ -699,38 +712,42 @@ async function main() {
             ) {
               continue;
             }
-            const planned = members.filter(work.judge).flatMap((judge) => {
-              const plan = comparisonPlan(pair, judge, value.id, reference, draw, permutations);
-              const key = pairKey(plan);
-              if (
-                skip.delete(key) ||
-                seen.has(key) ||
-                previousPairKeys(pair, plan).some((previous) => seen.has(previous)) ||
-                (only && !only.has(key))
-              ) {
-                return [];
-              }
-              seen.add(key);
-              const pairPrompt = comparisonPrompt(pair, plan, (row) => {
-                const t = row.trial.outcome;
-                if (t.status !== "completed") {
-                  throw Error("Missing review");
+            const planned = members
+              .filter((j) => !judges || judges.includes(j.model))
+              .flatMap((judge) => {
+                const plan = comparisonPlan(pair, judge, value.id, reference, draw, permutations);
+                const key = pairKey(plan);
+                if (
+                  skip.delete(key) ||
+                  seen.has(key) ||
+                  previousPairKeys(pair, plan).some((previous) => seen.has(previous)) ||
+                  (only && !only.has(key))
+                ) {
+                  return [];
                 }
-                const read = (path: string) =>
-                  readFileSync(store(root, row.run).path(path), "utf8");
-                return {
-                  output: read(t.outputPath),
-                  diff: t.diffPath ? read(t.diffPath) : undefined,
-                };
+                seen.add(key);
+                const pairPrompt = comparisonPrompt(pair, plan, (row) => {
+                  const t = row.trial.outcome;
+                  if (t.status !== "completed") {
+                    throw Error("Missing review");
+                  }
+                  const read = (path: string) =>
+                    readFileSync(store(root, row.run).path(path), "utf8");
+                  return {
+                    output: read(t.outputPath),
+                    diff: t.diffPath ? read(t.diffPath) : undefined,
+                  };
+                });
+                return [{ plan, pairPrompt, c: left.task }];
               });
-              return [{ plan, pairPrompt, c: left.task }];
-            });
             const pending = work.requests(q.selector.eval, planned);
+            for (const item of planned) {
+              const key = pairKey(item.plan);
+              if (only?.delete(key) && !pending.some((p) => p.plan === item.plan))
+                blockedKeys.push(key);
+            }
             if (!pending.length) {
               continue;
-            }
-            for (const item of pending) {
-              only?.delete(pairKey(item.plan));
             }
             const spec = store(root, left.run).spec();
             const estUsd = pending.some((p) => p.usd === null)
@@ -767,11 +784,17 @@ async function main() {
     if (skip.size) {
       throw Error("Unmatched pair request exclusion");
     }
+    if (blockedKeys.length) {
+      requests.length = 0;
+      batches.length = 0;
+    }
     print(
       JSON.stringify(
         {
           budget,
-          estUsd: work.total,
+          guard: blockedKeys.length ? { ...work.guard, reservedUsd: 0 } : work.guard,
+          blockedKeys,
+          estUsd: blockedKeys.length ? 0 : work.total,
           stops: [...work.stops],
           pairs: requests.length,
           votes: requests.reduce((sum, r) => sum + r.judges.length, 0),
@@ -781,7 +804,19 @@ async function main() {
         2,
       ),
     );
-    return execute(batches, budget, dry, 1);
+    if (blockedKeys.length) {
+      process.stderr.write(
+        "Requested pair keys blocked; no requests dispatched: " + blockedKeys.join(", ") + "\n",
+      );
+      if (!dry)
+        process.exitCode = [...work.stops].some((s) => s.startsWith("quota_exhausted"))
+          ? 3
+          : [...work.stops].some((s) => s.startsWith("reserve_stopped"))
+            ? 5
+            : 4;
+      return;
+    }
+    return execute(batches, work, dry, 1);
   }
   if (command === "grade") {
     const runId = id(target),
@@ -835,7 +870,7 @@ async function main() {
           panels: [{ value: p.value, reference: p.reference, charges: [] }],
         },
       ],
-      budget,
+      work,
       dry,
       concurrency,
     );
@@ -880,6 +915,7 @@ async function main() {
   const cells = work.matrix(spec, saved?.trials());
   print(JSON.stringify(cells, null, 2));
   if (!cells.length) {
+    if (work.stops.size) return execute([], work, dry, concurrency);
     if (!dry) {
       print("0 pending");
     }
@@ -899,7 +935,7 @@ async function main() {
         estUsd: work.total,
       },
     ],
-    budget,
+    work,
     dry,
     concurrency,
   );
@@ -922,6 +958,7 @@ try {
   }
   for (const stop of plannedStops ?? []) {
     process.stderr.write(stop + "\n");
+    if (job && !process.exitCode && stop.startsWith("budget_stopped")) process.exitCode = 4;
     if (job && !process.exitCode && stop.startsWith("reserve_stopped")) {
       reserveReason = stop.slice("reserve_stopped: ".length);
       process.exitCode = 5;
@@ -936,7 +973,7 @@ try {
   job?.end(
     cancelled
       ? "cancelled"
-      : limits.stops.size
+      : process.exitCode === 3
         ? "quota_stopped"
         : process.exitCode === 5
           ? "reserve_stopped"
