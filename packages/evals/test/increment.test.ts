@@ -154,7 +154,9 @@ test("next reps reserve planned and recorded indexes independently and resume ex
   expect(pendingCells({ ...spec, cells }, [{ ...trials[0], rep: 3 }], {})).toEqual([cells[1]]);
   const q = { ...question, settle: { ...question.settle, minReps: 2 } };
   const plan = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 1);
-  expect(plan.groups[0].cells.map((c) => c.rep)).toEqual([2, 2]);
+  expect(plan.groups.map((g) => g.caseId)).toEqual([id("small"), id("big")]);
+  const repeat = planIncrement([{ ...input, questions: [q] }], [snapshot], {}, 2);
+  expect(repeat.groups.find((g) => g.caseId === "done")?.cells.map((c) => c.rep)).toEqual([2, 2]);
 });
 test("measured spend blocks further calls and incomplete pricing fails closed", () => {
   const limit = spendingLimit(1);
@@ -301,4 +303,34 @@ test("the limiting alarm criterion outranks cheaper defects, including for ranki
       false,
     );
   }
+});
+
+test("unseen controls precede repeats even without structured history; confirmed controls win within a round", () => {
+  const q = parseQuestion(
+    raw
+      .replace("measure: score", "measure: false_alarms")
+      .replace("op: gt", "op: lte")
+      .replace("minReps: 1", "minReps: 2"),
+  );
+  const cases = catalog.cases.map((c) => ({
+    ...c,
+    expect: { kind: "clean" as const, provisional: c.id !== "big" },
+  }));
+  const suite = { questions: [q], catalog: { ...catalog, cases } };
+  const plan = planIncrement([suite], [snapshot], {}, 1);
+  expect(plan.groups.map((g) => g.caseId)).toEqual([id("big"), id("small")]);
+  for (const g of plan.groups) {
+    expect(g.cells.map((c) => c.variantId)).toEqual([id("b"), id("a")]);
+  }
+  const provisional = cases.map((c) => ({
+    ...c,
+    expect: { kind: "clean" as const, provisional: true },
+  }));
+  const equal = planIncrement(
+    [{ ...suite, catalog: { ...catalog, cases: provisional } }],
+    [snapshot],
+    {},
+    1,
+  );
+  expect(equal.groups.map((g) => g.caseId)).toEqual([id("small"), id("big")]);
 });

@@ -258,7 +258,10 @@ spread. Questions using defect evidence skip further repetition requests
 for these cases. Their evidence minimums still apply.
 
 The planner prioritizes cases that address the criteria limiting confidence,
-then cells shared across questions, then lower estimated cost. Alarm criteria
+then unseen cases before repeats, confirmed controls before provisional
+controls, shared cells, and lower estimated cost. A completed matching trial
+counts as seen even without a grade. Planning a round also marks the case
+seen for subsequent rounds in the same increment. Alarm criteria
 need clean controls; recall needs known defects. Ranking prioritizes the
 missing kind when only one is missing. Provisional controls can collect
 evidence while their confirmation remains an open gap.

@@ -194,6 +194,7 @@ function opportunities(
         variants,
         panels,
         counts,
+        seen: new Set(rows.map((r) => r.task.id)),
         saturated,
         binding,
         remaining: Math.max(1, q.settle.minCases - complete),
@@ -205,6 +206,8 @@ function opportunities(
     shared: number;
     closing: number;
     binding: number;
+    seen: boolean;
+    provisional: boolean;
     depth: number;
     targets: typeof active;
   }> = [];
@@ -294,6 +297,8 @@ function opportunities(
         closing,
         depth,
         targets,
+        seen: depth > 0 || involved.some((a) => a.seen.has(task.id)),
+        provisional: task.expect?.kind === "clean" && !!task.expect.provisional,
         binding: targets.filter((a) => a.binding === "all" || a.binding === task.expect?.kind)
           .length,
       });
@@ -330,6 +335,8 @@ export function planIncrement(
     eligible.sort(
       (a, b) =>
         b.binding - a.binding ||
+        Number(a.seen) - Number(b.seen) ||
+        Number(a.provisional) - Number(b.provisional) ||
         b.shared - a.shared ||
         a.bundle.estUsd - b.bundle.estUsd ||
         b.closing - a.closing ||
