@@ -187,3 +187,5 @@ shared watchers and timer.
   `meanScore`, `leniencyDelta` and `meanPeerMae` across all runs.
 - Refresh and switch runs. Each action should fetch fresh data without a
   second WASM request. Disconnect the server to check retry behavior.
+
+The viewer directory must be disjoint from `evals/references/`. The server checks resolved roots and asset paths, including compressed assets.

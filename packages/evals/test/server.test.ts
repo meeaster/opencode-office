@@ -857,3 +857,24 @@ test("API preserves sealed reasons and checks when reader credentials change", a
     await server.stop(true);
   }
 });
+
+test("viewer rejects overlapping private roots and rechecks resolved assets", async () => {
+  const officeDir = fixture(),
+    library = join(officeDir, "evals"),
+    privateRoot = join(library, "references"),
+    webDir = join(library, "web");
+  atomic(join(privateRoot, "demo/holdout/private.json"), "secret");
+  symlinkSync(privateRoot, join(library, "alias"));
+  for (const path of [library, privateRoot, join(library, "alias/demo")]) {
+    expect(() => startEvalServer({ officeDir, webDir: path, port: 0 })).toThrow("overlaps private");
+  }
+  atomic(join(webDir, "sub/private.json"), "private");
+  const server = startEvalServer({ officeDir, webDir, port: 0 });
+  try {
+    rmSync(privateRoot, { recursive: true });
+    symlinkSync(join(webDir, "sub"), privateRoot);
+    expect((await fetch(new URL("/sub/private.json", server.url))).status).toBe(404);
+  } finally {
+    await server.stop(true);
+  }
+});

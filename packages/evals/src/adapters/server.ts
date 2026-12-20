@@ -5,7 +5,8 @@ import { cachedUsage, machineReport, roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
 import { questionDetails } from "./questions.ts";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { extname, join, relative, sep } from "node:path";
+import { resolved, within } from "./paths.ts";
+import { extname, join } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
 import type { EvalApiDeps } from "../core/web-api.ts";
 import { loadAuditRuns, jobSessions, listJobs, listRuns } from "./store.ts";
@@ -56,11 +57,15 @@ function acceptsGzip(request: Request) {
     });
 }
 
-function asset(root: string, path: string) {
+type Viewer = { root: string; privatePath: string };
+function asset({ root, privatePath }: Viewer, path: string) {
   try {
     const target = realpathSync(join(root, path));
-    const rel = relative(root, target);
-    if (rel === ".." || rel.startsWith(`..${sep}`) || !statSync(target).isFile()) {
+    if (
+      !within(root, target) ||
+      within(resolved(privatePath), target) ||
+      !statSync(target).isFile()
+    ) {
       return;
     }
     return Bun.file(target);
@@ -72,7 +77,7 @@ function asset(root: string, path: string) {
 async function staticResponse(
   request: Request,
   path: string,
-  root: string | undefined,
+  root: Viewer | undefined,
   prefix: string,
 ) {
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -137,13 +142,18 @@ async function staticResponse(
   return new Response(file, { headers });
 }
 
-function viewerRoot(path: string) {
+function viewerRoot(path: string, privatePath: string) {
+  const web = resolved(path),
+    restricted = resolved(privatePath);
+  if (within(web, restricted) || within(restricted, web)) {
+    throw Error("Viewer overlaps private references");
+  }
   try {
     const real = realpathSync(path);
     if (!statSync(real).isDirectory()) {
       throw Error("Expected a web directory");
     }
-    return real;
+    return { root: real, privatePath };
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return;
@@ -174,7 +184,8 @@ export function startEvalServer({
   }
   const prefix = normalizeBasePath(basePath);
   const deps = dependencies(officeDir);
-  const root = webDir === undefined ? undefined : viewerRoot(webDir);
+  const root =
+    webDir === undefined ? undefined : viewerRoot(webDir, join(officeDir, "evals/references"));
   if (root) {
     const version = () => {
       try {
@@ -192,7 +203,7 @@ export function startEvalServer({
     };
     deps.version = version;
   }
-  deps.events = eventChannel(root, join(officeDir, "evals"), () => deps.version?.()).connect;
+  deps.events = eventChannel(root?.root, join(officeDir, "evals"), () => deps.version?.()).connect;
   const handler = createEvalApi(deps, prefix, serveHost);
   return Bun.serve({
     hostname: host,
