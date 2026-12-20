@@ -337,7 +337,13 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
     loadRun: () => r,
   });
   const get = (path: string) => api(new Request("http://localhost/api/models" + path));
-  const index = await (await get("?role=reviewer&eval=demo")).json();
+  const rows = async (path: string) => {
+    const body = await (await get(path)).json();
+    if (!body || typeof body !== "object" || !("rows" in body) || !Array.isArray(body.rows))
+      throw Error("Expected rows");
+    return body;
+  };
+  const index = await rows("?role=reviewer&eval=demo");
   expect(index.rows).toHaveLength(2);
   expect(index.rows[0]).toMatchObject({
     chosen: null,
@@ -356,6 +362,14 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
     ],
   });
   const profile = await (await get("/" + encodeURIComponent("peer/j#high") + "?role=judge")).json();
+  if (
+    !profile ||
+    typeof profile !== "object" ||
+    !("cell" in profile) ||
+    !("evidence" in profile) ||
+    !Array.isArray(profile.evidence)
+  )
+    throw Error("Expected profile");
   expect(profile.cell).toMatchObject({
     displayName: "J · high",
     judgeMetrics: { repeatDrift: null, repeatDriftReason: "no repeat votes" },
@@ -367,7 +381,7 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
   expect(profile.evidence[0].voteIds).toHaveLength(1);
   expect((await get("?role=other")).status).toBe(400);
   expect((await get("/unknown?role=judge")).status).toBe(404);
-  expect((await (await get("?role=judge&eval=other")).json()).rows).toHaveLength(0);
+  expect((await rows("?role=judge&eval=other")).rows).toHaveLength(0);
   const settled = evaluateQuestion(q, [r], catalog);
   expect(settled.decisions[0]).toMatchObject({
     group: "One",
@@ -561,20 +575,18 @@ function pairedSample() {
 }
 test("cold pair preview reprices peak same-provider and effort usage without authorizing dispatch", () => {
   const { r, records } = pairedSample();
-  const pairs = records
-    .slice(0, 4)
-    .map((p, i) => ({
-      ...p,
-      judge: {
-        ...p.judge,
-        model: ["peer/j#medium", "peer/j#medium", "other/j#medium", "peer/j#high"][i],
-      },
-      metrics: {
-        ...p.metrics,
-        partial: false,
-        tokens: { input: 10, cacheRead: i * 100, cacheWrite: 5, output: 20, reasoning: 10 },
-      },
-    }));
+  const pairs = records.slice(0, 4).map((p, i) => ({
+    ...p,
+    judge: {
+      ...p.judge,
+      model: ["peer/j#medium", "peer/j#medium", "other/j#medium", "peer/j#high"][i],
+    },
+    metrics: {
+      ...p.metrics,
+      partial: false,
+      tokens: { input: 10, cacheRead: i * 100, cacheWrite: 5, output: 20, reasoning: 10 },
+    },
+  }));
   const runs = [{ ...r, pairs }];
   const target = "peer/new#medium";
   expect(judgePrices(runs)(target, 2, true)).toBeUndefined();

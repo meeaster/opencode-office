@@ -228,7 +228,7 @@ test("prefixed static server negotiates WASM gzip and confines files and sidecar
     expect(zipped.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     const bytes = await zipped.bytes();
     expect(bytes.length).toBeLessThan(payload.length);
-    expect(Bun.gunzipSync(bytes)).toEqual(payload);
+    expect(Bun.gunzipSync(new Uint8Array(bytes))).toEqual(payload);
     rmSync(sidecar);
     const encoded = Bun.gzipSync(payload, { level: 0 });
     writeFileSync(sidecar, encoded);
