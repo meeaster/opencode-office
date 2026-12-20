@@ -79,7 +79,7 @@ export function checkPlan(
 
 // A directory rename publishes a complete marker and cannot replace a nonempty
 // claim. Competing reclaimers remove only the exact dead owner's marker.
-export function claim(dir: string, run: string, planId: string) {
+function claim(dir: string, run: string, planId: string) {
   const lock = join(dir, run + ".lock");
   const staging = mkdtempSync(join(dir, ".claim-"));
   try {
@@ -127,6 +127,20 @@ export function claim(dir: string, run: string, planId: string) {
     }
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function claimAuditLedger(dir: string) {
+  try {
+    const release = claim(dir, "ledger", sha256(crypto.randomUUID()));
+    return { [Symbol.dispose]: release };
+  } catch (error) {
+    if (Error.isError(error) && error.name === "PlanMismatch") {
+      throw Error("Another writer is updating the audit ledger. Retry after it finishes.", {
+        cause: error,
+      });
+    }
     throw error;
   }
 }

@@ -1,8 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomic, files } from "./store.ts";
-import { claim } from "./approval.ts";
-import { sha256 } from "../core/identity.ts";
+import { claimAuditLedger } from "./approval.ts";
 import { id, InputError } from "../core/parse.ts";
 import {
   auditReport,
@@ -35,20 +34,16 @@ function update(root: string, key: string, action: string, path: string) {
   const dir = join(root, "audits");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // All audits share the same calendar limit. Lock before reading any of them.
-  const release = claim(dir, "ledger", sha256(crypto.randomUUID()));
-  try {
-    const records = readAudits(root);
-    const current = records.find((a) => a.id === key);
-    const next = editAudit(current, action, input);
-    if (next.id !== key) {
-      throw new InputError("Audit ID mismatch");
-    }
-    enforcePolicy([...records.filter((a) => a !== current), next]);
-    atomic(join(dir, next.id + ".json"), JSON.stringify(next, null, 2) + "\n");
-    return next;
-  } finally {
-    release();
+  using _lock = claimAuditLedger(dir);
+  const records = readAudits(root);
+  const current = records.find((a) => a.id === key);
+  const next = editAudit(current, action, input);
+  if (next.id !== key) {
+    throw new InputError("Audit ID mismatch");
   }
+  enforcePolicy([...records.filter((a) => a !== current), next]);
+  atomic(join(dir, next.id + ".json"), JSON.stringify(next, null, 2) + "\n");
+  return next;
 }
 function markdown(a: AuditRecord) {
   const report = auditReport(a);

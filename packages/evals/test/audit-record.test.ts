@@ -1,3 +1,4 @@
+import { claimAuditLedger } from "../src/adapters/approval.ts";
 import { test, expect } from "bun:test";
 import { join } from "node:path";
 import { mkdtempSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
@@ -139,4 +140,17 @@ test("CLI and read-only views agree on the ledger and its change log", async () 
   expect((await get("audits/missing")).status).toBe(404);
   expect((await get("audits", "POST")).status).toBe(405);
   expect(auditCommand(f.root, "show", "trial", undefined, "md")).toContain("Improved coverage");
+});
+
+test("a concurrent writer cannot replace an audit while the retirement check is in progress", () => {
+  using f = fixture();
+  f.create("first");
+  {
+    using _lock = claimAuditLedger(join(f.root, "audits"));
+    expect(() => f.create("second")).toThrow("Another writer");
+    expect(() => f.propose("first", 0, 0)).toThrow("Another writer");
+    expect(readAudits(f.root)).toMatchObject([{ id: "first", proposals: [] }]);
+  }
+  f.send("finish", "first", { outcome: "No changes needed" });
+  expect(readAudits(f.root)[0].outcome).toBe("No changes needed");
 });
