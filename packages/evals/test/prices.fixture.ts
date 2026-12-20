@@ -4,8 +4,28 @@ import { trialKey } from "../src/core/matrix.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 
+const usage = (model: string) =>
+  summarizeSessionTree(
+    [
+      {
+        model,
+        session: "s",
+        cost: 0.01,
+        toolCalls: 0,
+        errors: 0,
+        tokens: { input: 1, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+      },
+    ],
+    {},
+  );
+
 // Live requests need observed prices even when a fixture answers them.
-export function seedPrices(root: string, evalId: string, models: string[], judges: string[] = []) {
+export function seedPrices(
+  root: string,
+  evalId: string,
+  models: Array<string>,
+  judges: Array<string> = [],
+) {
   const s = store(root, id("prices"));
   const spec = parseSpec({
     questions: [],
@@ -21,21 +41,7 @@ export function seedPrices(root: string, evalId: string, models: string[], judge
     })),
   });
   s.create(spec);
-  const usage = (model: string) =>
-    summarizeSessionTree(
-      [
-        {
-          model,
-          session: "s",
-          cost: 0.01,
-          toolCalls: 0,
-          errors: 0,
-          tokens: { input: 1, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
-        },
-      ],
-      {},
-    );
-  for (const v of spec.variants)
+  for (const v of spec.variants) {
     s.saveTrial(
       {
         caseId: id("prior"),
@@ -51,7 +57,8 @@ export function seedPrices(root: string, evalId: string, models: string[], judge
       },
       [],
     );
-  for (const model of judges)
+  }
+  for (const model of judges) {
     s.saveGrade({
       status: "completed",
       draw: 1,
@@ -77,6 +84,7 @@ export function seedPrices(root: string, evalId: string, models: string[], judge
         },
       ],
     });
+  }
 }
 export const recordUsage = `const db=new (require("bun:sqlite").Database)(process.env.OPENCODE_DB);
 db.exec("CREATE TABLE session_v2(id,parent_id);CREATE TABLE session_message(id,session_id,type,data);CREATE TABLE session_part(message_id,type,data)");

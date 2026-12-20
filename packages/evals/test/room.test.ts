@@ -194,7 +194,10 @@ test("Configured Go has no reserve on any window, including just after reset", (
       admission(report)([1, 2].map(() => ({ model: "opencode-go/m", role: "vote", count: 1 }))),
     ).toBeNull();
   } finally {
-    if (previous === undefined) delete process.env.OFFICE_EVALS_RESERVE_OPENCODE_GO;
-    else process.env.OFFICE_EVALS_RESERVE_OPENCODE_GO = previous;
+    if (previous === undefined) {
+      delete process.env.OFFICE_EVALS_RESERVE_OPENCODE_GO;
+    } else {
+      process.env.OFFICE_EVALS_RESERVE_OPENCODE_GO = previous;
+    }
   }
 });

@@ -80,12 +80,16 @@ export function planner(
   const cap = budget ?? Infinity;
   let total: number | null = 0;
   function fits(usd: number | null) {
-    if (budget === null) return true;
+    if (budget === null) {
+      return true;
+    }
     const amount = price({ budget, spent: 0, factor }, (total ?? 0) * factor, usd);
     return typeof amount === "number";
   }
   function withinBudget(usd: number | null, label: string) {
-    if (fits(usd)) return true;
+    if (fits(usd)) {
+      return true;
+    }
     stops.add(
       `budget_stopped: ${label} blocked; ${usd === null ? "missing price" : `requires $${(usd * factor).toFixed(6)} reserved`}`,
     );
@@ -520,8 +524,9 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
     );
     const best = affordable[0];
     if (!best) {
-      if (eligible.length)
+      if (eligible.length) {
         work.stops.add("budget_stopped: no remaining complete comparison fits the guarded budget");
+      }
       break;
     }
     const { bundle, depth, targets } = best;

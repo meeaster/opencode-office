@@ -12,7 +12,9 @@ test("sweep deletes only marked orphaned homes and servers", () => {
   try {
     const live = temporaryRoot("home", base);
     const roots = [temporaryRoot("home", base), temporaryRoot("server", base)];
-    for (const dir of roots) writeFileSync(join(dir, ".owner-pid"), "2147483647");
+    for (const dir of roots) {
+      writeFileSync(join(dir, ".owner-pid"), "2147483647");
+    }
     const untouched = mkdtempSync(join(base, "eval-home-"));
     sweepOrphans(base);
     expect(roots.map((dir) => existsSync(dir))).toEqual([false, false]);
@@ -124,7 +126,9 @@ if(process.argv[2]==="run"){
           ],
         });
       } finally {
-        if (child.exitCode === null) child.kill();
+        if (child.exitCode === null) {
+          child.kill();
+        }
         await child.exited;
       }
     } finally {
@@ -171,6 +175,8 @@ test("a killed job cannot leave the OpenCode process running", async () => {
     await closed.promise;
   } finally {
     listener.stop(true);
-    if (owner.exitCode === null) owner.kill("SIGKILL");
+    if (owner.exitCode === null) {
+      owner.kill("SIGKILL");
+    }
   }
 });

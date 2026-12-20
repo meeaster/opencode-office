@@ -339,8 +339,9 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
   const get = (path: string) => api(new Request("http://localhost/api/models" + path));
   const rows = async (path: string) => {
     const body = await (await get(path)).json();
-    if (!body || typeof body !== "object" || !("rows" in body) || !Array.isArray(body.rows))
+    if (!body || typeof body !== "object" || !("rows" in body) || !Array.isArray(body.rows)) {
       throw Error("Expected rows");
+    }
     return { rows: body.rows };
   };
   const index = await rows("?role=reviewer&eval=demo");
@@ -368,8 +369,9 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
     !("cell" in profile) ||
     !("evidence" in profile) ||
     !Array.isArray(profile.evidence)
-  )
+  ) {
     throw Error("Expected profile");
+  }
   expect(profile.cell).toMatchObject({
     displayName: "J · high",
     judgeMetrics: { repeatDrift: null, repeatDriftReason: "no repeat votes" },

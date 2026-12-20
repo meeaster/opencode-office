@@ -67,7 +67,9 @@ export function cachedUsage(read = readGo, now = Date.now) {
   let cache: { expires: number; reading: ReturnType<typeof readGo> } | undefined;
   return () => {
     const at = now();
-    if (!cache || at >= cache.expires) cache = { expires: at + 60_000, reading: read() };
+    if (!cache || at >= cache.expires) {
+      cache = { expires: at + 60_000, reading: read() };
+    }
     return cache.reading;
   };
 }

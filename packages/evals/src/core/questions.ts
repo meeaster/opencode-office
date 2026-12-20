@@ -462,7 +462,9 @@ export function evaluateQuestion(
     .sort((a, b) => a.key.localeCompare(b.key));
   function display(key: string) {
     const arm = arms.find((a) => a.key === key);
-    if (arm?.displayName) return arm.displayName;
+    if (arm?.displayName) {
+      return arm.displayName;
+    }
     const variant = catalog.variants.find((v) => matches(q, v) && axis(v, q.compare.by) === key);
     return variant && q.compare.by === "model" ? modelName(variant.model) : key;
   }

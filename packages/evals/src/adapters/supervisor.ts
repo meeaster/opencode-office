@@ -2,7 +2,9 @@
 // Its leader stays alive to kill the whole group even if the job takes SIGKILL.
 const [owner, command, ...args] = process.argv.slice(2);
 function checkOwner() {
-  if (process.ppid !== Number(owner)) process.kill(-process.pid, "SIGKILL");
+  if (process.ppid !== Number(owner)) {
+    process.kill(-process.pid, "SIGKILL");
+  }
 }
 checkOwner();
 const watch = setInterval(checkOwner, 200);

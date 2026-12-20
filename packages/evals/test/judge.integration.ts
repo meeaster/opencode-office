@@ -9,7 +9,9 @@ import type { Snapshot } from "../src/adapters/session-db.ts";
 
 test("real server isolates concurrent tool-free judges, attributes usage and drains failures before cleanup", async () => {
   const binary = process.env.OFFICE_EVALS_OPENCODE_BIN;
-  if (!binary?.startsWith("/")) throw Error("Set OFFICE_EVALS_OPENCODE_BIN to an absolute path");
+  if (!binary?.startsWith("/")) {
+    throw Error("Set OFFICE_EVALS_OPENCODE_BIN to an absolute path");
+  }
   const dir = mkdtempSync(join(tmpdir(), "judge-fixture-"));
   const starts = join(dir, "starts"),
     command = join(dir, "server");

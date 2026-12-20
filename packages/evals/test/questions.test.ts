@@ -406,8 +406,9 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     ["paid/judge"],
   );
   function cli(...args: Array<string>) {
-    if (["run", "grade"].includes(args[0]) && !args.includes("--dry-run"))
+    if (["run", "grade"].includes(args[0]) && !args.includes("--dry-run")) {
       args.push("--budget", "1");
+    }
     return Bun.spawnSync(
       [
         process.execPath,

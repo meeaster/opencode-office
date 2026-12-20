@@ -1,5 +1,6 @@
 import { providerOf } from "./quota.ts";
-import { admission, type Balance } from "./budget.ts";
+import type { Balance } from "./budget.ts";
+import { admission } from "./budget.ts";
 
 export type Kind = "review" | "judge";
 export type Limits = {

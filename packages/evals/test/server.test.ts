@@ -712,8 +712,9 @@ test("session detail distinguishes a captured tool-less judge from pre-capture h
 
 test("private reports bind only to loopback; proxy headers disable decision writes even with local Host", async () => {
   const officeDir = fixture();
-  for (const host of ["0.0.0.0", "::", "192.0.2.1", "example.org"])
+  for (const host of ["0.0.0.0", "::", "192.0.2.1", "example.org"]) {
     expect(() => startEvalServer({ officeDir, host, port: 0 })).toThrow("loopback");
+  }
   let writes = 0;
   const api = createEvalApi({
     listRuns: fail,
@@ -736,8 +737,9 @@ test("private reports bind only to loopback; proxy headers disable decision writ
     "X-Forwarded-Proto",
     "Tailscale-User-Login",
     "Via",
-  ])
+  ]) {
     expect((await post({ [name]: "localhost" })).status).toBe(403);
+  }
   expect((await post({})).status).toBe(201);
   expect(writes).toBe(1);
 });
@@ -752,7 +754,7 @@ test("machine samples need no provider access; room viewers share one Go reading
     () => now,
   );
   await Promise.all([usage(), usage()]);
-  now = 59999;
+  now = 59_999;
   await usage();
   expect(calls).toBe(1);
   now++;

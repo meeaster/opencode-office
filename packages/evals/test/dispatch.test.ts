@@ -170,9 +170,10 @@ test("two $0.30 estimates settling at $0.60 cannot jointly spend $1.20 under a $
       limit.record({ ...summarizeSessionTree([], {}), partial: false, reportedCost: 0.6 });
     },
   };
-  await expect(dispatcher(limit, normal).run([task, task], "judge")).rejects.toBeInstanceOf(
-    BudgetStop,
-  );
+  const stopped = await dispatcher(limit, normal)
+    .run([task, task], "judge")
+    .catch((error: unknown) => error);
+  expect(stopped).toBeInstanceOf(BudgetStop);
   expect(started).toBe(1);
   expect(limit.balance().spent).toBe(0.6);
 });
