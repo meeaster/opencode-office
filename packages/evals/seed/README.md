@@ -62,11 +62,13 @@ Exit 3 means quota exhausted, including a hold detected during planning. Stop an
 owner. Never automatically retry, substitute another model or fall back
 to a paid API. Selecting a model explicitly cannot clear a hold. A judge request can cover several votes.
 Queued requests recheck provider holds and completed work at dispatch.
-Concurrent copies of the same plan are refused with exit 6. A crash can
-leave a PID file under `runs/.locks/`; verify the owner has exited before
-removing its lock. Different plans do not exclude each other.
-Run only one writer per run ID. Start a new
-run after changing inputs. Case and variant definitions and resolved commits
+Only one writer can own a run, even across different approved plans or caps.
+New runs also claim their planned evaluation and cell set before creation.
+A concurrent writer exits 6 and identifies the active plan. The next writer
+automatically reclaims a lock when its owning PID and start time no longer
+match a live process.
+
+Start a new run after changing inputs. Case and variant definitions and resolved commits
 are saved; keep packet files, checks, instructions and skills unchanged between
 attempts. `grade --dry-run` lists pending judges without model calls. Grading skips matching votes across panels. Use a new seed for another round. The process reference is relative to `evals/`;
 `--process-ref` overrides it with a path relative to the current directory.

@@ -19,11 +19,30 @@ function startTicks(pid: number) {
   }
   return ticks;
 }
+export function ownerMarker() {
+  return `${process.pid}:${startTicks(process.pid)}`;
+}
+export function ownerGone(marker: string) {
+  const [owner, ticks] = marker.split(":");
+  const pid = Number(owner);
+  if (!Number.isSafeInteger(pid) || pid < 1 || (ticks !== undefined && !/^\d+$/.test(ticks))) {
+    return false;
+  }
+  try {
+    const current = startTicks(pid);
+    return ticks !== undefined && current !== ticks;
+  } catch (error) {
+    if (Error.isError(error) && "code" in error && error.code === "ENOENT") {
+      return true;
+    }
+    throw error;
+  }
+}
 export function temporaryRoot(kind: "home" | "server" | "workspace", base = temp) {
   mkdirSync(base, { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(base, `eval-${kind}-`));
   try {
-    writeFileSync(join(dir, ".owner-pid"), `${process.pid}:${startTicks(process.pid)}`, {
+    writeFileSync(join(dir, ".owner-pid"), ownerMarker(), {
       flag: "wx",
       mode: 0o600,
     });
@@ -47,20 +66,8 @@ export function sweepOrphans(base = temp) {
       if (!info.isDirectory() || info.uid !== process.getuid?.() || !lstatSync(marker).isFile()) {
         continue;
       }
-      const [owner, ticks] = readFileSync(marker, "utf8").split(":");
-      const pid = Number(owner);
-      if (!Number.isSafeInteger(pid) || pid < 1 || (ticks !== undefined && !/^\d+$/.test(ticks))) {
-        continue;
-      }
-      try {
-        const current = startTicks(pid);
-        if (ticks !== undefined && current !== ticks) {
-          rmSync(dir, { recursive: true, force: true });
-        }
-      } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-          rmSync(dir, { recursive: true, force: true });
-        }
+      if (ownerGone(readFileSync(marker, "utf8"))) {
+        rmSync(dir, { recursive: true, force: true });
       }
     } catch (error) {
       // A sibling may still be marking its root or finishing cleanup.

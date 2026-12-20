@@ -1,6 +1,15 @@
 import type { Limits } from "../core/dispatch.ts";
 import { object } from "../core/parse.ts";
-import { mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { ownerGone, ownerMarker } from "./lifecycle.ts";
+import {
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+  readFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { sha256 } from "../core/identity.ts";
@@ -67,28 +76,75 @@ export function checkPlan(
   return id;
 }
 
-export function claimPlan(root: string, planId: string, runs: Set<string | undefined>) {
+// A directory rename publishes a complete marker and cannot replace a nonempty
+// claim. Competing reclaimers remove only the exact dead owner's marker.
+function claim(dir: string, run: string, planId: string) {
+  const lock = join(dir, run + ".lock");
+  const staging = mkdtempSync(join(dir, ".claim-"));
+  try {
+    writeFileSync(join(staging, `${ownerMarker()}:${planId}`), "", { mode: 0o600 });
+    for (;;) {
+      try {
+        renameSync(staging, lock);
+        return () => {
+          renameSync(lock, staging);
+          rmSync(staging, { recursive: true });
+        };
+      } catch (error) {
+        if (
+          !Error.isError(error) ||
+          !("code" in error) ||
+          (error.code !== "ENOTEMPTY" && error.code !== "EEXIST")
+        ) {
+          throw error;
+        }
+      }
+      let entries;
+      try {
+        entries = readdirSync(lock);
+      } catch (error) {
+        if (Error.isError(error) && "code" in error && error.code === "ENOENT") {
+          continue;
+        }
+        throw error;
+      }
+      if (!entries.length) {
+        continue;
+      }
+      const [marker] = entries;
+      const match = /^(\d+:\d+):([a-f0-9]{64})$/.exec(marker);
+      if (entries.length !== 1 || !match) {
+        throw Error(`Invalid lock for run ${run}`);
+      }
+      const [, owner, active] = match;
+      if (!ownerGone(owner)) {
+        throw new PlanMismatch(
+          `Run ${run} already running under plan ${active}; refusing plan ${planId}.`,
+        );
+      }
+      rmSync(join(lock, marker), { force: true });
+    }
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function claimPlan(root: string, planId: string, runs: ReadonlySet<string>) {
   const dir = join(root, "runs", ".locks");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const owned: Array<string> = [];
+  const owned: Array<() => void> = [];
   function release() {
-    for (const path of owned) {
-      rmSync(path, { force: true });
+    for (const unlock of owned) {
+      unlock();
     }
   }
   try {
     for (const run of runs) {
-      const path = join(dir, `${run ?? "_new"}-${planId}.lock`);
-      writeFileSync(path, String(process.pid), { flag: "wx", mode: 0o600 });
-      owned.push(path);
+      owned.push(claim(dir, run, planId));
     }
   } catch (error) {
     release();
-    if (Error.isError(error) && "code" in error && error.code === "EEXIST") {
-      throw new PlanMismatch(
-        `Plan ${planId} already running or left a lock in runs/.locks. Check the owning PID before recovery.`,
-      );
-    }
     throw error;
   }
   return { [Symbol.dispose]: release };

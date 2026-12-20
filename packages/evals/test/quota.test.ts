@@ -475,7 +475,7 @@ test("a judge that cannot start a session records a failed attempt without charg
   expect(s.attempts()).toMatchObject([{ status: "failed" }]);
 });
 
-test.each(["hold", "completed", "duplicate"])(
+test.each(["hold", "completed", "duplicate", "different caps", "new run"])(
   "approved resume rechecks shared state: %s",
   async (change) => {
     const f = fixture(),
@@ -503,7 +503,13 @@ test.each(["hold", "completed", "duplicate"])(
       ],
       cells: ["one", "two"].map((caseId) => ({ caseId, variantId: "a", rep: 1 })),
     });
-    s.create(spec);
+    const competing = change === "different caps" || change === "new run";
+    if (competing) {
+      spec.cells = spec.cells.slice(0, 1);
+    }
+    if (change !== "new run") {
+      s.create(spec);
+    }
     f.fake("ok");
     const started = Promise.withResolvers<void>(),
       release = Promise.withResolvers<void>();
@@ -547,8 +553,9 @@ test.each(["hold", "completed", "duplicate"])(
         process.execPath,
         join(import.meta.dir, "../src/cli.ts"),
         "run",
-        "--resume",
-        run,
+        ...(change === "new run"
+          ? ["demo", "--variants", "a", "--case", "one"]
+          : ["--resume", run]),
         "--concurrency",
         "1",
         "--budget",
@@ -556,6 +563,11 @@ test.each(["hold", "completed", "duplicate"])(
       ],
       options,
     );
+    const otherArgs =
+      change === "different caps" ? fixtureCommand([...args.slice(0, -3), "2"], options) : args;
+    if (change === "different caps") {
+      expect(otherArgs.at(-1)).not.toBe(args.at(-1));
+    }
     const child = Bun.spawn(
       change === "hold" ? [process.execPath, "--preload", preload, ...args.slice(1)] : args,
       { ...options, stderr: "pipe" },
@@ -585,15 +597,44 @@ test.each(["hold", "completed", "duplicate"])(
         const previous = store(f.root, id("prices")).trials()[0];
         s.saveTrial({ ...spec.cells[1], outcome: previous.outcome }, []);
       } else {
-        const second = Bun.spawnSync(args, { ...options, timeout: 1500 });
+        const target = change === "new run" ? listRuns(f.root).find((r) => r !== "prices") : run;
+        if (!target) {
+          throw Error("Missing run");
+        }
+        const contender =
+          change === "new run"
+            ? fixtureCommand(
+                [
+                  process.execPath,
+                  join(import.meta.dir, "../src/cli.ts"),
+                  "run",
+                  "--resume",
+                  target,
+                  "--budget",
+                  "2",
+                ],
+                options,
+              )
+            : otherArgs;
+        const second = Bun.spawnSync(contender, { ...options, timeout: 1500 });
         expect(second.stderr.toString()).toContain("already running");
         expect(second.exitCode).toBe(6);
+        expect(second.stderr.toString()).toContain(args.at(-1) ?? "missing");
+        expect(second.stderr.toString()).toContain(target);
+        expect(listJobs(f.root).running).toHaveLength(1);
       }
       release.resolve();
       const code = await child.exited;
       expect(code, await child.stderr.text()).toBe(change === "hold" ? 3 : 0);
       if (change === "hold") {
         expect(s.trials()).toEqual([]);
+      } else if (competing) {
+        expect(f.calls()).toEqual(["limited/a#low"]);
+        const jobs = listJobs(f.root);
+        expect(jobs.recent).toHaveLength(1);
+        expect(jobs.recent).toMatchObject([{ planId: args.at(-1), spentUsd: 0.01 }]);
+        expect(jobs.running).toHaveLength(0);
+        expect(store(f.root, jobs.recent[0].runIds[0]).trials()).toHaveLength(1);
       } else {
         expect(f.calls()).toHaveLength(change === "completed" ? 1 : 2);
         expect(s.trials()).toHaveLength(2);

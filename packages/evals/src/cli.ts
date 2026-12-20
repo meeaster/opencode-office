@@ -410,7 +410,18 @@ async function execute(
   if (budget === null) {
     throw Error("Live execution requires --budget");
   }
-  using _claim = claimPlan(root, planId, new Set(batches.map((b) => b.existing)));
+  const planned = batches.map((batch) => ({
+    ...batch,
+    runId: batch.existing ?? id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`),
+  }));
+  const locks = new Set<string>();
+  for (const { runId, existing, spec } of planned) {
+    locks.add(runId);
+    if (!existing) {
+      locks.add("_new-" + sha256(JSON.stringify([spec.eval, spec.cells.map(trialKey).sort()])));
+    }
+  }
+  using _claim = claimPlan(root, planId, locks);
   const limit = spendingLimit(budget);
   sweepOrphans();
   job = startJob(root, action.kind);
@@ -446,8 +457,7 @@ async function execute(
     return;
   }
   const votes: Array<Task> = [];
-  for (const { spec, existing, prices, panels, pending } of batches) {
-    const runId = existing ?? id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`);
+  for (const { runId, spec, existing, prices, panels, pending } of planned) {
     const storage = store(root, runId);
     job?.plan({ runId, eval: spec.eval });
     if (!pending) {

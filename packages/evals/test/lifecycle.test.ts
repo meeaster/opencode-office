@@ -1,3 +1,4 @@
+import { claimPlan } from "../src/adapters/approval.ts";
 import { startFixture } from "./cli.fixture.ts";
 import { jobOutcome } from "../src/core/jobs.ts";
 import { pendingCells } from "../src/core/matrix.ts";
@@ -222,4 +223,26 @@ test("a planned hold outranks failed judges and other stops in any order", () =>
   planned.reverse();
   expect(jobOutcome(mixed).code).toBe(3);
   expect(jobOutcome({ ...mixed, cancelled: true }).code).toBe(130);
+});
+
+test("run claims reclaim dead and reused PIDs without stealing a live owner's lock", () => {
+  const root = mkdtempSync(join(tmpdir(), "claim-"));
+  try {
+    const lock = join(root, "runs/.locks/demo.lock"),
+      runs = new Set(["demo"]);
+    const first = "a".repeat(64),
+      second = "b".repeat(64);
+    for (const owner of ["2147483647:0", `${process.pid}:0`]) {
+      mkdirSync(lock, { recursive: true });
+      writeFileSync(join(lock, `${owner}:${first}`), "");
+      using _current = claimPlan(root, second, runs);
+      expect(() => claimPlan(root, first, new Set(["other", "demo"]))).toThrow(
+        `Run demo already running under plan ${second}`,
+      );
+      using _other = claimPlan(root, first, new Set(["other"]));
+    }
+    expect(existsSync(lock)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
