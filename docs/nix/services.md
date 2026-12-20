@@ -107,6 +107,10 @@ private: reports may contain sensitive material. With defaults, try
 (empty or a prefix like `/results` without trailing slash) and `webDir`
 (an absolute directory, default `<office>/evals/web`) under `office.evals.web`.
 
+Reads accept loopback Host names only by default. Set `office.evals.web.serveHost`
+(or `OFFICE_EVALS_SERVE_HOST` for a manual preview) to one exact DNS hostname
+without a port for read-only Serve access. Decision writes require local access.
+
 Leave the directory absent for API-only operation. The UI returns 503 with
 a build hint. If the directory exists, readiness and `office check` also
 require the served index to match a nonempty `index.html`. An empty folder

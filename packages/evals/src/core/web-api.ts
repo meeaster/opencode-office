@@ -2,7 +2,7 @@ import { filteredJson } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
 import { modelGrid } from "./profiles.ts";
-import { modelIdentity } from "./model-name.ts";
+import { providerName, modelIdentity } from "./model-name.ts";
 import type { JobSession, jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
 import type { QuestionDetail } from "./questions.ts";
@@ -116,6 +116,10 @@ function routes(
     const summaryRows = (jobs: typeof running) =>
       jobs.map((job) => ({
         ...job,
+        backoffs: job.backoffs.map((b) => ({
+          ...b,
+          providerDisplayName: b.provider ? providerName(b.provider) : null,
+        })),
         limits: job.limits
           ? effective(job.limits, job.backoffs, {
               review: job.cells.running,
@@ -232,11 +236,22 @@ function routes(
   return error("Not found", 404);
 }
 
-export function createEvalApi(deps: EvalApiDeps, basePath = "") {
+const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export function createEvalApi(deps: EvalApiDeps, basePath = "", serveHost?: string) {
+  if (serveHost !== undefined && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/i.test(serveHost))
+    throw Error("Expected a Serve hostname without port");
   const prefix = normalizeBasePath(basePath);
   const json = response(deps.encode ?? filteredJson);
   return (request: Request, serveAsset?: (path: string) => Response | Promise<Response>) => {
-    const { pathname, searchParams } = new URL(request.url);
+    const url = new URL(request.url);
+    const authority = request.headers.get("host") ?? url.host;
+    const name = /^(\[::1\]|[a-z0-9.-]+)(?::\d{1,5})?$/i.exec(authority)?.[1].toLowerCase();
+    if (
+      !name ||
+      !(loopback.has(name) || (request.method === "GET" && name === serveHost?.toLowerCase()))
+    )
+      return error("Unrecognized host", 403);
+    const { pathname, searchParams } = url;
     if (prefix && pathname !== prefix && !pathname.startsWith(`${prefix}/`)) {
       return error("Not found", 404);
     }
@@ -246,13 +261,12 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "") {
     }
     const decision = /^\/api\/questions\/([^/]+)\/decisions$/.exec(path);
     if (request.method === "POST" && decision && deps.decide) {
-      const url = new URL(request.url);
       const origin = request.headers.get("origin");
       if (
         [...request.headers.keys()].some((name) =>
           /^(?:forwarded$|x-forwarded-|tailscale-|via$|x-real-ip$)/i.test(name),
         ) ||
-        !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+        !loopback.has(url.hostname) ||
         (origin !== null && origin !== url.origin) ||
         request.headers.get("content-type")?.split(";")[0] !== "application/json"
       ) {

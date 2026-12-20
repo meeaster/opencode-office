@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { id, object, parsePanel, text, yaml, InputError, list } from "../core/parse.ts";
 import type { Id } from "../core/types.ts";
-import { evalCases, questions } from "./questions.ts";
+import { reportCases, questions } from "./questions.ts";
 import { loadRuns, listRuns, definitions } from "./store.ts";
 import { answerKeyVersion } from "../core/blind.ts";
 import { runSummary } from "../core/web-api.ts";
@@ -35,7 +35,12 @@ export function evalCatalog(root: string, target?: Id) {
       config.process === undefined
         ? ["Prepare pinned workspace", "Run OpenCode", "Check output", "Judge blind candidates"]
         : list(config.process, (v) => text(v, "step"));
-    const cases = evalCases(root, key).map((c) => ({
+    const runs = history.filter((r) => r.spec.eval === key);
+    const cases = reportCases(
+      root,
+      key,
+      runs.flatMap((r) => r.spec.cases),
+    ).map((c) => ({
       id: c.id,
       kind: c.expect?.kind ?? null,
       changeKind: c.changeKind ?? null,
@@ -47,7 +52,6 @@ export function evalCatalog(root: string, target?: Id) {
       rubric: c.rubric ?? null,
       checks: c.checks.map((x) => x.id),
     }));
-    const runs = history.filter((r) => r.spec.eval === key);
     const setups = [
       ...new Map(
         runs.flatMap((r) =>

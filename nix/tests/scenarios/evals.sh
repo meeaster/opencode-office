@@ -41,7 +41,7 @@ echo mine >"$root/README.md"
 rm "$root/panels/default.yaml"
 sed -i '2i\  office.opencode.environment = { LD_LIBRARY_PATH = "/fixture/lib"; OPENCODE_CLAUDE_PATH = "/fixture/claude"; OTHER_SETTING = "private"; };' office.nix
 sed -i '2i\  office.evals.reserve.example-plan = "daily"; office.evals.subscriptionProviders = [ "example-plan" "second" ];' office.nix
-sed -i '2i\  office.evals.web = { enable = true; port = 18789; basePath = "/results"; webDir = "/home/dev/office/evals/test site"; };' office.nix
+sed -i '2i\  office.evals.web = { enable = true; port = 18789; serveHost = "viewer.example"; basePath = "/results"; webDir = "/home/dev/office/evals/test site"; };' office.nix
 commit environment-and-web
 activate
 grep -Fx mine "$root/README.md"
@@ -90,3 +90,9 @@ start_web
 curl -fsS http://127.0.0.1:18789/results/ | grep -Fx 'fixture site'
 stop_web
 pass "held evals web unit serves the configured directory under the loopback base path"
+start_web
+"$ready"
+curl -fsS -H 'Host: viewer.example' http://127.0.0.1:18789/results/api/health | jq -e '.ok'
+test "$(curl -sS -H 'Host: other.example' -o /dev/null -w '%{http_code}' http://127.0.0.1:18789/results/api/health)" = 403
+stop_web
+pass "viewer reads accept only loopback and the configured Serve host"

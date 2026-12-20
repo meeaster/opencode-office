@@ -24,6 +24,7 @@ let
       ${../../../packages/evals/src}/cli.ts "$@"
   '';
   serve = pkgs.writeShellScript "office-evals-web-serve" ''
+    ${lib.optionalString (web.serveHost != null) "export OFFICE_EVALS_SERVE_HOST=${lib.escapeShellArg web.serveHost}"}
     exec ${cli}/bin/office-eval serve --host 127.0.0.1 --port ${toString web.port} \
       --web-dir ${lib.escapeShellArg web.webDir} ${lib.optionalString (web.basePath != "") "--base-path ${lib.escapeShellArg web.basePath}"}
   '';
@@ -60,6 +61,11 @@ in {
     web = {
       enable = lib.mkEnableOption "Office evals loopback web service";
       port = lib.mkOption { type = lib.types.ints.between 1 65535; default = 8789; };
+      serveHost = lib.mkOption {
+        type = lib.types.nullOr (lib.types.strMatching "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)*");
+        default = null;
+        description = "Exact additional read-only Serve hostname without port.";
+      };
       basePath = lib.mkOption { type = lib.types.strMatching "(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*"; default = ""; };
       webDir = lib.mkOption { type = lib.types.strMatching "/.+"; default = "${config.office.dir}/evals/web"; };
     };

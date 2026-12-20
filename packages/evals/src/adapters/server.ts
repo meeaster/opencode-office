@@ -153,12 +153,14 @@ function viewerRoot(path: string) {
 }
 export function startEvalServer({
   host = "127.0.0.1",
+  serveHost = process.env.OFFICE_EVALS_SERVE_HOST,
   port = 8789,
   basePath,
   webDir,
   officeDir,
 }: {
   host?: string;
+  serveHost?: string;
   port?: number;
   basePath?: string;
   webDir?: string;
@@ -192,7 +194,7 @@ export function startEvalServer({
   }
   deps.events = eventChannel(root, join(officeDir, "evals"), () => deps.version?.()).connect;
   deps.decide = (key, value) => recordDecision(join(officeDir, "evals"), key, value);
-  const handler = createEvalApi(deps, prefix);
+  const handler = createEvalApi(deps, prefix, serveHost);
   return Bun.serve({
     hostname: host,
     port,

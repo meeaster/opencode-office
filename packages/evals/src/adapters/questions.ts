@@ -6,8 +6,8 @@ import { pricingContext } from "./pricing.ts";
 import type { Question } from "../core/question-schema.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { InputError, parseCase, parseVariant, parsePanel } from "../core/parse.ts";
-import type { Id } from "../core/types.ts";
+import { InputError, yaml, parseCase, parseVariant, parsePanel } from "../core/parse.ts";
+import type { Case, Id } from "../core/types.ts";
 import { parseQuestion } from "../core/question-schema.ts";
 import { evaluateQuestion, matches } from "../core/questions.ts";
 import { quotaReleases, listRuns, loadRuns, definitions, files } from "./store.ts";
@@ -15,6 +15,22 @@ import { quotaReleases, listRuns, loadRuns, definitions, files } from "./store.t
 export function evalCases(root: string, evalId: Id) {
   const dir = join(root, "definitions", evalId);
   return definitions(join(dir, "cases"), parseCase).map((c) => pinCase(join(root, ".."), dir, c));
+}
+// Missing or unpinnable definitions cannot correct a stored revision.
+export function reportCases(root: string, evalId: Id, snapshots: ReadonlyArray<Case>) {
+  const dir = join(root, "definitions", evalId),
+    folder = join(dir, "cases");
+  const saved = new Map(snapshots.map((c) => [c.id, c]));
+  const current = files(folder, ".yaml").flatMap((file) => {
+    try {
+      const task = yaml(readFileSync(join(folder, file), "utf8"), parseCase);
+      return [pinCase(join(root, ".."), dir, task)];
+    } catch {
+      return [];
+    }
+  });
+  for (const task of current) saved.set(task.id, task);
+  return [...saved.values()];
 }
 export function questions(root: string, target?: Id) {
   const folder = join(root, "questions");
@@ -142,5 +158,5 @@ export function reportRun(root: string, runId: Id) {
         : [],
     ),
   );
-  return { ...run, currentCases: evalCases(root, run.spec.eval), references };
+  return { ...run, currentCases: reportCases(root, run.spec.eval, run.spec.cases), references };
 }

@@ -2,10 +2,14 @@
 set -euo pipefail
 
 preview=0
-if [[ $1 == --local-preview ]]; then
+if [[ ${1:-} == --local-preview ]]; then
   [[ ${OFFICE_EVALS_VIEWER_LOCAL_PREVIEW:-0} == 1 && -z ${CI:-}${NIX_BUILD_TOP:-}${NIX_STORE:-}${IN_NIX_SHELL:-}${OFFICE_EVALS_VIEWER_RELEASE:-} ]] || exit 1
   preview=1
   shift
+fi
+if (( $# != 2 )); then
+  echo "Usage: $0 [--local-preview] BUNDLE OUTPUT" >&2
+  exit 2
 fi
 bundle=$1
 out=$2

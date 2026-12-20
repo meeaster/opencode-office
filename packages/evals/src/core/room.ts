@@ -1,3 +1,4 @@
+import { providerName } from "./model-name.ts";
 export type WindowReading = {
   provider: "opencode-go" | "claude-agent" | "openai";
   window: "5h" | "weekly" | "monthly";
@@ -168,6 +169,7 @@ export function headroom(
       const reason = windows.length ? null : "No current usage signal";
       return {
         provider,
+        displayName: providerName(provider),
         reserve: reservePolicy(provider),
         windows: windows.length ? windows : null,
         reason,

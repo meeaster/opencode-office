@@ -1,3 +1,4 @@
+import { providerName } from "./model-name.ts";
 import { providerOf } from "./quota.ts";
 import type { Balance } from "./budget.ts";
 import { admission } from "./budget.ts";
@@ -112,6 +113,7 @@ export function effective(
       Object.entries(limits.byProvider).map(([p, configured]) => [
         p,
         {
+          displayName: providerName(p),
           configured,
           current: current(p),
           running: all.filter((v) => providerOf(v.model) === p).length,

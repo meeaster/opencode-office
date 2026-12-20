@@ -550,6 +550,14 @@ test("eval details link default panel, answer key, setup coverage and history", 
       runs: [{ eval: "demo", runId: "first" }],
     });
     expect((await get("/unknown")).status).toBe(404);
+    atomic(
+      join(base, "definitions/demo/cases/one.yaml"),
+      "id: one\nprompt: changed\nworkspace: [{repo: missing, ref: HEAD}]",
+    );
+    for (const path of ["runs", "runs/first", "evals", "evals/demo"]) {
+      expect((await fetch(new URL("/api/" + path, server.url))).status).toBe(200);
+    }
+    expect(await (await get("/demo")).json()).toMatchObject({ cases: [{ prompt: "hello" }] });
   } finally {
     await server.stop(true);
   }
@@ -718,6 +726,22 @@ test("session detail distinguishes a captured tool-less judge from pre-capture h
 
 test("private reports bind only to loopback; proxy headers disable decision writes even with local Host", async () => {
   const officeDir = fixture();
+  const server = startEvalServer({ officeDir, port: 0, serveHost: "viewer.example" });
+  try {
+    for (const [host, status] of [
+      ["hostile.example", 403],
+      ["viewer.example.attacker.test", 403],
+      ["viewer.example:443", 200],
+      ["localhost", 200],
+      ["[::1]:80", 200],
+    ] as const) {
+      expect(
+        (await fetch(new URL("/api/health", server.url), { headers: { Host: host } })).status,
+      ).toBe(status);
+    }
+  } finally {
+    await server.stop(true);
+  }
   for (const host of ["0.0.0.0", "::", "192.0.2.1", "example.org"]) {
     expect(() => startEvalServer({ officeDir, host, port: 0 })).toThrow("loopback");
   }
