@@ -513,7 +513,7 @@ movement between jobs cannot train estimates. Concurrent owner use within
 a job can be indistinguishable. After three usable jobs, use the largest
 observed per-unit delta including one percentage point for rounding.
 
-`OFFICE_EVALS_ROOM_LIMIT` defaults to 70. Plans project consumption across
+`OFFICE_EVALS_ROOM_LIMIT` sets the flat ceiling (default 70). Plans project consumption across
 requests. At dispatch check each available window, refreshing Go and
 using the latest session signals. Allow one point per request during
 cold start. Go dispatch requires a reading; providers with no session
@@ -532,3 +532,12 @@ An invalid pair response is charged and its key reported on stderr. It
 contributes no evidence. The job finishes with failure after processing
 independent requests; quota, reserve and budget stops still halt dispatch.
 There is no automatic retry.
+
+D16: Per window, `rule` is `pace` for weekly (7 days) and monthly (previous
+UTC calendar month, clamped to month end), `flat` for 5h or unknown reset.
+`ceilingPercent` is the elapsed percentage for pace, and `availablePercent`
+is the positive remainder above current use. `nextFitsAt` is epoch ms for
+a one-point request; each fit also supplies it for its estimated unit.
+Now means it fits; null means no forecast in this window. A flat window
+may list its reset. Forecasts assume unchanged use. Plans and job
+`lastEvent` identify pace, flat or quota stops.

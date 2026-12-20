@@ -2,7 +2,7 @@ export type WindowReading = {
   provider: "opencode-go" | "claude-agent" | "openai";
   window: "5h" | "weekly" | "monthly";
   usedPercent: number;
-  resetsAt: number;
+  resetsAt: number | null;
   observedAt: number;
   source: "go.usage" | "native.rateLimit" | "codex.rate_limits" | "x-codex";
 };
@@ -23,6 +23,45 @@ export function ceiling() {
     throw Error("Expected OFFICE_EVALS_ROOM_LIMIT in (0,100]");
   }
   return value;
+}
+const day = 86_400_000;
+function previousMonth(reset: number) {
+  const start = new Date(reset);
+  const date = start.getUTCDate();
+  start.setUTCDate(1);
+  start.setUTCMonth(start.getUTCMonth() - 1);
+  const last = new Date(reset);
+  last.setUTCDate(0);
+  start.setUTCDate(Math.min(date, last.getUTCDate()));
+  return start.getTime();
+}
+export function allowance(w: WindowReading, now: number, points: number, limit = ceiling()) {
+  const reset = w.resetsAt;
+  const start =
+    reset === null || w.window === "5h"
+      ? null
+      : w.window === "weekly"
+        ? reset - 7 * day
+        : previousMonth(reset);
+  const ceilingPercent =
+    start === null || reset === null
+      ? limit
+      : Math.min(100, Math.max(0, (100 * (now - start)) / (reset - start)));
+  const availablePercent = Math.max(0, ceilingPercent - w.usedPercent);
+  const required = w.usedPercent + points;
+  const nextFitsAt =
+    required <= ceilingPercent
+      ? now
+      : reset === null
+        ? null
+        : start === null
+          ? points <= limit
+            ? reset
+            : null
+          : required < 100
+            ? Math.ceil(start + ((reset - start) * required) / 100)
+            : null;
+  return { rule: start === null ? "flat" : "pace", ceilingPercent, availablePercent, nextFitsAt };
 }
 export function deltas(samples: Array<Sample>) {
   return samples.flatMap((s, i) =>
@@ -50,7 +89,7 @@ export function deltas(samples: Array<Sample>) {
         prior.usedPercent !== start.usedPercent;
       const status = !start
         ? "insufficient"
-        : start.resetsAt !== end.resetsAt || start.resetsAt <= s.endedAt
+        : start.resetsAt === null || start.resetsAt !== end.resetsAt || start.resetsAt <= s.endedAt
           ? "reset"
           : overlap ||
               outside ||
@@ -81,9 +120,10 @@ export function headroom(
   const providers = ["opencode-go", "claude-agent", "openai", "google-ai-plan"].map((provider) => {
     const windows = readings
       .values()
-      .filter((w) => w.provider === provider && w.resetsAt > now)
+      .filter((w) => w.provider === provider && (w.resetsAt === null || w.resetsAt > now))
       .map((w) => {
-        const availablePercent = Math.max(0, limit - w.usedPercent);
+        const info = allowance(w, now, 1, limit);
+        const { availablePercent } = info;
         const fits = models
           .values()
           .filter((m) => m.model.startsWith(provider + "/"))
@@ -105,11 +145,12 @@ export function headroom(
               jobs: rates.length,
               status: percentPerUnit ? "estimated" : "insufficient",
               percentPerUnit,
+              nextFitsAt: allowance(w, now, percentPerUnit ?? 1, limit).nextFitsAt,
               count: percentPerUnit ? Math.floor(availablePercent / percentPerUnit) : null,
             };
           })
           .toArray();
-        return { ...w, remainingPercent: 100 - w.usedPercent, availablePercent, fits };
+        return { ...w, ...info, remainingPercent: 100 - w.usedPercent, availablePercent, fits };
       })
       .toArray();
     const reason = windows.length
@@ -150,8 +191,8 @@ export function admission(room: Room) {
         const used =
           (next.get(key) ?? w.usedPercent) +
           (rate === null || rate === undefined ? 1 : rate * count);
-        if (used > room.limit) {
-          return `${model} ${w.window}: ${w.usedPercent}% used, projected ${used.toFixed(2)}% exceeds ${room.limit}%`;
+        if (used > w.ceilingPercent) {
+          return `${w.rule}: ${model} ${w.window}: ${w.usedPercent}% used, projected ${used.toFixed(2)}% exceeds ${w.ceilingPercent.toFixed(2)}%, nextFitsAt=${allowance(w, Date.now(), used - w.usedPercent, room.limit).nextFitsAt}`;
         }
         next.set(key, used);
       }

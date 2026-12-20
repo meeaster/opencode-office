@@ -732,10 +732,14 @@ async function main() {
     concurrency,
   );
 }
+let reserveReason: string | undefined;
 try {
   await main();
 } catch (error) {
   process.stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
+  if (ReserveStop.is(error) && Error.isError(error)) {
+    reserveReason = error.message;
+  }
   process.exitCode = ReserveStop.is(error) ? 5 : BudgetStop.is(error) ? 4 : 1;
 } finally {
   for (const [provider, model] of limits.stops) {
@@ -747,6 +751,7 @@ try {
   for (const stop of plannedStops ?? []) {
     process.stderr.write(stop + "\n");
     if (job && !process.exitCode && stop.startsWith("reserve_stopped")) {
+      reserveReason = stop.slice("reserve_stopped: ".length);
       process.exitCode = 5;
     }
   }
@@ -766,5 +771,6 @@ try {
           : process.exitCode
             ? "failed"
             : "completed",
+    limits.stops.size ? "quota" : reserveReason,
   );
 }

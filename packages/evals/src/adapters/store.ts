@@ -275,9 +275,9 @@ export function startJob(root: string, kind: Job["kind"]) {
       publish({ work });
       return (result: WorkEnd, metrics?: SessionTreeMetrics) => publish({ work, result, metrics });
     },
-    end(end: JobEnd) {
+    end(end: JobEnd, reason?: string) {
       clearInterval(timer);
-      publish({ end });
+      publish({ end, reason });
     },
   };
 }

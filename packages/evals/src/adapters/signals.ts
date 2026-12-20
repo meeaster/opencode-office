@@ -14,12 +14,7 @@ export function goWindows(body: unknown, observedAt: number) {
     }
     const v = object(usage[name]);
     const resetsAt = typeof v.resetsAt === "string" ? Date.parse(v.resetsAt) : Number.NaN;
-    if (
-      typeof v.percent !== "number" ||
-      v.percent < 0 ||
-      v.percent > 100 ||
-      !Number.isFinite(resetsAt)
-    ) {
+    if (typeof v.percent !== "number" || v.percent < 0 || v.percent > 100) {
       return [];
     }
     return [
@@ -27,7 +22,7 @@ export function goWindows(body: unknown, observedAt: number) {
         provider: "opencode-go",
         window: name === "rolling" ? "5h" : name,
         usedPercent: v.status === "rate-limited" ? 100 : v.percent,
-        resetsAt,
+        resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
         observedAt,
         source: "go.usage",
       },
@@ -91,13 +86,13 @@ export function claudeWindows(path: string, session: string): Array<WindowReadin
           const v = object(windows[name] ?? {});
           const used =
             info.status === "rejected" && info.rateLimitType === name ? 1 : v.utilization;
-          const reset = v.resetsAt ?? info.resetsAt;
-          if (typeof used === "number" && used >= 0 && used <= 1 && typeof reset === "number") {
+          const reset = v.resetsAt ?? (info.rateLimitType === name ? info.resetsAt : null);
+          if (typeof used === "number" && used >= 0 && used <= 1) {
             readings.push({
               provider: "claude-agent",
               window,
               usedPercent: Math.round(used * 10_000) / 100,
-              resetsAt: reset * 1000,
+              resetsAt: typeof reset === "number" ? reset * 1000 : null,
               observedAt: row.at,
               source: "native.rateLimit",
             });
@@ -119,8 +114,8 @@ import {Plugin} from "@opencode/plugin";
 import {appendFileSync} from "node:fs";
 export default Plugin.define({id:"eval-room",async setup(ctx){
  function capture(source,used,minutes,reset){
- if(used==null||reset==null||!Number.isFinite(+used)||+used<0||+used>100||![300,10080].includes(+minutes)||!Number.isFinite(+reset)||+reset<=0)return;
- appendFileSync(process.env.HOME+"/codex-room", JSON.stringify({source,usedPercent:+used,window:+minutes===300?"5h":"weekly",resetsAt:+reset*1000,observedAt:Date.now()})+"\n",{mode:0o600});
+ if(used==null||!Number.isFinite(+used)||+used<0||+used>100||![300,10080].includes(+minutes))return;
+ appendFileSync(process.env.HOME+"/codex-room", JSON.stringify({source,usedPercent:+used,window:+minutes===300?"5h":"weekly",resetsAt:Number.isFinite(+reset)&&+reset>0?+reset*1000:null,observedAt:Date.now()})+"\n",{mode:0o600});
  }
  await ctx.session.hook("http.response",async ({response})=>{
  try{for(const k of ["primary","secondary"]){
@@ -152,7 +147,7 @@ export function parseWindow(value: unknown): WindowReading {
     typeof usedPercent !== "number" ||
     usedPercent < 0 ||
     usedPercent > 100 ||
-    typeof resetsAt !== "number" ||
+    (resetsAt !== null && typeof resetsAt !== "number") ||
     typeof observedAt !== "number" ||
     (source !== "x-codex" &&
       source !== "codex.rate_limits" &&

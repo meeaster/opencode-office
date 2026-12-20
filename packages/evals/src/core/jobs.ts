@@ -55,7 +55,7 @@ export type Work = CellWork | VoteWork;
 type Change =
   | { plan: JobPlan }
   | { work: Work; result?: WorkEnd; metrics?: SessionTreeMetrics }
-  | { end: JobEnd };
+  | { end: JobEnd; reason?: string };
 export function progress(job: Job, now: number, change?: Change): Job {
   const next = { ...job, heartbeatAt: now };
   if (!change) {
@@ -81,7 +81,7 @@ export function progress(job: Job, now: number, change?: Change): Job {
       lastEvent:
         change.end === "completed" && job.lastEvent !== "Planning"
           ? job.lastEvent
-          : `${change.end}: ${job.lastEvent}`,
+          : `${change.end}: ${change.reason ?? job.lastEvent}`,
     };
   }
   const { work, result, metrics } = change;

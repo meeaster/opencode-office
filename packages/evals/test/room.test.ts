@@ -1,4 +1,4 @@
-import { headroom, admission, deltas } from "../src/core/room.ts";
+import { allowance, headroom, admission, deltas } from "../src/core/room.ts";
 import type { Sample, WindowReading } from "../src/core/room.ts";
 import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -99,7 +99,7 @@ test("learning excludes rounded, reset, mixed and outside movement; conservative
   ).toBeNull();
   jobs.push(sample(5, 8, 9));
   const report = headroom(
-    [window(60, 60), { ...window(69, 60), window: "weekly" }],
+    [window(60, 60), { ...window(69, 60), window: "weekly", resetsAt: null }],
     jobs,
     [item],
     61,
@@ -109,10 +109,35 @@ test("learning excludes rounded, reset, mixed and outside movement; conservative
   expect(check([item])).toBeNull();
   expect(check([item])).toContain("weekly");
   const reset = sample(6, 9, 1);
-  reset.after[0].resetsAt += 1000;
+  reset.after[0].resetsAt = 2000;
   expect(deltas([reset])[0].status).toBe("reset");
   const mixed = sample(7, 1, 2);
   mixed.work.push({ ...item, role: "review" });
   expect(deltas([mixed])[0].status).toBe("insufficient");
   expect(headroom([window(68, 60)], jobs, [item], 1001).providers[0].windows).toBeNull();
+});
+
+test("pace lines grant elapsed share, handle calendar boundaries, and forecast the next point", () => {
+  const day = 86_400_000,
+    reset = Date.UTC(2026, 2, 1);
+  const weekly = { ...window(86, 0), window: "weekly" as const, resetsAt: reset };
+  expect(allowance(weekly, reset - day, 1).ceilingPercent).toBeCloseTo(85.714);
+  expect(allowance(weekly, reset - day, 1).nextFitsAt).toBe(reset - 7 * day * 0.13);
+  expect(allowance(weekly, reset - 7 * day, 1)).toMatchObject({
+    ceilingPercent: 0,
+    availablePercent: 0,
+    rule: "pace",
+  });
+  expect(allowance({ ...weekly, window: "monthly" }, reset - 14 * day, 1).ceilingPercent).toBe(50);
+  expect(allowance({ ...weekly, resetsAt: null }, reset - day, 1)).toMatchObject({
+    rule: "flat",
+    ceilingPercent: 70,
+    nextFitsAt: null,
+  });
+  expect(allowance({ ...weekly, window: "5h" }, reset - day, 1).nextFitsAt).toBe(reset);
+  expect(
+    admission(headroom([weekly], [], [], reset - day))([
+      { model: "opencode-go/a", role: "vote", count: 1 },
+    ]),
+  ).toContain("pace");
 });
