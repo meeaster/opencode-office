@@ -212,8 +212,12 @@ export function qualityEvidence(
     const winner =
       result.winner === "arm" ? rule.arm : result.winner === "against" ? rule.against : null;
     const met = q.compare.by === "model" ? !!winner : winner === rule.arm;
+    const veto =
+      result.arm.seriousFalseAlarms && q.compare.by !== "model"
+        ? " Improvement vetoed by meaningful or critical false alarms."
+        : "";
     const detail = result.total
-      ? `${display(rule.arm)} ${result.arm.wins}/${result.total}, ${display(rule.against)} ${result.against.wins}/${result.total}, none ${result.none}; meaningful/critical false alarms ${result.arm.seriousFalseAlarms}/${result.against.seriousFalseAlarms}.`
+      ? `${display(rule.arm)} ${result.arm.wins}/${result.total} (${((100 * result.arm.wins) / result.total).toFixed(1)}%), ${display(rule.against)} ${result.against.wins}/${result.total}, no preference ${result.none}; meaningful/critical false alarms ${result.arm.seriousFalseAlarms}/${result.against.seriousFalseAlarms}.${veto}`
       : "No pair votes.";
     const rating = {
       id: rule.id,

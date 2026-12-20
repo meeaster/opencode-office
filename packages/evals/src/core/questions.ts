@@ -479,6 +479,7 @@ export function evaluateQuestion(
     })
     .sort((a, b) => a.key.localeCompare(b.key));
   function display(key: string) {
+    if (q.quality && q.compare.by === "skill" && key === "none") return "No skill";
     const arm = arms.find((a) => a.key === key);
     if (arm?.displayName) {
       return arm.displayName;
@@ -849,6 +850,13 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
   return [
     `# ${d.question.title} — ${d.state}`,
     `Confidence: ${d.confidence.value}/100 · ${d.confidence.limitedBy.criterionId} (${d.confidence.limitedBy.factor})`,
+    ...(d.quality
+      ? [
+          d.question.compare.by === "model"
+            ? "Confidence measures how often resampling preserves each matchup winner or lack of one, capped by coverage."
+            : "Confidence measures how often resampling gives the same answer about clearing the improvement bar, capped by coverage. A stable miss does not establish that the baseline is better.",
+        ]
+      : []),
     d.question.decision,
     d.question.body,
     "",

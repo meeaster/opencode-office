@@ -672,6 +672,9 @@ test("blind preference, not cost or score, settles each model with paired confid
   const bad = evaluateQuestion(q, [{ ...r, pairs: records }], catalog);
   expect(bad.criteria.map((c) => c.result)).toEqual(["not_met", "met"]);
   expect(bad.quality?.groups[0].arm.seriousFalseAlarms).toBe(1);
+  expect(bad.quality?.groups[0].state).toBe("Didn't meet the improvement bar");
+  expect(bad.criteria[0].detail).toContain("100.0%");
+  expect(bad.criteria[0].detail).toContain("vetoed");
   expect(bad.confidence.value).toBeLessThan(100);
   records[0].answerKeyVersion = "stale";
   const partial = evaluateQuestion(q, [{ ...r, pairs: records }], catalog);

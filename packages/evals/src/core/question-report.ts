@@ -109,6 +109,7 @@ export function votesByJudge(pairs: Pairs) {
     };
   });
 }
+const failedBar = "Didn't meet the improvement bar";
 export function preferenceReport(
   q: Question,
   quality: Quality,
@@ -167,7 +168,9 @@ export function preferenceReport(
         ? `Too early · ${lean ? `leaning ${lean}` : "no lean"}`
         : best
           ? (lean ?? "No clear winner")
-          : answer(g.rating);
+          : g.rating.result === "not_met"
+            ? failedBar
+            : answer(g.rating);
     return {
       ...g,
       title,
@@ -205,7 +208,7 @@ export function preferenceReport(
   const no = groups.length - yes - early;
   const settled = [
     [yes, "Yes"],
-    [no, "No"],
+    [no, failedBar],
     [early, "Too early"],
   ].filter(([n]) => n);
   const state = groups.every((g) => g.state === groups[0].state)
@@ -219,10 +222,15 @@ export function preferenceReport(
     }
     return a.total >= b.total ? a : b;
   });
-  const side = strongest.winner === strongest.againstKey ? strongest.against : strongest.arm;
+  const side =
+    strongest.rating.result === "not_met"
+      ? strongest.arm
+      : strongest.winner === strongest.againstKey
+        ? strongest.against
+        : strongest.arm;
   const model = skill ? strongest.title : strongest.title.split(" · ")[0];
   const headline = strongest.total
-    ? `${model} · ${side.label}: ${side.wins} of ${strongest.total} votes`
+    ? `${model} · ${side.label}: ${side.wins} of ${strongest.total} votes${strongest.rating.result === "not_met" && side.seriousFalseAlarms ? " · vetoed by meaningful or critical false alarms" : ""}`
     : "No judge votes yet";
   return { state, headline, missing, quality: qualityReport };
 }

@@ -365,6 +365,10 @@ unmatched key stops the entire plan before dispatch (exit 1 during preview, exit
 Counts by level are judge annotations. Resample cases, repetitions and
 judge clusters 1,000 times; `interval95` is the preference share percentile
 interval. Confidence is the smaller of verdict stability and coverage.
+For skill and effort, stability counts how often the challenger stays on
+the same side of the improvement rule. “Didn't meet the improvement bar”
+can be stable even when the baseline has no clear advantage. For model
+matchups stability tracks the winner or lack of one.
 Only pairs with the available eligible panel count toward minimum coverage.
 Cost, time and usage are context. Missing provider window measurements
 have null share and an explicit reason.
