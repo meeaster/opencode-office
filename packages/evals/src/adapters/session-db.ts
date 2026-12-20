@@ -1,3 +1,4 @@
+import type { Footprint } from "./machine.ts";
 import { Database } from "bun:sqlite";
 import { list, object } from "../core/parse.ts";
 import { pricingContext } from "./pricing.ts";
@@ -218,7 +219,9 @@ function readSnapshot(
   });
   return { sessions: details, metrics: summarizeSessionTree(all, pricing, subscriptions) };
 }
-export type Snapshot = NonNullable<ReturnType<typeof snapshot>>;
+export type Snapshot = NonNullable<ReturnType<typeof snapshot>> & {
+  footprint?: Footprint;
+};
 export function metrics(path: string, session: string, rates?: Pricing) {
   return snapshot(path, session, "completed", 0, rates)?.metrics ?? summarizeSessionTree([], {});
 }

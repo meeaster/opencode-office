@@ -1,20 +1,24 @@
+import type { Backoff, Footprint, Peaks } from "../adapters/machine.ts";
 import type { RangeS } from "./timing.ts";
 import type { Snapshot } from "../adapters/session-db.ts";
 import type { SessionTreeMetrics, Id } from "./types.ts";
 
 export type WorkEnd = "completed" | "failed" | "quota_exhausted";
-export type JobEnd = WorkEnd | "budget_stopped" | "reserve_stopped";
+export type JobEnd = WorkEnd | "cancelled" | "budget_stopped" | "reserve_stopped";
 type Identity = { model: string; displayName: string; duration: RangeS | null; basis: string };
 type CellWork = Identity & { case: Id; variant: Id; startedAt: number };
 type VoteWork = Identity & { case: Id; judge: Id; startedAt: number };
 type Progress<T> = { planned: number; done: number; running: Array<T> };
 export type JobSession = Omit<Snapshot["sessions"][number], "tools"> & {
+  footprint: Footprint | null;
   tools: Snapshot["sessions"][number]["tools"] | null;
   case: Id;
   role: string;
   observedAt: number;
 };
 export type Job = {
+  machinePeaks: Peaks | null;
+  backoffs: Array<Backoff>;
   sessions: Array<JobSession>;
   elapsedS: number;
   finish: RangeS | null;
@@ -42,6 +46,8 @@ export type Job = {
 export function newJob(kind: Job["kind"], jobId: string, pid: number, now: number): Job {
   return {
     kind,
+    machinePeaks: null,
+    backoffs: [],
     sessions: [],
     elapsedS: 0,
     finish: null,

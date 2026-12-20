@@ -633,10 +633,20 @@ test("session detail distinguishes a captured tool-less judge from pre-capture h
     finish.observe(snapshot(path, "ses_j", "running", 0, {})!);
     expect(await detail()).toMatchObject({ role: "judge", tools: [], metrics: { toolCalls: 0 } });
     const final = snapshot(path, "ses_j", "completed", 1, {})!;
-    finish.observe(final);
+    const footprint = { peakRssBytes: 1_000_000, diskBytes: 250_000, cpuSeconds: 1.5 };
+    finish.observe({ ...final, footprint });
     finish("completed", final.metrics);
-    job.end("completed");
-    expect(await detail()).toMatchObject({ status: "completed", tools: [] });
+    job.end("cancelled");
+    expect(await detail()).toMatchObject({ status: "completed", tools: [], footprint });
+    expect(listJobs(root).recent[0]).toMatchObject({
+      state: "cancelled",
+      machinePeaks: { samples: 2 },
+    });
+    const room = await fetch(new URL("/api/room", server.url));
+    expect(await room.json()).toMatchObject({
+      machine: { fits: [{ model: "p/m", kind: "judge", samples: 1, footprint }] },
+    });
+
     const [stored] = listJobs(root).recent;
     stored.sessions[0].tools = null;
     atomic(join(root, "runs/.jobs", job.jobId + ".json"), JSON.stringify(stored));

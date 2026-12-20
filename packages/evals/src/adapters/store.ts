@@ -6,6 +6,8 @@ import type { GradePlan } from "../core/types.ts";
 import { pairKey, parsePair } from "../core/pairs.ts";
 import type { PairRecord } from "../core/pairs.ts";
 import { modelIdentity } from "../core/model-name.ts";
+import type { Backoff } from "./machine.ts";
+import { sampler, peaks } from "./machine.ts";
 import { staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
 import type { Job, JobEnd, JobPlan, WorkEnd } from "../core/jobs.ts";
 import { gradeKey } from "../core/blind.ts";
@@ -270,6 +272,13 @@ function parseSession(value: unknown): Job["sessions"][number] {
     c = object(s.context),
     a = object(s.subagents);
   return {
+    footprint: s.footprint
+      ? {
+          peakRssBytes: nonnegative(object(s.footprint).peakRssBytes),
+          diskBytes: nonnegative(object(s.footprint).diskBytes),
+          cpuSeconds: nonnegative(object(s.footprint).cpuSeconds),
+        }
+      : null,
     sessionId: text(s.sessionId, "session"),
     parentId: str(s.parentId),
     rootId: text(s.rootId, "root"),
@@ -318,6 +327,7 @@ function parseJob(value: unknown): Job {
       state !== "quota_exhausted" &&
       state !== "budget_stopped" &&
       state !== "reserve_stopped" &&
+      state !== "cancelled" &&
       state !== "failed") ||
     typeof j.pid !== "number" ||
     !Number.isSafeInteger(j.pid) ||
@@ -326,6 +336,28 @@ function parseJob(value: unknown): Job {
     throw Error("Invalid job");
   }
   return {
+    machinePeaks: j.machinePeaks
+      ? {
+          samples: nonnegative(object(j.machinePeaks).samples),
+          load1: nonnegative(object(j.machinePeaks).load1),
+          minAvailableMemoryBytes: nonnegative(object(j.machinePeaks).minAvailableMemoryBytes),
+          minTempFreeBytes: nonnegative(object(j.machinePeaks).minTempFreeBytes),
+          minWorktreeFreeBytes: nonnegative(object(j.machinePeaks).minWorktreeFreeBytes),
+          memoryUsedBytes: nonnegative(object(j.machinePeaks).memoryUsedBytes),
+          tempUsedBytes: nonnegative(object(j.machinePeaks).tempUsedBytes),
+          worktreeUsedBytes: nonnegative(object(j.machinePeaks).worktreeUsedBytes),
+          cpuPercent: nullable(object(j.machinePeaks).cpuPercent),
+        }
+      : null,
+    backoffs: list(j.backoffs ?? [], (v) => {
+      const b = object(v);
+      return {
+        at: nonnegative(b.at),
+        provider: str(b.provider),
+        reason: text(b.reason, "backoff"),
+        limit: nullable(b.limit),
+      };
+    }),
     jobId: id(j.jobId),
     elapsedS: nonnegative(j.elapsedS),
     overrun: j.overrun === true,
@@ -374,6 +406,14 @@ export function listJobs(root: string, now = Date.now()) {
 }
 export function startJob(root: string, kind: Job["kind"]) {
   let current = newJob(kind, crypto.randomUUID(), process.pid, Date.now());
+  const sample = sampler(),
+    first = sample();
+  current.machinePeaks = peaks(first, first);
+  function measure() {
+    const s = sample();
+    current.machinePeaks = peaks(first, s, current.machinePeaks);
+    return s.pressure;
+  }
   const path = join(jobDir(root), current.jobId + ".json");
   function publish(change?: Parameters<typeof progress>[2]) {
     current = progress(current, Date.now(), change);
@@ -387,9 +427,17 @@ export function startJob(root: string, kind: Job["kind"]) {
       Object.assign(current, forecast(queue, now, (now - current.startedAt) / 1000));
     }
   }
-  const timer = setInterval(() => publish(), 2000);
+  const timer = setInterval(() => {
+    measure();
+    publish();
+  }, 2000);
   return {
     jobId: current.jobId,
+    pressure: () => sample().pressure,
+    backoff: (b: Backoff) => {
+      current.backoffs.push(b);
+      publish();
+    },
     schedule(items: Array<TimedItem>) {
       queue = items;
       update();
@@ -431,6 +479,7 @@ export function startJob(root: string, kind: Job["kind"]) {
             const observedAt = Date.now();
             const sessions = data.sessions.map((s) => ({
               ...s,
+              footprint: s.parentId ? null : (data.footprint ?? null),
               case: item.case,
               role: s.parentId ? "subagent" : "judge" in item ? "judge" : "review",
               model: s.model ?? (s.parentId ? null : item.model),
@@ -440,13 +489,16 @@ export function startJob(root: string, kind: Job["kind"]) {
               ...current.sessions.filter((s) => s.rootId !== sessions[0].rootId),
               ...sessions,
             ];
-            publish();
+            if (!data.footprint || sessions[0].status !== "running") {
+              publish();
+            }
           },
         },
       );
     },
     end(end: JobEnd, reason?: string) {
       clearInterval(timer);
+      measure();
       publish({ end, reason });
     },
   };

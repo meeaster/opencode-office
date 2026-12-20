@@ -655,3 +655,16 @@ useful and supported. Length or thoroughness alone earns nothing. Judges
 reward more real defects caught, fewer false alarms and clearer actionable
 fixes. Prior votes retain their prompt hashes and still satisfy the same
 draw when the evidence, answer key, rubric and process reference match.
+
+### Machine room
+On Linux, /api/room includes machine CPU, load, available RAM and free
+space under /tmp/opencode and /tmp/opencode/evals. Both paths can share
+a filesystem. Jobs expose machinePeaks (host-wide maxima and growth in
+used bytes since start) and backoffs. A cancelled job retains finished
+votes. Root session footprint includes sampled peak process-tree RSS,
+CPU seconds and peak allocated bytes in the isolated home and workspace.
+Two-second samples can miss short processes and bursts. Children share
+the root footprint. Historical measurements may be null. Machine fits
+divide available memory and disk above the floors by the largest observed
+footprint per kind and model in running and recent jobs, bounded by the
+provider limit. Treat this as a capacity estimate.

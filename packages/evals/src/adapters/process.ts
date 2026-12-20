@@ -7,9 +7,11 @@ export async function execute(
   seconds: number,
   input = "",
   shouldInterrupt?: (stream: "stdout" | "stderr", chunk: string) => boolean,
+  track?: (pid: number) => () => void,
 ) {
   const start = performance.now();
   const child = spawn(command, args, { cwd, env, detached: true, stdio: "pipe" });
+  const release = child.pid ? track?.(child.pid) : undefined;
   let stdout = "",
     stderr = "",
     timedOut = false;
@@ -55,6 +57,7 @@ export async function execute(
     });
     return { wallMs: Math.round(performance.now() - start), stdout, stderr, timedOut, exitCode };
   } finally {
+    release?.();
     clearTimeout(timer);
     clearTimeout(escalation);
   }

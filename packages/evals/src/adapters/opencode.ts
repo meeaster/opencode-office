@@ -2,6 +2,7 @@ import type { Snapshot } from "./session-db.ts";
 import { installHook, captureWindows } from "./signals.ts";
 import { providerOf } from "../core/quota.ts";
 import { object } from "../core/parse.ts";
+import { monitor } from "./machine.ts";
 import { Database } from "bun:sqlite";
 import {
   cpSync,
@@ -466,6 +467,7 @@ export async function invoke(
       configLimit && configLimit.context
         ? { model: v.model.split("#")[0], limit: configLimit.context }
         : undefined;
+    const footprint = { peakRssBytes: 0, cpuSeconds: 0, diskBytes: 0 };
     function sample(status: string) {
       if (!sessionId && home) {
         sessionId = isolatedRoot(env.OPENCODE_DB || "");
@@ -482,8 +484,8 @@ export async function invoke(
         custom,
       );
       if (data) {
-        last = data;
-        observe?.(data);
+        last = { ...data, footprint: footprint.peakRssBytes ? { ...footprint } : undefined };
+        observe?.(last);
       } else if (last && status !== "running") {
         last.metrics.partial = true;
         last.metrics.partialReasons.push("Final snapshot unavailable");
@@ -523,16 +525,25 @@ export async function invoke(
       }
       return !!message;
     }
-    const result = await execute(command, args, cwd, env, seconds, prompt, (source, chunk) => {
-      if (source === "stderr") {
-        const text = diagnostics + chunk;
-        diagnostics = text.slice(-256);
-        return detect(source, text);
-      }
-      const lines = (pending + chunk).split("\n");
-      pending = lines.pop() ?? "";
-      return lines.some((line) => detect(source, line));
-    });
+    const result = await execute(
+      command,
+      args,
+      cwd,
+      env,
+      seconds,
+      prompt,
+      (source, chunk) => {
+        if (source === "stderr") {
+          const text = diagnostics + chunk;
+          diagnostics = text.slice(-256);
+          return detect(source, text);
+        }
+        const lines = (pending + chunk).split("\n");
+        pending = lines.pop() ?? "";
+        return lines.some((line) => detect(source, line));
+      },
+      observe ? (pid) => monitor(pid, home ? [home, cwd] : [cwd], footprint) : undefined,
+    );
     if (pending) {
       detect("stdout", pending);
     }

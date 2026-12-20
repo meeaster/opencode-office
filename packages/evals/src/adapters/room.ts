@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { readGo, savedSignals, parseWindow } from "./signals.ts";
-import { atomic, files, listRuns, loadRuns } from "./store.ts";
+import { fits, sampler } from "./machine.ts";
+import { listJobs, atomic, files, listRuns, loadRuns } from "./store.ts";
 import { reservePolicy, headroom, admission, ReserveStop } from "../core/room.ts";
 import type { Sample, Workload, WindowReading } from "../core/room.ts";
 import type { RunSnapshot } from "../core/audit.ts";
@@ -64,9 +65,13 @@ function known(runs: ReadonlyArray<RunSnapshot>, samples: Array<Sample>) {
 async function snapshot(root: string) {
   return [...(await readGo()), ...savedSignals(root)];
 }
+const machineSample = sampler();
 export async function roomReport(root: string, runs = loadRuns(root, listRuns(root))) {
   const samples = history(root);
-  return headroom(await snapshot(root), samples, known(runs, samples), Date.now());
+  const room = headroom(await snapshot(root), samples, known(runs, samples), Date.now());
+  const s = machineSample(),
+    jobs = listJobs(root);
+  return { ...room, machine: { ...s, fits: fits(s, [...jobs.running, ...jobs.recent]) } };
 }
 export async function trackRoom(root: string, runs: ReadonlyArray<RunSnapshot>, jobId?: string) {
   const samples = history(root),
