@@ -67,7 +67,19 @@ struct Case {
     checks: Vec<String>,
     rubric: Option<Rubric>,
     #[serde(rename = "answerKeyVersion")]
-    answer_key_version: String,
+    answer_key_version: Option<String>,
+    expect: Option<Key>,
+}
+#[derive(Deserialize)]
+struct Key {
+    kind: CaseKind,
+    provisional: bool,
+    defects: Vec<Finding>,
+    acceptable: Vec<Finding>,
+}
+#[derive(Deserialize)]
+struct Finding {
+    description: String,
 }
 #[derive(Deserialize)]
 struct Rubric {
@@ -265,7 +277,12 @@ impl Case {
             ))
     }
     fn version(&self) -> String {
-        self.answer_key_version.chars().take(7).collect()
+        self.answer_key_version
+            .as_deref()
+            .unwrap_or_default()
+            .chars()
+            .take(7)
+            .collect()
     }
 }
 impl Definition {
@@ -471,6 +488,33 @@ impl Definition {
                     s,
                     dark,
                 ));
+            if let Some(key) = &k.expect {
+                let mut lines = vec![];
+                if key.kind == CaseKind::Clean {
+                    lines.push(
+                        if key.provisional {
+                            "Clean · provisional"
+                        } else {
+                            "Clean"
+                        }
+                        .to_owned(),
+                    );
+                }
+                for (i, d) in key.defects.iter().enumerate() {
+                    lines.push(format!("{}. {}", i + 1, d.description));
+                }
+                for d in &key.acceptable {
+                    lines.push(format!("Acceptable: {}", d.description));
+                }
+                page = page.child(fold(
+                    "Answer key",
+                    &k.version(),
+                    &lines.join("\n\n"),
+                    1,
+                    s,
+                    dark,
+                ));
+            }
             let mut checks = k.checks.clone();
             if let Some(r) = &k.rubric {
                 checks.extend(r.criteria.clone());

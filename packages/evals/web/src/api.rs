@@ -20,6 +20,7 @@ pub struct Run {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Report {
+    trials: Vec<crate::review::Trial>,
     available_panels: Vec<String>,
     variants: Vec<Variant>,
     summary: Run,
@@ -135,6 +136,7 @@ pub struct Column {
     costs: Option<Costs>,
 }
 pub struct Results {
+    pub trials: Vec<crate::review::Trial>,
     pub columns: Vec<Column>,
     pub means: Vec<Option<f64>>,
     pub cells: Vec<Vec<Option<f64>>>,
@@ -201,6 +203,7 @@ impl Report {
         Page::Run(
             self.summary,
             Results {
+                trials: self.trials,
                 columns,
                 means,
                 cells,
@@ -365,6 +368,7 @@ pub enum Page {
     Machine(crate::machine::Machine),
     Eval(crate::evals::Definition),
     Run(Run, Results),
+    Review(crate::review::Review),
     Models(crate::models::Index, Option<Audit>, Vec<Summary>),
     Profile(crate::models::Profile, Option<Audit>),
 }
@@ -437,6 +441,16 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
             Ok(Page::Matchup(answer(id).await?, group.into()))
         }
         Some(("question", id)) => answer(id).await.map(Page::Question),
+        Some(("review", path)) => {
+            let (run, key) = path.split_once('/').ok_or("Unknown review")?;
+            get(&format!(
+                "./api/runs/{}/trials/{}",
+                js_sys::encode_uri_component(run),
+                js_sys::encode_uri_component(key)
+            ))
+            .await
+            .map(Page::Review)
+        }
         Some(("run", id)) => {
             let url = format!("./api/runs/{}", js_sys::encode_uri_component(id));
             if matches!(panel, "" | "all") {
@@ -511,7 +525,7 @@ fn report_uses_filtered_costs_and_planned_order_with_missing_scores() {
             {"variant":"b","displayName":"Example 2 · low"}],
             "cost":cost,"cases":["one"],"variants":["a","b"],
             "completedTrials":1,"totalTrials":2,"totalCells":2,"coveredCells":1},
-        "availablePanels":["p"],"selectedPanel":"p",
+        "trials":[],"availablePanels":["p"],"selectedPanel":"p",
         "variants":[{"variant":"b","meanScore":7.25,"checks":0,"passed":0,
             "costs":{"subject":other,"judge":cost,"total":cost,"byPanel":[{"panel":"p","judge":other,"total":other}]}}],
         "cases":[{"caseId":"one","scores":[{"variant":"b","meanScore":7.5}]}]

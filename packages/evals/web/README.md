@@ -4,7 +4,7 @@ This mobile Rune client reads the same origin as `office-eval serve`. The bundle
 contains no evaluation data. **Questions** groups reviewer reports by area. Read each answer, confidence
 and summary together. Tap a report for model comparisons and measured prices.
 Open **What counts as a win?** for the current rule and archived rules with their recorded outcomes.
-**Cases and source runs** links to the underlying reviews and case checks. Calibration questions and judge profiles expose only aggregate results. Reference bindings, labels, case answer keys and raw run records stay outside HTTP responses.
+Expand a review pair to read either review. **Case and source runs** opens the case, its ordinary answer key and source runs. Each run lists checks and expandable judge grades. [Reference records and holdout keys remain private](../seed/FORMATS.md#evidence-visible-in-the-viewer).
 
 **Evals** lists the definitions. Open an eval for its process and cases, then
 tap a step or case to inspect the task, checks and grading. **Coverage** shows
@@ -246,3 +246,18 @@ shared watchers and timer.
   second WASM request. Disconnect the server to check retry behavior.
 
 The viewer directory must be disjoint from `evals/references/` and `evals/audits/`. The server checks resolved roots and asset paths, including compressed assets.
+
+### Check the evidence trail on a phone
+
+Use a completed ordinary review in a judged pair, with an answer key outside
+the holdout. Check both themes at 320 and 375 CSS pixels.
+
+1. Expand **Answer key** on the case. Compare the description or clean
+   expectation and provisional status with the case definition.
+2. Open the run. Match a check result and the judge names, efforts and scores
+   to the trial. Expand a grade and compare its reason, findings and false
+   alarms. Historical grades must remain readable when the mean is empty.
+3. Open **Read review**. Match the first and last paragraphs with the filtered
+   trial response. Check wrapping and fenced code. Return to the matchup,
+   expand the pair and open both reviews. Verify the case and setup on each
+   side and compare the text with the corresponding run.

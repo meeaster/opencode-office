@@ -7,6 +7,7 @@ mod jobs;
 mod machine;
 mod models;
 mod quality;
+mod review;
 mod room;
 mod session;
 mod table;
@@ -438,6 +439,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             | "report"
             | "matchup"
             | "run"
+            | "review"
             | "job"
             | "model"
             | "eval"
@@ -459,7 +461,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             } else {
                 "models"
             }
-        } else if matches!(section, "eval" | "case" | "run") {
+        } else if matches!(section, "eval" | "case" | "run" | "review") {
             "evals"
         } else {
             "questions"
@@ -645,6 +647,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 page
             }
             Some(Page::Eval(item)) => item.view(page, s, w, dark),
+            Some(Page::Review(r)) => r.view(page, dark),
             Some(Page::Run(run, results)) => {
                 page = page
                     .child(
@@ -666,7 +669,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .pt(4.)
                         .pb(8.),
                     );
-                scores(page, run, results, s, w, dark)
+                review::trials(
+                    scores(page, run, results, s, w, dark),
+                    run,
+                    &results.trials,
+                    s,
+                    dark,
+                )
             }
             None if s.busy => page.child(label("Loading…", 15., 500., c.text_base).pt(22.)),
             None => page,

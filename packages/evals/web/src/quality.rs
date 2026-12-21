@@ -1078,13 +1078,22 @@ pub fn evidence(mut page: El, a: &Answer, path: &str, s: &State, w: f32, dark: b
             )
             .child(rule(dark));
         if open {
+            for (side, key) in [(&g.arm, &p.left), (&g.against, &p.right)] {
+                page = page.child(crate::evals::entry(
+                    &format!("Read review · {}", side.label),
+                    format!("review/{key}"),
+                    "",
+                    "",
+                    dark,
+                ));
+            }
             for v in &p.votes {
                 if let Some(j) = g.by_judge.iter().find(|j| j.vote_ids.contains(&v.vote_id)) {
                     page = vote(page, g, p, v, &j.display_name, s, dark);
                 }
             }
             page = page.child(crate::evals::entry(
-                "Reviews and answer key",
+                "Case and source runs",
                 format!("evidence/{}/{}", a.question.id, p.case_id),
                 "",
                 "",
