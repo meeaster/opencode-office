@@ -503,7 +503,7 @@ test("a crashed job is marked lost only after the grace period; reading doesn't 
     child.kill("SIGKILL");
     await child.exited;
     expect(listJobs(root, job.heartbeatAt + 60_001).recent).toMatchObject([
-      { state: "failed", reason: "worker_lost", endedAt: null },
+      { state: "failed", reason: "worker_lost", endedAt: null, elapsedS: null },
     ]);
     expect(listJobs(root, job.heartbeatAt + 60_000).running).toEqual([
       { ...job, elapsedS: (job.heartbeatAt + 60_000 - job.startedAt) / 1000 },

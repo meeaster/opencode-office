@@ -101,7 +101,7 @@ averages CPU seconds across measured process trees, counting each shared
 judge server once. The group starts closed
 even on finished jobs, and keeps its state while the job refreshes.
 
-Finished jobs show the outcome and elapsed time from their recorded start
+Finished jobs show the outcome and server-reported elapsed time from their recorded start
 and end, or an unknown duration when the end is missing. Tap **Concurrency limits**
 for their last recorded limits. While a job runs and a forecast is available,
 the solid bar tracks elapsed time. The shaded

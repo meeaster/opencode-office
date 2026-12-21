@@ -107,7 +107,7 @@ export function peaks(first: Sample, s: Sample, p?: Peaks | null): Peaks {
     worktreeUsedBytes: first.worktreeFreeBytes - minWorktreeFreeBytes,
   };
 }
-export function fits(s: Sample, jobs: Array<Job>) {
+export function fits(s: Sample, jobs: Array<Pick<Job, "sessions" | "backoffs">>) {
   const samples = jobs.flatMap((j) =>
     j.sessions.flatMap((v) =>
       v.model &&

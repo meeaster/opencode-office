@@ -55,7 +55,7 @@ struct Job {
     sessions: Vec<crate::session::Session>,
     machine_peaks: Option<crate::machine::Peaks>,
     backoffs: Vec<crate::machine::Backoff>,
-    elapsed_s: f64,
+    elapsed_s: Option<f64>,
     finish: Option<Finish>,
     overrun: bool,
     basis: Vec<String>,
@@ -149,12 +149,10 @@ struct Finish {
 impl Job {
     fn timer(&self, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
-        let elapsed = if self.active() {
-            self.elapsed_s
-                .max((js_sys::Date::now() - self.started_at as f64) / 1000.)
-        } else {
-            self.elapsed_s
-        };
+        let elapsed = self
+            .elapsed_s
+            .unwrap_or_default()
+            .max((js_sys::Date::now() - self.started_at as f64) / 1000.);
         let over = self.overrun || self.finish.as_ref().is_some_and(|f| elapsed > f.high);
         let color = if over { c.warning.fg } else { self.tone(dark) };
         let mut track = el().w(w).h(8.).radius(3.).fill(c.border_weak);
@@ -272,12 +270,10 @@ impl Job {
     }
 
     fn duration(&self) -> String {
-        self.ended_at
-            .filter(|end| *end >= self.started_at)
-            .map_or_else(
-                || "Duration unknown".into(),
-                |end| elapsed(self.started_at, end),
-            )
+        self.elapsed_s.map_or_else(
+            || "Duration unknown".into(),
+            |seconds| elapsed(0, (seconds * 1000.).round() as u64),
+        )
     }
     fn strip(&self, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;

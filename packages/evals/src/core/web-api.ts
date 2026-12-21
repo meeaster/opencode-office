@@ -153,7 +153,7 @@ function routes(
   }
   if (path === "/api/jobs") {
     const { running, recent } = deps.jobs?.() ?? { running: [], recent: [] };
-    const summaryRows = (jobs: typeof running) =>
+    const summaryRows = (jobs: typeof running | typeof recent) =>
       jobs.map((job) => ({
         ...job,
         backoffs: job.backoffs.map((b) => ({
