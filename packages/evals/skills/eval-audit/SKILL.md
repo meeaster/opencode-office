@@ -26,7 +26,11 @@ regrades. Follow `eval-run` for each authorized increment.
    blocked settlement or reproducible error capable of changing the answer also
    qualifies. Reject cosmetic changes and speculative harm. Require recurrence
    across two runs or distinct cases, or a reproducible structural defect.
-3. **Commission independent audits.** Give fresh auditors from different model
+3. **Commission independent audits.** Read `evals/audits/roster.yaml` for
+   the auditors, citation checker and challenger. Confirm the approved
+   models and efforts before dispatch. The challenger must be a different
+   model from every auditor, even across efforts. Record actual participants.
+   Give fresh auditors from different model
    families the same pack and thresholds. Keep their findings separate until
    submitted. Cover judge models, panels and sessions (tools, errors, bias,
    disagreement), reviewer sessions and runs (efficiency, missed and unsupported

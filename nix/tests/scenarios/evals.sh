@@ -22,7 +22,7 @@ skills=$(jq -er .opencodeConfig "$MANIFEST")/skills
 test -s "$skills/eval-audit/SKILL.md"
 test -s "$skills/eval-mine/SKILL.md"
 test -s "$skills/eval-run/SKILL.md"
-for file in .gitignore README.md FORMATS.md models/README.md process-references/default.md panels/default.yaml; do
+for file in .gitignore README.md FORMATS.md models/README.md process-references/default.md panels/default.yaml audits/roster.yaml; do
   test -f "$root/$file"
 done
 office check
@@ -88,6 +88,7 @@ echo 'fixture site' >"$root/test site/index.html"
 start_web
 "$ready" || { cat "$HOME/evals-web.log"; fail "evals web readiness"; }
 curl -fsS http://127.0.0.1:18789/results/ | grep -Fx 'fixture site'
+curl -fsS http://127.0.0.1:18789/results/api/audits | jq -e '.audits == [] and (.roster | map(.role)) == ["auditor","auditor","auditor","checker","challenger"]'
 stop_web
 pass "held evals web unit serves the configured directory under the loopback base path"
 start_web
