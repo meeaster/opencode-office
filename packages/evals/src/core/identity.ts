@@ -12,7 +12,13 @@ export function caseOrder<T extends string>(evalId: string, ids: Iterable<T>) {
 }
 
 export function caseRevision(c: Case) {
-  return sha256(JSON.stringify([c.id, c.prompt, c.workspace, c.source, c.packets]));
+  const inputs = [c.id, c.prompt, c.workspace, c.source, c.packets];
+  // Checks assess a saved patch, so correcting one doesn't change what was asked of the builder.
+  return sha256(
+    JSON.stringify(
+      c.build ? [...inputs, c.build.image, c.build.dependencies, c.build.limits] : inputs,
+    ),
+  );
 }
 
 export function reviewDigest({ output, diff }: { output: string; diff?: string }) {

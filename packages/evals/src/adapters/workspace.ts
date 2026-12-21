@@ -79,6 +79,10 @@ export function pinCase(office: string, definitionDir: string, c: Case): Case {
       ...p,
       sha256: packetDigest(packet(join(definitionDir, "packets"), p.from)),
     })),
+    build: c.build && {
+      ...c.build,
+      checksSha256: packetDigest(packet(join(definitionDir, "checks"), c.id)),
+    },
     workspace: c.workspace.map(({ repo, ref }) => ({
       repo,
       ref: /^[a-f0-9]{40}$/.test(ref)

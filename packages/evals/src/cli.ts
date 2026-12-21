@@ -55,6 +55,10 @@ import { capture, invoke, resolveLaunch, validateEnvironment } from "./adapters/
 import { runChecks } from "./adapters/checks.ts";
 import { judgeExecutor } from "./adapters/judge-executor.ts";
 import { grade, pendingGrades } from "./adapters/judges.ts";
+import { buildLaunch, buildRunner, isBuild, validateBuild } from "./adapters/builds.ts";
+import type { BuildCase, BuildRunner } from "./adapters/builds.ts";
+import { checksRevision } from "./core/builds.ts";
+import type { BuildRecord } from "./core/builds.ts";
 
 function diagnostic(value: string) {
   process.stderr.write(redact(value));
@@ -71,6 +75,8 @@ office-eval run --resume <run-id> [--case id] [--variants id,...] [--concurrency
 office-eval grade --pairwise --question id,... [--panel name] [--case id] [--variants id,...] [--seed N] [--allow-peak-price] [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run | --plan ID]
 office-eval grade --listwise --question id [--case id] [--judges provider/model#effort,...] [--seed N] [--bootstrap-usd USD] [--budget USD] [--dry-run | --plan ID]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
+office-eval check <experiment> --case id (--patch FILE | --unmodified)
+office-eval check <run-id> [--case id] (rerun the current checks on saved builds; no model requests)
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <experiment>] [--runs <id1,id2,...>] [--format md|json]
 office-eval audits list | show ID [--format md|json]
@@ -165,6 +171,7 @@ async function run(
   fresh: boolean,
   launches: ReadonlyMap<Variant, Launch>,
   dispatch: ReturnType<typeof dispatcher>,
+  builder: BuildRunner,
 ) {
   const { cases, variants, cells, timeout } = spec;
   print(`Run ${runId}: ${cells.length} pending`);
@@ -193,41 +200,65 @@ async function run(
         let outcome: TrialOutcome;
         let usage: TrialOutcome["metrics"];
         let checks: Array<Check> = [];
+        let built: { task: BuildCase; build: BuildRecord } | undefined;
         try {
-          const w = workspace(office, definitionDir, runId, "cell", c);
-          try {
-            const result = await invoke(
-              office,
-              w.dir,
-              variant,
-              c.prompt,
-              timeout,
-              limits.block,
-              finish?.observe,
-              dispatch.halve,
-              lifetime?.signal,
-              launches.get(variant),
-            );
-            usage = result.metrics;
-            outcome = capture(result, (body) => storage.artifact(key, "output", body));
-            if (outcome.status === "completed") {
-              const diff = w.diff();
-              if (diff) {
-                outcome.diffPath = storage.artifact(key, "diff", diff);
-              }
-              checks = await runChecks(
-                c.checks,
-                key,
-                w.dir,
-                storage.path(outcome.outputPath),
-                join(definitionDir, "checks"),
-                lifetime?.signal,
-              );
+          if (isBuild(c)) {
+            const launch = launches.get(variant);
+            if (!launch) {
+              throw Error("Missing build launch");
             }
-          } finally {
-            w.cleanup();
+            const result = await builder.build(
+              definitionDir,
+              c,
+              variant,
+              launch,
+              key,
+              storage,
+              limits.block,
+              dispatch.halve,
+              finish?.observe,
+            );
+            outcome = result.outcome;
+            built = { task: c, build: result.build };
+          } else {
+            const w = workspace(office, definitionDir, runId, "cell", c);
+            try {
+              const result = await invoke(
+                office,
+                w.dir,
+                variant,
+                c.prompt,
+                timeout,
+                limits.block,
+                finish?.observe,
+                dispatch.halve,
+                lifetime?.signal,
+                launches.get(variant),
+              );
+              usage = result.metrics;
+              outcome = capture(result, (body) => storage.artifact(key, "output", body));
+              if (outcome.status === "completed") {
+                const diff = w.diff();
+                if (diff) {
+                  outcome.diffPath = storage.artifact(key, "diff", diff);
+                }
+                checks = await runChecks(
+                  c.checks,
+                  key,
+                  w.dir,
+                  storage.path(outcome.outputPath),
+                  join(definitionDir, "checks"),
+                  lifetime?.signal,
+                );
+              }
+            } finally {
+              w.cleanup();
+            }
           }
-        } catch {
+        } catch (error) {
+          if (isBuild(c)) {
+            diagnostic(`${key}: ${error instanceof Error ? error.message : String(error)}\n`);
+          }
           outcome = {
             status: "failed",
             exitCode: null,
@@ -240,11 +271,17 @@ async function run(
             reason: lifetime?.signal.aborted ? "interrupted" : "runner_error",
           };
         }
-        if (lifetime?.signal.aborted && outcome.status === "completed") {
+        if (lifetime?.signal.aborted && outcome.status === "completed" && !built) {
           outcome = { ...outcome, status: "failed", reason: "interrupted", exitCode: null };
           checks = [];
         }
         storage.saveTrial({ ...cell, outcome }, checks);
+        // The paid work is already on record, so an interrupted check never repeats a build.
+        if (built && outcome.status !== "quota_exhausted" && !lifetime?.signal.aborted) {
+          const saved = await builder.checkSaved(definitionDir, built.task, built.build, storage);
+          const passed = saved.checks.filter((v) => v.status === "passed").length;
+          print(`${key}: ${passed} of ${saved.checks.length} checks passed`);
+        }
         finish?.(
           outcome.status === "timed_out"
             ? "failed"
@@ -402,7 +439,12 @@ async function execute(
   for (const { spec } of batches) {
     for (const variant of spec.variants) {
       if (spec.cells.some((c) => c.variantId === variant.id) && !reviews.has(variant)) {
-        reviews.set(variant, resolveLaunch(office, variant.model, variant.environment));
+        reviews.set(
+          variant,
+          spec.cases.some(isBuild)
+            ? buildLaunch(office, variant)
+            : resolveLaunch(office, variant.model, variant.environment),
+        );
       }
     }
   }
@@ -498,6 +540,7 @@ async function execute(
   }
   const limit = spendingLimit(budget);
   sweepOrphans();
+  await using builder = buildRunner(office, lifetime?.signal);
   job = startJob(root, action.kind);
   job.plan({ planId });
   await using executor = judgeExecutor(office, {
@@ -551,7 +594,7 @@ async function execute(
       if (!existing) {
         storage.create(spec);
       }
-      await run(storage, runId, spec, limit, prices, !existing, reviews, dispatch);
+      await run(storage, runId, spec, limit, prices, !existing, reviews, dispatch, builder);
       if (executor.cancelled || limits.stops.size || process.exitCode) {
         return;
       }
@@ -697,6 +740,47 @@ function questionBatches(
     };
   });
 }
+async function checkBuilds(target: Id, o: { case?: string; patch?: string; unmodified?: boolean }) {
+  const only = o.case === undefined ? undefined : id(o.case);
+  await using runner = buildRunner(office, lifetime?.signal);
+  const tasks = (evalId: Id) =>
+    evalCases(root, evalId).filter((c) => (!only || c.id === only) && isBuild(c));
+  let passed: boolean;
+  if (o.patch !== undefined || o.unmodified) {
+    if (!only || (o.patch !== undefined && o.unmodified)) {
+      throw Error("Expected --case and either --patch or --unmodified");
+    }
+    const c = tasks(target).find(isBuild);
+    if (!c) {
+      throw Error("Unknown build case");
+    }
+    const result = await runner.check(
+      evalDir(target),
+      c,
+      o.patch === undefined ? null : readFileSync(o.patch),
+    );
+    print(JSON.stringify({ checksRevision: checksRevision(c.build), ...result }, null, 2));
+    passed = result.checks.every((v) => !v.essential || v.status === "passed");
+  } else {
+    const storage = store(root, target);
+    const current = tasks(storage.spec().eval).filter(isBuild);
+    const results = [];
+    for (const { build } of storage.builds()) {
+      const c = current.find((c) => caseRevision(c) === build.inputs.caseRevision);
+      if (c && !lifetime?.signal.aborted) {
+        results.push(await runner.checkSaved(evalDir(storage.spec().eval), c, build, storage));
+      }
+    }
+    if (!results.length) {
+      throw Error("No saved builds match the current cases");
+    }
+    print(JSON.stringify(results, null, 2));
+    passed = results.every((r) => r.checks.every((v) => !v.essential || v.status === "passed"));
+  }
+  if (!passed) {
+    process.exitCode = 1;
+  }
+}
 async function main() {
   const {
     positionals: [command, target, ...rest],
@@ -720,6 +804,8 @@ async function main() {
       plan: { type: "string" },
       budget: { type: "string" },
       "bootstrap-usd": { type: "string" },
+      patch: { type: "string" },
+      unmodified: { type: "boolean" },
       question: { type: "string" },
       variants: { type: "string" },
       eval: { type: "string" },
@@ -764,6 +850,7 @@ async function main() {
       : o.pairwise
         ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run plan"
         : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
+    check: "case patch unmodified",
     report: "panel format promote",
     audit: "eval runs format",
     audits: "input format",
@@ -785,6 +872,7 @@ async function main() {
       command === "audit" ||
       command === "report" ||
       command === "validate" ||
+      command === "check" ||
       command === "grade" ||
       command === "run"
     ) ||
@@ -944,12 +1032,16 @@ async function main() {
     print(body);
     return;
   }
+  if (command === "check") {
+    lifetime = jobLifetime();
+    await checkBuilds(id(target), o);
+    return;
+  }
   const dry = !!o["dry-run"];
   const timeout = positive(
     Number(o.timeout ?? process.env.OFFICE_EVALS_DEFAULT_TIMEOUT ?? 600),
     "timeout",
   );
-  const concurrency = positive(Number(o.concurrency ?? reviewLimit()), "concurrency");
   const reps = o.reps === undefined ? undefined : positive(Number(o.reps), "reps");
   const caseId = o.case === undefined ? undefined : id(o.case);
   const selected = o.variants?.split(",").map(id);
@@ -960,6 +1052,17 @@ async function main() {
         judges: judges.map((model, i) => ({ id: `judge-${i + 1}`, model })),
       })
     : undefined;
+  const requested = o.concurrency ?? process.env.OFFICE_EVALS_REVIEW_CONCURRENCY;
+  const buildRun =
+    command === "run" &&
+    (o.resume
+      ? store(root, id(o.resume)).spec().cases
+      : target
+        ? evalCases(root, id(target))
+        : []
+    ).some(isBuild);
+  // Builds are heavy. Run them one at a time unless asked otherwise.
+  const concurrency = positive(Number(requested ?? (buildRun ? 1 : reviewLimit())), "concurrency");
   const evals =
     command === "run" && !o.resume
       ? questionInputs(
@@ -1315,6 +1418,9 @@ async function main() {
       throw Error("Expected integer seed");
     }
     const cases = evalCases(root, spec.eval);
+    if (spec.cases.some(isBuild)) {
+      throw Error("Feature builds are compared as patches; ordinary review grading does not apply");
+    }
     const pending = work.requests(
       spec.eval,
       cases,
@@ -1390,6 +1496,12 @@ async function main() {
   if (command === "validate") {
     for (const v of spec.variants) {
       validateEnvironment(office, v.environment);
+      if (spec.cases.some(isBuild)) {
+        buildLaunch(office, v);
+      }
+    }
+    for (const c of spec.cases.filter(isBuild)) {
+      await validateBuild(evalDir(spec.eval), c);
     }
     if (o.panel !== undefined) {
       panel(o.panel);

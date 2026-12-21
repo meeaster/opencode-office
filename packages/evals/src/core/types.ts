@@ -34,6 +34,22 @@ export type Case = {
   packets: Array<{ from: string; to: string; sha256?: string }>;
   checks: Array<{ id: Id; command: string; timeoutSeconds?: number }>;
   rubric?: Rubric;
+  build?: BuildSpec;
+};
+// A case that asks for a patch, built and checked in separate containers.
+export type BuildSpec = {
+  image: string;
+  dependencies?: { archive: string; sha256: string };
+  limits: { timeoutSeconds: number; memoryMiB: number; cpus: number };
+  checks: Array<{
+    id: Id;
+    behavior: string;
+    essential: boolean;
+    tests: number;
+    command: string;
+    timeoutSeconds: number;
+  }>;
+  checksSha256?: string;
 };
 export type Environment =
   | { kind: "personal" }

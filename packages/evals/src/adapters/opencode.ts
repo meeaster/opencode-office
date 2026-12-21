@@ -140,6 +140,14 @@ function providerAuth(provider: string) {
     }
   }
 }
+// A build container gets a sign-in that works for one trial. Without the refresh
+// token it cannot rotate the login the owner is using.
+function shortLived(value: Record<string, Json>, expires: Json | undefined, neededMs: number) {
+  if (typeof expires !== "number" || expires < Date.now() + neededMs) {
+    throw Error("The sign-in expires before this build could finish. Refresh it, then retry");
+  }
+  return value;
+}
 // In 2.6 standalone runs resolve the model before Claude's asynchronous catalog probe finishes.
 function seedClaudeModels(path: string) {
   if (!existsSync(hostDb)) {
@@ -206,13 +214,26 @@ function choices(value: Json, allowed: Array<string>) {
 }
 
 // Model settings, headers and bodies can contain credentials even inside one model.
-function modelDefinition(model: Record<string, Json>) {
+function modelDefinition(provider: string, model: Record<string, Json>) {
   const limit = fields(model.limit);
   const capabilities = fields(model.capabilities);
   const reasoning = fields(capabilities.reasoning);
   const modalities = ["text", "audio", "image", "video", "pdf"];
   const summaries = fields(model.settings).thinkingSummaries;
+  // A literal Claude version missing from the cached model list has no effort levels without these.
+  const efforts =
+    provider === "claude-agent" && Array.isArray(model.variants)
+      ? model.variants.flatMap((v) => {
+          const { id, settings } = fields(v);
+          return typeof id === "string" &&
+            ["low", "medium", "high", "xhigh", "max"].includes(id) &&
+            fields(settings).effort === id
+            ? [{ id, settings: { effort: id } }]
+            : [];
+        })
+      : [];
   return {
+    variants: efforts.length ? efforts : undefined,
     name: label(model.name),
     family: label(model.family),
     modelID: label(model.modelID),
@@ -284,7 +305,7 @@ function customModel(provider: string, model: string) {
           package: packageName(entry.package),
           api: endpoint(entry.api),
           settings: baseURL ? { baseURL } : undefined,
-          models: { [model]: modelDefinition(object(models[model])) },
+          models: { [model]: modelDefinition(provider, object(models[model])) },
         },
       },
     };
@@ -317,6 +338,7 @@ async function isolated(
   cwd: string,
   seconds: number,
   stop?: AbortSignal,
+  shortLivedMs?: number,
 ): Promise<NodeJS.ProcessEnv> {
   const dir = join(home, "config/opencode");
   const provider = providerOf(modelRef);
@@ -357,6 +379,9 @@ async function isolated(
   } catch {
     throw Error(`Could not provision credentials for ${provider}`);
   }
+  if (shortLivedMs !== undefined && auth?.type === "oauth") {
+    auth = shortLived({ ...auth, refresh: "" }, auth.expires, shortLivedMs);
+  }
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
@@ -383,11 +408,17 @@ async function isolated(
     const source = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
     const target = join(home, ".claude");
     mkdirSync(target, { mode: 0o700 });
-    const credentials = readFileSync(join(source, ".credentials.json"), "utf8");
+    let credentials = readFileSync(join(source, ".credentials.json"), "utf8");
     try {
       protectCredentials(JSON.parse(credentials));
     } catch {
       protect(credentials.trim());
+    }
+    if (shortLivedMs !== undefined) {
+      const { refreshToken, ...login } = object(object(JSON.parse(credentials)).claudeAiOauth);
+      credentials = JSON.stringify({
+        claudeAiOauth: shortLived(login, login.expiresAt, shortLivedMs),
+      });
     }
     writeFileSync(join(target, ".credentials.json"), credentials, { mode: 0o600, flag: "wx" });
     // External subscription methods require the standalone login flow.
@@ -530,6 +561,14 @@ export function judgeEnvironment(
     stop,
   );
 }
+/** Run the agent somewhere other than this host, from a home prepared here. */
+export type Remote = {
+  cwd: string;
+  shortLivedMs: number;
+  enter(home: string, env: NodeJS.ProcessEnv): Promise<(args: Array<string>) => Array<string>>;
+  /** End the agent, then copy its session database back into the home. */
+  leave(home: string): Promise<void>;
+};
 export async function invoke(
   office: string,
   cwd: string,
@@ -541,15 +580,29 @@ export async function invoke(
   onRate?: (model: string) => void,
   stop?: AbortSignal,
   launch = resolveLaunch(office, v.model, v.environment),
+  remote?: Remote,
 ) {
   const e = v.environment;
   let timer: ReturnType<typeof setInterval> | undefined;
   const home = e.kind === "minimal" ? temporaryRoot("home") : undefined;
+  if (remote && !home) {
+    throw Error("An isolated build needs a minimal environment");
+  }
   try {
     const { command } = launch;
     const env =
       home && e.kind === "minimal"
-        ? await isolated(home, launch, e, v.model, command, cwd, seconds, stop)
+        ? await isolated(
+            home,
+            launch,
+            e,
+            v.model,
+            command,
+            cwd,
+            seconds,
+            stop,
+            remote?.shortLivedMs,
+          )
         : process.env;
     const args = [
       "run",
@@ -606,7 +659,7 @@ export async function invoke(
         observe?.(last);
       }
     }
-    if (observe && home) {
+    if (observe && home && !remote) {
       timer = setInterval(() => sample("running"), 2000);
     }
     function detect(source: "stdout" | "stderr", line: string) {
@@ -640,11 +693,12 @@ export async function invoke(
     if (evidence(prompt) !== prompt) {
       throw Error("Review prompt changed during credential setup");
     }
+    const enter = home ? await remote?.enter(home, env) : undefined;
     const result = await execute(
-      command,
-      args,
+      enter ? "docker" : command,
+      enter ? enter(args) : args,
       cwd,
-      env,
+      enter ? process.env : env,
       seconds,
       stop,
       prompt,
@@ -658,8 +712,11 @@ export async function invoke(
         pending = lines.pop() ?? "";
         return lines.some((line) => detect(source, line));
       },
-      observe ? (pid) => monitor(pid, home ? [home, cwd] : [cwd], footprint) : undefined,
+      observe && !remote ? (pid) => monitor(pid, home ? [home, cwd] : [cwd], footprint) : undefined,
     );
+    if (home) {
+      await remote?.leave(home);
+    }
     if (pending) {
       detect("stdout", pending);
     }
@@ -677,7 +734,7 @@ export async function invoke(
         if (event.type === "text") {
           const part = object(event.part);
           if (typeof part.text === "string") {
-            output += part.text.replaceAll(cwd, "[workspace]");
+            output += part.text.replaceAll(remote?.cwd ?? cwd, "[workspace]");
           }
         }
         if (event.type === "error") {

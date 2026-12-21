@@ -1,0 +1,534 @@
+import {
+  fingerprint,
+  id,
+  list,
+  object,
+  parseMetrics,
+  positive,
+  quotaTime,
+  text,
+  InputError,
+} from "./parse.ts";
+import { sha256 } from "./identity.ts";
+import { failureReasons } from "./types.ts";
+import type { BuildSpec, Id, Json, SessionTreeMetrics, TrialOutcome } from "./types.ts";
+
+export const buildMethod = "build-v1";
+export const checksMethod = "build-checks-v1";
+
+const endings = ["finished", "failed", "timed_out", "interrupted", "quota_exhausted"] as const;
+const identities = ["match", "mismatch", "mixed", "unknown"] as const;
+const sources = ["claude-transcript", "provider-response"] as const;
+const missingPatch = ["too_large", "contains_credential", "capture_failed"] as const;
+const applied = ["applied", "invalid", "no_patch", "unmodified", "not_checked"] as const;
+const statuses = ["passed", "failed", "did_not_run"] as const;
+const reasons = [
+  "test_failed",
+  "nonzero_exit",
+  "no_report",
+  "invalid_report",
+  "wrong_test_count",
+  "timed_out",
+  "patch_invalid",
+  "no_patch",
+  "interrupted",
+  "runner_error",
+] as const;
+const cleanups = ["removed", "failed"] as const;
+
+export type Answered = {
+  requested: string;
+  answered: Array<{ model: string; responses: number }>;
+  /** Side requests, such as titles. They never affect the status. Null when not recorded. */
+  auxiliary: Array<{ model: string; purpose: string }> | null;
+  status: (typeof identities)[number];
+  source: (typeof sources)[number] | null;
+};
+export type BuildPatch =
+  | {
+      status: "saved";
+      path: string;
+      sha256: string;
+      bytes: number;
+      files: number;
+      added: number;
+      removed: number;
+    }
+  | { status: "no_change" }
+  | { status: "unavailable"; reason: (typeof missingPatch)[number] };
+export type BuildRecord = {
+  method: typeof buildMethod;
+  trialKey: string;
+  createdAt: number;
+  end: { status: (typeof endings)[number]; reason?: (typeof failureReasons)[number] };
+  wallMs: number;
+  model: Answered;
+  patch: BuildPatch;
+  sessionsPath: string | null;
+  outputPath: string | null;
+  metrics: SessionTreeMetrics | null;
+  inputs: {
+    caseRevision: string;
+    promptSha256: string;
+    commit: string;
+    tree: string;
+    image: string;
+    dependenciesSha256: string | null;
+    opencode: string;
+  };
+  network: Array<string>;
+  cleanup: (typeof cleanups)[number];
+};
+export type CheckResult = {
+  id: Id;
+  behavior: string;
+  essential: boolean;
+  status: (typeof statuses)[number];
+  reason: (typeof reasons)[number] | null;
+  tests: { expected: number; ran: number; failed: number; skipped: number };
+  failures: Array<string>;
+  exitCode: number | null;
+  wallMs: number;
+  output: string;
+};
+export type BuildChecks = {
+  method: typeof checksMethod;
+  trialKey: string;
+  createdAt: number;
+  buildCreatedAt: number;
+  patchSha256: string | null;
+  checksRevision: string;
+  apply: (typeof applied)[number];
+  cleanup: (typeof cleanups)[number];
+  checks: Array<CheckResult>;
+};
+export type SavedBuild = { build: BuildRecord; checks: BuildChecks | null };
+
+function choice<T extends string>(values: ReadonlyArray<T>, value: unknown, name: string): T {
+  const found = values.find((v) => v === value);
+  if (found === undefined) {
+    throw new InputError(`Invalid ${name}`);
+  }
+  return found;
+}
+function count(value: unknown) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new InputError("Expected a nonnegative integer");
+  }
+  return value;
+}
+function hash(value: unknown, length: number) {
+  if (typeof value !== "string" || value.length !== length || !/^[a-f0-9]+$/.test(value)) {
+    throw new InputError("Expected a Git object ID");
+  }
+  return value;
+}
+function artifactPath(value: unknown) {
+  if (typeof value !== "string" || !/^artifacts\/[\w.-]+$/.test(value)) {
+    throw new InputError("Expected an artifact path");
+  }
+  return value;
+}
+const optional = <T>(value: unknown, parse: (v: unknown) => T) =>
+  value === null ? null : parse(value);
+function flag(value: unknown) {
+  if (typeof value !== "boolean") {
+    throw new InputError("Expected a boolean");
+  }
+  return value;
+}
+function method<T extends string>(row: Record<string, Json>, expected: T): T {
+  if (row.method !== expected) {
+    throw new InputError(`Expected ${expected}`);
+  }
+  return expected;
+}
+
+export function checksRevision(build: BuildSpec) {
+  return sha256(JSON.stringify([build.checks, build.checksSha256]));
+}
+
+function patch(value: unknown): BuildPatch {
+  const p = object(value);
+  switch (p.status) {
+    case "saved":
+      return {
+        status: p.status,
+        path: artifactPath(p.path),
+        sha256: fingerprint(p.sha256),
+        bytes: count(p.bytes),
+        files: count(p.files),
+        added: count(p.added),
+        removed: count(p.removed),
+      };
+    case "no_change":
+      return { status: p.status };
+    case "unavailable":
+      return { status: p.status, reason: choice(missingPatch, p.reason, "patch reason") };
+    default:
+      throw new InputError("Invalid patch status");
+  }
+}
+export function parseBuildRecord(value: unknown): BuildRecord {
+  const b = object(value);
+  const end = object(b.end),
+    model = object(b.model),
+    inputs = object(b.inputs);
+  return {
+    method: method(b, buildMethod),
+    trialKey: text(b.trialKey, "trial key"),
+    createdAt: quotaTime(b.createdAt),
+    end: {
+      status: choice(endings, end.status, "build ending"),
+      reason:
+        end.reason === undefined ? undefined : choice(failureReasons, end.reason, "failure reason"),
+    },
+    wallMs: count(b.wallMs),
+    model: {
+      requested: text(model.requested, "requested model"),
+      answered: list(model.answered, (v) => {
+        const a = object(v);
+        return { model: text(a.model, "model"), responses: count(a.responses) };
+      }),
+      auxiliary: optional(model.auxiliary, (rows) =>
+        list(rows, (v) => {
+          const a = object(v);
+          return { model: text(a.model, "model"), purpose: text(a.purpose, "purpose") };
+        }),
+      ),
+      status: choice(identities, model.status, "model status"),
+      source: optional(model.source, (v) => choice(sources, v, "model source")),
+    },
+    patch: patch(b.patch),
+    sessionsPath: optional(b.sessionsPath, artifactPath),
+    outputPath: optional(b.outputPath, artifactPath),
+    metrics: optional(b.metrics, parseMetrics),
+    inputs: {
+      caseRevision: fingerprint(inputs.caseRevision),
+      promptSha256: fingerprint(inputs.promptSha256),
+      commit: hash(inputs.commit, 40),
+      tree: hash(inputs.tree, 40),
+      image: text(inputs.image, "image"),
+      dependenciesSha256: optional(inputs.dependenciesSha256, fingerprint),
+      opencode: text(inputs.opencode, "OpenCode version"),
+    },
+    network: list(b.network, (v) => text(v, "host")),
+    cleanup: choice(cleanups, b.cleanup, "cleanup"),
+  };
+}
+export function parseBuildChecks(value: unknown): BuildChecks {
+  const b = object(value);
+  return {
+    method: method(b, checksMethod),
+    trialKey: text(b.trialKey, "trial key"),
+    createdAt: quotaTime(b.createdAt),
+    buildCreatedAt: quotaTime(b.buildCreatedAt),
+    patchSha256: optional(b.patchSha256, fingerprint),
+    checksRevision: fingerprint(b.checksRevision),
+    apply: choice(applied, b.apply, "patch application"),
+    cleanup: choice(cleanups, b.cleanup, "cleanup"),
+    checks: list(b.checks, (v): CheckResult => {
+      const c = object(v),
+        tests = object(c.tests);
+      return {
+        id: id(c.id),
+        behavior: text(c.behavior, "behavior"),
+        essential: flag(c.essential),
+        status: choice(statuses, c.status, "check status"),
+        reason: optional(c.reason, (r) => choice(reasons, r, "check reason")),
+        tests: {
+          expected: positive(tests.expected, "tests"),
+          ran: count(tests.ran),
+          failed: count(tests.failed),
+          skipped: count(tests.skipped),
+        },
+        failures: list(c.failures, String),
+        exitCode: optional(c.exitCode, count),
+        wallMs: count(c.wallMs),
+        output: typeof c.output === "string" ? c.output : "",
+      };
+    }),
+  };
+}
+
+export function buildEnd(outcome: TrialOutcome): BuildRecord["end"] {
+  if (outcome.status === "completed") {
+    return { status: "finished" };
+  }
+  if (outcome.status === "failed") {
+    return outcome.reason === "interrupted"
+      ? { status: "interrupted" }
+      : { status: "failed", reason: outcome.reason };
+  }
+  return { status: outcome.status };
+}
+
+// Providers may answer with a dated snapshot of the requested version.
+function sameVersion(requested: string, answered: string) {
+  const suffix = answered.startsWith(requested) ? answered.slice(requested.length) : null;
+  return suffix !== null && /^(?:|-\d{8}|-\d{4}-\d{2}-\d{2})$/.test(suffix);
+}
+export function answeredBy(
+  requested: string,
+  responses: ReadonlyArray<string>,
+  source: NonNullable<Answered["source"]>,
+  side: Answered["auxiliary"] = null,
+): Answered {
+  const counts = new Map<string, number>();
+  for (const model of responses) {
+    counts.set(model, (counts.get(model) ?? 0) + 1);
+  }
+  const answered = [...counts].map(([model, n]) => ({ model, responses: n }));
+  const auxiliary = side && [
+    ...new Map(side.map((a) => [JSON.stringify([a.model, a.purpose]), a])).values(),
+  ];
+  if (!answered.length) {
+    return { requested, answered, auxiliary, status: "unknown", source: null };
+  }
+  const name = requested.slice(requested.indexOf("/") + 1).split("#")[0];
+  return {
+    requested,
+    answered,
+    auxiliary,
+    status: answered.every((a) => sameVersion(name, a.model))
+      ? "match"
+      : answered.length > 1
+        ? "mixed"
+        : "mismatch",
+    source,
+  };
+}
+// OpenCode keeps a transcript only for requests that do the work, in the main
+// session and in subagents, so every response here counts towards the build.
+// Claude Code writes one line per content block, repeating the message ID.
+export function transcriptModels(lines: string) {
+  const models = new Map<string, string>();
+  for (const line of lines.split("\n")) {
+    try {
+      const row = object(JSON.parse(line));
+      const message = row.type === "assistant" ? object(row.message) : {};
+      if (
+        typeof message.id === "string" &&
+        typeof message.model === "string" &&
+        message.model !== "<synthetic>"
+      ) {
+        models.set(message.id, message.model);
+      }
+    } catch {
+      // An interrupted process can leave a truncated last line.
+    }
+  }
+  return [...models.values()];
+}
+
+// Side requests leave no transcript. Claude Code's exit summary may name their
+// models, but it is often missing, so finding none is not evidence of none.
+export function sideModels(state: string, responses: ReadonlyArray<string>): Answered["auxiliary"] {
+  try {
+    const found = Object.values(object(object(JSON.parse(state)).projects))
+      .flatMap((p) => Object.keys(object(object(p).lastModelUsage ?? {})))
+      .filter((model) => !responses.includes(model))
+      .map((model) => ({ model, purpose: "unspecified" }));
+    return found.length ? found : null;
+  } catch {
+    return null;
+  }
+}
+// The provider hook logs one line per response with the kind of request it served.
+export function loggedModels(lines: string) {
+  const rows = lines.split("\n").flatMap((line) => {
+    try {
+      const { model, kind } = object(JSON.parse(line));
+      return typeof model === "string" && typeof kind === "string" ? [{ model, kind }] : [];
+    } catch {
+      return [];
+    }
+  });
+  return {
+    responses: rows.flatMap((r) => (r.kind === "primary" ? [r.model] : [])),
+    auxiliary: rows.flatMap((r) =>
+      r.kind === "primary" ? [] : [{ model: r.model, purpose: r.kind }],
+    ),
+  };
+}
+
+const entities: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+export function junit(xml: string) {
+  const tests: Array<{ name: string; status: "passed" | "failed" | "skipped" }> = [];
+  const open: Array<string> = [];
+  let root: string | undefined;
+  let current: (typeof tests)[number] | undefined;
+  const body = xml
+    .replace(/^\uFEFF?\s*<\?xml[^>]*\?>/, "")
+    .replaceAll(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g, "");
+  const rest = body.replaceAll(
+    /<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/g,
+    (_, close: string, tag: string, attributes: string, empty: string) => {
+      if (close) {
+        if (open.pop() !== tag) {
+          throw new InputError("Invalid JUnit report");
+        }
+      } else {
+        if (!open.length) {
+          if (root) {
+            throw new InputError("Invalid JUnit report");
+          }
+          root = tag;
+        }
+        if (tag === "testcase") {
+          const name = /\sname\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes);
+          current = {
+            name: (name?.[1] ?? name?.[2] ?? "").replaceAll(
+              /&(lt|gt|quot|apos|amp);/g,
+              (_match, key: string) => entities[key],
+            ),
+            status: "passed",
+          };
+          tests.push(current);
+        } else if (current && open.includes("testcase")) {
+          if (tag === "failure" || tag === "error") {
+            current.status = "failed";
+          } else if (tag === "skipped" && current.status === "passed") {
+            current.status = "skipped";
+          }
+        }
+        if (!empty) {
+          open.push(tag);
+        }
+      }
+      return "";
+    },
+  );
+  if (open.length || (root !== "testsuites" && root !== "testsuite") || rest.includes("<")) {
+    throw new InputError("Invalid JUnit report");
+  }
+  return tests;
+}
+
+type Definition = BuildSpec["checks"][number];
+type Attempt = {
+  exitCode: number | null;
+  timedOut: boolean;
+  report: string | null;
+  wallMs: number;
+  output: string;
+};
+export function notRun(c: Definition, reason: NonNullable<CheckResult["reason"]>): CheckResult {
+  return {
+    id: c.id,
+    behavior: c.behavior,
+    essential: c.essential,
+    status: "did_not_run",
+    reason,
+    tests: { expected: c.tests, ran: 0, failed: 0, skipped: 0 },
+    failures: [],
+    exitCode: null,
+    wallMs: 0,
+    output: "",
+  };
+}
+// A pass needs positive evidence of every declared test, not merely a zero exit.
+export function checkResult(c: Definition, a: Attempt): CheckResult {
+  let tests: ReturnType<typeof junit> = [];
+  let invalid = false;
+  if (a.report !== null) {
+    try {
+      tests = junit(a.report);
+    } catch {
+      invalid = true;
+    }
+  }
+  const failed = tests.filter((t) => t.status === "failed");
+  const skipped = tests.filter((t) => t.status === "skipped").length;
+  const ran = tests.length - skipped;
+  const verdict = (): Pick<CheckResult, "status" | "reason"> => {
+    if (a.timedOut) {
+      return { status: "did_not_run", reason: "timed_out" };
+    }
+    if (failed.length) {
+      return { status: "failed", reason: "test_failed" };
+    }
+    if (a.report === null || invalid) {
+      return { status: "did_not_run", reason: invalid ? "invalid_report" : "no_report" };
+    }
+    if (a.exitCode !== 0 && ran > 0) {
+      return { status: "failed", reason: "nonzero_exit" };
+    }
+    return ran === c.tests && a.exitCode === 0
+      ? { status: "passed", reason: null }
+      : { status: "did_not_run", reason: "wrong_test_count" };
+  };
+  return {
+    ...notRun(c, "runner_error"),
+    ...verdict(),
+    tests: { expected: c.tests, ran, failed: failed.length, skipped },
+    failures: failed.slice(0, 20).map((t) => t.name.slice(0, 200)),
+    exitCode: a.exitCode,
+    wallMs: a.wallMs,
+    output: a.output,
+  };
+}
+
+export type EligibilityReason =
+  | "build_failed"
+  | "build_timed_out"
+  | "build_interrupted"
+  | "quota_exhausted"
+  | "no_change"
+  | "patch_unavailable"
+  | "patch_invalid"
+  | "wrong_model"
+  | "mixed_models"
+  | "not_checked"
+  | "stale_checks"
+  | "essential_failed"
+  | "essential_did_not_run";
+const ended = {
+  finished: null,
+  failed: "build_failed",
+  timed_out: "build_timed_out",
+  interrupted: "build_interrupted",
+  quota_exhausted: "quota_exhausted",
+} as const;
+
+// The one rule for which builds judges may compare. Pass the current checks
+// revision to also refuse results from superseded checks.
+export function eligibility(build: BuildRecord, checks: BuildChecks | null, revision?: string) {
+  const found: Array<EligibilityReason> = [];
+  const end = ended[build.end.status];
+  if (end) {
+    found.push(end);
+  }
+  if (build.model.status === "mismatch") {
+    found.push("wrong_model");
+  } else if (build.model.status === "mixed") {
+    found.push("mixed_models");
+  }
+  if (build.patch.status !== "saved") {
+    found.push(build.patch.status === "no_change" ? "no_change" : "patch_unavailable");
+  } else if (
+    !checks ||
+    checks.apply === "not_checked" ||
+    checks.buildCreatedAt !== build.createdAt ||
+    checks.patchSha256 !== build.patch.sha256
+  ) {
+    found.push("not_checked");
+  } else if (revision !== undefined && checks.checksRevision !== revision) {
+    found.push("stale_checks");
+  } else if (checks.apply === "invalid") {
+    found.push("patch_invalid");
+  } else {
+    const essential = checks.checks.filter((c) => c.essential);
+    if (essential.some((c) => c.status === "failed")) {
+      found.push("essential_failed");
+    }
+    if (!essential.length || essential.some((c) => c.status === "did_not_run")) {
+      found.push("essential_did_not_run");
+    }
+  }
+  return {
+    eligible: !found.length,
+    reasons: found,
+    flags: build.model.status === "unknown" ? (["model_unknown"] as const) : [],
+  };
+}

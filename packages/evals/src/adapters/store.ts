@@ -1,5 +1,7 @@
 import { caseRevision, reviewDigest, sha256 } from "../core/identity.ts";
 import { parseListwise } from "../core/listwise.ts";
+import { parseBuildChecks, parseBuildRecord } from "../core/builds.ts";
+import type { BuildChecks, BuildRecord, SavedBuild } from "../core/builds.ts";
 import { evidence, safeOutput } from "./redaction.ts";
 import { forecast } from "../core/timing.ts";
 import type { TimedItem } from "../core/timing.ts";
@@ -68,7 +70,7 @@ export function definitions<T extends { id: Id }>(folder: string, parse: (value:
     (v) => v.id,
   );
 }
-export function atomic(path: string, data: string) {
+export function atomic(path: string, data: string | Uint8Array) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${crypto.randomUUID()}.tmp`;
   try {
@@ -296,6 +298,33 @@ export function store(root: string, run: Id, sharedRoot?: string) {
       const path = join("artifacts", key + "." + kind);
       atomic(join(dir, path), evidence(body));
       return path;
+    },
+    // Builds keep one artifact per attempt. A patch is stored exactly, or it would not apply.
+    buildArtifact(key: string, attempt: number, kind: string, body: string | Uint8Array) {
+      const path = join("artifacts", `${key}--${attempt}.${kind}`);
+      atomic(join(dir, path), body);
+      return path;
+    },
+    saveBuild(b: BuildRecord) {
+      save(`builds/${b.trialKey}--${b.createdAt}`, parseBuildRecord(b));
+    },
+    saveBuildChecks(c: BuildChecks) {
+      save(`build-checks/${c.trialKey}--${c.createdAt}`, parseBuildChecks(c));
+    },
+    /** The newest attempt of each trial with the newest checks of that attempt. */
+    builds(): Array<SavedBuild> {
+      const checks = records("build-checks", parseBuildChecks);
+      const newest = <T extends { createdAt: number }>(rows: Array<T>) =>
+        rows.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
+      return [...Map.groupBy(records("builds", parseBuildRecord), (b) => b.trialKey).values()].map(
+        (attempts) => {
+          const build = newest(attempts);
+          const own = checks.filter(
+            (c) => c.trialKey === build.trialKey && c.buildCreatedAt === build.createdAt,
+          );
+          return { build, checks: own.length ? newest(own) : null };
+        },
+      );
     },
     path: (relative: string) => join(dir, relative),
     promote(format: "md" | "json", body: string) {
@@ -741,7 +770,7 @@ export function watchResults(
           !file ||
           (kind !== "runs"
             ? /\.(?:json|md|yaml)$/.test(file)
-            : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs|listwise|attempts)\/[^/]+)\.json$/.test(
+            : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs|listwise|attempts|build-checks)\/[^/]+)\.json$/.test(
                 file,
               ))
         ) {

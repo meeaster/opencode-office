@@ -12,6 +12,7 @@ import type {
   GradeRecord,
   QuotaExhausted,
   Check,
+  BuildSpec,
   Case,
   Environment,
   Id,
@@ -234,11 +235,60 @@ export function changeKind(value: unknown): Case["changeKind"] {
   }
   return fail("Expected production, tests or docs");
 }
+function buildSpec(x: unknown): BuildSpec {
+  const b = object(x, "image dependencies limits checks checksSha256");
+  const image = text(b.image, "image");
+  if (!/^sha256:[a-f0-9]{64}$/.test(image)) {
+    fail("Expected a local Docker image ID");
+  }
+  const deps = b.dependencies === undefined ? undefined : object(b.dependencies, "archive sha256");
+  const limits = object(b.limits ?? {}, "timeoutSeconds memoryMiB cpus");
+  const checks = named(b.checks, (v) => {
+    const c = object(v, "id behavior essential tests command timeoutSeconds");
+    if (typeof c.essential !== "boolean") {
+      fail("Expected essential true or false");
+    }
+    return {
+      id: id(c.id),
+      behavior: text(c.behavior, "behavior"),
+      essential: c.essential,
+      tests: positive(c.tests, "tests"),
+      command: text(c.command, "command"),
+      timeoutSeconds: positive(c.timeoutSeconds ?? 120, "timeoutSeconds"),
+    };
+  });
+  if (!checks.some((c) => c.essential)) {
+    fail("Expected at least one essential check");
+  }
+  return {
+    image,
+    dependencies: deps && {
+      archive: path(deps.archive),
+      sha256: fingerprint(deps.sha256),
+    },
+    limits: {
+      timeoutSeconds: positive(limits.timeoutSeconds ?? 1800, "timeoutSeconds"),
+      memoryMiB: positive(limits.memoryMiB ?? 6144, "memoryMiB"),
+      cpus: positive(limits.cpus ?? 4, "cpus"),
+    },
+    checks,
+    checksSha256: b.checksSha256 === undefined ? undefined : fingerprint(b.checksSha256),
+  };
+}
 export function parseCase(value: unknown): Case {
   const c = object(
     value,
-    "id prompt source workspace packets checks rubric expect size changeKind",
+    "id prompt source workspace packets checks rubric expect size changeKind build",
   );
+  if (c.build !== undefined) {
+    if (!Array.isArray(c.workspace) || c.workspace.length !== 1) {
+      fail("A build case needs exactly one repository");
+    }
+    const empty = (v: unknown) => v === undefined || (Array.isArray(v) && !v.length);
+    if (!empty(c.packets) || !empty(c.checks) || c.expect !== undefined) {
+      fail("A build case cannot have packets, expect or ordinary checks");
+    }
+  }
   const rubric = c.rubric === undefined ? undefined : object(c.rubric, "criteria notes");
   const criteria = rubric && list(rubric.criteria, (v) => text(v, "criterion"));
   if (criteria && !criteria.length) {
@@ -284,6 +334,7 @@ export function parseCase(value: unknown): Case {
       rubric && criteria
         ? { criteria, notes: rubric.notes === undefined ? undefined : text(rubric.notes, "notes") }
         : undefined,
+    build: c.build === undefined ? undefined : buildSpec(c.build),
   };
 }
 function environment(x: unknown): Environment {
@@ -343,6 +394,12 @@ export function parseSpec(value: unknown): RunSpec {
     variants = named(s.variants, parseVariant);
   if (cases.some((c) => c.packets.some((p) => !p.sha256 || !/^[a-f0-9]{64}$/.test(p.sha256)))) {
     fail("Expected pinned packet digest");
+  }
+  if (cases.some((c) => c.build && !c.build.checksSha256)) {
+    fail("Expected pinned build checks");
+  }
+  if (new Set(cases.map((c) => !c.build)).size > 1) {
+    fail("An experiment cannot mix build and review cases");
   }
   const cells = unique(
     list(s.cells, (v) => {

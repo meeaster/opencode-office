@@ -99,7 +99,15 @@ function predictor(runs: ReadonlyArray<RunSnapshot>, rows: Array<Observation>) {
       : null;
   };
 }
+// Building a feature and reviewing one take different time on the same model.
 export function wallTime(runs: ReadonlyArray<RunSnapshot>) {
+  const builds = (r: RunSnapshot) => r.spec.cases.some((c) => c.build);
+  const build = timeModel(runs.filter(builds)),
+    review = timeModel(runs.filter((r) => !builds(r)));
+  return (target: Target) =>
+    (target.kind === "review" && target.task.build ? build : review)(target);
+}
+function timeModel(runs: ReadonlyArray<RunSnapshot>) {
   const rows = observations(runs);
   const predict = predictor(runs, rows);
   // Pool relative errors by request type so even singleton case matches have a spread.
