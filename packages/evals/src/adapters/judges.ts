@@ -1,6 +1,8 @@
 import { summarizeSessionTree } from "../core/metrics.ts";
 import { evidence, redact, safeJson } from "./redaction.ts";
 import { pairKey, parsePairResponse } from "../core/pairs.ts";
+import { listwiseVerdict } from "../core/listwise.ts";
+import type { listwiseRequest } from "../core/listwise.ts";
 import type { Case, GradePlan } from "../core/types.ts";
 import type { spendingLimit } from "../core/budget.ts";
 import type { Id } from "../core/types.ts";
@@ -113,6 +115,7 @@ export function* pendingGrades(
   }
 }
 export type PendingGrade =
+  | ReturnType<typeof listwiseRequest>
   | (ReturnType<typeof pendingGrades> extends Generator<infer T> ? T : never)
   | { plan: GradePlan; c: Case; pairPrompt: string };
 export async function grade(
@@ -131,7 +134,9 @@ export async function grade(
   if (limits.stops.size) {
     return;
   }
-  const prompt = pair ? request.pairPrompt : ordinaryPrompt(c, request.bundle);
+  const listwise = "listwise" in request ? request.listwise : undefined;
+  const prompt =
+    listwise?.prompt ?? (pair ? request.pairPrompt : ordinaryPrompt(c, request.bundle));
   const finish = job?.start({ case: c.id, model: judge.model, judge: judge.id });
   const started = Date.now();
   let result;
@@ -145,8 +150,11 @@ export async function grade(
       sessionId: undefined,
     };
   }
+  const rank = listwise && { ...plan, method: listwise.method, prompt };
   if (result.status === "quota_exhausted") {
-    if (pair) {
+    if (rank) {
+      store.saveListwise({ ...rank, ...result, message: redact(result.message) });
+    } else if (pair) {
       store.savePair({
         ...plan,
         ...result,
@@ -161,7 +169,11 @@ export async function grade(
     return;
   }
   if (result.status !== "completed") {
-    store.saveAttempt(plan, result.status, result.wallMs, result.metrics, result.sessionId);
+    if (rank) {
+      store.saveListwise({ ...rank, ...result });
+    } else {
+      store.saveAttempt(plan, result.status, result.wallMs, result.metrics, result.sessionId);
+    }
     finish?.("failed", result.metrics);
     if (result.sessionId) {
       limit.recordFailure(result.metrics, request.reservedUsd);
@@ -175,17 +187,37 @@ export async function grade(
     wallMs: result.wallMs,
     metrics: result.metrics,
   };
-  let response: { result: ReturnType<typeof parsePairResponse> } | { scores: Array<Score> };
+  let response:
+    | { result: ReturnType<typeof parsePairResponse> }
+    | { scores: Array<Score> }
+    | { ranking: ReturnType<typeof listwiseVerdict> };
   try {
-    response = pair
-      ? { result: cleanPair(result.output) }
-      : { scores: verdict(result.output, unblind, c.expect) };
+    if (rank && result.metrics.toolCalls) {
+      throw Error("Judge used tools");
+    }
+    response = rank
+      ? { ranking: listwiseVerdict(JSON.parse(judgeJson(result.output), redactField)) }
+      : pair
+        ? { result: cleanPair(result.output) }
+        : { scores: verdict(result.output, unblind, c.expect) };
   } catch (error) {
     const validationError = redact(Error.isError(error) ? error.message : String(error));
-    store.saveAttempt(plan, "invalid", result.wallMs, result.metrics, result.sessionId, {
+    const diagnostic = {
       rawResponse: redact(result.output),
       validationError,
-    });
+    };
+    if (rank) {
+      store.saveListwise({ ...rank, ...completed, status: "invalid", ...diagnostic });
+    } else {
+      store.saveAttempt(
+        plan,
+        "invalid",
+        result.wallMs,
+        result.metrics,
+        result.sessionId,
+        diagnostic,
+      );
+    }
     finish?.("failed", result.metrics, result.sessionId);
     if (pair) {
       process.stderr.write(
@@ -201,14 +233,16 @@ export async function grade(
     limit.recordFailure(result.metrics, request.reservedUsd);
     return false;
   }
-  if ("result" in response) {
+  if ("ranking" in response && rank) {
+    store.saveListwise({ ...rank, ...completed, result: response.ranking });
+  } else if ("result" in response) {
     store.savePair({
       ...completed,
       createdAt: Date.now(),
       voteId: crypto.randomUUID(),
       result: response.result,
     });
-  } else {
+  } else if ("scores" in response) {
     store.saveGrade({ ...completed, scores: response.scores });
   }
   finish?.("completed", result.metrics);

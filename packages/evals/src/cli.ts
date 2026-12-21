@@ -25,6 +25,8 @@ let judgeFailures = 0;
 let plannedStops: Set<string> | undefined;
 import { pairVotes, comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
 import { matchups } from "./core/quality.ts";
+import { listwiseMatches, listwiseRequest } from "./core/listwise.ts";
+import type { Row } from "./core/questions.ts";
 import { select } from "./core/questions.ts";
 import { pricingContext } from "./adapters/pricing.ts";
 import type { PendingGrade } from "./adapters/judges.ts";
@@ -67,6 +69,7 @@ const help = `office-eval validate <experiment> [--variants v1,v2] [--panel name
 office-eval run [experiment] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--concurrency N] [--timeout S] [--dry-run | --plan ID]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--concurrency N] [--timeout S] [--budget USD] [--dry-run | --plan ID]
 office-eval grade --pairwise --question id,... [--panel name] [--case id] [--variants id,...] [--seed N] [--allow-peak-price] [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run | --plan ID]
+office-eval grade --listwise --question id [--case id] [--judges provider/model#effort,...] [--seed N] [--bootstrap-usd USD] [--budget USD] [--dry-run | --plan ID]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <experiment>] [--runs <id1,id2,...>] [--format md|json]
@@ -126,6 +129,32 @@ function dispatchHistory(model: string) {
   if (!limits.stops.size && !lifetime?.signal.aborted) {
     return runs;
   }
+}
+function savedReview(row: Row) {
+  const t = row.trial.outcome;
+  if (t.status !== "completed") {
+    throw Error("Missing review");
+  }
+  const read = (path: string) => readFileSync(store(root, row.run).path(path), "utf8");
+  return { output: read(t.outputPath), diff: t.diffPath ? read(t.diffPath) : undefined };
+}
+function rankings(question: Id, history: ReturnType<typeof loadRuns>) {
+  const [
+    {
+      questions: [q],
+      catalog,
+    },
+  ] = questionInputs(root, [question]);
+  const result = listwiseMatches(q, select(q, history, catalog), catalog, history);
+  if (!result.supported) {
+    throw Error(
+      "Listwise grading requires a three-model preference question with all three matchups",
+    );
+  }
+  if (result.corrupt) {
+    throw Error("Unreadable listwise history; inspect before grading");
+  }
+  return { ...result, q, catalog };
 }
 async function run(
   storage: Store,
@@ -405,7 +434,11 @@ async function execute(
         b.spec.questions,
         b.spec.timeout,
         b.spec.cells,
-        b.pending?.map((r) => [r.plan, r.c, "pairPrompt" in r ? r.pairPrompt : r.bundle]),
+        b.pending?.map((r) => [
+          r.plan,
+          r.c,
+          "pairPrompt" in r ? r.pairPrompt : "listwise" in r ? r.listwise : r.bundle,
+        ]),
       ]),
       judges: batches.map((b) =>
         b.panels.map((p) => [
@@ -438,6 +471,15 @@ async function execute(
     runId: batch.existing ?? id(`${Date.now()}-${crypto.randomUUID().slice(0, 8)}`),
   }));
   const locks = new Set<string>();
+  for (const batch of planned) {
+    for (const item of batch.pending ?? []) {
+      if ("listwise" in item) {
+        for (const key of Object.values(item.plan.unblind)) {
+          locks.add(key.split("/")[0]);
+        }
+      }
+    }
+  }
   for (const { runId, existing, spec } of planned) {
     locks.add(runId);
     if (!existing) {
@@ -528,8 +570,22 @@ async function execute(
         votes.push({
           model: request.plan.judge.model,
           reservedUsd: request.reservedUsd,
-          onCancel: () =>
-            storage.saveAttempt(request.plan, "interrupted", 0, summarizeSessionTree([], {})),
+          onCancel: () => {
+            const metrics = summarizeSessionTree([], {});
+            if ("listwise" in request) {
+              const { method, prompt } = request.listwise;
+              storage.saveListwise({
+                ...request.plan,
+                method,
+                prompt,
+                status: "interrupted",
+                wallMs: 0,
+                metrics,
+              });
+            } else {
+              storage.saveAttempt(request.plan, "interrupted", 0, metrics);
+            }
+          },
           start: async () => {
             const { plan } = request;
             const pair = "pairPrompt" in request;
@@ -542,13 +598,28 @@ async function execute(
             if (!history) {
               return;
             }
-            const done = pair
-              ? history.some((r) =>
-                  r.pairs.some((p) => !exclusion(p, plan) && pairKey(p) === pairKey(plan)),
-                )
-              : history
-                  .find((r) => r.runId === runId)
-                  ?.grades.some((g) => g.draw === plan.draw && !exclusion(g, plan));
+            if ("listwise" in request) {
+              const fresh = rankings(spec.questions[0], history).pending.find(
+                (t) => pairKey(t.plan) === pairKey(plan),
+              );
+              if (
+                !fresh ||
+                fresh.basis !== request.listwise.basis ||
+                JSON.stringify(fresh.attempts) !== JSON.stringify(request.listwise.attempts)
+              ) {
+                throw new PlanMismatch("Listwise evidence changed; check a fresh preview.");
+              }
+            }
+            const done =
+              "listwise" in request
+                ? false
+                : pair
+                  ? history.some((r) =>
+                      r.pairs.some((p) => !exclusion(p, plan) && pairKey(p) === pairKey(plan)),
+                    )
+                  : history
+                      .find((r) => r.runId === runId)
+                      ?.grades.some((g) => g.draw === plan.draw && !exclusion(g, plan));
             if (done) {
               return;
             }
@@ -655,6 +726,7 @@ async function main() {
       runs: { type: "string" },
       judges: { type: "string" },
       pairwise: { type: "boolean" },
+      listwise: { type: "boolean" },
       "allow-peak-price": { type: "boolean" },
       panel: { type: "string" },
       case: { type: "string" },
@@ -687,9 +759,11 @@ async function main() {
         ? "resume case variants budget bootstrap-usd concurrency timeout dry-run plan"
         : "question variants reps case judges budget bootstrap-usd concurrency timeout dry-run plan",
     "release-quota": "",
-    grade: o.pairwise
-      ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run plan"
-      : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
+    grade: o.listwise
+      ? "listwise question judges case budget bootstrap-usd seed dry-run plan"
+      : o.pairwise
+        ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run plan"
+        : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
     report: "panel format promote",
     audit: "eval runs format",
     audits: "input format",
@@ -722,7 +796,7 @@ async function main() {
         command === "evidence-check" ||
         command === "serve" ||
         command === "audit" ||
-        (command === "grade" && o.pairwise)
+        (command === "grade" && (o.pairwise || o.listwise))
           ? target !== undefined
           : !target))
   ) {
@@ -1017,6 +1091,70 @@ async function main() {
       concurrency,
     );
   }
+  if (command === "grade" && o.listwise) {
+    if (!o.question) {
+      throw Error("Listwise grading requires --question");
+    }
+    const draw = Number(o.seed ?? 1);
+    if (!Number.isSafeInteger(draw)) {
+      throw Error("Expected integer seed");
+    }
+    const { q, catalog, pending } = rankings(id(o.question), history);
+    const batches: Array<Batch> = [];
+    const requests = [];
+    for (const target of pending) {
+      const { rows, panel, reference, plan } = target;
+      const first = rows[0];
+      if (
+        plan.draw !== draw ||
+        !work.task(first.task.id) ||
+        (judges && !judges.includes(plan.judge.model))
+      ) {
+        continue;
+      }
+      const [item] = work.requests(q.selector.eval, catalog.cases, [
+        listwiseRequest(target, savedReview),
+      ]);
+      if (!item) {
+        continue;
+      }
+      batches.push({
+        spec: { ...store(root, first.run).spec(), cells: [], questions: [q.id], timeout },
+        existing: first.run,
+        prices: new Map(),
+        pending: [item],
+        estUsd: item.usd,
+        panels: [{ value: panel, reference, charges: [] }],
+      });
+      requests.push({
+        caseId: first.task.id,
+        reviews: rows.map(link),
+        models: rows.map((r) => r.model),
+        judge: plan.judge,
+        draw,
+        key: pairKey(plan),
+        priorAttempts: target.attempts.length,
+        estimate: item.estimate,
+      });
+    }
+    print(
+      JSON.stringify(
+        {
+          method: "listwise",
+          question: q.id,
+          budget,
+          guard: work.guard,
+          estUsd: work.total,
+          priceBasis: "Ordinary three-review proxy or explicit bootstrap",
+          stops: [...work.stops],
+          requests,
+        },
+        null,
+        2,
+      ),
+    );
+    return execute(batches, work, action, 1);
+  }
   if (command === "grade" && o.pairwise) {
     if (!o.question || (!dry && budget === null)) {
       throw Error("Pair grading requires --question and a live --budget");
@@ -1076,18 +1214,7 @@ async function main() {
                   return [];
                 }
                 seen.add(key);
-                const pairPrompt = comparisonPrompt(pair, plan, reference, (row) => {
-                  const t = row.trial.outcome;
-                  if (t.status !== "completed") {
-                    throw Error("Missing review");
-                  }
-                  const read = (path: string) =>
-                    readFileSync(store(root, row.run).path(path), "utf8");
-                  return {
-                    output: read(t.outputPath),
-                    diff: t.diffPath ? read(t.diffPath) : undefined,
-                  };
-                });
+                const pairPrompt = comparisonPrompt(pair, plan, reference, savedReview);
                 return [{ plan, pairPrompt, c: left.task }];
               });
             const pending = work.requests(q.selector.eval, catalog.cases, planned);

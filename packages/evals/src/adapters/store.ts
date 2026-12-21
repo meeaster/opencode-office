@@ -1,4 +1,5 @@
-import { caseRevision, reviewDigest } from "../core/identity.ts";
+import { caseRevision, reviewDigest, sha256 } from "../core/identity.ts";
+import { parseListwise } from "../core/listwise.ts";
 import { evidence, safeOutput } from "./redaction.ts";
 import { forecast } from "../core/timing.ts";
 import type { TimedItem } from "../core/timing.ts";
@@ -243,6 +244,46 @@ export function store(root: string, run: Id, sharedRoot?: string) {
         createdAt: g.createdAt === undefined ? Date.now() : g.createdAt,
       });
     },
+    listwise: () =>
+      files(join(dir, "listwise"), ".json").map((file) => {
+        try {
+          const data = read(join("listwise", file));
+          const record = parseListwise(JSON.parse(data));
+          if (file === pairKey(record) + "-" + sha256(data) + ".json") {
+            return record;
+          }
+        } catch {
+          // A broken supporting assessment must not hide the question's existing decision.
+        }
+        return { status: "corrupt" as const, key: file.split("-")[0] };
+      }),
+    saveListwise(
+      record: GradePlan & {
+        method: string;
+        prompt: string;
+        status: string;
+        wallMs: number;
+        metrics: SessionTreeMetrics;
+        sessionId?: string;
+        result?: unknown;
+        rawResponse?: string;
+        validationError?: string;
+        message?: string;
+      },
+    ) {
+      const data = JSON.stringify(
+        {
+          ...record,
+          prompt: evidence(record.prompt),
+          createdAt: Date.now(),
+          requestId: crypto.randomUUID(),
+        },
+        null,
+        2,
+      );
+      parseListwise(JSON.parse(data));
+      atomic(join(dir, "listwise", pairKey(record) + "-" + sha256(data) + ".json"), data);
+    },
     pairs: () => records("pairs", parsePair),
     savePair(record: PairRecord) {
       hold(record);
@@ -282,6 +323,7 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, evalId?: Id) {
         reviewAttempts: storage.reviewAttempts(),
         grades: storage.grades(),
         pairs: storage.pairs(),
+        listwise: storage.listwise(),
       },
     ];
   });
@@ -698,7 +740,9 @@ export function watchResults(
           !file ||
           (kind !== "runs"
             ? /\.(?:json|md|yaml)$/.test(file)
-            : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs|attempts)\/[^/]+)\.json$/.test(file))
+            : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs|listwise|attempts)\/[^/]+)\.json$/.test(
+                file,
+              ))
         ) {
           changed();
         }

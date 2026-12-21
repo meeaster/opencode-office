@@ -80,6 +80,31 @@ belong to the run storing the request. Unreadable runs are omitted from
 indexes. A missing process reference makes current votes unavailable for
 that panel; an empty file is a valid reference.
 
+### Listwise records
+
+`grade --listwise` appends one private `listwise-v1` record per attempt to
+`runs/<run>/listwise/<request-key>-<file-sha256>.json` under the first sorted
+review link. The request key covers the draw and grade identity, including
+the method-specific prompt version, judge, process, answer key, seed and
+exact label-to-review mapping. `unblind` values are `run/trial` links.
+The file digest detects accidental edits. Keep the original files intact.
+
+`prompt` captures the anonymous request. `requestId`, `createdAt`, `wallMs`,
+`metrics` and, when available, `sessionId` identify and measure the attempt.
+`status` is `completed`, `invalid`, `failed`, `timed_out`, `interrupted` or
+`quota_exhausted`. Invalid responses retain filtered diagnostics. A completed
+`result` has exactly two keys, for example:
+
+```json
+{"tiers":[["Candidate C","Candidate A"],["Candidate B"]],"reason":"C and A both reproduce the boundary failure. B misses it."}
+```
+
+Tiers run best to worst. Each must be nonempty; every label occurs exactly
+once. An absent, stale, invalid or unreadable result supplies no ranking.
+Count the request's measured costs once, even when several questions use it.
+Listwise costs are separate from ordinary and pairwise totals. Partial
+usage leaves cost uncertain. Job totals include the observed spend.
+
 ## Approval
 
 Each preview prints a SHA-256 plan ID on stderr. The digest binds the

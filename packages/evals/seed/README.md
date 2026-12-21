@@ -391,6 +391,34 @@ Only pairs with the available eligible panel count toward minimum coverage.
 Cost, time and usage are context. Missing provider window measurements
 have null share and an explicit reason.
 
+### Optional listwise grading
+
+To investigate a three-model preference question, preview a separate ranking
+of the same saved reviews. Register all three matchups first. Each request
+needs one current pair vote on **each** edge from the same eligible judge
+(model, effort and agent) and draw. A different repetition of the third
+review cannot close the triangle. The three distinct setups can come from
+different runs. Ordinary scores are optional.
+
+```sh
+office-eval grade --listwise --question best --case units --seed 1 --budget 1 --dry-run
+```
+
+Check the exact review links, models, judge, prior attempts, reservations
+and stops. `--seed` selects an existing pair draw (default 1); `--judges`
+narrows the question's comparison panel. Estimates use the ordinary
+three-review price as a proxy. With no estimate, use the guarded single-case
+`--bootstrap-usd` option only with an approved estimate. After authorization,
+replace `--dry-run` with `--plan ID`, keeping the other arguments identical.
+Failures require a fresh preview and authorization. No request is retried
+automatically. Matching completed rankings are reused across questions.
+
+The judge sees independently shuffled reviews in a fresh session without
+earlier assessments. Shared places are allowed. One ranking can be compared
+with three pair votes; it adds no cases or votes and cannot change the
+decision or confidence. Inspect [listwise records](FORMATS.md#listwise-records)
+for reasons, timings and costs, including failed attempts.
+
 ### Reviewer effort
 
 Use `compare: {by: variant}` with one `reviewer_effort` criterion per model:

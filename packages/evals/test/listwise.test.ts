@@ -1,0 +1,388 @@
+import { expect, test } from "bun:test";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  readdirSync,
+  existsSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { listJobs, listRuns, loadRuns, store } from "../src/adapters/store.ts";
+import { questionInputs } from "../src/adapters/questions.ts";
+import { listwiseMatches, listwiseRequest, listwiseVerdict } from "../src/core/listwise.ts";
+import { trialKey } from "../src/core/matrix.ts";
+import { summarizeSessionTree } from "../src/core/metrics.ts";
+import { comparisonPlan, parsePairResponse } from "../src/core/pairs.ts";
+import { parsePanel, parseSpec, id } from "../src/core/parse.ts";
+import { evaluateQuestion, select } from "../src/core/questions.ts";
+import { planGrades } from "../src/core/blind.ts";
+import { serveFixture } from "./judge-server.fixture.ts";
+
+const labels = ["Candidate A", "Candidate B", "Candidate C"];
+const reply = {
+  tiers: [[labels[1], labels[0]], [labels[2]]],
+  reason: "Both identify the broken threshold; the third misses it.",
+};
+test("only a complete partition with a reason can express ties", () => {
+  expect(listwiseVerdict(reply)).toEqual(reply);
+  expect(listwiseVerdict({ ...reply, tiers: [labels] }).tiers).toEqual([labels]);
+  for (const bad of [
+    { tiers: [] },
+    { tiers: [[], labels] },
+    { tiers: [[...labels, "Candidate D"]] },
+    { tiers: [labels.slice(1)] },
+    { tiers: [labels, [labels[0]]] },
+    { reason: " " },
+    { scores: [] },
+  ]) {
+    expect(() => listwiseVerdict({ ...reply, ...bad })).toThrow();
+  }
+});
+
+function fixture() {
+  const office = mkdtempSync(join(tmpdir(), "rank-"));
+  const root = join(office, "evals");
+  const bin = join(office, "scripted");
+  const log = join(office, "prompts");
+  const mode = join(office, "mode");
+  const panel = parsePanel({ id: "peers", judges: [{ id: "j", model: "peer/j#high" }] });
+  const judge = panel.judges[0];
+  const metrics = summarizeSessionTree(
+    [
+      {
+        session: "s",
+        model: judge.model,
+        toolCalls: 0,
+        errors: 0,
+        cost: 0.01,
+        tokens: { input: 10, output: 3, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+      },
+    ],
+    {},
+  );
+  const specs = ["a", "b", "c"].map((key) =>
+    parseSpec({
+      questions: [],
+      cells: [{ caseId: "units", variantId: key, rep: 1 }],
+      eval: "demo",
+      reps: 1,
+      timeout: 10,
+      cases: [
+        {
+          id: "units",
+          prompt: "Inspect the fee",
+          source: "private source",
+          expect: {
+            kind: "defects",
+            defects: [{ id: "fee", description: "Threshold wrong", evidence: "private proof" }],
+          },
+        },
+      ],
+      variants: [{ id: key, model: `author/${key}#low`, environment: { kind: "personal" } }],
+    }),
+  );
+  const doc = `---
+id: best
+title: Best?
+area: demo
+purpose: choose
+decision: Choose a reviewer
+selector: {eval: demo, cases: all, variants: [a,b,c], panel: peers}
+compare: {by: model}
+judgePolicy: cross-family
+ruleVersion: 2
+quality: {panel: peers, minShare: 0.7}
+measures: [score]
+settle:
+  minCases: 1
+  minReps: 1
+  criteria:
+    - {id: ab, kind: preference, arm: a, against: b, text: A against B}
+    - {id: ca, kind: preference, arm: c, against: a, text: C against A}
+    - {id: bc, kind: preference, arm: b, against: c, text: B against C}
+---
+`;
+  for (const dir of ["definitions/demo/cases", "variants", "questions", "panels"]) {
+    mkdirSync(join(root, dir), { recursive: true });
+  }
+  writeFileSync(join(root, "questions/best.md"), doc);
+  writeFileSync(join(root, "panels/peers.yaml"), JSON.stringify(panel));
+  writeFileSync(join(root, "definitions/demo/cases/units.yaml"), JSON.stringify(specs[0].cases[0]));
+  for (const [i, spec] of specs.entries()) {
+    const [v] = spec.variants;
+    writeFileSync(join(root, `variants/${v.id}.yaml`), JSON.stringify(v));
+    const s = store(root, id("saved-" + v.id));
+    s.create(spec);
+    const [cell] = spec.cells;
+    const key = trialKey(cell);
+    const output = ["threshold", "cost", "tests"][i];
+    const diff = "diff " + i;
+    s.saveTrial(
+      {
+        ...cell,
+        outcome: {
+          status: "completed",
+          metrics,
+          sessionId: "review",
+          wallMs: 12,
+          outputPath: s.artifact(key, "output", output),
+          diffPath: s.artifact(key, "diff", diff),
+        },
+      },
+      [],
+    );
+    const [{ plan }] = [
+      ...planGrades([{ trialKey: key, output, diff }], spec.cases[0], panel, "", 1, []),
+    ];
+    s.saveGrade({
+      ...plan,
+      status: "completed",
+      sessionId: "score",
+      wallMs: 11,
+      metrics,
+      scores: [
+        {
+          voteId: "score-" + i,
+          trialKey: key,
+          score: 8 - i,
+          reason: "private score",
+          defects: [{ id: id("fee"), found: false }],
+          falseAlarms: [],
+        },
+      ],
+    });
+  }
+  const [
+    {
+      catalog,
+      questions: [q],
+    },
+  ] = questionInputs(root, [id("best")]);
+  const load = () => loadRuns(root, listRuns(root));
+  const rows = select(q, load(), catalog);
+  for (const [i, left] of rows.entries()) {
+    const right = rows[(i + 1) % 3];
+    const plan = comparisonPlan({ left, right }, judge, panel.id, "", 1);
+    store(root, left.run).savePair({
+      ...plan,
+      createdAt: 1,
+      status: "completed",
+      voteId: "edge-" + i,
+      sessionId: "pair",
+      metrics,
+      wallMs: 10,
+      result: parsePairResponse({ winner: "none", summary: "private preference", differences: [] }),
+    });
+  }
+  writeFileSync(mode, "valid");
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env bun
+${serveFixture}
+import {Database} from "bun:sqlite";
+import {appendFileSync, readFileSync} from "node:fs";
+appendFileSync(${JSON.stringify(log)},JSON.stringify(await Bun.stdin.text())+"\\n");
+const db=new Database(process.env.OPENCODE_DB);
+db.run("create table session_message(data)");
+db.run("insert into session_message values (?)",[JSON.stringify({cost:0.01,tokens:{input:10,output:3,reasoning:0,cache:{read:0,write:0}}})]);
+db.close();
+const mode=readFileSync(${JSON.stringify(mode)},"utf8");
+if(mode==="quota"){console.error("402");process.exit(1)}
+const text=mode==="valid"?JSON.stringify(${JSON.stringify(reply)}):"{}";
+console.log(JSON.stringify({part:{text}}));`,
+    { mode: 0o700 },
+  );
+  const cli = (...args: Array<string>) =>
+    Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        "--config=/dev/null",
+        join(import.meta.dir, "../src/cli.ts"),
+        "grade",
+        "--listwise",
+        "--question",
+        "best",
+        ...args,
+      ],
+      {
+        cwd: office,
+        env: {
+          HOME: office,
+          OFFICE_DIR: office,
+          OFFICE_EVALS_OPENCODE_BIN: bin,
+          PATH: process.env.PATH,
+        },
+      },
+    );
+  const preview = (...args: Array<string>) => {
+    const p = cli("--budget", "1", "--dry-run", ...args);
+    expect(p.stderr.toString()).toContain("Plan ID:");
+    const data: { requests: Array<unknown>; guard: { reservedUsd: number }; stops: Array<string> } =
+      JSON.parse(p.stdout.toString());
+    return {
+      plan: /Plan ID: ([a-f0-9]{64})/.exec(p.stderr.toString())?.[1] ?? "",
+      ...data,
+    };
+  };
+  const run = (plan: string) => cli("--budget", "1", "--plan", plan);
+  return {
+    root,
+    log,
+    mode,
+    cli,
+    preview,
+    run,
+    q,
+    catalog,
+    rows,
+    load,
+    [Symbol.dispose]() {
+      rmSync(office, { recursive: true, force: true });
+    },
+  };
+}
+test("join current edges and scores by exact review, judge and draw", () => {
+  using f = fixture();
+  const { q, catalog, rows } = f;
+  const runs = f.load();
+  const match = () => listwiseMatches(q, select(q, runs, catalog), catalog, runs);
+  expect(match().pending).toHaveLength(1);
+  expect(match().matches.get("edge-0")).toMatchObject({
+    status: "missing",
+    leftScore: { score: { score: 8 } },
+    rightScore: { score: { score: 7 } },
+  });
+  expect(() => listwiseRequest(match().pending[0], () => ({ output: "different bytes" }))).toThrow(
+    "packet changed",
+  );
+  runs[1].grades[0].draw = 2;
+  expect(match().matches.get("edge-0")?.rightScore).toBeUndefined();
+  const edge = runs[1].pairs[0];
+  if (edge.status !== "completed") {
+    throw Error("Missing test ballot");
+  }
+  for (const replacement of [
+    { draw: 2 },
+    { judge: { ...edge.judge, model: "peer/j#low" } },
+    { answerKeyVersion: "prior" },
+    { metrics: { ...edge.metrics, toolCalls: 1 } },
+  ]) {
+    runs[1].pairs[0] = { ...edge, ...replacement };
+    expect(match().pending).toHaveLength(0);
+  }
+  runs[1].pairs = [];
+  expect(match().pending).toHaveLength(0);
+  runs[1].pairs = [edge];
+  runs[1].trials[0].reviewDigest = "changed";
+  expect(match().pending).toHaveLength(0);
+  expect(listwiseMatches(q, rows.slice(0, 2), catalog, runs).pending).toHaveLength(0);
+});
+test("a third reviewer from the judge's family or a different repetition cannot complete the triangle", () => {
+  using f = fixture();
+  const { q, catalog, rows } = f;
+  const runs = f.load();
+  const model = runs[2].spec.variants[0].model;
+  runs[2].spec.variants[0].model = "peer/c#low";
+  const match = () => listwiseMatches(q, select(q, runs, catalog), catalog, runs);
+  expect(match().matches.get("edge-0")?.status).toBe("ineligible");
+  expect(match().pending).toHaveLength(0);
+  runs[2].spec.variants[0].model = model;
+  const other = { ...rows[2], trial: { ...rows[2].trial, rep: 2 } };
+  runs[2].trials.push(other.trial);
+  const edge = runs[1].pairs[0];
+  runs[1].pairs[0] = {
+    ...edge,
+    ...comparisonPlan({ left: rows[1], right: other }, edge.judge, edge.panel, "", 1),
+  };
+  expect(match().matches.size).toBe(3);
+  expect(match().pending).toHaveLength(0);
+});
+test("guarded CLI grades one anonymous request across runs and reuses it without changing the decision", () => {
+  using f = fixture();
+  const { root, log, cli, preview, run, q, catalog, load } = f;
+  const before = evaluateQuestion(q, load(), catalog);
+  expect(cli("--budget", "1").exitCode).toBe(6);
+  expect(JSON.parse(cli("--budget", "0.001", "--dry-run").stdout.toString()).requests).toHaveLength(
+    0,
+  );
+  expect(preview("--seed", "2").requests).toHaveLength(0);
+  const p = preview();
+  expect(p.requests).toHaveLength(1);
+  expect(p.guard.reservedUsd).toBeGreaterThan(0);
+  expect(existsSync(log)).toBeFalse();
+  expect(cli("--budget", "2", "--plan", p.plan).exitCode).toBe(6);
+  const specPath = join(root, "runs/saved-c/run.json");
+  const original = readFileSync(specPath, "utf8");
+  writeFileSync(specPath, original.replace("author/c#low", "author/c#high"));
+  expect(run(p.plan).exitCode).toBe(6);
+  writeFileSync(specPath, original);
+  const result = run(p.plan);
+  expect(result.stderr.toString()).not.toContain("failed");
+  expect(result.exitCode).toBe(0);
+  const prompt: string = JSON.parse(readFileSync(log, "utf8"));
+  expect(prompt).not.toMatch(/private|saved-|peer\/|author\/|trialKey|variantId|unblind/);
+  expect(JSON.parse(prompt.split("\n")[1]).candidates).toHaveLength(3);
+  const runs = load();
+  const { matches, pending } = listwiseMatches(
+    { ...q, id: id("another") },
+    select(q, runs, catalog),
+    catalog,
+    runs,
+  );
+  expect(pending).toHaveLength(0);
+  expect(matches.size).toBe(3);
+  for (const item of matches.values()) {
+    expect(item).toMatchObject({
+      status: "completed",
+      ranking: { result: reply, metrics: { reportedCost: 0.01 } },
+    });
+  }
+  expect(listJobs(root).recent[0].spentUsd).toBe(0.01);
+  expect(evaluateQuestion(q, runs, catalog).quality).toEqual(before.quality);
+  const record = runs[0].listwise[0];
+  if (record.status !== "completed") {
+    throw Error("Missing ranking");
+  }
+  runs[0].listwise[0] = { ...record, promptVersion: "superseded" };
+  expect(
+    listwiseMatches(q, select(q, runs, catalog), catalog, runs).matches.get("edge-0")?.status,
+  ).toBe("stale");
+  expect(preview().requests).toHaveLength(0);
+  expect(run(p.plan).exitCode).toBe(6);
+  const dir = join(root, "runs/saved-a/listwise");
+  const path = join(dir, readdirSync(dir)[0]);
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  expect(saved.prompt).toBe(prompt);
+  writeFileSync(path, JSON.stringify({ ...saved, result: { ...reply, tiers: [labels] } }));
+  const corrupt = load();
+  expect(
+    listwiseMatches(q, select(q, corrupt, catalog), catalog, corrupt).matches.get("edge-0")?.status,
+  ).toBe("corrupt");
+  expect(cli("--dry-run").exitCode).toBe(1);
+});
+test("invalid and quota attempts retain usage, block old approval and never become ties", () => {
+  using f = fixture();
+  const { root, mode, preview, run, q, catalog, load } = f;
+  writeFileSync(mode, "invalid");
+  const p = preview();
+  expect(run(p.plan).exitCode).toBe(1);
+  expect(listJobs(root).recent[0].spentUsd).toBe(0.01);
+  const runs = load();
+  expect(
+    listwiseMatches(q, select(q, runs, catalog), catalog, runs).matches.get("edge-0")?.status,
+  ).toBe("invalid");
+  expect(run(p.plan).exitCode).toBe(6);
+  writeFileSync(mode, "quota");
+  expect(run(preview().plan).exitCode).toBe(3);
+  expect(preview().stops).toContain("quota_exhausted: peer");
+  expect(
+    load()
+      .flatMap((r) => r.listwise)
+      .map((r) => r.status)
+      .sort(),
+  ).toEqual(["invalid", "quota_exhausted"]);
+});
