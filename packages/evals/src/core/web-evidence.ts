@@ -1,4 +1,4 @@
-import type { jobHistory } from "./jobs.ts";
+import type { JobSession, jobHistory } from "./jobs.ts";
 import type { QuestionDetail } from "./questions.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Case, GradeRecord, Id, Trial } from "./types.ts";
@@ -26,11 +26,40 @@ function visibility(source: Evidence) {
   }
 }
 
-export function publicJob(job: ReportJob): ReportJob {
-  if (visibility({ kind: "job", job }) === "ordinary") {
-    return job;
+function timedSession(s: JobSession) {
+  const end = s.endedAt ?? (s.status === "running" ? s.observedAt : null);
+  return {
+    ...s,
+    wallMs: s.startedAt !== null && end !== null && end >= s.startedAt ? end - s.startedAt : null,
+  };
+}
+export function publicSession(job: ReportJob, id: string) {
+  if (visibility({ kind: "job", job }) !== "ordinary") {
+    return null;
   }
-  return { ...job, planId: null, runIds: [], sessions: [] };
+  const session = job.sessions.find((s) => s.sessionId === id);
+  return session
+    ? {
+        ...timedSession(session),
+        children: job.sessions.filter((s) => s.parentId === id).map(timedSession),
+      }
+    : null;
+}
+
+export function publicJob(job: ReportJob) {
+  const sessions = job.sessions.map(timedSession).map(({ tools, ...summary }) => summary);
+  if (visibility({ kind: "job", job }) === "ordinary") {
+    return { ...job, sessions };
+  }
+  return {
+    ...job,
+    planId: null,
+    runIds: [],
+    sessions: sessions.map(({ sessionId, rootId, parentId, serverId, children, ...row }) => ({
+      ...row,
+      case: "reference",
+    })),
+  };
 }
 
 // Only the ordinary run library can supply either grade records or review text.

@@ -10,7 +10,7 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
-    pub session_id: String,
+    session_id: Option<String>,
     role: Role,
     server_id: Option<String>,
     wall_ms: Option<u64>,
@@ -93,6 +93,7 @@ enum Status {
     Idle,
     Completed,
     Failed,
+    Invalid,
     TimedOut,
     QuotaExhausted,
     #[serde(other)]
@@ -117,6 +118,7 @@ impl Session {
             Some(Status::Running) => "Running",
             Some(Status::Idle) => "Idle",
             Some(Status::Completed) => "Completed",
+            Some(Status::Invalid) => "Invalid response",
             Some(Status::Failed) => "Failed",
             Some(Status::TimedOut) => "Timed out",
             Some(Status::QuotaExhausted) => "Quota exhausted",
@@ -139,7 +141,11 @@ impl Session {
             Some(Status::Queued) => Group::Queued,
             Some(Status::Completed) => Group::Completed,
             Some(
-                Status::Failed | Status::TimedOut | Status::QuotaExhausted | Status::Cancelled,
+                Status::Failed
+                | Status::Invalid
+                | Status::TimedOut
+                | Status::QuotaExhausted
+                | Status::Cancelled,
             ) => Group::Problems,
             Some(Status::Idle | Status::Unknown) | None => Group::Other,
         }
@@ -180,6 +186,8 @@ fn mean_cpu(rows: &[&Session]) -> Option<f64> {
     let mut servers = std::collections::HashMap::new();
     let (mut seconds, mut count) = (0., 0);
     for s in rows {
+        // Anonymous rows cannot be deduplicated by shared server.
+        s.session_id.as_ref()?;
         let Some(f) = &s.footprint else { continue };
         if let Some(id) = &s.server_id {
             // CPU is cumulative; earlier sessions may carry earlier server samples.
@@ -306,59 +314,63 @@ impl Session {
                 .map_or_else(|| "—".into(), |n| n.to_string()),
             self.subagents.total
         );
-        let summary = link(
-            &format!("{} · {name} · {}", self.role.name(), self.case),
-            format!("session/{job}/{}", self.session_id),
-        )
-        .py(12.)
-        .gap(5.)
-        .child(
-            row()
-                .w_full()
-                .gap(6.)
-                .center_y()
-                .child(
-                    label(name, 15., 620., c.text_strong)
-                        .grow(1.)
-                        .shrink()
-                        .wrap_anywhere(),
-                )
-                .child(label(cost(std::iter::once(self)), 14., 550., c.text_strong))
-                .child(rune::icon(&oc::icons::CHEVRON_RIGHT, 16.).color(c.text_base)),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(6.)
-                .child(
-                    label(
-                        format!("{} · {}", self.role.name(), case_name(&self.case)),
-                        13.,
-                        480.,
-                        c.text_base,
-                    )
+        let mut header = row()
+            .w_full()
+            .gap(6.)
+            .center_y()
+            .child(
+                label(&name, 15., 620., c.text_strong)
                     .grow(1.)
                     .shrink()
-                    .wrap(),
-                )
-                .child(label(
-                    format!("{status} · {}", self.elapsed()),
-                    13.,
-                    550.,
-                    c.text_base,
-                )),
-        )
-        .child(line(
-            &format!(
-                "Context {}",
-                self.context
-                    .percent
-                    .map_or_else(|| "—".into(), |p| format!("{p:.0}%"))
-            ),
-            &format!("↑ {}  ↓ {}", short(t.input), short(t.output)),
-            dark,
-        ))
-        .child(bar);
+                    .wrap_anywhere(),
+            )
+            .child(label(cost(std::iter::once(self)), 14., 550., c.text_strong));
+        let container = if let Some(id) = &self.session_id {
+            header = header.child(rune::icon(&oc::icons::CHEVRON_RIGHT, 16.).color(c.text_base));
+            link(
+                &format!("{} · {name} · {}", self.role.name(), self.case),
+                format!("session/{job}/{id}"),
+            )
+        } else {
+            rune::col().w_full()
+        };
+        let summary = container
+            .py(12.)
+            .gap(5.)
+            .child(header)
+            .child(
+                row()
+                    .w_full()
+                    .gap(6.)
+                    .child(
+                        label(
+                            format!("{} · {}", self.role.name(), case_name(&self.case)),
+                            13.,
+                            480.,
+                            c.text_base,
+                        )
+                        .grow(1.)
+                        .shrink()
+                        .wrap(),
+                    )
+                    .child(label(
+                        format!("{status} · {}", self.elapsed()),
+                        13.,
+                        550.,
+                        c.text_base,
+                    )),
+            )
+            .child(line(
+                &format!(
+                    "Context {}",
+                    self.context
+                        .percent
+                        .map_or_else(|| "—".into(), |p| format!("{p:.0}%"))
+                ),
+                &format!("↑ {}  ↓ {}", short(t.input), short(t.output)),
+                dark,
+            ))
+            .child(bar);
         if self.group() == Group::Completed
             && self.metrics.tool_calls == 0
             && self.subagents.total == 0

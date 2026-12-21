@@ -188,7 +188,7 @@ export async function grade(
       rawResponse: redact(result.output),
       validationError,
     });
-    finish?.("failed", result.metrics);
+    finish?.("failed", result.metrics, result.sessionId);
     if (pair) {
       process.stderr.write(
         "Invalid pair verdict: " +

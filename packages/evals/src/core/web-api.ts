@@ -3,10 +3,10 @@ import type { AuditRecord, parseRoster } from "./audit-record.ts";
 import { filterText } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
-import { publicJob, publicRun, publicQuestion, publicText } from "./web-evidence.ts";
+import { publicJob, publicSession, publicRun, publicQuestion, publicText } from "./web-evidence.ts";
 import { modelGrid } from "./profiles.ts";
 import { providerName, modelIdentity } from "./model-name.ts";
-import type { Job, JobSession, jobHistory } from "./jobs.ts";
+import type { Job, jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
 import type { QuestionDetail } from "./questions.ts";
 import { summary } from "./questions.ts";
@@ -92,13 +92,6 @@ function filter(params: URLSearchParams, key: string) {
   return values.length ? values[0] : undefined;
 }
 
-function timedSession(s: JobSession) {
-  const end = s.endedAt ?? (s.status === "running" ? s.observedAt : null);
-  return {
-    ...s,
-    wallMs: s.startedAt !== null && end !== null && end >= s.startedAt ? end - s.startedAt : null,
-  };
-}
 function routes(
   path: string,
   params: URLSearchParams,
@@ -108,14 +101,8 @@ function routes(
   const detail = /^\/api\/jobs\/([^/]+)\/sessions\/([^/]+)$/.exec(path);
   if (detail) {
     const job = deps.job?.(id(detail[1]));
-    const all = job ? publicJob(job).sessions : [],
-      s = all.find((v) => v.sessionId === detail[2]);
-    return s
-      ? json({
-          ...timedSession(s),
-          children: all.filter((v) => v.parentId === s.sessionId).map(timedSession),
-        })
-      : error("Session not found", 404);
+    const session = job && publicSession(job, detail[2]);
+    return session ? json(session) : error("Session not found", 404);
   }
   if (path === "/api/machine" && deps.machine) {
     return json(deps.machine());
@@ -135,7 +122,6 @@ function routes(
               judge: job.votes.running,
             })
           : null,
-        sessions: job.sessions.map(timedSession).map(({ tools, ...summary }) => summary),
       }));
     return json({ running: summaryRows(running), recent: summaryRows(recent) });
   }

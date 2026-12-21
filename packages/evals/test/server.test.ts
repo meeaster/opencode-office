@@ -681,14 +681,6 @@ test("WAL snapshots isolate live tools, post-compaction context and retained chi
       context: { percent: null },
       subagents: { running: 0 },
     });
-    const reference = startJob(root, "reference");
-    const pass = reference.start({ case: id("control"), judge: id("judge"), model: "p/m#high" });
-    pass.observe(live);
-    expect(
-      (await fetch(new URL("/api/jobs/" + reference.jobId + "/sessions/ses_a", server.url))).status,
-    ).toBe(404);
-    pass("completed", live.metrics);
-    reference.end("completed");
   } finally {
     job.end("completed");
     db.close();
@@ -1138,6 +1130,82 @@ test("trial GET serves only the matching canonical ordinary review and filters p
     symlinkSync(target, source);
     expect((await get("work", key)).status).toBe(404);
   } finally {
+    await server.stop(true);
+  }
+});
+
+test("reference jobs retain anonymous model usage and identify invalid responses without session links", async () => {
+  const officeDir = fixture(),
+    root = join(officeDir, "evals");
+  const server = startEvalServer({ officeDir, port: 0 });
+  const job = startJob(root, "reference");
+  const planId = sha256("private-plan");
+  const runId = id("private-pass");
+  try {
+    job.plan({ eval: id("demo"), runId, planId, votes: 3 });
+    for (const sid of ["private-old", "private-new", "private-ok"]) {
+      const finish = job.start({ case: id("private-case"), judge: id("jury"), model: "p/m#high" });
+      const metrics = summarizeSessionTree([], {});
+      metrics.tokens.input = 123;
+      metrics.reportedCost = 0.25;
+      finish.observe({
+        metrics,
+        serverId: "private-server",
+        sessions: [
+          {
+            sessionId: sid,
+            rootId: sid,
+            parentId: null,
+            children: [],
+            model: "p/m#high",
+            startedAt: 1,
+            endedAt: 2,
+            status: "completed",
+            statusReason: null,
+            modelReason: null,
+            steps: 1,
+            currentTool: null,
+            toolReason: null,
+            tools: [],
+            context: { model: "p/m#high", used: 123, limit: 200, percent: 61.5, reason: null },
+            subagents: { total: 0, running: 0 },
+            metrics,
+          },
+        ],
+      });
+      finish(
+        sid === "private-ok" ? "completed" : "failed",
+        metrics,
+        sid === "private-new" ? sid : undefined,
+      );
+    }
+    atomic(
+      join(root, "references/demo/results/dev/runs", runId, "attempts/failed.json"),
+      JSON.stringify({ status: "invalid", sessionId: "private-old", rawResponse: "private-body" }),
+    );
+    atomic(
+      join(root, "references/demo/results/holdout/runs", runId, "attempts/other.json"),
+      JSON.stringify({ status: "invalid", sessionId: "private-ok" }),
+    );
+    const body = await (await fetch(new URL("/api/jobs", server.url))).text();
+    expect(body).not.toMatch(/private-|sessionId|parentId|rootId|serverId|children/);
+    expect(body).not.toContain(planId);
+    const rows: Array<{ status: string }> = JSON.parse(body).running[0].sessions;
+    expect(rows).toHaveLength(3);
+    expect(rows.map((s) => s.status)).toEqual(["invalid", "invalid", "completed"]);
+    for (const row of rows) {
+      expect(row).toMatchObject({
+        case: "reference",
+        role: "judge",
+        model: "p/m#high",
+        metrics: { tokens: { input: 123 }, reportedCost: 0.25 },
+      });
+    }
+    expect(
+      (await fetch(new URL("/api/jobs/" + job.jobId + "/sessions/private-old", server.url))).status,
+    ).toBe(404);
+  } finally {
+    job.end("failed", "partial_judge_failure");
     await server.stop(true);
   }
 });

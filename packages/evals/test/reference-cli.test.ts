@@ -200,7 +200,8 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
       votes: { done: 6 },
     });
     const [run] = readdirSync(join(dir, "results/dev/runs"));
-    expect(jobs.recent[0]).toMatchObject({ planId: null, runIds: [], sessions: [] });
+    expect(jobs.recent[0]).toMatchObject({ planId: null, runIds: [] });
+    expect(JSON.stringify(jobs)).not.toMatch(/sessionId|serverId|rootId|parentId/);
     expect(JSON.stringify(jobs)).not.toContain(run);
     const selectBaseline = (key: string, date: string, result: string) => {
       const path = join(officeDir, "header.json");

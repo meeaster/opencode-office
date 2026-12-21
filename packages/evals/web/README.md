@@ -95,6 +95,12 @@ event. The same view shows the outcome and links to questions and runs.
 **Evals → Recent jobs** reopens finished jobs while the server lists them.
 The detail includes the reason for stopping and the plan ID when recorded. A lost worker appears as failed.
 
+Reference jobs show anonymous requests with model, effort, token counts,
+cost and outcome. **Invalid response** means the judge finished but its
+answer failed validation. These rows have no detail link or server CPU mean.
+Older jobs can show only the captured session status when no development
+attempt is available.
+
 Running and queued sessions come first. Issues stay visible. Tap **Completed**
 to show or hide finished sessions. Its header totals local session costs and
 averages CPU seconds across measured process trees, counting each shared

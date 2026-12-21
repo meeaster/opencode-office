@@ -14,9 +14,40 @@ import { resolved, within } from "./paths.ts";
 import { extname, join } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
 import type { EvalApiDeps } from "../core/web-api.ts";
-import { readReview, loadAuditRuns, loadJob, listJobs, listRuns } from "./store.ts";
+import { files, readReview, loadAuditRuns, loadJob, listJobs, listRuns } from "./store.ts";
 import { eventChannel } from "./events.ts";
 import { object } from "../core/parse.ts";
+
+// Older snapshots end at model completion, before verdict validation.
+// Only join saved development failures by ID; never open holdout results.
+function reportJobs(root: string) {
+  const jobs = listJobs(root);
+  for (const job of [...jobs.running, ...jobs.recent]) {
+    if (job.kind !== "reference" || !job.eval) {
+      continue;
+    }
+    const invalid = new Set<string>();
+    for (const run of job.runIds) {
+      const dir = join(root, "references", job.eval, "results", "dev", "runs", run, "attempts");
+      for (const file of files(dir, ".json")) {
+        try {
+          const row = object(JSON.parse(readFileSync(join(dir, file), "utf8")));
+          if (row.status === "invalid" && typeof row.sessionId === "string") {
+            invalid.add(row.sessionId);
+          }
+        } catch {
+          // A missing or unreadable attempt cannot override a recorded snapshot.
+        }
+      }
+    }
+    for (const session of job.sessions) {
+      if (invalid.has(session.sessionId)) {
+        session.status = "invalid";
+      }
+    }
+  }
+  return jobs;
+}
 
 function dependencies(officeDir: string): EvalApiDeps {
   const root = join(officeDir, "evals");
@@ -36,7 +67,7 @@ function dependencies(officeDir: string): EvalApiDeps {
     room: () => roomReport(root, undefined, usage),
     machine: () => machineReport(root),
     job: (key) => loadJob(root, key),
-    jobs: () => listJobs(root),
+    jobs: () => reportJobs(root),
     questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),
     review: (run, t) => readReview(root, run, t),

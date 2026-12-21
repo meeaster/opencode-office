@@ -114,7 +114,7 @@ An unbudgeted preview cannot authorize a budgeted run.
 Only with owner authorization, replace `--dry-run` with `--plan ID` using
 the same budget, split and panel. A mismatch exits 6. The usual run lock,
 quota and room checks, budget stops and tool-denied judge servers apply.
-`/api/jobs` shows reference progress without run IDs, plan IDs or session details. Grades, pairs and
+`/api/jobs` shows reference progress with anonymous session summaries. Grades, pairs and
 attempts stay in `references/EVAL/results/SPLIT/runs/RUN/`. Only provider
 and hold timestamps are shared for quota enforcement. A pass ID (`--pass`, default `baseline`) is bound to the plan. An exclusive
 claim in the selected result directory consumes it before dispatch, even
@@ -313,6 +313,12 @@ record kind. Every case has the same public evidence, even when a family
 belongs to the holdout. Ordinary answer keys, original reviews, ordinary
 grades and pair votes are readable. No response varies by a review, case
 or family's split assignment.
+
+Reference session rows show model and effort, usage, costs and request status
+with case `reference`. Omit run, plan, server and session identifiers, including
+parent and child links. Session detail returns 404. `invalid` means a completed
+model response failed validation. Earlier development snapshots use recorded
+invalid attempts; the web service never consults holdout results.
 
 Only existing calibration aggregates are public. Keep source labels,
 decoy and control texts and definitions, reference bindings, split

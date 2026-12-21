@@ -571,7 +571,13 @@ export function startJob(root: string, kind: Job["kind"]) {
       }
       publish({ work, state: "running", reason: "dispatch" });
       return Object.assign(
-        (result: WorkEnd, metrics?: SessionTreeMetrics) => {
+        (result: WorkEnd, metrics?: SessionTreeMetrics, invalidSession?: string) => {
+          if (kind === "reference" && invalidSession) {
+            const session = current.sessions.find((s) => s.sessionId === invalidSession);
+            if (session) {
+              session.status = "invalid";
+            }
+          }
           if (active) {
             queue = queue.filter((i) => i !== active);
             if (current.finish && (Date.now() - current.startedAt) / 1000 > current.finish.p90S) {
