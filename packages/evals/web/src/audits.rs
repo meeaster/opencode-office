@@ -124,7 +124,7 @@ static RING: Icon = Icon {
     body: r#"<circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="2" fill="none"/>"#,
 };
 
-fn tone(key: &str, dark: bool) -> Color {
+pub(crate) fn tone(key: &str, dark: bool) -> Color {
     let c = &oc::kit(dark).c;
     match key {
         "verified" | "held" | "applied" => c.success.fg,

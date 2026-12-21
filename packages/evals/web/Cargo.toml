@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-rune = { path = "rune/crates/rune", default-features = false, features = ["web-browser", "cpu-boot", "full-runtime", "a11y-tree"] }
+rune = { path = "rune/crates/rune", default-features = false, features = ["web-browser", "cpu-boot", "full-runtime", "a11y-tree", "virtual-list"] }
 rune-theme-opencode = { path = "rune/themes/opencode" }
 wasm-bindgen = "=0.2.129"
 js-sys = "0.3"

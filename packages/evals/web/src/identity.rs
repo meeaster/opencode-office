@@ -37,6 +37,12 @@ pub(super) fn level(e: &str) -> &str {
         other => other,
     }
 }
+/// A Claude alias names a moving version, so the ID alone doesn't say which answered.
+pub(super) fn unversioned(id: &str) -> bool {
+    let name = id.strip_prefix("claude-agent/").unwrap_or_default();
+    let name = name.split('#').next().unwrap_or_default();
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase())
+}
 fn brand(id: &str, name: &str) -> Option<(&'static str, f32)> {
     let key = if id.is_empty() { name } else { id };
     let slug = key.rsplit('/').next()?.to_ascii_lowercase();

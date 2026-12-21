@@ -23,6 +23,7 @@ pub use decision::Explanation;
 
 #[derive(Default)]
 pub struct Disclosure {
+    pub versions: bool,
     support: bool,
     snapshot: bool,
     snapshot_judge: Option<usize>,
@@ -133,6 +134,8 @@ struct Pair {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Vote {
+    #[serde(default)]
+    version: Option<serde_json::Value>,
     vote_id: String,
     preferred: String,
     unblind: Map,
@@ -1007,6 +1010,14 @@ fn vote(
         );
     }
     page = page.child(mapping);
+    let mut votes = g.pairs.iter().flat_map(|p| &p.votes);
+    // Older data has no versions at all, which says nothing about one vote.
+    if v.version.is_none()
+        && crate::identity::unversioned(judge.identity.model.as_deref().unwrap_or_default())
+        && votes.any(|v| v.version.is_some())
+    {
+        page = page.child(note("Judge version not recorded", dark));
+    }
     for d in &v.differences {
         let mut tags = row()
             .center_y()

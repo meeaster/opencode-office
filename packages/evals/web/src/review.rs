@@ -26,6 +26,8 @@ impl Identity {
 }
 #[derive(Deserialize)]
 pub struct Trial {
+    #[serde(default)]
+    version: Option<serde_json::Value>,
     #[serde(flatten)]
     who: Identity,
     key: String,
@@ -42,6 +44,8 @@ struct Check {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Grade {
+    #[serde(default)]
+    version: Option<serde_json::Value>,
     judge: Judge,
     draw: usize,
     score: f64,
@@ -69,16 +73,64 @@ struct Alarm {
     text: String,
 }
 
-pub fn trials(mut page: El, run: &crate::api::Run, rows: &[Trial], s: &State, dark: bool) -> El {
+impl Trial {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+    pub fn bare(&self) -> bool {
+        self.checks.is_empty() && self.grades.is_empty()
+    }
+}
+
+pub fn trials(
+    mut page: El,
+    run: &crate::api::Run,
+    rows: &[Trial],
+    builds: bool,
+    s: &State,
+    dark: bool,
+) -> El {
     let c = &oc::kit(dark).c;
     let mut index = 0;
+    // Older data has no versions at all, which says nothing about one review.
+    let recorded = rows
+        .iter()
+        .any(|t| t.version.is_some() || t.grades.iter().any(|g| g.version.is_some()));
+    let unknown = |version: &Option<serde_json::Value>, model: &str| {
+        recorded && version.is_none() && crate::identity::unversioned(model)
+    };
     for t in rows {
         let case = evals::case_name(&t.who.case_id);
         page = page.child(heading(&case, dark));
-        let setup = t.who.variant(&run.eval);
+        let mut setup = t.who.variant(&run.eval);
+        if !builds
+            && t.status == "completed"
+            && unknown(&t.version, run.model_id(&t.who.variant_id))
+        {
+            setup.push_str(" · version not recorded");
+        }
         let tag = crate::Tag::display(&t.who.display_name, run.model_id(&t.who.variant_id));
         page = page.child(tag.button(dark));
-        if t.status == "completed" {
+        if builds {
+            // The result needs the saved checks, so say only how the build ended.
+            let ended = match t.status.as_str() {
+                "completed" => "Finished".into(),
+                other => crate::id_name(other),
+            };
+            page = page.child(
+                evals::entry(
+                    "Open build",
+                    format!("build/{}/{}", run.run_id, t.key),
+                    &setup,
+                    &ended,
+                    dark,
+                )
+                .label(format!(
+                    "Open build · {case} · {} · {setup} · {ended}",
+                    t.who.display_name
+                )),
+            );
+        } else if t.status == "completed" {
             page = page.child(
                 evals::entry(
                     "Read review",
@@ -157,12 +209,17 @@ pub fn trials(mut page: El, run: &crate::api::Run, rows: &[Trial], s: &State, da
                 page = page
                     .child(prose(
                         &format!(
-                            "Draw {} · {}",
+                            "Draw {} · {}{}",
                             g.draw,
                             if g.counted {
                                 "Included in score"
                             } else {
                                 "Excluded from current score"
+                            },
+                            if unknown(&g.version, &g.judge.model) {
+                                " · Version not recorded"
+                            } else {
+                                ""
                             }
                         ),
                         dark,
@@ -419,7 +476,10 @@ pub fn trail(mut page: El, results: &crate::api::Results, s: &State, dark: bool)
                     if n == 1 { "" } else { "s" },
                     if grades == 1 { "" } else { "s" }
                 );
-                if let Some(count) = q.pair_votes {
+                // These count reviews and grades. A build run holds neither.
+                if results.builds {
+                    caption.clear();
+                } else if let Some(count) = q.pair_votes {
                     caption.push_str(&format!(
                         " · {count} pair vote{}",
                         if count == 1 { "" } else { "s" }

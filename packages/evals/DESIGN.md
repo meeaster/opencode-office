@@ -147,6 +147,11 @@ A chevron signals that a row opens. A status mark alone is not a control.
 
 ## Components
 
+Reuse an existing component first. Add one when it replaces words or makes a
+comparison quicker to see. It must work at 320 px in light and dark, carry its
+meaning without colour, and have an accessible name. Compare it with the text
+version in a screenshot before keeping it, then document it here once.
+
 ### Navigation and disclosures
 
 Keep **Questions · Experiments · Models · Audits** in a consistent order.
@@ -197,6 +202,29 @@ or family bias. Group matchups under the judge's model and effort. Show
 explicit ties, keep the two methods' anonymous labels with their own reasons
 and link each side or tier to its saved review. Show an unavailable snapshot
 as such. Omit this disclosure when the question has no configured snapshot.
+
+### Builds
+
+A build question has one row per model: builds that passed the essential
+checks, cost and time per build. The [result strip](web/src/marks.rs) shows
+one 24 px tile per build with the check, cross, hourglass or ring from the
+status marks. Tiles sit in the same place for every model and a gap separates
+requests, so a request that fails everywhere stands out. The row speaks the
+counts. Past six builds, the counts replace the strip.
+
+- Show **Failed**, **Did not run** and **Unresolved** as different outcomes.
+  A missing or unreadable value is a dash or a ring, never zero or a failure.
+- Flag **Different model**, **Mixed models** and **Model unknown** before a
+  tap. Put the models that answered, helper models and how the run ended in
+  **Run details**.
+- List an older version's builds under **Older versions · not counted**, even
+  when they passed.
+- Read a patch one file at a time. Wrap code to the screen, with the line
+  number and a plus or minus beside the tint. Label a quoted line **Quoted**.
+
+When reviews or votes stopped counting because a model moved to a new version,
+show one closed line. Say **version not recorded** only inside the detail of
+that review or vote.
 
 ### Coverage, cost and uncertainty
 

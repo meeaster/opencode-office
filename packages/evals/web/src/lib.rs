@@ -1,5 +1,6 @@
 mod api;
 mod audits;
+mod builds;
 #[cfg(test)]
 mod contract_tests;
 mod evals;
@@ -7,6 +8,7 @@ mod identity;
 mod jobs;
 use identity::Tag;
 mod machine;
+mod marks;
 mod models;
 mod quality;
 mod review;
@@ -46,6 +48,7 @@ struct State {
     criteria: bool,
     coverage: bool,
     disclosure: quality::Disclosure,
+    build: builds::Open,
     group: Option<usize>,
     saved_role: Option<usize>,
     metric: [usize; 2],
@@ -120,6 +123,7 @@ impl State {
             self.group = None;
             self.saved_role = None;
             self.disclosure = Default::default();
+            self.build = Default::default();
             self.recent = false;
             self.machine = false;
             self.choosing = false;
@@ -158,7 +162,15 @@ impl State {
                             room.machine = Some(m);
                         }
                     }
-                    Ok(data) => s.data = Some(data),
+                    Ok(data) => {
+                        if s.data.is_none()
+                            && let Page::Patch(patch) = &data
+                            && let Some(line) = patch.target()
+                        {
+                            tx.scroll_center(line);
+                        }
+                        s.data = Some(data);
+                    }
                     Err(message) => s.error = Some(message),
                 }
                 if std::mem::take(&mut s.pending_refresh) {
@@ -244,73 +256,83 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
         )
     };
     let title = caption(active);
-    page = page
-        .child(
-            button(&format!("Judges: {title}"))
-                .expanded(s.choosing)
-                .w_full()
-                .on_press(|s: &mut State| s.choosing = !s.choosing)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(9.)
-                        .center_y()
-                        .child(label("Judges", 14., 500., c.text_base))
-                        .child(
-                            label(title, 15., 600., ink)
-                                .grow(1.)
-                                .shrink()
-                                .truncate_fade(),
-                        )
-                        .child(questions::chevron(s.choosing, dark)),
-                ),
-        )
-        .child(rule(dark));
-    if s.choosing {
-        for id in std::iter::once(None).chain(results.available.iter().map(|p| Some(p.as_str()))) {
-            let name = caption(id);
-            let key = id.unwrap_or("all").to_owned();
-            let on = active == id;
-            page = page
-                .child(
-                    button(&name)
-                        .checked(on)
-                        .w_full()
-                        .on_press(move |s: &mut State| {
-                            s.choosing = false;
-                            if !on || s.panel != key {
-                                let route = s.route.split('?').next().unwrap_or_default();
-                                navigate(&format!("{route}?panel={key}"), false);
-                            }
-                        })
-                        .child(
-                            row()
-                                .w_full()
-                                .center_y()
-                                .child(
-                                    label(name, 14., if on { 620. } else { 460. }, ink)
-                                        .grow(1.)
-                                        .shrink()
-                                        .truncate_fade(),
-                                )
-                                .child(label(if on { "✓" } else { "" }, 16., 600., c.success.fg)),
-                        ),
-                )
-                .child(rule(dark));
-        }
-    }
-    if results.unavailable {
-        page = page.child(
-            label(
-                "Requested judges unavailable · showing all",
-                13.,
-                450.,
-                c.text_base,
+    // Builds have checks and patch votes, not scores by a panel.
+    if !results.builds {
+        page = page
+            .child(
+                button(&format!("Judges: {title}"))
+                    .expanded(s.choosing)
+                    .w_full()
+                    .on_press(|s: &mut State| s.choosing = !s.choosing)
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(9.)
+                            .center_y()
+                            .child(label("Judges", 14., 500., c.text_base))
+                            .child(
+                                label(title, 15., 600., ink)
+                                    .grow(1.)
+                                    .shrink()
+                                    .truncate_fade(),
+                            )
+                            .child(questions::chevron(s.choosing, dark)),
+                    ),
             )
-            .pt(8.)
-            .w_full()
-            .wrap(),
-        );
+            .child(rule(dark));
+        if s.choosing {
+            for id in
+                std::iter::once(None).chain(results.available.iter().map(|p| Some(p.as_str())))
+            {
+                let name = caption(id);
+                let key = id.unwrap_or("all").to_owned();
+                let on = active == id;
+                page = page
+                    .child(
+                        button(&name)
+                            .checked(on)
+                            .w_full()
+                            .on_press(move |s: &mut State| {
+                                s.choosing = false;
+                                if !on || s.panel != key {
+                                    let route = s.route.split('?').next().unwrap_or_default();
+                                    navigate(&format!("{route}?panel={key}"), false);
+                                }
+                            })
+                            .child(
+                                row()
+                                    .w_full()
+                                    .center_y()
+                                    .child(
+                                        label(name, 14., if on { 620. } else { 460. }, ink)
+                                            .grow(1.)
+                                            .shrink()
+                                            .truncate_fade(),
+                                    )
+                                    .child(label(
+                                        if on { "✓" } else { "" },
+                                        16.,
+                                        600.,
+                                        c.success.fg,
+                                    )),
+                            ),
+                    )
+                    .child(rule(dark));
+            }
+        }
+        if results.unavailable {
+            page = page.child(
+                label(
+                    "Requested judges unavailable · showing all",
+                    13.,
+                    450.,
+                    c.text_base,
+                )
+                .pt(8.)
+                .w_full()
+                .wrap(),
+            );
+        }
     }
     let headers = results
         .columns
@@ -337,12 +359,14 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
         .collect();
     let mut grid = Table::new(s, w, 108., "Setup", headers, dark);
     let columns = &results.columns;
-    grid.scores("Score", None, &results.means);
-    grid.line(
-        "Checks",
-        columns.iter().map(|v| v.checks.clone()).collect(),
-        false,
-    );
+    if !results.builds {
+        grid.scores("Score", None, &results.means);
+        grid.line(
+            "Checks",
+            columns.iter().map(|v| v.checks.clone()).collect(),
+            false,
+        );
+    }
     grid.line(
         "Avg time",
         columns.iter().map(|v| v.time.clone()).collect(),
@@ -352,7 +376,12 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
     for (i, name) in ["Subject", "Judges", "Total"].iter().enumerate() {
         grid.line(name, prices.iter().map(|p| p[i].clone()).collect(), i == 2);
     }
-    for (case, values) in run.cases.iter().zip(&results.cells) {
+    for (case, values) in run
+        .cases
+        .iter()
+        .zip(&results.cells)
+        .filter(|_| !results.builds)
+    {
         grid.scores(&evals::case_name(case), Some(case.clone()), values);
     }
     let mode = questions::cost_label(columns.iter().map(|v| v.billing()));
@@ -440,6 +469,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             | "matchup"
             | "run"
             | "review"
+            | "build"
+            | "builds"
+            | "patch"
             | "job"
             | "model"
             | "eval"
@@ -653,6 +685,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 questions::evidence(page, answer, Some((case, definition)), dark)
             }
             Some(Page::Question(answer)) => questions::detail(page, answer, dark, s, w),
+            Some(Page::Builds(answer, key)) => builds::list(page, answer, key, dark),
+            Some(Page::Build(build)) => builds::detail(page, build, s, dark),
+            Some(Page::Patch(patch)) => patch.view(page, dark),
             Some(Page::Matchup(answer, id)) => quality::evidence(page, answer, id, s, w, dark),
             Some(Page::Report(answer, id)) => quality::ordinary(page, answer, id, s, w, dark),
             Some(Page::Models(index, audit, questions)) => {
@@ -692,6 +727,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     ),
                     run,
                     &results.trials,
+                    results.builds,
                     s,
                     dark,
                 )
@@ -759,6 +795,7 @@ pub fn start() {
         criteria: false,
         coverage: false,
         disclosure: Default::default(),
+        build: Default::default(),
         group: None,
         saved_role: None,
         metric: [0, 0],

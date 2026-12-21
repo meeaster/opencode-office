@@ -148,6 +148,7 @@ pub struct Results {
     pub questions: Option<Vec<crate::review::Contribution>>,
     pub simulation: Option<crate::review::Simulation>,
     pub trials: Vec<crate::review::Trial>,
+    pub builds: bool,
     pub columns: Vec<Column>,
     pub means: Vec<Option<f64>>,
     pub cells: Vec<Vec<Option<f64>>>,
@@ -218,6 +219,7 @@ impl Report {
                 questions: self.questions,
                 simulation: self.simulation,
                 trials: self.trials,
+                builds: false,
                 columns,
                 means,
                 cells,
@@ -331,6 +333,11 @@ pub struct PriorCriterion {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
+    #[serde(default)]
+    pub version_notes: crate::builds::Rows<crate::builds::Soft<String>>,
+    #[serde(default)]
+    pub older_versions: crate::builds::Rows<serde::de::IgnoredAny>,
+    pub builds: Option<crate::builds::Soft<crate::builds::Builds>>,
     pub diagnostic: Option<crate::quality::Diagnostic>,
     pub assessments: Option<crate::quality::Assessments>,
     pub explanation: Option<crate::quality::Explanation>,
@@ -388,6 +395,9 @@ pub enum Page {
     Eval(crate::evals::Definition),
     Run(Run, Results),
     Review(crate::review::Review),
+    Builds(Answer, String),
+    Build(crate::builds::Build),
+    Patch(crate::builds::Patch),
     Models(crate::models::Index, Option<Audit>, Vec<Summary>),
     Profile(crate::models::Profile, Option<Audit>),
 }
@@ -395,6 +405,38 @@ pub enum Page {
 async fn answer(id: &str) -> Result<Answer, String> {
     let id_path = js_sys::encode_uri_component(id);
     get(&format!("./api/questions/{id_path}")).await
+}
+
+async fn build(run: &str, key: &str) -> Result<crate::builds::Build, String> {
+    get(&build_url(run, key)).await
+}
+fn build_url(run: &str, key: &str) -> String {
+    format!(
+        "./api/runs/{}/builds/{}",
+        js_sys::encode_uri_component(run),
+        js_sys::encode_uri_component(key)
+    )
+}
+fn decode(text: &str) -> Result<String, String> {
+    js_sys::decode_uri_component(text)
+        .map(String::from)
+        .map_err(|_| "Unknown file".into())
+}
+/// Run reports don't say what kind of work they hold. Only a run without checks
+/// or grades can be builds, so an ordinary graded run costs no extra request.
+async fn run_page(report: Report, unavailable: bool) -> Page {
+    let mut builds = false;
+    if report.trials.iter().all(crate::review::Trial::bare)
+        && let Some(trial) = report.trials.first()
+    {
+        let url = build_url(&report.summary.run_id, trial.key());
+        builds = matches!(request::<serde::de::IgnoredAny>(&url).await, Ok(Some(_)));
+    }
+    let mut page = report.page(unavailable);
+    if let Page::Run(_, results) = &mut page {
+        results.builds = builds;
+    }
+    page
 }
 
 async fn judge_audit(role: &str) -> Result<Option<Audit>, String> {
@@ -459,6 +501,29 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
             let (id, group) = path.split_once('/').ok_or("Unknown matchup")?;
             Ok(Page::Matchup(answer(id).await?, group.into()))
         }
+        Some(("builds", path)) => {
+            let (id, key) = path.split_once('/').ok_or("Unknown model")?;
+            Ok(Page::Builds(answer(id).await?, key.into()))
+        }
+        Some(("build", path)) => {
+            let (run, key) = path.split_once('/').ok_or("Unknown build")?;
+            build(run, key).await.map(Page::Build)
+        }
+        Some(("patch", path)) => {
+            let mut parts = path.split('/');
+            let [Some(run), Some(key), Some(file)] = [parts.next(), parts.next(), parts.next()]
+            else {
+                return Err("Unknown file".into());
+            };
+            let quote = parts.next().map(decode).transpose()?;
+            let quote = quote.as_deref().filter(|q| !q.is_empty());
+            let build = build(run, key).await?;
+            Ok(Page::Patch(crate::builds::Patch::new(
+                build,
+                &decode(file)?,
+                quote,
+            )))
+        }
         Some(("question", id)) => answer(id).await.map(Page::Question),
         Some(("review", path)) => {
             let (run, key) = path.split_once('/').ok_or("Unknown review")?;
@@ -473,12 +538,12 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
         Some(("run", id)) => {
             let url = format!("./api/runs/{}", js_sys::encode_uri_component(id));
             if matches!(panel, "" | "all") {
-                return Ok(get::<Report>(&url).await?.page(false));
+                return Ok(run_page(get(&url).await?, false).await);
             }
             let filtered = format!("{url}?panel={}", js_sys::encode_uri_component(panel));
             match request::<Report>(&filtered).await? {
-                Some(report) => Ok(report.page(false)),
-                None => Ok(get::<Report>(&url).await?.page(true)),
+                Some(report) => Ok(run_page(report, false).await),
+                None => Ok(run_page(get(&url).await?, true).await),
             }
         }
         _ => match route {
