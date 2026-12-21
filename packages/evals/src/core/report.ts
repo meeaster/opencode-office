@@ -15,7 +15,7 @@ function stats(values: Array<number>) {
   return { n: values.length, mean, min: Math.min(...values), max: Math.max(...values) };
 }
 
-export function aggregateRun(
+export function scoredRun(
   run: Pick<
     RunSnapshot,
     | "attempts"
@@ -59,12 +59,18 @@ export function aggregateRun(
       run.references,
     );
   }
+  const counted = new Set<string>();
   function meanScore(rows: ReadonlyArray<Trial>) {
-    const values = rows.flatMap((t) =>
-      t.outcome.status === "completed"
-        ? byJudge(votesFor(trialKey(t), available)).map((v) => v.score)
-        : [],
-    );
+    const values = rows.flatMap((t) => {
+      if (t.outcome.status !== "completed") {
+        return [];
+      }
+      const votes = votesFor(trialKey(t), available);
+      for (const v of votes) {
+        counted.add(v.score.voteId);
+      }
+      return byJudge(votes).map((v) => v.score);
+    });
     return stats(values)?.mean ?? null;
   }
   const variants = [...new Set(trials.map((t) => t.variantId))].sort().map((variant) => {
@@ -137,7 +143,7 @@ export function aggregateRun(
     })),
     costs: runCosts(items, selected, run, panel),
   }));
-  return {
+  const report = {
     costs: runCosts(trials, selected, run, panel),
     cases,
     variants,
@@ -147,6 +153,10 @@ export function aggregateRun(
     panels,
     ...quotaCounts(trials, selected),
   };
+  return { report, counted };
+}
+export function aggregateRun(...args: Parameters<typeof scoredRun>) {
+  return scoredRun(...args).report;
 }
 type Report = ReturnType<typeof aggregateRun>;
 export function formatJsonReport(r: Report) {

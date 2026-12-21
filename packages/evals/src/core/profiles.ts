@@ -1,3 +1,4 @@
+import { publicQuestion } from "./web-evidence.ts";
 import { answer } from "./question-report.ts";
 import { answerKeyVersion } from "./blind.ts";
 import { judgeMetrics } from "./calibration.ts";
@@ -297,28 +298,14 @@ export function effortData(
   };
 }
 
-// Trial links would reveal the membership of private calibration sets.
-export function publicComparisons(d: QuestionDetail) {
-  if (d.role !== "judge") {
-    return d.comparisons;
-  }
-  type Arm = QuestionDetail["comparisons"][number]["base"];
-  const aggregate = (s: Arm["observed"]) => ({ ...s, evidence: [], runIds: [] });
-  const arm = (a: Arm) => ({ ...a, observed: aggregate(a.observed), paired: aggregate(a.paired) });
-  return d.comparisons.map(({ decision, base, candidate, paired }) => ({
-    decision,
-    base: arm(base),
-    candidate: arm(candidate),
-    paired: { ...paired, base: aggregate(paired.base), candidate: aggregate(paired.candidate) },
-  }));
-}
-
 export function modelGrid(details: Array<QuestionDetail>, role?: string, evalId?: string) {
-  const scoped = details.filter(
-    (d) => (!role || d.role === role) && (!evalId || d.question.selector.eval === evalId),
-  );
+  const scoped = details
+    .values()
+    .filter((d) => (!role || d.role === role) && (!evalId || d.question.selector.eval === evalId))
+    .map(publicQuestion)
+    .toArray();
   const rows = scoped.flatMap((d) =>
-    publicComparisons(d).map(({ decision, base, candidate, paired }) => {
+    d.comparisons.map(({ decision, base, candidate, paired }) => {
       const cells = [base, candidate].map(({ observed, paired: matched, ...identity }) => {
         const arm = d.arms.find((a) => a.key === identity.armKey);
         if (!arm) {
@@ -326,9 +313,6 @@ export function modelGrid(details: Array<QuestionDetail>, role?: string, evalId?
         }
         const links = new Set(observed.evidence.map((e) => e.trialId));
         const evidence = scoped.flatMap((other) => {
-          if (other.role !== d.role) {
-            return [];
-          }
           const matches = other.evidence.filter(
             (e) => e.model === identity.model && links.has(e.trialId),
           );

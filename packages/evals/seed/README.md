@@ -411,8 +411,7 @@ hash). With `referenceStatus: verified`, each entry must also have
 `split: dev` or `split: holdout`, `defects` and `acceptable` (arrays of the
 keyed IDs present in that review), and `falseAlarm` (boolean, any severity; null excludes unresolved alarm truth). See [private reference pilots](FORMATS.md#private-judge-reference-pilot) for controls and restricted holdouts.
 Draft entries may omit labels; only verified labels affect classification.
-Keep sealed examples outside the served library until evaluation: question
-details expose references. Freeze the split before testing.
+The viewer shows [ordinary evidence and calibration aggregates](FORMATS.md#evidence-visible-in-the-viewer). Keep private controls in the reference store. Freeze the split before testing.
 Stale references cannot settle the question. `minReps` counts
 distinct referenced reviews per case. Each effort must cover every reference.
 
@@ -486,9 +485,9 @@ The viewer is read-only. `GET /api/questions` and `GET /api/questions/:id`
 return the same `state`, `headline`, `verdict` and confidence.
 The HTTP detail projects public question fields. Dev and holdout bindings,
 labels, reference fingerprints and links to individual calibration trials
-stay private in both question and model responses. Eval details include
-case key versions without the keys. Run details expose aggregates without
-stored trials, checks or grades.
+stay private in both question and model responses. Eval details include ordinary
+answer keys except for holdout cases. Run details include checks and ordinary
+grades. Open a completed trial to read its [review](FORMATS.md#evidence-visible-in-the-viewer).
 `verdict` separates the result code from the status label and nullable
 lean. Each preference group has its own verdict and `progress`: completed
 pairs count only up to `minReps` in each of the best-covered `minCases`.

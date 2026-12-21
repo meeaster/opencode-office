@@ -2,7 +2,7 @@ import { evidenceCheck } from "./evidence.ts";
 import { currentRoster, readAudits } from "./audits.ts";
 import { judgeBaseline } from "./reference-report.ts";
 import { reportRun } from "./questions.ts";
-import { evidence } from "./redaction.ts";
+import { redact } from "./redaction.ts";
 import { evalCatalog } from "./catalog.ts";
 import { cachedUsage, machineReport, roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
@@ -12,7 +12,7 @@ import { resolved, within } from "./paths.ts";
 import { extname, join } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
 import type { EvalApiDeps } from "../core/web-api.ts";
-import { loadAuditRuns, jobSessions, listJobs, listRuns } from "./store.ts";
+import { readReview, loadAuditRuns, jobSessions, listJobs, listRuns } from "./store.ts";
 import { eventChannel } from "./events.ts";
 import { object } from "../core/parse.ts";
 
@@ -21,7 +21,7 @@ function dependencies(officeDir: string): EvalApiDeps {
   const usage = cachedUsage();
   const cache: QuestionCache = new Map();
   return {
-    filterMetadata: evidence,
+    filterMetadata: redact,
     evidenceWarning: () => evidenceCheck(root).warning,
     roster: () => currentRoster(root),
     audits: () => readAudits(root),
@@ -36,6 +36,7 @@ function dependencies(officeDir: string): EvalApiDeps {
     jobs: () => listJobs(root),
     questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),
+    review: (run, t) => readReview(root, run, t),
     loadRun: (runId) => reportRun(root, runId),
     loadAllRuns: (ids, evalId) => loadAuditRuns(root, ids, evalId),
   };

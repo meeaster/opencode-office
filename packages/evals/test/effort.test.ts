@@ -886,8 +886,14 @@ test("dev and holdout question and model GETs expose only calibration aggregates
       questions: () => [d],
       listRuns: () => [],
       loadRun: () => r,
+      review: () => "private control",
       loadAllRuns: () => [],
     });
+    for (const path of ["runs/private", "runs/private/trials/" + ref.trial]) {
+      const res = await api(new Request("http://localhost/api/" + path));
+      expect(res.status).toBe(404);
+      expect(await res.text()).not.toContain("private control");
+    }
     for (const path of [
       "questions",
       "questions/effort",

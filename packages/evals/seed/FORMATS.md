@@ -305,3 +305,24 @@ catches and pending observations, each counted once) from the most
 recently dated audit with a selected development run. No private reference
 texts, adjudication keys, manifest IDs, private evidence, data notes
 or recheck notes are served. SSE `audits` refreshes reports.
+
+### Evidence visible in the viewer
+
+The HTTP projection in `src/core/web-evidence.ts` decides visibility by record kind.
+An ordinary review remains readable even if someone also uses it for calibration.
+The reference record stays private: only existing calibration aggregates may
+appear. Never expose reference labels, controls, bindings, fingerprints or
+individual reference results. Filter credentials and filesystem paths, including
+session reports, from evidence text. Stored records are never served directly.
+
+- `GET /api/evals/:id` includes each ordinary case's `expect` (defects or clean,
+  provisional status and acceptable findings). For a reference holdout case,
+  `kind`, `expect` and `answerKeyVersion` are null.
+- `GET /api/runs/:id` includes `trials[]` with checks and ordinary grades for
+  the selected panel. Each grade identifies the judge and effort, draw, score,
+  reason, defect calls and false alarms. `counted` distinguishes grades used in
+  the current mean from historical grades. Missing annotations are null.
+- `GET /api/runs/:id/trials/:key` returns the completed trial's identity and
+  review `text`. Only a matching ordinary trial's canonical output is readable.
+  Missing, redirected and private reviews return 404. Open a review from its
+  run or either side of a review pair.

@@ -287,24 +287,27 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, evalId?: Id) {
   });
 }
 
-// Read only canonical review artifacts for the audit; never expose their content.
+export function readReview(root: string, run: Id, t: Trial) {
+  const file = "artifacts/" + trialKey(t) + ".output";
+  if (t.outcome.status !== "completed" || t.outcome.outputPath !== file) {
+    return null;
+  }
+  const path = join(realpathSync(root), "runs", run, file);
+  try {
+    return realpathSync(path) === path && statSync(path).isFile()
+      ? readFileSync(path, "utf8")
+      : null;
+  } catch {
+    return null;
+  }
+}
 export function loadAuditRuns(root: string, ids: ReadonlyArray<Id>, evalId?: Id) {
   return loadRuns(root, ids, evalId).map((run) => {
-    const base = realpathSync(root);
     const characters = new Map<string, number>();
     for (const t of run.trials) {
-      const key = trialKey(t),
-        file = "artifacts/" + key + ".output";
-      if (t.outcome.status !== "completed" || t.outcome.outputPath !== file) {
-        continue;
-      }
-      const path = join(base, "runs", run.runId, file);
-      try {
-        if (realpathSync(path) === path && statSync(path).isFile()) {
-          characters.set(key, Array.from(readFileSync(path, "utf8")).length);
-        }
-      } catch {
-        continue;
+      const text = readReview(root, run.runId, t);
+      if (text !== null) {
+        characters.set(trialKey(t), Array.from(text).length);
       }
     }
     return { ...run, characters };

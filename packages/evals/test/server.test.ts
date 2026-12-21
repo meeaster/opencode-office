@@ -52,7 +52,7 @@ function seed(office: string, run: string, evalId: string, reason = "ok") {
       outcome: {
         status: "completed",
         wallMs: 20,
-        outputPath: "output",
+        outputPath: s.artifact(trialKey(cell), "output", "Review text: " + reason),
         sessionId: "s",
         metrics: summarizeSessionTree([], {}),
       },
@@ -84,9 +84,8 @@ function seed(office: string, run: string, evalId: string, reason = "ok") {
       unblind: {},
       scores: [
         {
-          defects: null,
-          falseAlarms: null,
-          missingReason: "Score only",
+          defects: [{ id: id("bug"), found: true }],
+          falseAlarms: [{ severity: "important", text: "Not a bug" }],
           voteId: crypto.randomUUID(),
           trialKey: trialKey(cell),
           score,
@@ -545,11 +544,17 @@ test("eval details link default panel, answer key, setup coverage and history", 
         cost: { partial: true },
       },
     ]);
-    expect(await (await get("/demo")).text()).not.toContain('"expect":');
+
     expect(await (await get("/demo")).json()).toMatchObject({
       defaultJudgePanel: "jury",
       process: ["Check", "Review"],
-      cases: [{ kind: "clean", answerKeyVersion: answerKeyVersion({ kind: "clean" }) }],
+      cases: [
+        {
+          kind: "clean",
+          expect: { kind: "clean", provisional: false },
+          answerKeyVersion: answerKeyVersion({ kind: "clean" }),
+        },
+      ],
       coverage: [{ caseId: "one", variantId: "sample", completed: 1 }],
       runs: [{ eval: "demo", runId: "first" }],
     });
@@ -561,7 +566,7 @@ test("eval details link default panel, answer key, setup coverage and history", 
     for (const path of ["runs", "runs/first", "evals", "evals/demo"]) {
       expect((await fetch(new URL("/api/" + path, server.url))).status).toBe(200);
     }
-    expect(await (await get("/demo")).text()).not.toContain('"expect":');
+
     expect(await (await get("/demo")).json()).toMatchObject({ cases: [{ prompt: "hello" }] });
   } finally {
     await server.stop(true);
@@ -838,7 +843,7 @@ test("broken runs and missing references isolate only their own evidence", async
   }
 });
 
-test("run and eval HTTP reports omit stored records and answer keys", async () => {
+test("ordinary run projects checks, grades and findings without stored paths or credentials", async () => {
   const officeDir = fixture(),
     marker = crypto.randomUUID();
   seed(officeDir, "sealed", "demo", marker);
@@ -847,10 +852,28 @@ test("run and eval HTTP reports omit stored records and answer keys", async () =
   const get = async (path: string) => (await fetch(new URL(path, server.url))).json();
   try {
     const before = await get("/api/runs/sealed?panel=first");
-    expect(JSON.stringify(before)).not.toContain(marker);
-    expect(Object.keys(object(before))).not.toContain("trials");
+    expect(before).toMatchObject({
+      trials: [
+        {
+          checks: [{ id: "check", status: "passed", output: marker }],
+          grades: [
+            {
+              judge: { displayName: "First · medium" },
+              score: 8,
+              reason: marker,
+              counted: true,
+              defects: [{ id: "bug", found: true }],
+              falseAlarms: [{ severity: "important", text: "Not a bug" }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(JSON.stringify(before)).not.toMatch(
+      /outputPath|sessionId|packetDigest|unblind|Second · medium/,
+    );
     protect(marker);
-    expect(await get("/api/runs/sealed?panel=first")).toEqual(before);
+    expect(JSON.stringify(await get("/api/runs/sealed?panel=first"))).not.toContain(marker);
     expect(await get("/api/evals")).toMatchObject([{ title: "[redacted]" }]);
   } finally {
     await server.stop(true);
@@ -873,6 +896,101 @@ test("viewer rejects overlapping private roots and rechecks resolved assets", as
     rmSync(privateRoot, { recursive: true });
     symlinkSync(join(webDir, "sub"), privateRoot);
     expect((await fetch(new URL("/sub/private.json", server.url))).status).toBe(404);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("ordinary defect descriptions and provisional clean keys exclude provenance and holdout families", async () => {
+  const officeDir = fixture(),
+    root = join(officeDir, "evals");
+  const folder = join(root, "definitions/demo/cases");
+  for (const name of ["one", "two"]) {
+    atomic(
+      join(folder, name + ".yaml"),
+      JSON.stringify({
+        id: name,
+        prompt: "review",
+        expect: {
+          kind: "defects",
+          defects: [{ id: "bug", description: name + " finding", evidence: "private-provenance" }],
+        },
+      }),
+    );
+  }
+  atomic(
+    join(folder, "three.yaml"),
+    "id: three\nprompt: review\nexpect: {kind: clean, provisional: true}",
+  );
+  const families = JSON.stringify({ one: "a", two: "b" });
+  atomic(join(root, "references/demo/families.json"), families);
+  atomic(
+    join(root, "references/demo/splits.json"),
+    JSON.stringify({ familiesSha256: sha256(families), assignments: { a: "dev", b: "holdout" } }),
+  );
+  const server = startEvalServer({ officeDir, port: 0 });
+  try {
+    const res = await fetch(new URL("/api/evals/demo", server.url));
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).not.toMatch(/two finding|private-provenance|holdout|familiesSha256/);
+    expect(JSON.parse(body).cases).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "one",
+          expect: {
+            kind: "defects",
+            provisional: false,
+            acceptable: [],
+            defects: [{ id: "bug", description: "one finding" }],
+          },
+        }),
+        expect.objectContaining({ id: "two", expect: null, answerKeyVersion: null }),
+        expect.objectContaining({
+          id: "three",
+          expect: expect.objectContaining({ kind: "clean", provisional: true }),
+        }),
+      ]),
+    );
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("trial GET serves only the matching canonical ordinary review and filters private text", async () => {
+  const officeDir = fixture();
+  const key = "one__sample__rep-1";
+  const root = join(officeDir, "evals"),
+    secret = crypto.randomUUID();
+  seed(
+    officeDir,
+    "work",
+    "demo",
+    "useful finding password=hidden-value /home/example/private/file.md .office/subagent-reports/session/report.md " +
+      secret,
+  );
+  protect(secret);
+  const server = startEvalServer({ officeDir, port: 0 });
+  const get = (run: string, trial: string) =>
+    fetch(new URL("/api/runs/" + run + "/trials/" + trial, server.url));
+  try {
+    const response = await get("work", key);
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain("Review text: useful finding");
+    expect(body).not.toContain(secret);
+    expect(body).not.toMatch(
+      /hidden-value|private|subagent-reports|outputPath|sessionId|artifacts/,
+    );
+    expect((await get("work", key + "2")).status).toBe(404);
+    expect((await get("work", "..%2Fprivate")).status).toBe(404);
+    const source = join(root, "runs/work/artifacts", key + ".output");
+    const target = join(root, "references/demo/results/runs/private/artifacts", key + ".output");
+    atomic(target, "reference-control-canary");
+    expect((await get("private", key)).status).toBe(404);
+    rmSync(source);
+    symlinkSync(target, source);
+    expect((await get("work", key)).status).toBe(404);
   } finally {
     await server.stop(true);
   }

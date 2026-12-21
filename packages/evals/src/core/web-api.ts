@@ -3,7 +3,14 @@ import type { AuditRecord, parseRoster } from "./audit-record.ts";
 import { filterText } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
-import { modelGrid, publicComparisons } from "./profiles.ts";
+import {
+  visibility,
+  publicQuestion,
+  publicTrials,
+  reviewDetail,
+  publicText,
+} from "./web-evidence.ts";
+import { modelGrid } from "./profiles.ts";
 import { providerName, modelIdentity } from "./model-name.ts";
 import type { JobSession, jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
@@ -13,7 +20,7 @@ import { questionVotes, audit } from "./audit.ts";
 import type { RunSnapshot } from "./audit.ts";
 import { id, InputError, unique } from "./parse.ts";
 import { runCosts } from "./costs.ts";
-import { aggregateRun } from "./report.ts";
+import { scoredRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
@@ -32,6 +39,7 @@ export interface EvalApiDeps {
   events?: () => Response;
   listRuns(): ReadonlyArray<Id>;
   loadRun(runId: Id): RunSnapshot;
+  review?: (run: Id, trial: RunSnapshot["trials"][number]) => string | null;
   loadAllRuns(runIds: ReadonlyArray<Id>, evalId?: Id): ReadonlyArray<RunSnapshot>;
 }
 
@@ -96,41 +104,6 @@ function timedSession(s: JobSession) {
     wallMs: s.startedAt !== null && end !== null && end >= s.startedAt ? end - s.startedAt : null,
   };
 }
-function publicQuestion(d: QuestionDetail & { ruleHistory?: Array<unknown> }) {
-  const { id, title, decision, selector, compare } = d.question;
-  const calibration = d.role === "judge";
-  return {
-    question: {
-      id,
-      title,
-      decision,
-      selector: { eval: selector.eval, panel: selector.panel },
-      compare: { by: compare.by },
-    },
-    ruleHistory: d.ruleHistory ?? [],
-    role: d.role,
-    referenceStatus: d.referenceStatus,
-    status: d.status,
-    state: d.state,
-    verdict: d.verdict,
-    leaning: d.leaning,
-    headline: d.headline,
-    missing: d.missing,
-    confidence: d.confidence,
-    targets: d.targets,
-    criteria: d.criteria,
-    arms: d.arms,
-    quality: d.quality,
-    gaps: d.gaps,
-    gapCounts: d.gapCounts,
-    pairedGrades: d.pairedGrades,
-    comparisons: publicComparisons(d),
-    evidence: calibration ? [] : d.evidence,
-    runs: calibration ? [] : d.runs,
-    byJudge: calibration ? undefined : d.byJudge,
-  };
-}
-
 function routes(
   path: string,
   params: URLSearchParams,
@@ -211,24 +184,33 @@ function routes(
     );
   }
   if (path.startsWith("/api/runs/")) {
-    const runId = id(decodeURIComponent(path.slice("/api/runs/".length)));
+    const match = /^\/api\/runs\/([^/]+)(?:\/trials\/([^/]+))?$/.exec(path);
+    if (!match) {
+      return error("Run not found", 404);
+    }
+    const runId = id(decodeURIComponent(match[1]));
     const panel = filter(params, "panel");
     const selectedPanel = panel === undefined ? undefined : id(panel);
-    if (!deps.listRuns().includes(runId)) {
+    if (visibility({ kind: "run", id: runId, ordinaryRuns: deps.listRuns() }) !== "ordinary") {
       return error("Run not found", 404);
     }
     const run = deps.loadRun(runId);
+    if (match[2]) {
+      const review = reviewDetail(run, decodeURIComponent(match[2]), deps.review);
+      return review ? json(review) : error("Review unavailable", 404);
+    }
     const availablePanels = panels(run);
     if (selectedPanel && !availablePanels.includes(selectedPanel)) {
       return error("Panel not found", 404);
     }
-    const report = aggregateRun(run, selectedPanel);
+    const { report, counted } = scoredRun(run, selectedPanel);
     return json({
       runId,
       eval: run.spec.eval,
       summary: runSummary(run),
       availablePanels,
       selectedPanel: selectedPanel ?? null,
+      trials: publicTrials(run, report.grades, counted),
       cases: report.cases,
       quotaExhausted: report.quotaExhausted,
       quotaExhaustedGrades: report.quotaExhaustedGrades,
@@ -324,30 +306,9 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "", serveHost?: stri
   }
   const prefix = normalizeBasePath(basePath);
   const filterMetadata = deps.filterMetadata ?? filterText;
-  // Score reasons, check output, pair summaries and finding text are sealed at write.
   const json = response((body) =>
-    JSON.stringify(
-      body,
-      function (
-        this: { voteId?: string; severity?: string; presentIn?: string },
-        key,
-        value: unknown,
-      ) {
-        if (typeof value !== "string") {
-          return value;
-        }
-        if (
-          (key === "reason" && "voteId" in this) ||
-          (key === "text" && ("severity" in this || "presentIn" in this))
-        ) {
-          return value;
-        }
-        return /^(source|note|body|description|why|prompt|reason|text|message|title|decision|detail)$/.test(
-          key,
-        )
-          ? filterMetadata(value)
-          : value;
-      },
+    JSON.stringify(body, (key, value: unknown) =>
+      typeof value === "string" ? publicText(key, value, filterMetadata) : value,
     ),
   );
   return (request: Request, serveAsset?: (path: string) => Response | Promise<Response>) => {
