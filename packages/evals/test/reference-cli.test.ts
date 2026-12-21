@@ -199,7 +199,9 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
       state: "completed",
       votes: { done: 6 },
     });
-    const run = jobs.recent[0].runIds[0];
+    const [run] = readdirSync(join(dir, "results/dev/runs"));
+    expect(jobs.recent[0]).toMatchObject({ planId: null, runIds: [], sessions: [] });
+    expect(JSON.stringify(jobs)).not.toContain(run);
     const selectBaseline = (key: string, date: string, result: string) => {
       const path = join(officeDir, "header.json");
       atomic(
@@ -223,8 +225,8 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     };
     expect(selectBaseline("first", "2026-01-01", run).exitCode).toBe(0);
     const baseline = await get("judge-baseline");
+    expect(baseline).not.toContain(run);
     expect(JSON.parse(baseline)).toMatchObject({
-      run,
       judges: [{ model: "local/judge", invalid: { errors: 0, n: 6 } }],
     });
     expect(selectBaseline("later", "2026-01-02", "typo").stderr.toString()).toContain(

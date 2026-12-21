@@ -114,7 +114,7 @@ An unbudgeted preview cannot authorize a budgeted run.
 Only with owner authorization, replace `--dry-run` with `--plan ID` using
 the same budget, split and panel. A mismatch exits 6. The usual run lock,
 quota and room checks, budget stops and tool-denied judge servers apply.
-`/api/jobs` shows a `reference` job and its run ID. Grades, pairs and
+`/api/jobs` shows reference progress without run IDs, plan IDs or session details. Grades, pairs and
 attempts stay in `references/EVAL/results/SPLIT/runs/RUN/`. Only provider
 and hold timestamps are shared for quota enforcement. A pass ID (`--pass`, default `baseline`) is bound to the plan. An exclusive
 claim in the selected result directory consumes it before dispatch, even

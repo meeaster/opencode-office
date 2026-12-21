@@ -3,10 +3,10 @@ import type { AuditRecord, parseRoster } from "./audit-record.ts";
 import { filterText } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
-import { publicRun, publicQuestion, publicText } from "./web-evidence.ts";
+import { publicJob, publicRun, publicQuestion, publicText } from "./web-evidence.ts";
 import { modelGrid } from "./profiles.ts";
 import { providerName, modelIdentity } from "./model-name.ts";
-import type { JobSession, jobHistory } from "./jobs.ts";
+import type { Job, JobSession, jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
 import type { QuestionDetail } from "./questions.ts";
 import { summary } from "./questions.ts";
@@ -26,7 +26,7 @@ export interface EvalApiDeps {
   evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
   machine?: () => object;
   room?: () => Promise<Room>;
-  sessions?: (key: Id) => Array<JobSession>;
+  job?: (key: Id) => Job | undefined;
   jobs?: () => ReturnType<typeof jobHistory>;
   questions?: (target?: Id) => Array<QuestionDetail & { ruleHistory?: Array<unknown> }>;
   version?: () => string | undefined;
@@ -106,7 +106,8 @@ function routes(
 ) {
   const detail = /^\/api\/jobs\/([^/]+)\/sessions\/([^/]+)$/.exec(path);
   if (detail) {
-    const all = deps.sessions?.(id(detail[1])) ?? [],
+    const job = deps.job?.(id(detail[1]));
+    const all = job ? publicJob(job).sessions : [],
       s = all.find((v) => v.sessionId === detail[2]);
     return s
       ? json({
@@ -121,7 +122,7 @@ function routes(
   if (path === "/api/jobs") {
     const { running, recent } = deps.jobs?.() ?? { running: [], recent: [] };
     const summaryRows = (jobs: typeof running | typeof recent) =>
-      jobs.map((job) => ({
+      jobs.map(publicJob).map((job) => ({
         ...job,
         backoffs: job.backoffs.map((b) => ({
           ...b,

@@ -392,9 +392,9 @@ function parseSession(value: unknown): Job["sessions"][number] {
     },
   };
 }
-export function jobSessions(root: string, key: Id) {
+export function loadJob(root: string, key: Id) {
   const path = join(jobDir(root), key + ".json");
-  return existsSync(path) ? parseJob(JSON.parse(readFileSync(path, "utf8"))).sessions : [];
+  return existsSync(path) ? parseJob(JSON.parse(readFileSync(path, "utf8"))) : undefined;
 }
 function range(value: unknown) {
   if (value === null) {

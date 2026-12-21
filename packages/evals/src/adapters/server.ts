@@ -12,7 +12,7 @@ import { resolved, within } from "./paths.ts";
 import { extname, join } from "node:path";
 import { createEvalApi, normalizeBasePath } from "../core/web-api.ts";
 import type { EvalApiDeps } from "../core/web-api.ts";
-import { readReview, loadAuditRuns, jobSessions, listJobs, listRuns } from "./store.ts";
+import { readReview, loadAuditRuns, loadJob, listJobs, listRuns } from "./store.ts";
 import { eventChannel } from "./events.ts";
 import { object } from "../core/parse.ts";
 
@@ -32,7 +32,7 @@ function dependencies(officeDir: string): EvalApiDeps {
     evals: (key) => evalCatalog(root, key),
     room: () => roomReport(root, undefined, usage),
     machine: () => machineReport(root),
-    sessions: (key) => jobSessions(root, key),
+    job: (key) => loadJob(root, key),
     jobs: () => listJobs(root),
     questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),

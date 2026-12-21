@@ -201,7 +201,6 @@ export function judgeBaseline(
   return {
     eval: selection.eval,
     title: title[0].toUpperCase() + title.slice(1),
-    run: selection.run,
     draws:
       n && samples.every((s) => s.n === n)
         ? `${n} ${n === 1 ? "draw" : "draws"} per control`

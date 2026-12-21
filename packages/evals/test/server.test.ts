@@ -680,6 +680,14 @@ test("WAL snapshots isolate live tools, post-compaction context and retained chi
       context: { percent: null },
       subagents: { running: 0 },
     });
+    const reference = startJob(root, "reference");
+    const pass = reference.start({ case: id("control"), judge: id("judge"), model: "p/m#high" });
+    pass.observe(live);
+    expect(
+      (await fetch(new URL("/api/jobs/" + reference.jobId + "/sessions/ses_a", server.url))).status,
+    ).toBe(404);
+    pass("completed", live.metrics);
+    reference.end("completed");
   } finally {
     job.end("completed");
     db.close();

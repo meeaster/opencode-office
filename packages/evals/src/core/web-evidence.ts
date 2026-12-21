@@ -1,3 +1,4 @@
+import type { jobHistory } from "./jobs.ts";
 import type { QuestionDetail } from "./questions.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Case, GradeRecord, Id, Trial } from "./types.ts";
@@ -6,18 +7,30 @@ import { trialKey } from "./matrix.ts";
 import { trialVotes } from "./votes.ts";
 import { answerKeyVersion } from "./blind.ts";
 
+type ReportJob = ReturnType<typeof jobHistory>["recent"][number];
+
 // The same review can be ordinary work and a private calibration input.
 // Decide by the record being projected, never by a list of private trial IDs.
 type Evidence =
+  | { kind: "job"; job: ReportJob }
   | { kind: "question"; role: string }
   | { kind: "run"; id: Id; ordinaryRuns: ReadonlyArray<Id> };
 function visibility(source: Evidence) {
   switch (source.kind) {
+    case "job":
+      return source.job.kind === "reference" ? "aggregate" : "ordinary";
     case "run":
       return source.ordinaryRuns.includes(source.id) ? "ordinary" : "private";
     case "question":
       return source.role === "judge" ? "aggregate" : "ordinary";
   }
+}
+
+export function publicJob(job: ReportJob): ReportJob {
+  if (visibility({ kind: "job", job }) === "ordinary") {
+    return job;
+  }
+  return { ...job, planId: null, runIds: [], sessions: [] };
 }
 
 // Only the ordinary run library can supply either grade records or review text.
