@@ -356,7 +356,7 @@ function environment(x: unknown): Environment {
     instructions: list(e.instructions, path),
   };
 }
-function judge(x: unknown, variant = false): Judge {
+export function parseJudge(x: unknown, variant = false): Judge {
   const j = object(x, variant ? "id model agent environment axes" : "id model agent");
   const model = text(j.model, "model");
   if (tokenLike(model) || !/^[\w.-]+\/[^\s#]+(#[^\s#]+)?$/.test(model)) {
@@ -371,14 +371,14 @@ function judge(x: unknown, variant = false): Judge {
 export function parseVariant(x: unknown): Variant {
   const { axes } = object(x);
   return {
-    ...judge(x, true),
+    ...parseJudge(x, true),
     axes: axes === undefined ? undefined : parseAxes(axes),
     environment: environment(object(x).environment),
   };
 }
 export function parsePanel(x: unknown): Panel {
   const p = object(x, "id judges processReference");
-  const judges = named(p.judges, (v) => judge(v));
+  const judges = named(p.judges, (v) => parseJudge(v));
   if (!judges.length) {
     fail("Empty judge panel");
   }
@@ -586,7 +586,7 @@ export function parseAnswered(value: unknown): Answered {
   };
 }
 // Older records have none, and a damaged one must not hide a paid result.
-function recordedAnswer(value: unknown) {
+export function recordedAnswer(value: unknown) {
   try {
     return value === undefined ? undefined : parseAnswered(value);
   } catch {
@@ -644,7 +644,7 @@ export function parseGradePlan(g: Record<string, Json>) {
     answered: recordedAnswer(g.answered),
     ...timestamp(g),
     panel: id(g.panel),
-    judge: judge(g.judge),
+    judge: parseJudge(g.judge),
     seed: number(g.seed),
     processRef: fingerprint(g.processRef),
     packetDigest: fingerprint(g.packetDigest),

@@ -4,7 +4,7 @@ import { id, object, parsePanel, text, yaml, InputError, list } from "../core/pa
 import type { RunSnapshot } from "../core/audit.ts";
 import type { Question } from "../core/question-schema.ts";
 import type { Case, Id } from "../core/types.ts";
-import { buildSnapshots } from "./patches.ts";
+import { buildSnapshots } from "./lenses.ts";
 import { reportCases, questions } from "./questions.ts";
 import { loadRuns, listRuns, definitions } from "./store.ts";
 import { publicCase } from "../core/web-evidence.ts";

@@ -129,29 +129,58 @@ export function buildOffice(root: string, image: string) {
       ]);
       return { stdout, stderr, code };
     },
-    /** One scripted build. The model name selects what the scripted provider does. */
-    start(scenario: string, caseId = "greeting") {
+    /** A question about the named builders, answered by the named scripted judges. */
+    ask(variants: Array<string>, judges: Array<string>, caseId = "greeting") {
       write(
-        `evals/variants/${scenario}.yaml`,
+        "evals/panels/judges.yaml",
         JSON.stringify({
-          id: scenario,
-          model: `simulated/${scenario}#medium`,
-          environment: {
-            kind: "minimal",
-            skills: [],
-            instructions: [],
-            mcps: [],
-            projectConfig: "inherit",
-          },
+          id: "judges",
+          judges: judges.map((name) => ({ id: name, model: `simulated/${name}#medium` })),
         }),
       );
+      write(
+        "evals/questions/builders.md",
+        `---\n${JSON.stringify({
+          id: "builders",
+          title: "What is each model like as a builder?",
+          area: "building",
+          purpose: "learn",
+          decision: "Choose who builds what",
+          selector: { eval: "greeter", cases: [caseId], variants, panel: "judges" },
+          compare: { by: "model" },
+          ruleVersion: 1,
+          measures: ["total_cost"],
+          settle: { minCases: 1, minReps: 2, profile: true },
+        })}\n---\n`,
+      );
+    },
+    spawn: (...args: Array<string>) =>
+      Bun.spawn(command(...args), { cwd: root, env, stdout: "ignore", stderr: "ignore" }),
+    /** Scripted builds in one run. The model name selects what the scripted provider does. */
+    start(scenarios: string, caseId = "greeting") {
+      for (const scenario of scenarios.split(",")) {
+        write(
+          `evals/variants/${scenario}.yaml`,
+          JSON.stringify({
+            id: scenario,
+            model: `simulated/${scenario}#medium`,
+            environment: {
+              kind: "minimal",
+              skills: [],
+              instructions: [],
+              mcps: [],
+              projectConfig: "inherit",
+            },
+          }),
+        );
+      }
       return startFixture(
         command(
           ..."run greeter --bootstrap-usd 1 --budget 5".split(" "),
           "--case",
           caseId,
           "--variants",
-          scenario,
+          scenarios,
         ),
         { cwd: root, env, stderr: "pipe" },
       );

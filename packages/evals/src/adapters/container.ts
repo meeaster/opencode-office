@@ -3,6 +3,7 @@ import { lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { BuildSpec } from "../core/types.ts";
 import { ownerGone, ownerMarker, temporaryRoot } from "./lifecycle.ts";
+import { object } from "../core/parse.ts";
 import { redact } from "./redaction.ts";
 
 const label = "office-evals.owner";
@@ -43,7 +44,11 @@ function owned(...args: Array<string>) {
 const kinds = [
   { list: ["ps", "-a"], inspect: ["inspect"], remove: ["rm", "-fv"] },
   { list: ["network", "ls"], inspect: ["network", "inspect"], remove: ["network", "rm"] },
-  { list: ["image", "ls"], inspect: ["image", "inspect"], remove: ["image", "rm", "-f"] },
+  {
+    list: ["image", "ls"],
+    inspect: ["image", "inspect"],
+    remove: ["image", "rm", "-f", "--no-prune"],
+  },
 ];
 // A killed runner can leave containers behind. Remove only those whose owner is gone.
 export async function sweepContainers() {
@@ -68,7 +73,8 @@ async function removed(...targets: Array<{ remove: Array<string>; inspect: Array
 }
 const container = (id: string) => ({ remove: ["rm", "-fv", id], inspect: ["inspect", id] });
 const image = (id: string) => ({
-  remove: ["image", "rm", "-f", id],
+  // Pruning would also delete the untagged image this one was made from, which others still use.
+  remove: ["image", "rm", "-f", "--no-prune", id],
   inspect: ["image", "inspect", id],
 });
 
@@ -252,8 +258,14 @@ async function openNetwork(from: string, route: Route) {
   }
 }
 
-export async function openBuilder(prepared: Prepared, limits: BuildSpec["limits"], route: Route) {
-  const network = await openNetwork(prepared.image, route);
+/** An agent in its own container, with nothing to reach but its provider. */
+export async function openAgent(
+  from: string,
+  limits: BuildSpec["limits"],
+  route: Route,
+  cwd: string,
+) {
+  const network = await openNetwork(from, route);
   let id: string;
   try {
     id = await docker([
@@ -262,7 +274,7 @@ export async function openBuilder(prepared: Prepared, limits: BuildSpec["limits"
       ...confined(limits, network.name),
       ...network.hosts,
       // The container ends by itself if the runner is killed.
-      ...owned(prepared.image, "sleep", String(limits.timeoutSeconds + 300)),
+      ...owned(from, "sleep", String(limits.timeoutSeconds + 300)),
     ]);
   } catch (error) {
     await network.dispose();
@@ -271,6 +283,7 @@ export async function openBuilder(prepared: Prepared, limits: BuildSpec["limits"
   const exec = (script: string, options?: Options) =>
     attempt(["exec", ...(options?.input ? ["-i"] : []), id, "sh", "-euc", script], options);
   return {
+    exec,
     async load(home: string) {
       const { exitCode } = await exec(`tar -xf - -C ${homeDir}`, { input: pack(home, 1000) });
       if (exitCode !== 0) {
@@ -281,7 +294,7 @@ export async function openBuilder(prepared: Prepared, limits: BuildSpec["limits"
       return [
         "exec",
         "-i",
-        `--workdir=${repoDir}`,
+        `--workdir=${cwd}`,
         ...Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]),
         id,
         ...command,
@@ -314,9 +327,21 @@ export async function openBuilder(prepared: Prepared, limits: BuildSpec["limits"
         rmSync(dir, { recursive: true, force: true });
       }
     },
+    async dispose() {
+      const builder = await removed(container(id));
+      return (await network.dispose()) === "removed" ? builder : ("failed" as const);
+    },
+  };
+}
+export type Agent = Awaited<ReturnType<typeof openAgent>>;
+
+export async function openBuilder(prepared: Prepared, limits: BuildSpec["limits"], route: Route) {
+  const agent = await openAgent(prepared.image, limits, route, repoDir);
+  return {
+    ...agent,
     /** Diff the tree against the runner's own copy of the starting commit. */
     async patch() {
-      const { exitCode, stdout } = await exec(
+      const { exitCode, stdout } = await agent.exec(
         `dir=$(mktemp -d); cp -r ${base} "$dir/git"
 export HOME="$dir" ${cleanGit} GIT_DIR="$dir/git" GIT_WORK_TREE=${repoDir}
 git config core.bare false; git config core.hooksPath /dev/null; cd ${repoDir}
@@ -338,19 +363,18 @@ git diff --cached --no-renames --binary --full-index --no-color --no-ext-diff --
         ? { status: "saved" as const, body: stdout.subarray(end + 1), files, added, removed }
         : { status: "no_change" as const };
     },
-    async dispose() {
-      const builder = await removed(container(id));
-      return (await network.dispose()) === "removed" ? builder : ("failed" as const);
-    },
   };
 }
 export type Builder = Awaited<ReturnType<typeof openBuilder>>;
 
-/** Apply a patch to a fresh copy, then give each check its own container of the result. */
+/**
+ * Apply a patch to a fresh copy, then give each command its own container of the result.
+ * The files behind the commands belong to root, so nothing under test can change them.
+ */
 export async function openChecks(
   prepared: Prepared,
   limits: BuildSpec["limits"],
-  checksDir: string,
+  files: { from: string; at: "/checks" | "/reproduction" },
   patch: Uint8Array<ArrayBuffer> | null,
 ) {
   const id = await docker([
@@ -387,9 +411,9 @@ export async function openChecks(
         id,
         "sh",
         "-euc",
-        "mkdir /checks; tar -xf - -C /checks; chmod -R a+rX,go-w /checks",
+        `mkdir ${files.at}; tar -xf - -C ${files.at}; chmod -R a+rX,go-w ${files.at}`,
       ],
-      { input: pack(checksDir, 0) },
+      { input: pack(files.from, 0) },
     );
     checked = await docker(["commit", "--change", `LABEL ${label}=${ownerMarker()}`, id], {
       seconds: 600,
@@ -406,7 +430,7 @@ export async function openChecks(
       const check = await docker([
         "create",
         ...confined(limits, "none"),
-        "--workdir=/checks",
+        `--workdir=${files.at}`,
         "-e",
         `EVAL_REPO=${repoDir}`,
         "-e",
@@ -427,9 +451,106 @@ export async function openChecks(
             ? stdout.toString("utf8", 512, 512 + size)
             : null;
         },
+        /** How long the container itself ran, without Docker's own overhead. */
+        async ranMs() {
+          const times = await docker([
+            "inspect",
+            "--format",
+            "{{.State.StartedAt}} {{.State.FinishedAt}}",
+            check,
+          ]);
+          const [from, to] = times.split(" ").map((t) => Date.parse(t));
+          return to > from ? to - from : null;
+        },
         stop: () => removed(container(check)),
       };
     },
     dispose: () => removed(...targets),
   };
+}
+
+export type Checkout = { label: string; patch: Uint8Array<ArrayBuffer> | null };
+/**
+ * One image holding the start and every build side by side. Dependencies are stored once,
+ * owned by root and hard-linked into each folder; everything else in a folder is its own copy.
+ */
+export async function prepareReview(
+  prepared: Prepared,
+  checkouts: ReadonlyArray<Checkout>,
+  files: Readonly<Record<string, string>>,
+) {
+  const id = await docker([
+    "run",
+    "-d",
+    "--pull=never",
+    "--init",
+    "--user=0:0",
+    "--network=none",
+    "--log-driver=none",
+    ...owned(prepared.image, "sleep", "7200"),
+  ]);
+  try {
+    const run = (script: string, input?: Options["input"]) =>
+      docker(["exec", ...(input ? ["-i"] : []), id, "sh", "-euc", script], {
+        input,
+        seconds: 1800,
+      });
+    await run(`cp -al ${repoDir} /work/source; rm -rf /work/source/.git ${repoDir}`);
+    for (const { label, patch } of [{ label: "start", patch: null }, ...checkouts]) {
+      // Writing a tracked file replaces it, which ends its link to the shared copy.
+      await run(
+        `cp -al /work/source /work/${label}; cp -al ${base} /work/${label}/.git
+export HOME=/tmp ${cleanGit} GIT_DIR=/work/${label}/.git GIT_WORK_TREE=/work/${label}; cd /work/${label}
+git config core.bare false; git read-tree HEAD; git checkout-index -a -f
+${patch ? "git apply --binary --whitespace=nowarn -; git add -A -N" : "git add -A"}`,
+        patch ? new Blob([patch]) : undefined,
+      );
+    }
+    for (const [name, body] of Object.entries(files)) {
+      await run(`cat > '/evals/${name}'; chmod 644 '/evals/${name}'`, new Blob([body]));
+    }
+    await run(`rm -rf /work/source; chmod -R a+rX /work
+find /work -type f -links +1 -exec chown 0:0 {} + -exec chmod go-w {} +
+find /work -type f -links 1 -exec chown 1000:1000 {} +
+find /work -type d -exec chown 1000:1000 {} +`);
+    const made = await docker(["commit", "--change", `LABEL ${label}=${ownerMarker()}`, id], {
+      seconds: 1800,
+    });
+    return { image: made, dispose: () => removed(image(made)) };
+  } finally {
+    await removed(container(id));
+  }
+}
+/** Read files as the judge first saw them, whatever happened to its own copies since. */
+export async function readPristine(
+  from: string,
+  limits: BuildSpec["limits"],
+  paths: ReadonlyArray<string>,
+) {
+  const name = `office-evals-${crypto.randomUUID()}`;
+  const script = `const out = {};
+for (const path of await Bun.stdin.json()) {
+  try { const f = Bun.file("/work/" + path); if (f.size < 5e6) out[path] = await f.text(); } catch {}
+}
+console.log(JSON.stringify(out));`;
+  try {
+    const { stdout, exitCode } = await attempt(
+      [
+        "run",
+        "-i",
+        `--name=${name}`,
+        ...confined(limits, "none"),
+        ...owned(from, "bun", "--no-install", "--no-env-file", "-e", script),
+      ],
+      { input: new Blob([JSON.stringify(paths)]) },
+    );
+    if (exitCode !== 0) {
+      throw Error("Could not read the reviewed code");
+    }
+    return new Map(
+      Object.entries(object(JSON.parse(stdout.toString()))).map(([k, v]) => [k, String(v)]),
+    );
+  } finally {
+    await removed(container(name));
+  }
 }

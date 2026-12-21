@@ -103,7 +103,7 @@ export type Leak = {
   /** Line within the file's section of the patch. */
   line: number;
   text: string;
-  /** Masked lines were replaced before judging. Mentions are shown to judges as written. */
+  /** Masked lines were replaced before judging. Mentions were left as written. */
   action: "masked" | "mention";
 };
 
@@ -141,14 +141,18 @@ export function identityWords(names: ReadonlyArray<string>) {
 }
 
 /**
- * Replace lines that say who wrote the patch. A model name can also be ordinary
- * product code, so other mentions stay and are reported instead of altering code.
+ * Replace comments that say who wrote the patch. A model name can also be ordinary
+ * product code or a file name, so other mentions stay and are reported.
  */
 export function maskIdentity(patch: string, names: ReadonlyArray<string>) {
   const { any, voice } = identityWords(names);
   const leaks: Array<Leak> = [];
   const text = parsePatch(patch).map((file) => {
     let left = file.hunks.reduce((n, h) => n + h.lines.length, 0);
+    const prose = /\.(?:md|mdx|txt|rst|adoc)$/i.test(file.path);
+    if (file.status === "added" && any.test(file.path)) {
+      leaks.push({ path: file.path, line: 1, text: file.path, action: "mention" });
+    }
     const rows = file.text.split("\n");
     const first = rows.findIndex((r) => r.startsWith("@@ -"));
     return rows
@@ -157,12 +161,17 @@ export function maskIdentity(patch: string, names: ReadonlyArray<string>) {
           return row;
         }
         const named = any.test(row);
-        const masked =
+        const lead = (
+          prose ? /^\+\s*(?:#+|<!--)?\s*/ : /^\+\s*(?:\/\/+|\/\*+|\*|#+|<!--|--|;+)\s*/
+        ).exec(row)?.[0];
+        const signed =
           voice.test(row) ||
           attribution.some(
             (p, k) => p.test(row) && (named || k > 0 || /<[^>\s]+@[^>]+>/.test(row)),
           );
-        if (masked || named) {
+        // Judges run this code, so only comments and prose can be rewritten safely.
+        const masked = signed && lead !== undefined;
+        if (signed || named) {
           leaks.push({
             path: file.path,
             line: i + 1,
@@ -173,7 +182,6 @@ export function maskIdentity(patch: string, names: ReadonlyArray<string>) {
         if (!masked) {
           return row;
         }
-        const lead = /^\+\s*(?:\/\/+|\/\*+|\*|#+|<!--|--|;+)?\s*/.exec(row)?.[0] ?? "+";
         const close = /\s*(?:\*\/|-->)\s*$/.exec(row)?.[0] ?? "";
         return `${lead}[attribution removed]${close}`;
       })

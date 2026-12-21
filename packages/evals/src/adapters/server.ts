@@ -2,7 +2,7 @@ import { diagnosticSource } from "./diagnostic.ts";
 import { evidenceCheck } from "./evidence.ts";
 import { currentRoster, readAudits } from "./audits.ts";
 import { judgeBaseline } from "./reference-report.ts";
-import { buildDetail } from "./patches.ts";
+import { buildDetail } from "./lenses.ts";
 import { reportRun } from "./questions.ts";
 import { homedir, userInfo } from "node:os";
 import { evalTemp } from "./lifecycle.ts";

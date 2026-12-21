@@ -439,23 +439,47 @@ with three pair votes; it adds no cases or votes and cannot change the
 decision or confidence. Inspect [listwise records](FORMATS.md#listwise-records)
 for reasons, timings and costs, including failed attempts.
 
-### Comparing feature builds
+### Reviewing feature builds
 
-For an experiment whose cases ask for a patch, register a `compare: {by: model}`
-question with `preference` rules and a `quality` panel holding a GPT judge and a Claude
-judge. Run the builds, then preview the comparison:
+For an experiment whose cases ask for a patch, register a question with
+`compare: {by: model}`, a panel holding a GPT judge and a Claude judge, and
+`profile: true` instead of criteria:
+
+```yaml
+selector: { eval: features, cases: all, variants: [terra, opus], panel: builders }
+compare: { by: model }
+settle: { minCases: 2, minReps: 2, profile: true }
+```
+
+Run the builds, then preview the reviews:
 
 ```sh
 office-eval run features --variants terra,opus --reps 2 --budget 20 --dry-run
-office-eval grade --patches --question best-builder --budget 5 --dry-run
+office-eval grade --lenses --question best-builder --budget 20 --dry-run
 ```
 
-Only builds passing every essential check are compared. The preview's `notRequested`
-lists ineligible builds, refused packets, requests stopped by the budget or a hold, and requests that
-failed before. To repeat a failed one, name it with `--only-keys` in a new preview. Both judges
-are always asked, in opposite patch orders. If a Claude alias moved to a new version between
-builds, only the newest version's builds are compared; the others appear as `older_version`. The question stays **Too early** until each model has at least two judged
-repetitions per case. See [Patch comparison](../ARCHITECTURE.md#patch-comparison).
+One session is one judge looking at every passing build of one feature and repetition.
+Sessions run one at a time and need Docker, the build image and room for a copy of the
+repository per build. Each may take 45 minutes; change that with `--timeout`. The time
+limit is the only thing that ends a session early, so an unusual one can cost more than
+its reservation.
+
+The preview's `notRequested` lists ineligible builds, refused sessions, those stopped by
+the budget or a hold, and those that failed before. To repeat a failed one, name it with
+`--only-keys` in a new preview. If a Claude alias moved to a new version between builds,
+only the newest version's builds are reviewed; the others appear as `older_version`.
+
+The runner repeats every reproduction right after the session. If that was interrupted,
+finish it without asking a model again:
+
+```sh
+office-eval check RUN_ID --reproductions
+```
+
+The answer shows each lens on its own, per judge, with the number of builds behind it. A
+score marked `*` was lowered for a problem that isn't proven. The question stays **Too
+early** until each model has at least two judged repetitions per case. See
+[Lens reviews](../ARCHITECTURE.md#lens-reviews).
 
 ### Reviewer effort
 

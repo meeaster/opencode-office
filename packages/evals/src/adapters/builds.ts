@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
-import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import {
   answeredBy,
   buildEnd,
@@ -15,22 +15,31 @@ import {
 } from "../core/builds.ts";
 import type { BuildChecks, BuildRecord, CheckResult } from "../core/builds.ts";
 import { caseRevision, sha256 } from "../core/identity.ts";
+import { judgeProof, proofSides, runSeconds, showed } from "../core/lens-proof.ts";
+import type { ProofRun, ReproductionFile } from "../core/lens-proof.ts";
+import { plainPath } from "../core/lens-reply.ts";
+import type { Shows } from "../core/lens-reply.ts";
+import { reviewDir } from "../core/lens-sessions.ts";
+import type { Proof } from "../core/lens-sessions.ts";
 import { object } from "../core/parse.ts";
 import { providerOf } from "../core/quota.ts";
-import type { Answered, BuildSpec, Case, TrialOutcome, Variant } from "../core/types.ts";
+import type { Answered, BuildSpec, Case, Judge, TrialOutcome, Variant } from "../core/types.ts";
 import {
   homeDir,
+  openAgent,
   openBuilder,
   openChecks,
   prepare,
+  prepareReview,
+  readPristine,
   repoDir,
   requireImage,
   sweepContainers,
 } from "./container.ts";
-import type { Builder, Prepared, Route } from "./container.ts";
-import { evalTemp } from "./lifecycle.ts";
+import type { Agent, Builder, Checkout, Prepared, Route } from "./container.ts";
+import { evalTemp, temporaryRoot } from "./lifecycle.ts";
 import { capture, invoke, resolveLaunch } from "./opencode.ts";
-import type { Launch } from "./opencode.ts";
+import type { Launch, Remote } from "./opencode.ts";
 import { within } from "./paths.ts";
 import { execute } from "./process.ts";
 import { evidence, leaks, safeJson } from "./redaction.ts";
@@ -175,7 +184,7 @@ function sessionTree(path: string) {
   }
 }
 
-async function collect(builder: Builder, home: string, model: string) {
+async function collect(builder: Agent, home: string, model: string) {
   await builder.stop();
   // The write-ahead log holds the last steps of a build that was cut off.
   for (const suffix of ["", "-wal", "-shm"]) {
@@ -207,8 +216,104 @@ async function collect(builder: Builder, home: string, model: string) {
   return { answered, sessions };
 }
 
-/** Owns the per-case images for one invocation. */
-export function buildRunner(office: string, signal?: AbortSignal) {
+const judgeVariant = (judge: Judge): Variant => ({
+  ...judge,
+  environment: {
+    kind: "minimal",
+    skills: [],
+    instructions: [],
+    mcps: [],
+    // A build's own AGENTS.md is evidence, never an instruction to its judge.
+    projectConfig: "disable",
+  },
+});
+export const judgeLaunch = (office: string, judge: Judge) =>
+  buildLaunch(office, judgeVariant(judge));
+
+const isSide = (next: ReturnType<typeof judgeProof>): next is ProofRun["on"] =>
+  proofSides.some((side) => side === next);
+
+/** None when there is no folder. Null when it is too large or holds anything but plain text files. */
+async function reproductionFiles(agent: Agent, problem: string) {
+  const dir = `${reviewDir}/reproductions/${problem}`;
+  const listed = await agent.text(
+    `[ -d ${dir} ] || { echo 'total 0'; exit 0; }; cd ${dir}; find . ! -type d ! -type f | head -1 | grep -q . && exit 1; find . -type f -size -257k -printf '%P\\n' | sort | head -21; echo "total $(find . -type f | wc -l)"`,
+    65_536,
+  );
+  const names = listed.split("\n").filter(Boolean);
+  const total = Number(names.pop()?.split(" ")[1]);
+  if (names.length !== total || names.length > 20) {
+    return null;
+  }
+  const files: Array<ReproductionFile> = [];
+  let size = 0;
+  for (const path of names) {
+    if (!plainPath.test(path)) {
+      return null;
+    }
+    const text = await agent.text(`cat '${dir}/${path}'`, 262_144);
+    size += text.length;
+    // Rerunning an altered script would test something else, so refuse instead of redacting.
+    if (size > 262_144 || /[\0\uFFFD]/.test(text) || evidence(text) !== text) {
+      return null;
+    }
+    files.push({ path, text });
+  }
+  return files;
+}
+
+/** Sends an ordinary launch into a container instead of running it here. */
+function remote(
+  agent: Agent,
+  source: Prepared,
+  launch: Launch,
+  model: string,
+  seconds: number,
+  cwd: string,
+  leave: (home: string) => Promise<void>,
+): Remote {
+  return {
+    cwd,
+    // Leave time for a slow start and the last request.
+    shortLivedMs: (seconds + 300) * 1000,
+    async enter(home, env) {
+      if (providerOf(model) === "claude-agent") {
+        const host = await execute(launch.command, ["--version"], home, process.env, 30);
+        if (!host.stdout.includes(source.opencode)) {
+          throw Error(
+            `Claude sign-in needs the same OpenCode here and in the build image (${source.opencode})`,
+          );
+        }
+      }
+      const settings = join(home, "config/opencode/opencode.json");
+      writeFileSync(settings, readFileSync(settings, "utf8").replaceAll(home, homeDir));
+      await agent.load(home);
+      const inside = Object.fromEntries(
+        Object.entries(env).flatMap(([name, value]) =>
+          value?.startsWith(home) ? [[name, value.replace(home, homeDir)]] : [],
+        ),
+      );
+      return (args) =>
+        agent.command(
+          {
+            ...inside,
+            ...(env.OPENCODE_DISABLE_PROJECT_CONFIG
+              ? { OPENCODE_DISABLE_PROJECT_CONFIG: "1" }
+              : {}),
+            OPENCODE_DISABLE_AUTOUPDATE: "1",
+            OPENCODE_DISABLE_MODELS_FETCH: "1",
+          },
+          ["opencode", ...args],
+        );
+    },
+    leave,
+  };
+}
+
+/** Owns the per-case images for one invocation. */ export function buildRunner(
+  office: string,
+  signal?: AbortSignal,
+) {
   const images = new Map<string, Promise<Prepared>>();
   async function prepared(definitionDir: string, c: BuildCase) {
     const key = JSON.stringify([c.workspace, c.build.image, c.build.dependencies]);
@@ -259,44 +364,17 @@ export function buildRunner(office: string, signal?: AbortSignal) {
           onRate,
           signal,
           launch,
-          {
-            cwd: repoDir,
-            // Leave time for a slow start and the last request.
-            shortLivedMs: (limits.timeoutSeconds + 300) * 1000,
-            async enter(home, env) {
-              if (provider === "claude-agent") {
-                const host = await execute(launch.command, ["--version"], home, process.env, 30);
-                if (!host.stdout.includes(source.opencode)) {
-                  throw Error(
-                    `Claude sign-in needs the same OpenCode here and in the build image (${source.opencode})`,
-                  );
-                }
-              }
-              const settings = join(home, "config/opencode/opencode.json");
-              writeFileSync(settings, readFileSync(settings, "utf8").replaceAll(home, homeDir));
-              await builder.load(home);
-              const inside = Object.fromEntries(
-                Object.entries(env).flatMap(([name, value]) =>
-                  value?.startsWith(home) ? [[name, value.replace(home, homeDir)]] : [],
-                ),
-              );
-              return (args) =>
-                builder.command(
-                  {
-                    ...inside,
-                    ...(env.OPENCODE_DISABLE_PROJECT_CONFIG
-                      ? { OPENCODE_DISABLE_PROJECT_CONFIG: "1" }
-                      : {}),
-                    OPENCODE_DISABLE_AUTOUPDATE: "1",
-                    OPENCODE_DISABLE_MODELS_FETCH: "1",
-                  },
-                  ["opencode", ...args],
-                );
-            },
-            async leave(home) {
+          remote(
+            builder,
+            source,
+            launch,
+            variant.model,
+            limits.timeoutSeconds,
+            repoDir,
+            async (home) => {
               evidenceFiles = await collect(builder, home, variant.model);
             },
-          },
+          ),
         );
         changed = await builder.patch();
       } finally {
@@ -354,6 +432,167 @@ export function buildRunner(office: string, signal?: AbortSignal) {
       return { outcome, build };
     },
 
+    /** One judge session over several builds at once. It decides nothing about its own reply. */
+    async review(
+      definitionDir: string,
+      c: BuildCase,
+      judge: Judge,
+      launch: Launch,
+      session: {
+        prompt: string;
+        seconds: number;
+        checkouts: ReadonlyArray<Checkout>;
+        files: Readonly<Record<string, string>>;
+        /** Reproduction folders to collect, one per possible problem. */
+        problems: ReadonlyArray<string>;
+      },
+      onQuota: (model: string) => void,
+      onRate: (model: string) => void,
+      observe?: Parameters<typeof invoke>[6],
+    ) {
+      const source = await prepared(definitionDir, c);
+      signal?.throwIfAborted();
+      const route = providerRoute(providerOf(judge.model));
+      const room = await prepareReview(source, session.checkouts, session.files);
+      const limits = { ...c.build.limits, timeoutSeconds: session.seconds };
+      try {
+        const agent = await openAgent(room.image, limits, route, reviewDir);
+        const kept: { answered?: Answered; sessions: string | null; reply: string | null } = {
+          sessions: null,
+          reply: null,
+        };
+        const reproductions: Record<string, Array<ReproductionFile> | null> = {};
+        let result: Awaited<ReturnType<typeof invoke>>;
+        try {
+          result = await invoke(
+            office,
+            evalTemp,
+            judgeVariant(judge),
+            session.prompt,
+            session.seconds,
+            onQuota,
+            observe,
+            onRate,
+            signal,
+            launch,
+            remote(agent, source, launch, judge.model, session.seconds, reviewDir, async (home) => {
+              Object.assign(kept, await collect(agent, home, judge.model));
+              kept.reply = (await agent.text(`cat ${reviewDir}/reply.json`, 1_048_576)) || null;
+              for (const problem of session.problems) {
+                reproductions[problem] = await reproductionFiles(agent, problem);
+              }
+            }),
+          );
+        } finally {
+          await agent.dispose();
+        }
+        return {
+          result,
+          ...kept,
+          reproductions,
+          network: route.hosts,
+          read: (paths: ReadonlyArray<string>) => readPristine(room.image, limits, paths),
+          dispose: room.dispose,
+        };
+      } catch (error) {
+        await room.dispose();
+        throw error;
+      }
+    },
+
+    /** Rerun claimed problems on one build, the unmodified start, and the build without the blamed file. */
+    async reproduce(
+      definitionDir: string,
+      c: BuildCase,
+      patch: Uint8Array<ArrayBuffer>,
+      claims: ReadonlyArray<{
+        id: string;
+        command: string;
+        shows: Shows;
+        files: ReadonlyArray<ReproductionFile>;
+        blamed: string;
+      }>,
+    ) {
+      const source = await prepared(definitionDir, c);
+      const parent = temporaryRoot("workspace");
+      const from = join(parent, "files");
+      const proofs = new Map<string, Proof>();
+      const opened: Array<Awaited<ReturnType<typeof openChecks>>> = [];
+      try {
+        for (const { id, files } of claims) {
+          mkdirSync(join(from, id), { recursive: true });
+          for (const { path, text } of files) {
+            const to = join(from, id, path);
+            mkdirSync(dirname(to), { recursive: true });
+            writeFileSync(to, text);
+          }
+        }
+        const open = async (body: Uint8Array<ArrayBuffer> | null) => {
+          const tree = await openChecks(
+            source,
+            c.build.limits,
+            { from, at: "/reproduction" },
+            body,
+          );
+          opened.push(tree);
+          if (!tree.create) {
+            throw Error("The saved patch no longer applies");
+          }
+          return tree.create;
+        };
+        const build = await open(patch),
+          start = await open(null);
+        for (const { id, command, shows, blamed } of claims) {
+          const runs: Array<ProofRun> = [];
+          const file = `'${blamed.replaceAll("'", "'\\''")}'`;
+          let next = judgeProof(shows, runs);
+          while (isSide(next)) {
+            signal?.throwIfAborted();
+            const without =
+              next === "emptied"
+                ? `cd ${repoDir}; if [ -e ${file} ]; then rm -f ${file}; : > ${file}; else git checkout -q HEAD -- ${file}; fi\n`
+                : "";
+            const box = await (next === "start" ? start : build)(
+              `${without}cd '/reproduction/${id}' || exit 125\n${command}`,
+            );
+            try {
+              let size = 0;
+              const run = await execute(
+                "docker",
+                ["start", "--attach", box.id],
+                evalTemp,
+                process.env,
+                runSeconds,
+                signal,
+                "",
+                (_, chunk) => (size += chunk.length) > 16 * 1_048_576,
+              );
+              signal?.throwIfAborted();
+              const output = `${run.stdout}\n${run.stderr}`.trim();
+              const wallMs = (run.timedOut ? null : await box.ranMs()) ?? run.wallMs;
+              const seen = { timedOut: run.timedOut, wallMs, output };
+              runs.push({
+                on: next,
+                showed: showed(shows, seen),
+                exitCode: run.exitCode,
+                ...seen,
+                output: evidence(output).slice(-4096),
+              });
+            } finally {
+              await box.stop();
+            }
+            next = judgeProof(shows, runs);
+          }
+          proofs.set(id, { reason: next, runs });
+        }
+      } finally {
+        for (const tree of opened) {
+          await tree.dispose();
+        }
+        rmSync(parent, { recursive: true, force: true });
+      }
+      return proofs;
+    },
     /** Without a patch this checks the starting point, which is only useful as a control. */
     async check(
       definitionDir: string,
@@ -365,7 +604,7 @@ export function buildRunner(office: string, signal?: AbortSignal) {
         build.checks.map((d) => notRun(d, reason));
       const dir = join(definitionDir, "checks", c.id);
       const source = await prepared(definitionDir, c);
-      const opened = await openChecks(source, build.limits, dir, patch);
+      const opened = await openChecks(source, build.limits, { from: dir, at: "/checks" }, patch);
       if (opened.invalid !== undefined) {
         const output = evidence(opened.invalid);
         const checks = none("patch_invalid").map((r) => ({ ...r, output }));

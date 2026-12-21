@@ -102,7 +102,7 @@ invocation removes those whose owner is gone.
 
 [Build records](src/core/builds.ts) hold every attempt separately from its
 checks, so corrected checks can be rerun without another build. One function
-decides whether a build is eligible for comparison.
+decides whether a build is eligible for review.
 
 **Who answered.** OpenCode records the model requested. For Claude the runner
 reads the responding model from Claude Code's transcripts, which OpenCode
@@ -181,52 +181,75 @@ a reason. Each attempt has a separate versioned record with its own usage
 and timing. The file store checks the request key and file digest on read.
 Unreadable rankings cannot remove an ordinary vote or prevent a report.
 
-### Patch comparison
+### Lens reviews
 
-[Patch comparison](src/core/patch-pairs.ts) is a separate method, `patch-pair-v1`, with
-its own prompt, records and evaluator. `grade --patches` uses the ordinary dry run,
-plan ID, budget, quota and tool-free judge servers. Review votes, prompts and digests
-don't pass through it.
+[Lens reviews](src/core/lens-sessions.ts) judge finished builds. They are a separate
+method, `lens-review-v1`, with their own prompt, records and evaluator.
+`grade --lenses` uses the ordinary dry run, plan ID, budget and quota checks. Ordinary
+review votes, prompts and digests don't pass through it.
 
 - **Eligibility** has one owner, `eligibility()` in [builds](src/core/builds.ts). The
-  [evaluator](src/core/build-results.ts) adds the current case revision, then pairs
-  passing builds with identical inputs, reusing the review pairing and resampling.
+  [evaluator](src/core/build-results.ts) adds the current case revision and starting point.
+  Builds that didn't pass keep their outcome and are never scored.
 - **Versions.** Builds that requested the same model are grouped by the version that
   answered. The highest version number counts, whatever its builds' outcomes; earlier
-  versions keep their outcome but leave the standings, costs and matchups. A pinned
-  version is a separate request, so two pinned versions can still be compared.
-- **Order.** Which patch is A is computed, not drawn. The GPT and Claude judges get
-  opposite orders, and the order alternates across cases, repetitions, draws and
-  matchups. It is part of the packet digest, the request key and so the plan ID. An
-  order already used for a pair is kept, so later builds can't invalidate its votes.
-- **Packet.** Judges get the request, both patches, and
-  [source from the starting commit](src/core/patch-context.ts): existing files either
-  patch changes (whole when small, otherwise the lines around each change), the
-  `AGENTS.md` or `CLAUDE.md` files above them, file names in those folders, and up to
-  two neighbors of each kind of new file. Gaps are marked. Nothing says which patch touched a file.
-- **Limits.** A patch over 200,000 characters or a packet over 520,000 is refused, as is
-  one that doesn't fit the judge's known context window. Patches are never cut. Binary
-  changes are refused too. The question shows the reason.
-- **Identity.** Patches go through credential redaction, then
-  [masking](src/core/patch.ts) of added lines that say who wrote them. Other mentions of
-  a model stay, because they can be product code, and are saved with the vote. A new
-  file named after a model is refused unless the repository or request already uses the name.
+  versions are listed apart. A pinned version is a separate request, so two pinned
+  versions can still be described side by side.
+- **Lenses** are [data](src/core/lenses.ts), each with its text, five anchors and a version.
+  A score belongs to the exact lens text it was given under. A session asks only for the
+  lenses that a judge hasn't scored yet, so a new lens leaves the others alone.
+- **Rounds.** A session covers one repetition of one feature, with at most one build per
+  model and eight in all. This bounds disk, memory and what a judge has to keep in mind.
+  A later build of a repetition that already has one gets a round of its own. A build from
+  another model joins its round and brings the round back to the judges; earlier scores
+  stand until then.
+- **Order** is computed, not drawn. The GPT and Claude judges get opposite orders, and the
+  first build rotates across features and repetitions.
+- **Container.** [The runner](src/adapters/builds.ts) puts the start and every build in one
+  image, each as its own folder with a one-commit repository. Dependencies are shared,
+  owned by root and read-only. The judge runs in the same kind of container as a builder:
+  an ordinary user, no mounts, and no network except the gateway to its own provider. It
+  gets no project configuration, so an `AGENTS.md` in a build is only a file. Hidden checks,
+  names and costs are never in the image.
+- **Identity.** Added comments and prose that say who wrote them are
+  [masked](src/core/patch.ts). Code is never changed, because the judge runs it. Other
+  mentions of a model and new files named after one stay and are saved with the review.
   Writing style can still give a builder away.
-- **Reply.** Each aspect with a winner needs a citation, and at least one must quote a patch
-  exactly. Quotes that don't match are marked. Anything else is saved as invalid.
-- **Records.** `runs/<id>/patch-votes/` holds one file per attempt and
-  `patch-packets/` the exact text sent, both named by digest. A changed prompt,
-  rubric or patch stops a vote counting without making it unreadable. Changed checks
-  retire the build until it is checked again; the votes then count again, since judges
-  never saw the checks. Damaged files are counted and block new requests.
-- **No automatic retry.** A failed or invalid request is listed, and repeated only when its
-  key is named with `--only-keys` in a new plan.
-- **Price.** Requests are priced from packet size, or from earlier patch votes if those
-  cost more, and reserved at double. Review prices never stand in.
+- **Reply.** The judge writes one JSON file and can check it with the runner's own
+  [validator](src/core/lens-reply.ts). The runner checks it again after the session. A
+  reply with any fault, such as a fourth problem or a missing score, is saved as invalid
+  and counts for nothing. Quotes are compared with an untouched copy of the image; a quote
+  that isn't there is marked.
+- **Proof.** Each reproduction is rerun from the exact saved patch in containers without
+  network. [The rules](src/core/lens-proof.ts) use only what the runner sees. The symptom
+  is text in the output, or the time the container ran. It has to show on the build, not on
+  the start, and not on the build with the blamed file emptied. A reproduction that
+  contains its own symptom is not run. Slow claims must be slow three times out of three.
+- **Records.** `runs/<id>/lens-sessions/` holds one file per attempt, named by its key and
+  digest, and `runs/<id>/lens-proofs/` the reruns. The judge's session is an artifact. A
+  changed guide, rubric or patch stops a session counting without making it unreadable.
+  Changed checks retire a build until it passes them again; its reviews then count again,
+  since judges never saw the checks. Damaged files are reported and block new sessions.
+- **No automatic retry.** A failed, timed-out or invalid session is listed, and repeated
+  only when its key is named with `--only-keys` in a new plan.
+- **Price.** A session is priced from patch sizes, the number of builds and an assumed
+  number of turns, or from earlier sessions if those cost more, and reserved at double.
 
-Quotas and run costs include patch votes. The evaluator replaces the review-shaped answer of
-a build question. `/api/questions/<id>` adds `builds`, and
-`/api/runs/<run>/builds/<trial>` serves one build with its checks and patch.
+**Limits of a proof.** A script written to deceive can still assemble the symptom from
+pieces, or print it only when it finds the blamed code. The files and every rerun are
+kept so a person can look. A bug that shows only sometimes can be recorded as not
+reproduced. Performance is judged by time alone, and nobody checks that the claimed size
+is realistic. Two judges who report the same problem count twice.
+
+**Limits of a session.** The judge runs the builds' code in its own container, so a
+hostile build could change the reply or read the short-lived sign-in there. It can't
+reach anything but that provider, and can't change patches, checks or proofs. Lens
+reviews are for builds you started yourself, not for code from strangers.
+
+Quotas and run costs include judge sessions. The evaluator replaces the review-shaped
+answer of a build question. `/api/questions/<id>` adds `builds`, and
+`/api/runs/<run>/builds/<trial>` serves one build with its checks, patch, reviews and
+reproductions.
 
 ## What counts
 

@@ -132,8 +132,7 @@ export function digest(x: unknown) {
 export function link(r: { run: string; trial: Cell }) {
   return `${r.run}/${trialKey(r.trial)}`;
 }
-type Pairable = Pick<Row, "run" | "task"> & { trial: Cell };
-function change(r: Pick<Row, "task">) {
+function change(r: Row) {
   return taskChange(r.task);
 }
 export function pairVersion(task: Row["task"]) {
@@ -154,13 +153,13 @@ function taskChange(t: Row["task"]) {
   ]);
 }
 // Pair within the same run first, then align remaining repetitions across runs.
-const order = (a: Pairable, b: Pairable) => a.trial.rep - b.trial.rep || link(a).localeCompare(link(b));
-export function matchPairs<T extends Pairable>(
-  left: Array<T>,
-  right: Array<T>,
-  history: ReadonlyArray<Pick<PairRecord, "status" | "createdAt" | "unblind">> = [],
+const order = (a: Row, b: Row) => a.trial.rep - b.trial.rep || link(a).localeCompare(link(b));
+export function matchPairs(
+  left: Array<Row>,
+  right: Array<Row>,
+  history: ReadonlyArray<PairRecord> = [],
 ) {
-  const pairs: Array<{ left: T; right: T }> = [];
+  const pairs: Array<{ left: Row; right: Row }> = [];
   for (const [key, rows] of Map.groupBy(left, change)) {
     const others = right.filter((r) => change(r) === key).sort(order);
     // Reserve paid pairings before considering newly arrived repetitions.
@@ -195,7 +194,7 @@ export function matchPairs<T extends Pairable>(
   }
   return pairs;
 }
-export type Pair = { left: Row; right: Row };
+export type Pair = ReturnType<typeof matchPairs>[number];
 export function comparisonPlan(
   pair: Pair,
   judge: Judge,

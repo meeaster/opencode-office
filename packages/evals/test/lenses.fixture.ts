@@ -3,12 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  judgePatches,
-  patchReader,
-  patchRequests,
-  buildSnapshots,
-} from "../src/adapters/patches.ts";
+import { buildSnapshots, judgeBuilds, sessionRequests } from "../src/adapters/lenses.ts";
 import { evalCases, questionInputs } from "../src/adapters/questions.ts";
 import { startEvalServer } from "../src/adapters/server.ts";
 import { listRuns, loadRuns, store } from "../src/adapters/store.ts";
@@ -16,9 +11,12 @@ import { answeredBy, buildMethod, checksMethod, checksRevision } from "../src/co
 import type { BuildRecord } from "../src/core/builds.ts";
 import { spendingLimit } from "../src/core/budget.ts";
 import { caseRevision, sha256 } from "../src/core/identity.ts";
+import type { ProofReason } from "../src/core/lens-proof.ts";
+import type { Asked } from "../src/core/lens-reply.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { id, parseSpec } from "../src/core/parse.ts";
+import { parsePatch } from "../src/core/patch.ts";
 import { providerLimits } from "../src/core/quota.ts";
 
 export const models: Record<string, string> = {
@@ -95,8 +93,8 @@ type Build = {
   caseRevision?: string;
 };
 
-export function patchOffice() {
-  const office = mkdtempSync(join(tmpdir(), "patches-"));
+export function lensOffice() {
+  const office = mkdtempSync(join(tmpdir(), "lenses-"));
   const root = join(office, "evals");
   const repo = join(office, "repos/greeter");
   const write = (path: string, body: string) => {
@@ -146,33 +144,20 @@ export function patchOffice() {
       }),
     );
   }
-  function question(minReps = 2, minCases = 1, variants = ["terra", "opus"], policy = "all") {
-    const pairs = variants.flatMap((a, i) => variants.slice(i + 1).map((b) => [a, b]));
+  function question(minReps = 2, minCases = 1, variants = ["terra", "opus"]) {
     write(
       "evals/questions/best-builder.md",
       `---\n${JSON.stringify({
         id: "best-builder",
-        title: "Which model should build a feature?",
+        title: "What is each model like as a builder?",
         area: "building",
-        purpose: "choose",
-        decision: "Choose a builder",
+        purpose: "learn",
+        decision: "Choose who builds what",
         selector: { eval: "features", cases: "all", variants, panel: "pair" },
         compare: { by: "model" },
-        judgePolicy: policy,
         ruleVersion: 1,
-        quality: { panel: "pair", minShare: 0.6 },
         measures: ["total_cost"],
-        settle: {
-          minCases,
-          minReps,
-          criteria: pairs.map(([arm, against]) => ({
-            id: `${arm}-${against}`,
-            kind: "preference",
-            arm,
-            against,
-            text: `${arm} against ${against}`,
-          })),
-        },
+        settle: { minCases, minReps, profile: true },
       })}\n---\nBackground`,
     );
   }
@@ -342,68 +327,146 @@ export function patchOffice() {
     const [{ questions, catalog }] = questionInputs(root, [id("best-builder")]);
     return { q: questions[0], catalog };
   };
-  const plan = (draw = 1, only?: Array<string>) => {
+  const plan = (only?: Array<string>) => {
     const { q, catalog } = input();
-    return patchRequests(root, q, catalog, runs(), {
-      draw,
-      reader: patchReader(root),
+    return sessionRequests(root, q, catalog, runs(), {
       pricing: {},
       bootstrapUsd: 0.1,
       only: only && new Set(only),
     });
   };
-  /** Answer every pending request with a scripted judge. */
-  async function judge(
-    answer: (prompt: string, model: string) => string | Reply,
-    draw = 1,
-    only?: Array<string>,
-  ) {
-    const prompts: Array<string> = [];
+  /** Run every pending session with a scripted judge in place of a container. */
+  async function judge(answer: (session: Session) => Reply, only?: Array<string>) {
+    const sessions: Array<Session> = [];
     const outcomes: Array<boolean | undefined> = [];
+    const warnings: Array<string> = [];
     const limits = providerLimits();
     const limit = spendingLimit(50);
-    for (const request of plan(draw, only).requests) {
+    const launch = {
+      settings: {},
+      command: "",
+      inputs: { skills: [], instructions: [], servers: {} },
+    };
+    for (const request of plan(only).requests) {
+      let said: Reply = {};
+      const runner: Parameters<typeof judgeBuilds>[0] = {
+        review: (_dir, _case, { model }, _launch, { prompt, checkouts, files }) => {
+          const asked: Asked = JSON.parse(files["asked.json"]);
+          const session = {
+            model,
+            prompt,
+            asked,
+            patches: Object.fromEntries(
+              checkouts.map(({ label, patch }) => [label, Buffer.from(patch ?? []).toString()]),
+            ),
+          };
+          sessions.push(session);
+          said = answer(session);
+          const base = {
+            sessionId: "judge-session",
+            wallMs: 2000,
+            metrics: usage(model, 0.05, 12),
+          };
+          if (said.end === "quota_exhausted") {
+            limits.block(model);
+          }
+          return Promise.resolve({
+            result:
+              said.end === "quota_exhausted"
+                ? {
+                    ...base,
+                    answered: undefined,
+                    status: said.end,
+                    model,
+                    provider: model.split("/")[0],
+                    message: "Limit reached",
+                    resetsAt: undefined,
+                  }
+                : said.end === "timed_out"
+                  ? { ...base, answered: undefined, status: said.end, output: "" }
+                  : said.end === "failed"
+                    ? {
+                        ...base,
+                        answered: undefined,
+                        status: said.end,
+                        exitCode: 1,
+                        reason: "provider_error" as const,
+                      }
+                    : {
+                        ...base,
+                        answered: undefined,
+                        status: "completed" as const,
+                        output: "Done",
+                      },
+            answered: answeredBy(
+              model,
+              model.startsWith("openai") ? ["gpt-6.3-astra"] : ["claude-opus-5-6"],
+              "provider-response",
+            ),
+            sessions: "{}",
+            reply: said.reply ?? null,
+            reproductions: said.files ?? {},
+            network: [],
+            read: (paths) =>
+              Promise.resolve(
+                new Map(
+                  paths.flatMap((path) => {
+                    const [label, ...rest] = path.split("/");
+                    const name = rest.join("/");
+                    const body =
+                      label === "start"
+                        ? source[name]
+                        : parsePatch(session.patches[label])
+                            .find((f) => f.path === name)
+                            ?.hunks.flatMap((h) => h.lines.map((l) => l.slice(1)))
+                            .join("\n");
+                    return body === undefined ? [] : [[path, body] as const];
+                  }),
+                ),
+              ),
+            dispose: () => Promise.resolve("removed" as const),
+          });
+        },
+        reproduce: (_dir, _case, _patch, claims) => {
+          if (said.unprovable) {
+            return Promise.reject(Error("No container today"));
+          }
+          return Promise.resolve(
+            new Map(
+              claims.map((c) => [
+                c.id,
+                {
+                  reason: said.proof ?? "proven",
+                  runs: [
+                    {
+                      on: "build" as const,
+                      showed: said.proof !== "not_reproduced",
+                      exitCode: 1,
+                      timedOut: false,
+                      wallMs: 210,
+                      output: "TypeError: undefined is not iterable",
+                    },
+                  ],
+                },
+              ]),
+            ),
+          );
+        },
+      };
       outcomes.push(
-        await judgePatches(
-          {
-            cancelled: false,
-            run: ({ judge: { model }, prompt }) => {
-              prompts.push(prompt);
-              const reply = answer(prompt, model);
-              const row = typeof reply === "string" ? { output: reply } : reply;
-              const base = {
-                sessionId: "judge-session",
-                wallMs: 2000,
-                metrics: usage(model, 0.05, row.toolCalls),
-                answered: answeredBy(model, ["claude-opus-5-6"], "claude-transcript"),
-              };
-              if (row.quota) {
-                limits.block(model);
-                return Promise.resolve({
-                  ...base,
-                  status: "quota_exhausted" as const,
-                  model,
-                  provider: model.split("/")[0],
-                  message: "Limit reached",
-                  resetsAt: undefined,
-                });
-              }
-              return Promise.resolve(
-                row.fail
-                  ? { ...base, status: "failed" as const }
-                  : { ...base, status: "completed" as const, output: row.output ?? "" },
-              );
-            },
-          },
+        await judgeBuilds(
+          runner,
           root,
           { ...request, reservedUsd: 0.2 },
+          launch,
           10,
           limits,
           limit,
+          { rate: () => {}, cancelled: () => false, warn: (text) => warnings.push(text) },
         ),
       );
     }
-    return { prompts, outcomes };
+    return { sessions, outcomes, warnings };
   }
   return {
     office,
@@ -422,56 +485,98 @@ export function patchOffice() {
     [Symbol.dispose]: () => rmSync(office, { recursive: true, force: true }),
   };
 }
-type Reply = { output?: string; toolCalls?: number; quota?: boolean; fail?: boolean };
-
-/** The text of one patch as a judge sees it. */
-export function shownPatch(prompt: string, label: "A" | "B") {
-  return new RegExp(`BEGIN (\\w+) patch ${label}\\n([\\s\\S]*?)\\nEND \\1`).exec(prompt)?.[2] ?? "";
+export type Session = {
+  model: string;
+  prompt: string;
+  asked: Asked;
+  patches: Record<string, string>;
+};
+export type Reply = {
+  reply?: string;
+  files?: Record<string, Array<{ path: string; text: string }> | null>;
+  end?: "timed_out" | "failed" | "quota_exhausted";
+  proof?: ProofReason;
+  unprovable?: boolean;
+};
+type Opinion = {
+  score?: number;
+  scores?: Record<string, number | "can't tell">;
+  /** Reported against the build's own code, and listed under this lens. */
+  problem?: { lens: string; reproduced?: boolean };
+};
+/** A valid reply that merges the first build with the highest simplicity score. */
+export function lensReply({ asked, patches }: Session, opinion: (patch: string) => Opinion): Reply {
+  const files: NonNullable<Reply["files"]> = {};
+  const builds = Object.fromEntries(
+    asked.labels.map((label) => {
+      const { score = 4, scores = {}, problem } = opinion(patches[label]);
+      const [{ path, hunks }] = parsePatch(patches[label]);
+      const quote =
+        hunks[0].lines.find((l) => /^\+.*\w{8}/.test(l) && !l.includes("[attribution"))?.slice(1) ??
+        "";
+      const problemId = `${label}1`;
+      if (problem?.reproduced) {
+        files[problemId] = [{ path: "run.sh", text: 'bun "$EVAL_REPO/src/cli.ts" shout\n' }];
+      }
+      return [
+        label,
+        {
+          scores: Object.fromEntries(
+            asked.lenses.map((lens) => {
+              const own = scores[lens.id] ?? (lens.needsProblem ? 5 : score);
+              return [
+                lens.id,
+                {
+                  score: own,
+                  reason:
+                    own === "can't tell"
+                      ? "Nothing here runs at a size that would show a difference."
+                      : `The ${lens.id} of this change rests on how it adds the command.`,
+                  cites: own === "can't tell" ? [] : [{ in: label, path, quote }],
+                  problems: problem?.lens === lens.id ? [problemId] : [],
+                },
+              ];
+            }),
+          ),
+          problems: problem
+            ? [
+                {
+                  id: problemId,
+                  lens: problem.lens,
+                  title: "Crashes when no name is given",
+                  who: "Anyone who runs shout without a name",
+                  likelihood: "likely",
+                  cost: "A stack trace instead of the default greeting",
+                  path,
+                  quote,
+                  reproduction: problem.reproduced
+                    ? { command: "sh run.sh", shows: { output: "is not iterable" } }
+                    : null,
+                },
+              ]
+            : [],
+        },
+      ];
+    }),
+  );
+  const best = asked.labels.toSorted(
+    (a, b) => Number(opinion(patches[b]).score ?? 4) - Number(opinion(patches[a]).score ?? 4),
+  )[0];
+  return {
+    reply: JSON.stringify({
+      builds,
+      merge: {
+        build: best,
+        reason: `${best} reuses the existing helper and is the smallest change that does the job.`,
+      },
+    }),
+    files,
+  };
 }
-export function reply(prompt: string, prefer: RegExp | null) {
-  const a = prefer?.test(shownPatch(prompt, "A")),
-    b = prefer?.test(shownPatch(prompt, "B"));
-  const winner = a === b ? "tie" : a ? "A" : "B";
-  const from = winner === "tie" ? "A" : winner;
-  const patch = shownPatch(prompt, from);
-  const cites = [
-    {
-      in: from,
-      path: /^\+\+\+ b\/(.+)$/m.exec(patch)?.[1],
-      quote: /^\+(?!\+\+)(.{8,})$/m.exec(patch)?.[1],
-    },
-  ];
-  const same = { winner: "tie", reason: "Both are equal here.", cites: [] };
-  const other = winner === "A" ? "B" : "A";
-  return JSON.stringify({
-    winner,
-    reason:
-      winner === "tie"
-        ? "A and B are equally good."
-        : `${winner} follows the command layout. ${other} adds its own helper outside it.`,
-    aspects: {
-      fit: { winner, reason: "Placement in the existing command folder decides it.", cites },
-      readability: same,
-      reuse: { winner, reason: "One calls the existing upper helper.", cites },
-      scope: same,
-    },
-    suspectedBugs:
-      winner === "tie"
-        ? []
-        : [
-            {
-              patch: other,
-              path: "src/shouting.ts",
-              quote: "result += c.toUpperCase()",
-              claim: "Some letters may change length in upper case.",
-            },
-          ],
-  });
-}
 
-/** Three builders, two features, two repetitions: passes, failures, a refusal and both kinds of vote. */
+/** Three builders, two features, two repetitions, with every state a reader has to understand. */
 export async function demoOffice() {
-  const o = patchOffice();
+  const o = lensOffice();
   o.question(2, 2, ["terra", "opus", "sonnet"]);
   for (const caseId of ["shout", "yell"]) {
     for (const rep of [1, 2]) {
@@ -498,18 +603,41 @@ export async function demoOffice() {
   o.build({
     variant: "sonnet",
     rep: 2,
-    files: { "src/commands/shout.ts": "// " + "long ".repeat(45_000) + "\n" },
+    files: {
+      "src/commands/shout.ts": `// Written by Claude\n${good["src/commands/shout.ts"] ?? ""}`,
+    },
   });
-  await o.judge((prompt, model) =>
-    reply(
-      prompt,
-      model.startsWith("openai") || prompt.includes("(shout)") ? /commands\/shout/ : null,
-    ),
-  );
+  const isClumsy = (patch: string) => patch.includes("doShout");
+  await o.judge((s) => {
+    const gpt = s.model.startsWith("openai"),
+      yell = s.prompt.includes("(yell)");
+    if (!gpt && yell && Object.values(s.patches).some(isClumsy)) {
+      // One feature shows a finished review next to a failed and a waiting one.
+      return s.asked.labels[0] === "A" && isClumsy(s.patches.A)
+        ? { reply: "The first build is better." }
+        : { end: "timed_out" };
+    }
+    return {
+      ...lensReply(s, (patch) =>
+        isClumsy(patch)
+          ? {
+              score: 3,
+              scores: {
+                "edge-cases": 2,
+                tests: gpt ? 5 : 2,
+                ...(gpt ? {} : { performance: "can't tell" }),
+              },
+              problem: { lens: "edge-cases", reproduced: gpt || !yell },
+            }
+          : { score: 5 },
+      ),
+      proof: gpt ? (yell ? "not_reproduced" : "proven") : "also_on_start",
+    };
+  });
   return o;
 }
 
-// Serve the demo library: bun --config=/dev/null patches.fixture.ts [port] [web-dir]
+// Serve the demo library: bun --config=/dev/null lenses.fixture.ts [port] [web-dir]
 if (import.meta.main) {
   const o = await demoOffice();
   const [port, webDir] = process.argv.slice(2);

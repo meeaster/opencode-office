@@ -57,15 +57,23 @@ import { judgeExecutor } from "./adapters/judge-executor.ts";
 import { grade, pendingGrades } from "./adapters/judges.ts";
 import {
   buildSnapshots,
-  judgePatches,
-  patchReader,
-  patchRequests,
-  savePatchVote,
+  judgeBuilds,
+  keeper,
+  lensSessions,
+  proveSession,
+  saveSession,
+  sessionRequests,
   stillNeeded,
-} from "./adapters/patches.ts";
-import type { PatchRequest } from "./adapters/patches.ts";
+} from "./adapters/lenses.ts";
+import type { SessionRequest } from "./adapters/lenses.ts";
 import { formatBuildResults, isBuildQuestion } from "./core/build-results.ts";
-import { buildLaunch, buildRunner, isBuild, validateBuild } from "./adapters/builds.ts";
+import {
+  buildLaunch,
+  buildRunner,
+  isBuild,
+  judgeLaunch,
+  validateBuild,
+} from "./adapters/builds.ts";
 import type { BuildCase, BuildRunner } from "./adapters/builds.ts";
 import { checksRevision } from "./core/builds.ts";
 import type { BuildRecord } from "./core/builds.ts";
@@ -84,10 +92,11 @@ office-eval run [experiment] [--question id,...] [--case id] [--variants id,...]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--concurrency N] [--timeout S] [--budget USD] [--dry-run | --plan ID]
 office-eval grade --pairwise --question id,... [--panel name] [--case id] [--variants id,...] [--seed N] [--allow-peak-price] [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run | --plan ID]
 office-eval grade --listwise --question id [--case id] [--judges provider/model#effort,...] [--seed N] [--bootstrap-usd USD] [--budget USD] [--dry-run | --plan ID]
-office-eval grade --patches --question id [--case id] [--seed N] [--only-keys key,...] [--bootstrap-usd USD] [--budget USD] [--dry-run | --plan ID]
+office-eval grade --lenses --question id [--case id] [--only-keys key,...] [--timeout S] [--bootstrap-usd USD] [--budget USD] [--dry-run | --plan ID]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
 office-eval check <experiment> --case id (--patch FILE | --unmodified)
 office-eval check <run-id> [--case id] (rerun the current checks on saved builds; no model requests)
+office-eval check <run-id> --reproductions [--case id] (rerun judges' reproductions that have no result yet; no model requests)
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <experiment>] [--runs <id1,id2,...>] [--format md|json]
 office-eval audits list | show ID [--format md|json]
@@ -142,7 +151,7 @@ function buildQuestion(key: Id) {
     },
   ] = questionInputs(root, [key]);
   if (!isBuildQuestion(q, catalog.cases)) {
-    throw Error("Patch comparison requires a question about feature builds");
+    throw Error("Lens reviews require a question about feature builds");
   }
   return { q, catalog };
 }
@@ -151,7 +160,7 @@ function refuseBuildQuestions(inputs: ReturnType<typeof questionInputs>) {
     for (const q of questions) {
       if (isBuildQuestion(q, catalog.cases)) {
         throw Error(
-          `${q.id} compares feature builds. Run them with \`run ${q.selector.eval} --variants\`, then use \`grade --patches\`.`,
+          `${q.id} is about feature builds. Run them with \`run ${q.selector.eval} --variants\`, then use \`grade --lenses\`.`,
         );
       }
     }
@@ -361,7 +370,7 @@ type Batch = {
       charges: Array<{ judge: Id; usd: number; reservedUsd: number; variants: Array<Id> }>;
     }
   >;
-  pending?: Array<(PendingGrade | PatchRequest) & { reservedUsd: number | null }>;
+  pending?: Array<(PendingGrade | SessionRequest) & { reservedUsd: number | null }>;
 };
 const minutes = (s: number) => Number((s / 60).toFixed(1));
 let estimateTime: ReturnType<typeof wallTime>;
@@ -396,11 +405,11 @@ function schedule(batches: Array<Batch>, workers: number) {
     }
     if (b.pending) {
       for (const r of b.pending) {
-        if ("patches" in r) {
-          // Review timings say nothing about packets this large.
+        if ("lens" in r) {
+          // Review timings say nothing about a judge that works in the code.
           items.push({
             stage: 1,
-            workers: providerLimit(providerOf(r.plan.judge.model)),
+            workers: 1,
             role: "judge",
             model: r.plan.judge.model,
             case: r.c.id,
@@ -476,9 +485,11 @@ async function execute(
   const config = {
     byKind: {
       review: concurrency,
-      judge: guard.serial
-        ? 1
-        : [...new Set(items.filter((i) => i.role === "judge").map((i) => providerOf(i.model)))],
+      // A judge session holds a checkout of every build. This machine has room for one.
+      judge:
+        guard.serial || batches.some((b) => b.pending?.some((r) => "lens" in r))
+          ? 1
+          : [...new Set(items.filter((i) => i.role === "judge").map((i) => providerOf(i.model)))],
     },
     byProvider: Object.fromEntries(
       items.map((i) => {
@@ -500,10 +511,17 @@ async function execute(
       }
     }
   }
+  const inContainer = new Map(
+    batches.flatMap((b) =>
+      (b.pending ?? []).flatMap((r) =>
+        "lens" in r ? [[r.plan.judge.model, judgeLaunch(office, r.plan.judge)] as const] : [],
+      ),
+    ),
+  );
   const judges = new Map(
     [...new Set(items.filter((i) => i.role === "judge").map((i) => i.model))].map((model) => [
       model,
-      resolveLaunch(office, model),
+      inContainer.get(model) ?? resolveLaunch(office, model),
     ]),
   );
   const planId = checkPlan(
@@ -531,8 +549,8 @@ async function execute(
         b.pending?.map((r) => [
           r.plan,
           r.c,
-          "patches" in r
-            ? [r.patches.method, r.patches.prompt, r.patches.attempts]
+          "lens" in r
+            ? r.lens
             : "pairPrompt" in r
               ? r.pairPrompt
               : "listwise" in r
@@ -573,7 +591,7 @@ async function execute(
   const locks = new Set<string>();
   for (const batch of planned) {
     for (const item of batch.pending ?? []) {
-      if ("listwise" in item || "patches" in item) {
+      if ("listwise" in item || "lens" in item) {
         for (const key of Object.values(item.plan.unblind)) {
           locks.add(key.split("/")[0]);
         }
@@ -673,8 +691,8 @@ async function execute(
           reservedUsd: request.reservedUsd,
           onCancel: () => {
             const metrics = summarizeSessionTree([], {});
-            if ("patches" in request) {
-              savePatchVote(root, request, { status: "interrupted", wallMs: 0, metrics });
+            if ("lens" in request) {
+              saveSession(root, request, { status: "interrupted", wallMs: 0, metrics });
             } else if ("listwise" in request) {
               const { method, prompt } = request.listwise;
               storage.saveListwise({
@@ -690,39 +708,51 @@ async function execute(
             }
           },
           start: async () => {
-            const { plan } = request;
+            const { judge } = request.plan;
             const pair = "pairPrompt" in request;
             using _reservation = await tracker?.start(
-              plan.judge.model,
+              judge.model,
               "vote",
-              pair || "patches" in request ? 1 : request.bundle.candidates.length,
+              pair || "lens" in request ? 1 : request.bundle.candidates.length,
             );
-            const history = dispatchHistory(plan.judge.model);
+            const history = dispatchHistory(judge.model);
             if (!history) {
               return;
             }
-            if ("patches" in request) {
+            if ("lens" in request) {
               const { q, catalog } = buildQuestion(spec.questions[0]);
               if (!stillNeeded(q, catalog, history, request)) {
-                throw new PlanMismatch("Builds or votes changed; check a fresh preview.");
+                throw new PlanMismatch("Builds or reviews changed; check a fresh preview.");
               }
-              const judged = await judgePatches(
-                executor,
+              const launch = judges.get(judge.model);
+              if (!launch) {
+                throw Error("Missing judge launch");
+              }
+              const judged = await judgeBuilds(
+                builder,
                 root,
                 request,
+                launch,
                 spec.timeout,
                 limits,
                 limit,
+                {
+                  rate: (model) => dispatch.halve(model),
+                  cancelled: () => !!lifetime?.signal.aborted,
+                  warn: diagnostic,
+                },
                 job,
               );
               if (judged === false) {
                 judgeFailures++;
               }
               if (judged) {
-                print(`Recorded 1 patch vote for ${value.id}`);
+                print(`Recorded 1 judge session for ${value.id}`);
               }
               return;
             }
+            // Only reviews are left, whose plans have draws and packets.
+            const { plan } = request;
             if ("listwise" in request) {
               const fresh = rankings(spec.questions[0], history).pending.find(
                 (t) => pairKey(t.plan) === pairKey(plan),
@@ -822,12 +852,33 @@ function questionBatches(
     };
   });
 }
-async function checkBuilds(target: Id, o: { case?: string; patch?: string; unmodified?: boolean }) {
+async function checkBuilds(
+  target: Id,
+  o: { case?: string; patch?: string; unmodified?: boolean; reproductions?: boolean },
+) {
   const only = o.case === undefined ? undefined : id(o.case);
   await using runner = buildRunner(office, lifetime?.signal);
   const tasks = (evalId: Id) =>
     evalCases(root, evalId).filter((c) => (!only || c.id === only) && isBuild(c));
   let passed: boolean;
+  if (o.reproductions) {
+    if (o.patch !== undefined || o.unmodified) {
+      throw Error("Use --reproductions on its own");
+    }
+    const results = [];
+    const current = tasks(store(root, target).spec().eval);
+    for (const s of lensSessions(root, target)) {
+      const c = s.status === "completed" ? current.find((c) => c.id === s.caseId) : undefined;
+      if (s.status === "completed" && c && !lifetime?.signal.aborted) {
+        results.push({
+          session: s.session,
+          proofs: await proveSession(runner, root, s, c, diagnostic),
+        });
+      }
+    }
+    print(JSON.stringify(results, null, 2));
+    return;
+  }
   if (o.patch !== undefined || o.unmodified) {
     if (!only || (o.patch !== undefined && o.unmodified)) {
       throw Error("Expected --case and either --patch or --unmodified");
@@ -895,7 +946,8 @@ async function main() {
       judges: { type: "string" },
       pairwise: { type: "boolean" },
       listwise: { type: "boolean" },
-      patches: { type: "boolean" },
+      lenses: { type: "boolean" },
+      reproductions: { type: "boolean" },
       "allow-peak-price": { type: "boolean" },
       panel: { type: "string" },
       case: { type: "string" },
@@ -928,14 +980,14 @@ async function main() {
         ? "resume case variants budget bootstrap-usd concurrency timeout dry-run plan"
         : "question variants reps case judges budget bootstrap-usd concurrency timeout dry-run plan",
     "release-quota": "",
-    grade: o.patches
-      ? "patches question case budget bootstrap-usd seed only-keys dry-run plan"
+    grade: o.lenses
+      ? "lenses question case budget bootstrap-usd only-keys timeout dry-run plan"
       : o.listwise
         ? "listwise question judges case budget bootstrap-usd seed dry-run plan"
         : o.pairwise
           ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run plan"
           : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
-    check: "case patch unmodified",
+    check: "case patch unmodified reproductions",
     report: "panel format promote",
     audit: "eval runs format",
     audits: "input format",
@@ -969,7 +1021,7 @@ async function main() {
         command === "evidence-check" ||
         command === "serve" ||
         command === "audit" ||
-        (command === "grade" && (o.pairwise || o.listwise || o.patches))
+        (command === "grade" && (o.pairwise || o.listwise || o.lenses))
           ? target !== undefined
           : !target))
   ) {
@@ -1152,7 +1204,7 @@ async function main() {
   // Builds are heavy. Run them one at a time unless asked otherwise.
   const concurrency = positive(Number(requested ?? (buildRun ? 1 : reviewLimit())), "concurrency");
   if (buildRun && (o.question || judges)) {
-    throw Error("Build runs take --variants; compare the finished patches with grade --patches");
+    throw Error("Build runs take --variants; review the finished builds with grade --lenses");
   }
   const inputs =
     command === "run" && !o.resume && !buildRun
@@ -1358,53 +1410,51 @@ async function main() {
     );
     return execute(batches, work, action, 1);
   }
-  if (command === "grade" && o.patches) {
+  if (command === "grade" && o.lenses) {
     if (!o.question) {
-      throw Error("Patch comparison requires --question");
-    }
-    const draw = Number(o.seed ?? 1);
-    if (!Number.isSafeInteger(draw)) {
-      throw Error("Expected integer seed");
+      throw Error("Lens reviews require --question");
     }
     const only = o["only-keys"] === undefined ? undefined : new Set(o["only-keys"].split(","));
     const { q, catalog } = buildQuestion(id(o.question));
-    const found = patchRequests(root, q, catalog, history, {
-      draw,
+    const found = sessionRequests(root, q, catalog, history, {
       only,
-      reader: patchReader(root),
       pricing: pricingContext().pricing,
       bootstrapUsd: work.filters.bootstrapUsd,
     });
     const planned = found.requests.filter((r) => work.task(r.c.id));
-    const known = new Set(planned.map((r) => pairKey(r.plan)));
+    const known = new Set(planned.map((r) => r.lens.key));
     const unmatched = [...(only ?? [])].filter((key) => !known.has(key));
     if (unmatched.length) {
-      throw new PlanMismatch(`No patch comparison to request for ${unmatched.join(", ")}`);
+      throw new PlanMismatch(`No judge session to request for ${unmatched.join(", ")}`);
     }
     const pending = work.requests(q.selector.eval, catalog.cases, planned);
+    // Time is the only thing that ends a session early, so it has its own, longer default.
+    const seconds = o.timeout === undefined ? 2700 : timeout;
     print(
       JSON.stringify(
         {
-          method: "patches",
+          method: "lenses",
           question: q.id,
           budget,
           guard: work.guard,
           estUsd: work.total,
           stops: [...work.stops],
-          requests: pending.map(({ plan, patches: { pair, prompt, attempts }, estimate }) => ({
-            key: pairKey(plan),
-            caseId: pair.left.task.id,
-            builds: [link(pair.left), link(pair.right)],
+          timeoutSeconds: seconds,
+          requests: pending.map(({ plan, lens, estimate, c }) => ({
+            key: lens.key,
+            caseId: c.id,
+            round: plan.round,
+            builds: plan.unblind,
             judge: plan.judge.model,
-            draw,
-            characters: prompt.length,
-            priorAttempts: attempts.length,
+            lenses: plan.lenses.map((l) => l.id),
+            patchBytes: lens.patchBytes,
+            priorAttempts: lens.attempts.length,
             estimate,
           })),
           notRequested: {
             blocked: planned.length - pending.length,
             failedBefore: found.failed,
-            refusedPackets: found.refused,
+            refusedSessions: found.refused,
             ineligibleBuilds: found.ineligible,
           },
           unknownAnsweringModel: found.unknownModel,
@@ -1413,21 +1463,19 @@ async function main() {
         2,
       ),
     );
-    const batches = [...Map.groupBy(pending, (r) => r.patches.pair.left.run)].map(
-      ([run, items]): Batch => {
-        const p = panel(items[0].plan.panel);
-        return {
-          spec: { ...store(root, run).spec(), cells: [], questions: [q.id], timeout },
-          existing: run,
-          prices: new Map(),
-          pending: items,
-          estUsd: items.some((r) => r.usd === null)
-            ? null
-            : items.reduce((n, r) => n + (r.usd ?? 0), 0),
-          panels: [{ ...p, charges: [] }],
-        };
-      },
-    );
+    const batches = [...Map.groupBy(pending, (r) => keeper(r.plan))].map(([run, items]): Batch => {
+      const p = panel(items[0].plan.panel);
+      return {
+        spec: { ...store(root, run).spec(), cells: [], questions: [q.id], timeout: seconds },
+        existing: run,
+        prices: new Map(),
+        pending: items,
+        estUsd: items.some((r) => r.usd === null)
+          ? null
+          : items.reduce((n, r) => n + (r.usd ?? 0), 0),
+        panels: [{ ...p, charges: [] }],
+      };
+    });
     return execute(batches, work, action, 1);
   }
   if (command === "grade" && o.pairwise) {
@@ -1593,7 +1641,9 @@ async function main() {
     }
     const cases = evalCases(root, spec.eval);
     if (spec.cases.some(isBuild)) {
-      throw Error("Feature builds are compared as patches; ordinary review grading does not apply");
+      throw Error(
+        "Feature builds are reviewed with grade --lenses; ordinary review grading does not apply",
+      );
     }
     const pending = work.requests(
       spec.eval,

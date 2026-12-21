@@ -1,5 +1,5 @@
 import { withBuildResults } from "../core/build-results.ts";
-import { buildSnapshots, patchReader } from "./patches.ts";
+import { buildSnapshots } from "./lenses.ts";
 import type { DiagnosticReader } from "./diagnostic.ts";
 import { processReference } from "./paths.ts";
 import { pinCase } from "./workspace.ts";
@@ -151,7 +151,6 @@ export function questionDetails(
     return [];
   }
   const runs = buildSnapshots(root, loadAuditRuns(root, listRuns(root)));
-  const patches = patchReader(root);
   return inputs(root, selected).flatMap(({ questions: group, catalog }) =>
     group.map((q) => {
       const fingerprint = cache
@@ -163,7 +162,7 @@ export function questionDetails(
       const detail =
         prior?.fingerprint === fingerprint
           ? prior.detail
-          : withBuildResults(evaluateQuestion(q, runs, catalog), runs, catalog, patches.problem);
+          : withBuildResults(evaluateQuestion(q, runs, catalog), runs, catalog);
       cache?.set(q.id, { fingerprint, detail });
       return {
         ...detail,

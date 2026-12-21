@@ -1,6 +1,6 @@
 import type { RunSnapshot } from "./audit.ts";
 import type { ListwiseHistory } from "./listwise.ts";
-import type { SavedPatchVote } from "./patch-pairs.ts";
+import type { SavedSession } from "./lens-sessions.ts";
 import type { GradeRecord, Trial } from "./types.ts";
 
 export function providerOf(model: string) {
@@ -33,7 +33,7 @@ export type QuotaHold = { provider: string; createdAt: number; resetsAt?: number
 // A successful sibling is never a release. Each stop has its own reset.
 export function exhaustedProviders(
   history: ReadonlyArray<
-    RunSnapshot & ListwiseHistory & { readonly patchVotes?: ReadonlyArray<SavedPatchVote> }
+    RunSnapshot & ListwiseHistory & { readonly lensSessions?: ReadonlyArray<SavedSession> }
   >,
   releases: ReadonlyMap<string, number> = new Map(),
   now = Date.now(),
@@ -47,7 +47,7 @@ export function exhaustedProviders(
   }
   privateHolds.forEach(observe);
   for (const run of history) {
-    for (const record of [...(run.listwise ?? []), ...(run.patchVotes ?? [])]) {
+    for (const record of [...(run.listwise ?? []), ...(run.lensSessions ?? [])]) {
       if (record.status === "quota_exhausted") {
         observe(record);
       }

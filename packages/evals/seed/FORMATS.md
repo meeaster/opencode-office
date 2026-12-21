@@ -273,9 +273,15 @@ Each attempt is saved in `runs/<run>/builds/`, its checks in
 `runs/<run>/build-checks/`, and its patch and sessions in `artifacts/`.
 Patches are byte exact, so filter them before display. A patch containing a
 known credential is not saved.
+
+Judge sessions are saved in `runs/<run>/lens-sessions/`, under the run of the first
+build they cover, and the reruns of their reproductions in `runs/<run>/lens-proofs/`.
+A question about builds uses `settle: {minCases, minReps, profile: true}`, one panel in
+`selector.panel`, and no criteria or `quality`.
+
 ## Answering model
 
-Reviews, scores, pair votes, rankings, patch votes and failed judge attempts can have an
+Reviews, scores, pair votes, rankings, judge sessions and failed judge attempts can have an
 `answered` field, in the same form as a build's `model`:
 
 ```json

@@ -80,25 +80,33 @@ specific saved work under a particular grading method.
 A **build** is a trial whose result is a patch. Its **checks** decide whether the
 patch does what was asked; an **essential** check must pass. Three outcomes follow:
 
-- **Passed**: every essential check passed. Only these builds are compared.
+- **Passed**: every essential check passed. Only these builds are reviewed.
 - **Failed**: the model is responsible, for example a failed essential check, no
-  change or running out of time. A failed build is never a tie or a lost vote.
+  change or running out of time. A failed build is shown as failed and gets no scores.
 - **No result**: nobody can say, for example a check that didn't run, checks that
   changed since, a provider error or a different model answering.
 
-A **patch vote** is one judge's preference between two passing patches for the same
-request, starting commit and dependencies. It covers fit with the codebase,
-readability, reuse and scope. The judge sees the request, selected source and both
-patches, without names, builder messages, costs or check results. The two required
-judges see each pair in opposite orders.
+A **lens review** is what one judge says about a finished build. The judge gets the
+builds of one feature as folders it can read and run, without names, builder messages,
+costs or check results. It scores each build from 1 to 5 on each **lens**, such as
+Simplicity or Tests, or says it can't tell.
 
-- A GPT and a Claude judge are always asked. A vote from a builder's own family is
-  labelled, and results also give the tally without those votes.
-- A judge may report a suspected bug. It is a **claim**, never a check result, and
-  can't decide a vote.
-- Checks and votes are reported separately. A model that passed its checks less often
-  than a rival can't win that matchup on votes.
-- One build per model and feature is **Too early**, whatever minimum the question sets.
+- A lens is a separate question with its own scale. Scores are never added up or
+  averaged across lenses, so a question about builds describes each model and names no
+  winner. Edge cases and Tests lose points for too much as well as too little.
+- Each lens has a version. Adding or rewording one never retires the scores of another.
+- A **problem** is something that would matter in real use: who hits it, how likely it is
+  and what it costs. A judge reports at most three per build.
+- A problem is **proven** when the runner repeats it on that build and not on the
+  unmodified start. It is **not reproduced** when a rerun doesn't show it, and **not
+  proven** when there is nothing that could settle it.
+- A score lowered for a problem that isn't proven keeps the judge's number and is marked
+  as resting on an unproven concern.
+- A **merge pick** is the one build a judge would merge, or none.
+- A GPT and a Claude judge are always asked and see the builds in opposite orders. A
+  judge's score for its own family is labelled.
+- One judged build per model and feature is **Too early**, whatever minimum the question
+  sets. After that the question has a **Profile**.
 - A build carries the name of the version that answered, such as Opus 5.6, even when an
   alias was requested. Versions are never pooled: only the newest one's builds count
   towards an answer, and the rest are listed as an **older version**.
