@@ -83,6 +83,7 @@ const ps = script => {
   if (!script.includes("Start-Process")) return ""
   assert.ok(script.includes(asset.browser_download_url) && script.includes("a".repeat(64)))
   assert.ok(script.includes("Get-AuthenticodeSignature"))
+  assert.ok(script.includes("-notin @('Anomaly Innovations, Inc', 'Anomaly Innovations, Inc.', 'Anomaly Innovations, Inc https://anoma.ly/')"))
   installs++
   observed = "2.5.1"
 }

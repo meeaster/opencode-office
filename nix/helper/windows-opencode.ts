@@ -58,7 +58,7 @@ try {
   Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile $file
   if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne '${hash}') { throw 'installer SHA-256 mismatch' }
   $signature = Get-AuthenticodeSignature -FilePath $file
-  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -notin @('Anomaly Innovations, Inc', 'Anomaly Innovations, Inc.')) {
+  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -notin @('Anomaly Innovations, Inc', 'Anomaly Innovations, Inc.', 'Anomaly Innovations, Inc https://anoma.ly/')) {
     throw 'invalid OpenCode installer signature or publisher'
   }
   ${busy}
