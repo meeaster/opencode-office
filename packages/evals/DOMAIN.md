@@ -52,8 +52,8 @@ isolate the effect of either change.
 ## What counts as evidence
 
 A review, a tool result, a change to a file and an elapsed time are observations
-about work. A grade is an assessment of particular work. Keep the distinction
-when interpreting a report:
+about work. An **assessment** records what a particular judge concluded about
+specific saved work under a particular grading method.
 
 - **Available, advertised, loaded and followed** are different claims about a
   skill. A successful load proves access to the instructions. Look at the
@@ -64,10 +64,13 @@ when interpreting a report:
 - A **rubric** tells a judge how to assess an output. A **panel** selects the
   judges. A **draw** is one judgment opportunity for a judge. Repeated draws
   on the same review leave the number of independent cases unchanged.
-- An **ordinary grade** assesses an output. One blinded request can grade
-  several outputs. A **pair vote** compares two matched outputs, possibly
-  from different runs. It can express a tie. Two standalone scores cannot
-  substitute for a vote on the pair.
+- A **score** assesses a review against a rubric. One blinded request can
+  grade several outputs. A **pair vote** expresses a preference between two
+  matched reviews, possibly from different runs, or no preference. A
+  **listwise judgment** places a matched group in ordered tiers, allowing
+  shared places. A ranking implies relative positions within that group.
+  Neither a ranking nor two scores record what the judge would choose if
+  shown just two reviews for a pair vote.
 - **Cost and time** belong to the work that incurred them. Separate doing the
   task from judging it. A failed attempt can consume resources without adding
   a usable observation. An unknown price stays unknown.
@@ -83,15 +86,26 @@ groups related questions; sharing an area does not pool their evidence.
 | --- | --- |
 | Selection and eligibility | Which work matches, which judges count, and whether the records still match the applicable inputs and grading rules. |
 | Comparison | Which observations belong together. Each side or group is an **arm**, such as high effort for a particular model. |
-| Measure | What to calculate and over which observations, such as defect recall or cost per trial. |
-| Decision rule | How much coverage is required and what result would justify an answer. |
+| Measure | How to summarize observations, such as the share of eligible votes for one reviewer. |
+| Decision rule | Which measures decide the answer, what coverage is sufficient and which findings can block a win. |
+
+The **conclusion** is the result of applying that rule to the evidence available
+now. The same evidence and rule reproduce it without asking another judge.
 
 **Eligible** means a record can count for this question. **Sufficient** means
 the combined evidence meets the question's requirements. A question can have
 eligible grades and still say **Too early**. A missing vote is neither a tie
 nor a loss. A provisional lean is distinct from a settled answer.
 
-An audit examines the reliability of these answers. Reference checks use
+For the best-model question, a reviewer must meet the rule against every rival.
+A strong showing against one rival can coexist with a tie against another.
+A judge's report of a meaningful or critical false alarm can block a win in
+that matchup even when the vote share clears the threshold. The explanation
+identifies unmet conditions and points back to the work.
+
+Supporting assessments help investigate a decision. Agreement on the same
+reviews adds no independent cases. A judge can be consistent and still be
+wrong. An audit examines the reliability of these answers. Reference checks use
 examples with verified labels to assess judges. They do not add ordinary
 review trials to a question.
 

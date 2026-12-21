@@ -83,6 +83,12 @@ function unblind(record: Completed, left: string) {
 }
 type Vote = ReturnType<typeof unblind>;
 type Evidence = { caseId: Id; votes: Array<Vote>; complete: boolean };
+function serious(diff: Vote["differences"][number]) {
+  return diff.falseAlarm && (diff.importance === "meaningful" || diff.importance === "critical");
+}
+function meetsShare(share: number | null, bar: number) {
+  return share === null ? null : share >= bar;
+}
 function counts(votes: Array<Vote>, side: "arm" | "against") {
   const levels = { none: 0, minor: 0, meaningful: 0, critical: 0 };
   let alarms = 0,
@@ -96,7 +102,7 @@ function counts(votes: Array<Vote>, side: "arm" | "against") {
         continue;
       }
       levels[diff.importance]++;
-      if (diff.falseAlarm && (diff.importance === "meaningful" || diff.importance === "critical")) {
+      if (serious(diff)) {
         alarms++;
       }
     }
@@ -108,16 +114,20 @@ function counts(votes: Array<Vote>, side: "arm" | "against") {
     seriousFalseAlarms: alarms,
   };
 }
+type Counts = ReturnType<typeof counts>;
+function matchupWinner(arm: Counts, against: Counts, bar: number) {
+  const passes = (c: Counts) => meetsShare(c.share, bar) && !c.seriousFalseAlarms;
+  return passes(arm) ? "arm" : passes(against) ? "against" : null;
+}
 function tally(votes: Array<Vote>, bar: number) {
   const arm = counts(votes, "arm"),
     against = counts(votes, "against");
-  const passes = (c: typeof arm) => c.share !== null && c.share >= bar && !c.seriousFalseAlarms;
   return {
     arm,
     against,
     total: votes.length,
     none: votes.length - arm.wins - against.wins,
-    winner: passes(arm) ? "arm" : passes(against) ? "against" : null,
+    winner: matchupWinner(arm, against, bar),
   };
 }
 function interval(xs: Array<number>) {
@@ -279,23 +289,109 @@ export function qualityEvidence(
           : ("coverage" as const),
     },
   };
-  const models = [...new Set(groups.flatMap((g) => [g.armKey, g.againstKey]))];
-  const leader =
-    q.compare.by === "model"
-      ? (models.find((m) =>
-          models.every(
-            (other) =>
-              other === m ||
-              groups.some((g) => g.winner === m && [g.armKey, g.againstKey].includes(other)),
-          ),
-        ) ?? null)
-      : null;
   return {
     groups,
-    leader,
-    winner: groups.every((g) => g.rating.result !== "insufficient") ? leader : null,
+    ...(q.compare.by === "model" ? modelDecision(groups) : { leader: null, winner: null }),
     overall,
     version: q.ruleVersion,
     criteria: groups.map((g) => g.rating),
+  };
+}
+
+type Matchup = {
+  armKey: Id;
+  againstKey: Id;
+  winner: Id | null;
+  rating: { result: string };
+};
+
+function modelDecision(groups: Array<Matchup>) {
+  const models = [...new Set(groups.flatMap((g) => [g.armKey, g.againstKey]))];
+  const leader =
+    models.find((m) =>
+      models.every(
+        (other) =>
+          other === m ||
+          groups.some((g) => g.winner === m && [g.armKey, g.againstKey].includes(other)),
+      ),
+    ) ?? null;
+  return {
+    leader,
+    winner: groups.every((g) => g.rating.result !== "insufficient") ? leader : null,
+  };
+}
+
+type Groups = NonNullable<ReturnType<typeof qualityEvidence>>["groups"];
+
+export function explainQuality(q: Question, groups: Groups) {
+  if (!q.quality) {
+    return undefined;
+  }
+  const { minShare } = q.quality;
+  return {
+    minShare,
+    groups: groups.map((g) => {
+      const complete = g.pairs.filter((p) => p.complete);
+      const cases = Map.groupBy(complete, (p) => p.caseId);
+      const splits = g.pairs.flatMap(({ votes }, i) =>
+        votes.some((v) => v.preferred === "arm") && votes.some((v) => v.preferred === "against")
+          ? [i]
+          : [],
+      );
+      function side(key: "arm" | "against") {
+        const candidate = g[key];
+        const flags = g.pairs.flatMap((p, pair) =>
+          p.votes.flatMap((v, vote) =>
+            v.differences.flatMap((d, difference) =>
+              d.side === key && serious(d)
+                ? [{ pair, vote, difference, importance: d.importance }]
+                : [],
+            ),
+          ),
+        );
+        const shareMet = meetsShare(candidate.share, minShare);
+        function withoutFlags() {
+          const id = key === "arm" ? g.armKey : g.againstKey;
+          const cleared = { ...candidate, seriousFalseAlarms: 0 };
+          const result = matchupWinner(
+            key === "arm" ? cleared : g.arm,
+            key === "against" ? cleared : g.against,
+            minShare,
+          );
+          const winsMatchup = result === key;
+          if (q.compare.by !== "model") {
+            return { winsMatchup };
+          }
+          // Clearing reports changes neither the panel nor coverage.
+          const winner = result === "arm" ? g.armKey : result === "against" ? g.againstKey : null;
+          const replay = modelDecision(
+            groups.map((other) => (other === g ? { ...g, winner } : other)),
+          );
+          return {
+            winsMatchup,
+            leadsOverall: replay.leader === id,
+            winsOverall: replay.winner === id,
+          };
+        }
+        return {
+          shareMet,
+          tied: g.total > 0 && g.arm.wins === g.against.wins,
+          flags,
+          withoutFlags: flags.length ? withoutFlags() : undefined,
+        };
+      }
+      return {
+        id: g.id,
+        completePairs: complete.length,
+        distinctCases: cases.size,
+        completedCases: [...cases.values()].filter((ps) => ps.length >= g.progress.minReps).length,
+        missingPairs: g.progress.required - g.progress.completed,
+        missingCases: Math.max(0, g.progress.minCases - cases.size),
+        missingVotes: g.pairs.reduce((n, p) => n + p.missing.length, 0),
+        splits,
+        arm: side("arm"),
+        against: side("against"),
+      };
+    }),
   };
 }

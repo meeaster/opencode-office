@@ -5,6 +5,7 @@ import type { Case, GradeRecord, Id, Trial } from "./types.ts";
 import { modelIdentity } from "./model-name.ts";
 import { trialKey } from "./matrix.ts";
 import { trialVotes } from "./votes.ts";
+import { explainQuality } from "./quality.ts";
 import { answerKeyVersion } from "./blind.ts";
 
 type ReportJob = ReturnType<typeof jobHistory>["recent"][number];
@@ -240,6 +241,8 @@ export function publicQuestion(d: QuestionDetail & { ruleHistory?: Array<unknown
     criteria: d.criteria,
     arms: d.arms,
     quality: d.quality,
+    explanation:
+      calibration || !d.quality ? undefined : explainQuality(d.question, d.quality.groups),
     gaps: d.gaps,
     gapCounts: d.gapCounts,
     pairedGrades: d.pairedGrades,
