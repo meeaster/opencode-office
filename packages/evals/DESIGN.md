@@ -185,6 +185,16 @@ draw, case and both review identities accessible. Preserve the anonymous
 labels when revealing ranked tiers and the judge's reason. Show one
 ranking's time and price together, without summing across pairs.
 
+When a question has a **Same-family judgments** snapshot, place it inside
+Supporting assessments. Show **Excluded from the result** before expansion.
+Show the latest judgment in local time. Separate extra preferences from
+reused official votes. Count each ranking once. Agreement compares the same judge's
+pair choice and ranking on matched reviews; it cannot establish correctness
+or family bias. Group matchups under the judge's model and effort. Show
+explicit ties, keep the two methods' anonymous labels with their own reasons
+and link each side or tier to its saved review. Show an unavailable snapshot
+as such. Omit this disclosure when the question has no configured snapshot.
+
 ### Coverage, cost and uncertainty
 
 - In **All-run audit**, keep response validity, development checks and peer

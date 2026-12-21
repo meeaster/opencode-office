@@ -17,13 +17,16 @@ use rune_theme_opencode as oc;
 use serde::Deserialize;
 
 mod assessments;
-pub use assessments::Assessments;
+pub use assessments::{Assessments, Diagnostic};
 mod decision;
 pub use decision::Explanation;
 
 #[derive(Default)]
 pub struct Disclosure {
     support: bool,
+    snapshot: bool,
+    snapshot_judge: Option<usize>,
+    preference: Option<usize>,
     assessment: Option<String>,
     why: bool,
     flag: Option<(String, usize)>,

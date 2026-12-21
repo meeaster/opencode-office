@@ -1,4 +1,6 @@
 use super::*;
+mod diagnostic;
+pub use diagnostic::Diagnostic;
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
@@ -144,6 +146,14 @@ impl Counts {
 }
 
 impl Comparison {
+    fn ranking_detail(&self, page: El, q: &Quality, rankings: &[Ranking], dark: bool) -> El {
+        let page = page.child(section_row("Ranking", &self.detail(), dark));
+        match self.ranking.and_then(|i| rankings.get(i)) {
+            Some(ranking) => ranking.view(page, q, dark),
+            None => page,
+        }
+    }
+
     fn result(&self) -> &str {
         match self.choice.as_deref() {
             Some(key @ ("arm" | "against" | "none")) if self.status == "completed" => key,
@@ -160,7 +170,10 @@ impl Comparison {
 }
 
 impl Assessments {
-    pub fn view(&self, mut page: El, q: &Quality, question: &str, s: &State, dark: bool) -> El {
+    pub fn support(mut page: El, q: &Quality, a: &Answer, s: &State, dark: bool) -> El {
+        if a.assessments.is_none() && a.diagnostic.is_none() {
+            return page;
+        }
         let open = s.disclosure.support;
         page = page.child(
             toggle("Supporting assessments", open, dark)
@@ -169,6 +182,15 @@ impl Assessments {
         if !open {
             return page;
         }
+        if let Some(snapshot) = &a.diagnostic {
+            page = snapshot.view(page, q, s, dark);
+        }
+        let Some(support) = &a.assessments else {
+            return page;
+        };
+        support.view(page, q, &a.question.id, s, dark)
+    }
+    fn view(&self, mut page: El, q: &Quality, question: &str, s: &State, dark: bool) -> El {
         page = page.child(prose(
             "The pairwise rule decides. Same reviews, judge and draw.",
             dark,
@@ -237,10 +259,7 @@ impl Assessments {
                         }
                     }
                     if let Some(c) = &r.listwise {
-                        page = page.child(section_row("Ranking", &c.detail(), dark));
-                        if let Some(ranking) = c.ranking.and_then(|i| self.rankings.get(i)) {
-                            page = ranking.view(page, q, dark);
-                        }
+                        page = c.ranking_detail(page, q, &self.rankings, dark);
                     }
                     page = page.child(crate::evals::entry(
                         "Case and source runs",
@@ -259,88 +278,104 @@ impl Assessments {
 
 impl Relation {
     fn button(&self, g: &Matchup, p: &Pair, v: &Vote, judge: &Model, open: bool, dark: bool) -> El {
-        let mut names = row().center_y().gap(6.).w_full();
-        for (key, side) in [("arm", &g.arm), ("against", &g.against)] {
-            names = names.child(choice(key, dark)).child(
-                if g.side_tag(key).is_some() || side.label == side.identity.effort {
-                    side.identity.tag().mark(dark)
-                } else {
-                    note(&side.label, dark).shrink().wrap_anywhere()
-                },
-            );
-        }
-        let mut caption = format!(
-            "Compare {} · {} · draw {} · {}",
-            g.title,
-            crate::evals::case_name(&p.case_id),
-            self.draw,
-            judge.tag().full()
-        );
-        let mut methods = row().center_y().gap(6.).flex_wrap();
-        for (method, key) in [
-            ("Vote", Some(v.preferred.as_str())),
-            ("Scores", Some(self.score.result())),
-            ("Ranking", self.listwise.as_ref().map(Comparison::result)),
-        ] {
-            let Some(key) = key else {
-                continue;
-            };
-            let text = if key == "unavailable" {
-                "Unavailable".into()
-            } else {
-                g.name(key)
-            };
-            caption.push_str(&format!(" · {method}: {text}"));
-            let mark = match key {
-                "unavailable" => note("—", dark),
-                "none" => note("Tie", dark),
-                _ => choice(key, dark),
-            };
-            methods = methods.child(
-                row()
-                    .gap(4.)
-                    .center_y()
-                    .child(note(method, dark))
-                    .child(mark)
-                    .pr(6.),
-            );
-        }
         let id = v.vote_id.clone();
-        col()
-            .role("button")
-            .focusable(true)
-            .expanded(open)
-            .label(caption)
-            .w_full()
-            .gap(6.)
-            .py(10.)
-            .child(
-                line()
-                    .gap(6.)
-                    .child(
-                        note(
-                            format!(
-                                "{} · Draw {}",
-                                crate::evals::case_name(&p.case_id),
-                                self.draw
-                            ),
-                            dark,
-                        )
-                        .shrink()
-                        .wrap_anywhere(),
-                    )
-                    .child(crate::questions::chevron(open, dark)),
-            )
-            .child(names)
-            .child(methods)
-            .on_press(move |s: &mut State| {
-                s.disclosure.flag = None;
-                s.disclosure.pair = None;
-                s.disclosure.assessment = (!open).then(|| id.clone());
-                s.disclosure.vote = None;
-                s.disclosure.reason = None;
-            })
+        comparison_button(
+            g,
+            p,
+            judge,
+            self.draw,
+            &[
+                ("Vote", Some(v.preferred.as_str())),
+                ("Scores", Some(self.score.result())),
+                ("Ranking", self.listwise.as_ref().map(Comparison::result)),
+            ],
+            open,
+            dark,
+        )
+        .on_press(move |s: &mut State| {
+            s.disclosure.flag = None;
+            s.disclosure.pair = None;
+            s.disclosure.assessment = (!open).then(|| id.clone());
+            s.disclosure.vote = None;
+            s.disclosure.reason = None;
+        })
     }
+}
+
+fn comparison_button(
+    g: &Matchup,
+    p: &Pair,
+    judge: &Model,
+    draw: usize,
+    choices: &[(&str, Option<&str>)],
+    open: bool,
+    dark: bool,
+) -> El {
+    let mut names = row().center_y().gap(6.).w_full();
+    for (key, side) in [("arm", &g.arm), ("against", &g.against)] {
+        names = names.child(choice(key, dark)).child(
+            if g.side_tag(key).is_some() || side.label == side.identity.effort {
+                side.identity.tag().mark(dark)
+            } else {
+                note(&side.label, dark).shrink().wrap_anywhere()
+            },
+        );
+    }
+    let mut caption = format!(
+        "Compare {} · {} · draw {} · {}",
+        g.title,
+        crate::evals::case_name(&p.case_id),
+        draw,
+        judge.tag().full()
+    );
+    let mut methods = row().center_y().gap(6.).flex_wrap();
+    for &(method, key) in choices {
+        let Some(key) = key else {
+            continue;
+        };
+        let text = if key == "unavailable" {
+            "Unavailable".into()
+        } else {
+            g.name(key)
+        };
+        caption.push_str(&format!(" · {method}: {text}"));
+        let mark = match key {
+            "unavailable" => note("—", dark),
+            "none" => note("Tie", dark),
+            _ => choice(key, dark),
+        };
+        methods = methods.child(
+            row()
+                .gap(4.)
+                .center_y()
+                .child(note(method, dark))
+                .child(mark)
+                .pr(6.),
+        );
+    }
+    col()
+        .role("button")
+        .focusable(true)
+        .expanded(open)
+        .label(caption)
+        .w_full()
+        .gap(6.)
+        .py(10.)
+        .child(
+            line()
+                .gap(6.)
+                .child(
+                    note(
+                        format!("{} · Draw {}", crate::evals::case_name(&p.case_id), draw),
+                        dark,
+                    )
+                    .shrink()
+                    .wrap_anywhere(),
+                )
+                .child(crate::questions::chevron(open, dark)),
+        )
+        .child(names)
+        .child(methods)
 }
 
 fn review(side: &Side, key: &str, case: &str, detail: &str, dark: bool) -> El {
