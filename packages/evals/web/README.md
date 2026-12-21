@@ -143,8 +143,7 @@ right from the left gutter also goes back. **Refresh** updates the current page
 without reloading WASM. Changing panels requests a fresh run report.
 A failed refresh keeps the previous results visible.
 
-Costs for subscription usage are API-equivalent estimates. Per-review
-costs cover the reviewer alone. Matchups show paired averages; profiles
+Costs for subscription usage are API-equivalent estimates. Review and judging time and cost are separate. A judge request is split across its scores or equally across the two reviews of a pair. Open definitions for sample sizes and billing. Partial estimates can omit unmeasured reviews. Matchups show paired averages; profiles
 use all observed reviews. An
 asterisk marks partial estimates. Bugs caught uses the threshold’s judge calls, averaging repeat draws first. Majority recall averages strict-majority results across scored defect reviews. An unscored required target prevents an overall lean. Each target shows its own review and observation counts; false alarms are counted per clean case. A dash means the
 measure was not recorded.

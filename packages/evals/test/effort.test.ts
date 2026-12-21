@@ -700,6 +700,8 @@ test("blind preference, not cost or score, settles each model with paired confid
         { unit: "characters" },
         { unit: "ms" },
         { unit: "USD" },
+        { label: "Judging time", n: 5, value: 5, partial: true },
+        { label: "Judging cost", n: 5, value: expect.closeTo(0.05, 8), partial: true },
       ],
     },
   });
@@ -745,6 +747,10 @@ test("a quota hold cannot turn a partly judged comparison into a settled decisio
   });
   expect(detail.criteria[0]).toMatchObject({ result: "insufficient", confidence: { coverage: 0 } });
   expect(detail.quality?.groups[0].pairs[0].missing).toEqual([judge]);
+  expect(detail.quality?.groups[0].judging).toMatchObject({
+    judgePartial: true,
+    judgeTimePartial: true,
+  });
 });
 
 test("peer agreement excludes the judge itself, split peers and other draws", () => {
@@ -896,7 +902,9 @@ test("dev and holdout question and model GETs expose only calibration aggregates
       );
       expect(body).not.toContain(ref.trial);
       expect(body).not.toContain(ref.version);
-      if (path !== "questions") expect(body).toContain('"classifiedFindings":');
+      if (path !== "questions") {
+        expect(body).toContain('"classifiedFindings":');
+      }
     }
   }
 });
@@ -905,4 +913,13 @@ test("missing pair votes never produce zero ordinary gap counts", () => {
   const report = evaluateQuestion(q, [{ ...r, pairs: records.slice(1) }], catalog);
   expect(report.gaps.some((g) => g.kind === "pairVotes" && g.count)).toBe(true);
   expect(report.gapCounts).toBeUndefined();
+});
+
+test("a judged matchup cannot give the question a lean while another has no votes", () => {
+  const { r, records } = pairedSample();
+  const d = evaluateQuestion(q, [{ ...r, pairs: records.slice(0, 4) }], catalog);
+  expect(d.quality?.groups.map((g) => g.total)).toEqual([4, 0]);
+  expect(d.quality?.groups[0].verdict.lean).toBe("Leaning high");
+  expect(d.leaning).toBeNull();
+  expect(d.verdict.lean).toBe("No overall lean");
 });

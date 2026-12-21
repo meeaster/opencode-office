@@ -1,3 +1,4 @@
+import { pairJudging } from "./costs.ts";
 import { pairVotes, link, matchPairs } from "./pairs.ts";
 import type { PairRecord } from "./pairs.ts";
 import { sampler } from "./confidence.ts";
@@ -200,12 +201,13 @@ export function qualityEvidence(
   }
   const records = runs.flatMap((r) => r.pairs ?? []).filter((p) => p.status === "completed");
   const groups = matchups(q, rows, catalog, records).map(({ rule, panel, reference, pairs }) => {
-    const evidence = pairs.map(({ pair, judges }) => {
+    const selected = pairs.map(({ pair, judges }) =>
+      pairVotes(pair, judges, panel.id, reference, records),
+    );
+    const evidence = pairs.map(({ pair, judges }, i) => {
       const left = link(pair.left),
         right = link(pair.right);
-      const votes = pairVotes(pair, judges, panel.id, reference, records).map((record) =>
-        unblind(record, left),
-      );
+      const votes = selected[i].map((record) => unblind(record, left));
       const missing = judges.filter((j) => !votes.some((v) => judgeKey(v.judge) === judgeKey(j)));
       return {
         caseId: pair.left.task.id,
@@ -258,6 +260,10 @@ export function qualityEvidence(
           : catalog.variants.find((v) => v.id === rule.arm)?.model.split("#")[0],
       rating,
       pairs: evidence,
+      judging: pairJudging(
+        selected,
+        evidence.some((p) => !p.complete),
+      ),
       ...result,
       winner,
     };

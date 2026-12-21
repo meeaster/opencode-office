@@ -484,6 +484,11 @@ fully priced pair requests (`pair-request`). This is an estimate of a new prompt
 
 The viewer is read-only. `GET /api/questions` and `GET /api/questions/:id`
 return the same `state`, `headline`, `verdict` and confidence.
+The HTTP detail projects public question fields. Dev and holdout bindings,
+labels, reference fingerprints and links to individual calibration trials
+stay private in both question and model responses. Eval details include
+case key versions without the keys. Run details expose aggregates without
+stored trials, checks or grades.
 `verdict` separates the result code from the status label and nullable
 lean. Each preference group has its own verdict and `progress`: completed
 pairs count only up to `minReps` in each of the best-covered `minCases`.
@@ -493,10 +498,15 @@ Side and judge `identity` includes display name and effort. Judge `choices`
 follow `voteIds` in order.
 
 Ordinary reports include `targets` (passed, total and grades), threshold
-`target` labels, goals and observations, and `gapCounts` for reviews,
+`target` labels, goals, observations, provisional or settled status and
+sample counts. An unscored criterion blocks an overall lean. Ordinary
+questions alone include `gapCounts` for reviews,
 judge votes and clean confirmations. `measureRows` on ordinary reviewer arms
 and paired sides gives the value, label, unit, definition, sample count `n`,
-denominator and unavailable reason. Percent values are fractions, times
+denominator and unavailable reason. Judging time and cost are separate
+from reviewer time and cost. Each request is shared among its scores
+or equally between paired reviews. Check each row’s `partial`, `billing`
+and `n` independently. Percent values are fractions, times
 are milliseconds, and costs are USD.  **Too early** means the
 evidence requirement is unmet. A blind comparison leans toward a side if
 it currently clears both the preference and false-alarm bars. A narrow
@@ -611,7 +621,7 @@ readings are null. Busy/idle timestamps and running tool parts are projections;
 short transitions can be missed. Root steps count streamed completions.
 
 ### Job timing (D15)
-GET /api/jobs adds elapsedS:number, finish:{p10S,p50S,p90S}|null,
+GET /api/jobs adds elapsedS:number|null (null for a lost worker), finish:{p10S,p50S,p90S}|null,
 overrun:boolean and basis:string[] to each job. All times are seconds
 from startedAt, including elapsed work. Refresh on SSE jobs. The range
 updates after each request, using the remaining queue, current workers,

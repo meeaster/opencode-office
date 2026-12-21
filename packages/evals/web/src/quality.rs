@@ -501,6 +501,8 @@ fn judge_row(table: &mut Table, name: &str, route: String, values: Vec<String>, 
 }
 #[derive(Deserialize)]
 pub struct Measure {
+    partial: bool,
+    billing: Option<Billing>,
     label: String,
     definition: String,
     unit: String,
@@ -510,18 +512,45 @@ pub struct Measure {
     value: Option<f64>,
 }
 impl Measure {
-    fn text(&self, partial: bool) -> String {
+    fn text(&self) -> String {
         let Some(v) = self.value else {
             return "—".into();
         };
         match self.unit.as_str() {
-            "ms" => format!("{:.1}s", v / 1000.),
-            "USD" => crate::questions::price(Some(v), partial),
+            "ms" => format!("{:.1}s{}", v / 1000., if self.partial { "*" } else { "" }),
+            "USD" => crate::questions::price(Some(v), self.partial),
             "percent" => pct(Some(v)),
             "characters" => format!("{v:.1}"),
             _ => decimal(Some(v)),
         }
     }
+}
+pub fn expenses(mut page: El, rows: &[Measure], dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    for m in rows
+        .iter()
+        .filter(|m| matches!(m.unit.as_str(), "USD" | "ms"))
+    {
+        let mut sample = format!("{} review{}", m.n, if m.n == 1 { "" } else { "s" });
+        if let Some(mode) = m.billing {
+            sample.push_str(" · ");
+            sample.push_str(cost_label([mode].into_iter()));
+        }
+        if m.value.is_none() {
+            sample.push_str(" · unavailable");
+        } else if m.partial {
+            sample.push_str(" · partial");
+        }
+        page = page
+            .child(
+                line()
+                    .py(5.)
+                    .child(label(&m.label, 14., 540., c.text_strong))
+                    .child(label(m.text(), 14., 610., c.text_strong)),
+            )
+            .child(note(sample, dark).w_full().wrap().pb(4.));
+    }
+    page
 }
 fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
@@ -588,7 +617,7 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
             } else {
                 name
             };
-            setups.push((id, &x.measure_rows, x.measures.partial, x.measures.billing));
+            setups.push((id, &x.measure_rows));
         }
         let n = g.pairs.len();
         let mut tail = row().gap(4.).center_y();
@@ -610,16 +639,16 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
                     [m] if a.arms.len() == 1 => &m.display_name,
                     _ => &arm.display_name,
                 };
-                setups.push((name.clone(), rows, arm.partial, arm.billing));
+                setups.push((name.clone(), rows));
             }
         }
     }
-    let Some((_, rows, _, _)) = setups.first() else {
+    let Some((_, rows)) = setups.first() else {
         return page.child(prose("No observations yet.", dark));
     };
     let headers = setups
         .iter()
-        .map(|(id, _, _, _)| match id.rsplit_once(" · ") {
+        .map(|(id, _)| match id.rsplit_once(" · ") {
             Some((name, _)) if group.is_some() && a.question.compare.by == "skill" => {
                 Header::new(name.split_once(" · ").map_or(name, |(skill, _)| skill), id)
             }
@@ -628,11 +657,11 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
         })
         .collect();
     let mut table = Table::new(s, w, 128., "Per review", headers, dark);
-    let mode = cost_label(setups.iter().map(|x| x.3));
+
     for (i, m) in rows.iter().enumerate() {
         let same = setups.iter().all(|x| x.1[i].n == m.n);
         let unit = match m.unit.as_str() {
-            "USD" => mode.to_string(),
+            "USD" => cost_label(setups.iter().filter_map(|x| x.1[i].billing)).to_string(),
             "characters" => "Characters".into(),
             "ms" => "Seconds".into(),
             _ if same => format!("{} {}", m.n, m.denominator),
@@ -644,9 +673,9 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
             .child(label(&m.label, 14., 540., c.text_strong).w_full())
             .child(note(unit, dark).w(127.).truncate_fade());
         table.custom(left, 54., |k, width, _| {
-            let x = &setups[k];
-            label(
-                x.1[i].text(x.2),
+            let v = &setups[k].1[i];
+            let value = label(
+                v.text(),
                 14.,
                 if matches!(m.unit.as_str(), "USD" | "ms") {
                     630.
@@ -656,7 +685,16 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
                 c.text_strong,
             )
             .w(width)
-            .align(Align::Center)
+            .align(Align::Center);
+            if matches!(m.unit.as_str(), "USD" | "ms") {
+                col()
+                    .w(width)
+                    .center()
+                    .child(value)
+                    .child(note(format!("n = {}", v.n), dark))
+            } else {
+                value
+            }
         });
     }
     page = page.child(table.view("numbers"));
@@ -667,8 +705,11 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
     {
         notes.push("— unavailable");
     }
-    if setups.iter().any(|x| x.2) {
-        notes.push("* partial price");
+    if setups
+        .iter()
+        .any(|x| x.1.iter().any(|m| m.partial && m.value.is_some()))
+    {
+        notes.push("* partial estimate");
     }
     if !notes.is_empty() {
         page = page.child(note(notes.join(" · "), dark).py(12.));
@@ -684,13 +725,16 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
             page = page
                 .child(heading(&m.label, dark))
                 .child(prose(&m.definition, dark));
-            for (name, items, _, _) in &setups {
+            for (name, items) in &setups {
                 let v = &items[i];
                 let sample = v
                     .unavailable
                     .clone()
                     .unwrap_or_else(|| format!("{} {}", v.n, v.denominator));
-                page = page.child(prose(&format!("{name}: {sample}"), dark));
+                let basis = v.billing.map_or(String::new(), |b| {
+                    format!(" · {}", cost_label([b].into_iter()))
+                });
+                page = page.child(prose(&format!("{name}: {sample}{basis}"), dark));
             }
         }
     }

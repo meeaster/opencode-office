@@ -66,6 +66,27 @@ export function subjectCosts(trials: ReadonlyArray<Trial>) {
   return { cost, costPerTrial: average(cost, trials.length) };
 }
 
+export function pairJudging(
+  pairs: Array<Array<{ metrics: SessionTreeMetrics; wallMs: number }>>,
+  partial: boolean,
+) {
+  const judged = pairs.filter((p) => p.length);
+  const votes = judged.flat();
+  // A pair request serves two reviews. Allocate half to each column.
+  const cost = rollup(votes.map((v) => ({ metrics: v.metrics, fraction: 0.5 })));
+  return {
+    judgeCostPerTrial: average(cost, judged.length),
+    judgeBilling: cost.billing,
+    judgePartial: cost.partial || partial,
+    judgeCostReviews: judged.length,
+    judgeTimePerTrial: judged.length
+      ? votes.reduce((n, v) => n + v.wallMs, 0) / (2 * judged.length)
+      : null,
+    judgeTimeReviews: judged.length,
+    judgeTimePartial: partial,
+  };
+}
+
 export function judgeCosts(grades: ReadonlyArray<GradeRecord>) {
   const cost = rollup(
     grades.flatMap((g) =>

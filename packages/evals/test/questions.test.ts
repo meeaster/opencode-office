@@ -1132,8 +1132,11 @@ function routineSample(cleanOnly: boolean) {
   const extra = run().grades;
   for (const grade of extra) {
     grade.judge = other;
-    for (const score of grade.scores)
-      for (const defect of score.defects ?? []) defect.found = false;
+    for (const score of grade.scores) {
+      for (const defect of score.defects ?? []) {
+        defect.found = false;
+      }
+    }
   }
   return evaluateQuestion(
     q,
@@ -1168,4 +1171,28 @@ test("split judges on one of two defects show 25% in both target and numbers", (
     denominator: "defect calls",
   });
   expect(d.arms[0].measures?.defectRecall).toBe(0);
+});
+
+test("partial reviewer and judging prices use separate samples and split bundled requests", () => {
+  const q = parseQuestion(
+    documentFor([threshold], {
+      selector: { eval: "demo", cases: "all", variants: ["a"], panel: "p" },
+    }),
+  );
+  const r = run();
+  for (const g of r.grades) {
+    if (g.status === "completed") {
+      g.metrics = { ...metrics(0.046), partial: true };
+      g.wallMs = 500;
+    }
+  }
+  const report = evaluateQuestion(q, [r], catalog).arms[0];
+  expect(report.measureRows?.slice(-3)).toMatchObject([
+    { label: "Review cost", value: 0.2, n: 2 },
+    { label: "Judging time", value: 250, n: 2 },
+    { label: "Judging cost", value: 0.023, billing: report.judgeBilling, n: 2, partial: true },
+  ]);
+  expect(
+    evaluateQuestion(q, [{ ...r, grades: [] }], catalog).arms[0].measureRows?.at(-1),
+  ).toMatchObject({ n: 0, value: null, unavailable: "No recorded judging price" });
 });

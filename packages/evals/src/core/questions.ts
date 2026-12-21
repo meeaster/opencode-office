@@ -215,6 +215,13 @@ function summarize(key: Id, rows: Array<Row>) {
   const judgeTotals = judgeCosts([
     ...new Set(rows.flatMap((r) => (r.billed ?? r.votes).map((v) => v.grade))),
   ]);
+  const times = rows.flatMap((r) => {
+    const paid = r.billed ?? r.votes;
+    if (!paid.length || paid.some((v) => v.grade.wallMs === null)) {
+      return [];
+    }
+    return [paid.reduce((n, v) => n + (v.grade.wallMs ?? 0) / v.grade.scores.length, 0)];
+  });
   const judge = rows.map((r) => {
     const paid = r.billed ?? r.votes;
     if (!paid.length) {
@@ -248,6 +255,10 @@ function summarize(key: Id, rows: Array<Row>) {
     partial: costs.cost.partial,
     judgePartial: judgeTotals.cost.partial || judge.includes(null),
     costPerTrial: costs.costPerTrial,
+    judgeTimeReviews: times.length,
+    judgeTimePartial: times.length < rows.length,
+    judgeTimePerTrial: mean(times),
+    judgeCostReviews: judge.filter((v) => v !== null).length,
     judgeCostPerTrial: mean(judge.filter((v) => v !== null)),
   };
 }
@@ -291,7 +302,7 @@ function threshold(
   const value = measure(rows, rule.measure);
   const sample = (r: Row) =>
     recall ? defectCalls([r]) : rule.measure === "score" ? byJudge(r.votes) : alarmGrades([r]);
-  const counts = rows.map((r) => sample(r).length).filter(Boolean);
+  const counts = rows.flatMap((r) => sample(r).length || []);
   const reviews = counts.length;
   const n = counts.reduce((a, b) => a + b, 0);
   const unit = recall ? "defect call" : "grade";
@@ -526,10 +537,16 @@ export function evaluateQuestion(
         measures: observed,
         measureRows:
           observed &&
-          measureRows(observed, arm.importantFalseAlarmsPerClean, alarmGrades(items, true).length, {
-            value: arm.defectRecall,
-            n: defectCalls(items).length,
-          }),
+          measureRows(
+            observed,
+            arm,
+            arm.importantFalseAlarmsPerClean,
+            alarmGrades(items, true).length,
+            {
+              value: arm.defectRecall,
+              n: defectCalls(items).length,
+            },
+          ),
         judgeMetrics: metrics,
         ...arm,
         displayName:

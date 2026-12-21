@@ -3,6 +3,7 @@ import { byJudge, judgeKey } from "./votes.ts";
 import { link } from "./pairs.ts";
 import { caughtDefects } from "./effort.ts";
 import type { Judge } from "./types.ts";
+import type { pairJudging } from "./costs.ts";
 import { subjectCosts } from "./costs.ts";
 import { modelName, modelLabel } from "./model-name.ts";
 import type { Row } from "./questions.ts";
@@ -43,6 +44,8 @@ function measureRow(
   n: number,
   denominator: string,
   reason: string,
+  partial = false,
+  billing?: string,
 ) {
   return {
     label,
@@ -51,16 +54,22 @@ function measureRow(
     value,
     n,
     denominator,
+    partial,
+    billing,
     unavailable: value === null ? reason : null,
   };
 }
 
 export function measureRows(
   m: ReturnType<typeof measures>,
+  judging: ReturnType<typeof pairJudging>,
   alarms: number | null,
   count: number,
   ordinary: { value: number | null; n: number } | null,
 ) {
+  const allocation = ordinary
+    ? "Each request is divided among its scores, then summed per review."
+    : "Half of each pair’s judging is allocated to each review.";
   return [
     ordinary
       ? measureRow(
@@ -110,7 +119,7 @@ export function measureRows(
       "No captured reviews",
     ),
     measureRow(
-      "Time",
+      "Review time",
       "ms",
       "Mean elapsed time per review.",
       m.wallMs,
@@ -119,13 +128,36 @@ export function measureRows(
       "No timed reviews",
     ),
     measureRow(
-      "Cost",
+      "Review cost",
       "USD",
       "Mean reviewer cost. Judging is separate.",
       m.cost,
       m.n,
       "reviews",
       "No recorded price",
+      m.partial,
+      m.billing,
+    ),
+    measureRow(
+      "Judging time",
+      "ms",
+      "Mean allocated judge time. " + allocation,
+      judging.judgeTimePerTrial,
+      judging.judgeTimeReviews,
+      "reviews",
+      "No timed judging",
+      judging.judgeTimePartial,
+    ),
+    measureRow(
+      "Judging cost",
+      "USD",
+      "Mean allocated judge cost. " + allocation,
+      judging.judgeCostPerTrial,
+      judging.judgeCostReviews,
+      "reviews",
+      "No recorded judging price",
+      judging.judgePartial,
+      judging.judgeBilling,
     ),
   ];
 }
@@ -268,7 +300,7 @@ export function preferenceReport(
         ...metrics,
         alarms: mean,
         judgedPairs: alarms.length,
-        measureRows: measureRows(metrics, mean, alarms.length, null),
+        measureRows: measureRows(metrics, g.judging, mean, alarms.length, null),
       };
     };
     const arm = side(g.armKey, "left");

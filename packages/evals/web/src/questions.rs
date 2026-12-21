@@ -82,6 +82,7 @@ pub struct Target {
     goal: String,
     observed: String,
     status: String,
+    reviews: usize,
     sample: String,
 }
 
@@ -267,7 +268,10 @@ fn targets(mut page: El, a: &Answer, dark: bool) -> El {
                         ),
                 )
                 .child(note(format!("Target: {}", target.goal), dark).pb(4.))
-                .child(prose(&format!("{} · {}", target.status, target.sample), dark).pb(9.));
+                .child(note(&target.sample, dark).pb(6.));
+            if target.reviews > 0 {
+                page = page.child(prose(&target.status, dark).pb(8.));
+            }
         } else {
             page = page
                 .child(prose(&item.text, dark))
@@ -374,7 +378,19 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
     } else {
         page = targets(page, a, dark);
     }
-    if best || (a.quality.is_none() && !judge) {
+    if a.quality.is_none() && !judge {
+        page = page.child(heading("Per review", dark));
+        for arm in &a.arms {
+            let name = match arm.models.as_slice() {
+                [m] => &m.display_name,
+                _ => &arm.display_name,
+            };
+            page = page.child(chip(name, dark));
+            if let Some(rows) = &arm.measure_rows {
+                page = crate::quality::expenses(page, rows, dark);
+            }
+        }
+    } else if best {
         let billing = cost_label(a.arms.iter().map(|arm| arm.billing));
         let partial = if a.arms.iter().any(|arm| arm.partial) {
             " · * partial"
