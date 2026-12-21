@@ -4,7 +4,7 @@ This mobile Rune client reads the same origin as `office-eval serve`. The bundle
 contains no evaluation data. **Questions** groups reviewer reports by area. Read each answer, confidence
 and summary together. Tap a report for model comparisons and measured prices.
 Open **What counts as a win?** for the current rule and archived rules with their recorded outcomes.
-**Cases and source runs** links to the underlying reviews and answer keys.
+**Cases and source runs** links to the underlying reviews and case checks. Calibration questions and judge profiles expose only aggregate results. Reference bindings, labels, case answer keys and raw run records stay outside HTTP responses.
 
 **Evals** lists the definitions. Open an eval for its process and cases, then
 tap a step or case to inspect the task, checks and grading. **Coverage** shows

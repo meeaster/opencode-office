@@ -456,7 +456,9 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
         { defectRecall: 1, falseAlarmsPerClean: 0 },
       ],
     });
-    expect(JSON.parse(cli("questions", "q", "--format", "json").stdout.toString())).toEqual(detail);
+    expect(JSON.parse(cli("questions", "q", "--format", "json").stdout.toString())).toMatchObject(
+      detail,
+    );
     expect(detail.ruleHistory).toEqual([]);
     const priorRule = {
       version: 1,

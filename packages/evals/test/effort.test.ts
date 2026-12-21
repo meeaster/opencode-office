@@ -428,7 +428,7 @@ test("scoped model API keeps missing arms pending and links encoded profiles to 
     chosen: true,
     questionIds: ["effort"],
   });
-  expect(profile.evidence[0].voteIds).toHaveLength(1);
+  expect(profile.evidence[0].voteIds).toEqual([]);
   expect((await get("?role=other")).status).toBe(400);
   expect((await get("/unknown?role=judge")).status).toBe(404);
   expect((await rows("?role=judge&eval=other")).rows).toHaveLength(0);
@@ -859,4 +859,44 @@ test("future pair roster uses the reused reviewer and the planned opposite varia
   expect(detail(1).gaps.filter((g) => g.kind === "setup")).toHaveLength(0);
   expect(detail(1).gaps.find((g) => g.kind === "pairVotes")?.count).toBe(1);
   expect(detail(2).quality?.groups[0].pairs[0].missing).toHaveLength(1);
+});
+
+test("dev and holdout question and model GETs expose only calibration aggregates", async () => {
+  const { r, data } = calibrationSample();
+  for (const split of ["dev", "holdout"]) {
+    const ref = {
+      ...data.references[0],
+      split,
+      defects: ["bug"],
+      acceptable: [],
+      falseAlarm: false,
+    };
+    const d = evaluateQuestion(
+      doc({ ...data, referenceStatus: "verified", references: [ref] }),
+      [r],
+      calibrationCatalog,
+    );
+    const api = createEvalApi({
+      questions: () => [d],
+      listRuns: () => [],
+      loadRun: () => r,
+      loadAllRuns: () => [],
+    });
+    for (const path of [
+      "questions",
+      "questions/effort",
+      "models",
+      "models/" + encodeURIComponent("peer/j#high") + "?role=judge",
+    ]) {
+      const res = await api(new Request("http://localhost/api/" + path));
+      expect(res.status).toBe(200);
+      const body = await res.text();
+      expect(body).not.toMatch(
+        /"(references|referenceSetId|trial|version|acceptable|falseAlarm|split)":/,
+      );
+      expect(body).not.toContain(ref.trial);
+      expect(body).not.toContain(ref.version);
+      if (path !== "questions") expect(body).toContain('"classifiedFindings":');
+    }
+  }
 });

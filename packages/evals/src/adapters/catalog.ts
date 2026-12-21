@@ -54,8 +54,8 @@ export function evalCatalog(root: string, target?: Id) {
       prompt: c.prompt,
       refs: c.workspace.map((w) => w.ref),
       answerKeyVersion: answerKeyVersion(c.expect),
-      expect: c.expect ?? null,
-      rubric: c.rubric ?? null,
+
+      rubric: c.rubric ? { criteria: c.rubric.criteria, notes: c.rubric.notes } : null,
       checks: c.checks.map((x) => x.id),
     }));
     const setups = [
@@ -68,7 +68,7 @@ export function evalCatalog(root: string, target?: Id) {
                 {
                   id: v.id,
                   ...modelIdentity(v.model),
-                  axes: v.axes ?? {},
+                  axes: { skill: v.axes?.skill },
                   environment: v.environment.kind,
                 },
               ] as const,

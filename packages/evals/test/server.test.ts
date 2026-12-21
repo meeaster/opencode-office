@@ -176,7 +176,6 @@ test("loopback API derives summaries, filtered reports and audits from live run 
           scoresByPanel: [{ judges: [{ displayName: "First · medium" }] }],
         },
       ],
-      grades: [{ panel: "first", judge: { displayName: "First · medium" } }],
     });
     expect((await get("/api/runs/10-later?panel=unknown")).status).toBe(404);
     expect(await (await get("/api/audit")).json()).toMatchObject({ ops: { trials: 2 } });
@@ -546,6 +545,7 @@ test("eval details link default panel, answer key, setup coverage and history", 
         cost: { partial: true },
       },
     ]);
+    expect(await (await get("/demo")).text()).not.toContain('"expect":');
     expect(await (await get("/demo")).json()).toMatchObject({
       defaultJudgePanel: "jury",
       process: ["Check", "Review"],
@@ -561,6 +561,7 @@ test("eval details link default panel, answer key, setup coverage and history", 
     for (const path of ["runs", "runs/first", "evals", "evals/demo"]) {
       expect((await fetch(new URL("/api/" + path, server.url))).status).toBe(200);
     }
+    expect(await (await get("/demo")).text()).not.toContain('"expect":');
     expect(await (await get("/demo")).json()).toMatchObject({ cases: [{ prompt: "hello" }] });
   } finally {
     await server.stop(true);
@@ -837,7 +838,7 @@ test("broken runs and missing references isolate only their own evidence", async
   }
 });
 
-test("API preserves sealed reasons and checks when reader credentials change", async () => {
+test("run and eval HTTP reports omit stored records and answer keys", async () => {
   const officeDir = fixture(),
     marker = crypto.randomUUID();
   seed(officeDir, "sealed", "demo", marker);
@@ -846,10 +847,8 @@ test("API preserves sealed reasons and checks when reader credentials change", a
   const get = async (path: string) => (await fetch(new URL(path, server.url))).json();
   try {
     const before = await get("/api/runs/sealed?panel=first");
-    expect(before).toMatchObject({
-      grades: [{ scores: [{ reason: marker }] }],
-      checks: [{ output: marker }],
-    });
+    expect(JSON.stringify(before)).not.toContain(marker);
+    expect(Object.keys(object(before))).not.toContain("trials");
     protect(marker);
     expect(await get("/api/runs/sealed?panel=first")).toEqual(before);
     expect(await get("/api/evals")).toMatchObject([{ title: "[redacted]" }]);

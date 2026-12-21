@@ -297,12 +297,26 @@ export function effortData(
   };
 }
 
+// Trial links would reveal the membership of private calibration sets.
+export function publicComparisons(d: QuestionDetail) {
+  if (d.role !== "judge") return d.comparisons;
+  type Arm = QuestionDetail["comparisons"][number]["base"];
+  const aggregate = (s: Arm["observed"]) => ({ ...s, evidence: [], runIds: [] });
+  const arm = (a: Arm) => ({ ...a, observed: aggregate(a.observed), paired: aggregate(a.paired) });
+  return d.comparisons.map(({ decision, base, candidate, paired }) => ({
+    decision,
+    base: arm(base),
+    candidate: arm(candidate),
+    paired: { ...paired, base: aggregate(paired.base), candidate: aggregate(paired.candidate) },
+  }));
+}
+
 export function modelGrid(details: Array<QuestionDetail>, role?: string, evalId?: string) {
   const scoped = details.filter(
     (d) => (!role || d.role === role) && (!evalId || d.question.selector.eval === evalId),
   );
   const rows = scoped.flatMap((d) =>
-    d.comparisons.map(({ decision, base, candidate, paired }) => {
+    publicComparisons(d).map(({ decision, base, candidate, paired }) => {
       const cells = [base, candidate].map(({ observed, paired: matched, ...identity }) => {
         const arm = d.arms.find((a) => a.key === identity.armKey);
         if (!arm) {
@@ -310,6 +324,7 @@ export function modelGrid(details: Array<QuestionDetail>, role?: string, evalId?
         }
         const links = new Set(observed.evidence.map((e) => e.trialId));
         const evidence = scoped.flatMap((other) => {
+          if (other.role !== d.role) return [];
           const matches = other.evidence.filter(
             (e) => e.model === identity.model && links.has(e.trialId),
           );
@@ -323,7 +338,7 @@ export function modelGrid(details: Array<QuestionDetail>, role?: string, evalId?
               summary: other.headline,
               confidence: other === d ? decision.confidence : other.confidence.value,
               runs: [...new Set(matches.map((e) => e.runId))],
-              evidenceSetId: other.evidenceSetId,
+
               trialIds: matches.map((m) => m.trialId),
               voteIds: matches.flatMap((m) => m.voteIds),
             },
@@ -336,7 +351,7 @@ export function modelGrid(details: Array<QuestionDetail>, role?: string, evalId?
           name: decision.group,
           scope: [d.question.selector.eval, identity.skill ?? d.question.id].join(" · "),
           eval: d.question.selector.eval,
-          evidenceSetId: d.evidenceSetId,
+
           questionIds: evidence.map((e) => e.id),
           criterionId: decision.criterionId,
           confidence: decision.confidence,
@@ -353,8 +368,7 @@ export function modelGrid(details: Array<QuestionDetail>, role?: string, evalId?
         role: d.role,
         eval: d.question.selector.eval,
         skill: base.skill,
-        evidenceSetId: d.evidenceSetId,
-        referenceSetId: d.referenceSetId,
+
         referenceStatus: d.referenceStatus,
         ...decision,
         cells,

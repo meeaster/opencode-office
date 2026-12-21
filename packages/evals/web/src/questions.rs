@@ -504,7 +504,7 @@ pub fn evidence(
                     .pb(9.),
             )
             .child(crate::evals::entry(
-                "Case & answer key",
+                "Case & checks",
                 target(format!("case/{eval}/{id}")),
                 "",
                 "",

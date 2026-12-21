@@ -3,7 +3,7 @@ import type { AuditRecord, parseRoster } from "./audit-record.ts";
 import { filterText } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
-import { modelGrid } from "./profiles.ts";
+import { modelGrid, publicComparisons } from "./profiles.ts";
 import { providerName, modelIdentity } from "./model-name.ts";
 import type { JobSession, jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
@@ -27,7 +27,7 @@ export interface EvalApiDeps {
   room?: () => Promise<Room>;
   sessions?: (key: Id) => Array<JobSession>;
   jobs?: () => ReturnType<typeof jobHistory>;
-  questions?: (target?: Id) => Array<QuestionDetail>;
+  questions?: (target?: Id) => Array<QuestionDetail & { ruleHistory?: unknown[] }>;
   version?: () => string | undefined;
   events?: () => Response;
   listRuns(): ReadonlyArray<Id>;
@@ -96,6 +96,41 @@ function timedSession(s: JobSession) {
     wallMs: s.startedAt !== null && end !== null && end >= s.startedAt ? end - s.startedAt : null,
   };
 }
+function publicQuestion(d: QuestionDetail & { ruleHistory?: unknown[] }) {
+  const { id, title, decision, selector, compare } = d.question;
+  const calibration = d.role === "judge";
+  return {
+    question: {
+      id,
+      title,
+      decision,
+      selector: { eval: selector.eval, panel: selector.panel },
+      compare: { by: compare.by },
+    },
+    ruleHistory: d.ruleHistory ?? [],
+    role: d.role,
+    referenceStatus: d.referenceStatus,
+    status: d.status,
+    state: d.state,
+    verdict: d.verdict,
+    leaning: d.leaning,
+    headline: d.headline,
+    missing: d.missing,
+    confidence: d.confidence,
+    targets: d.targets,
+    criteria: d.criteria,
+    arms: d.arms,
+    quality: d.quality,
+    gaps: d.gaps,
+    gapCounts: d.gapCounts,
+    pairedGrades: d.pairedGrades,
+    comparisons: publicComparisons(d),
+    evidence: calibration ? [] : d.evidence,
+    runs: calibration ? [] : d.runs,
+    byJudge: calibration ? undefined : d.byJudge,
+  };
+}
+
 function routes(
   path: string,
   params: URLSearchParams,
@@ -141,7 +176,7 @@ function routes(
   if (path.startsWith("/api/questions/")) {
     const key = id(decodeURIComponent(path.slice("/api/questions/".length)));
     const detail = deps.questions?.(key)[0];
-    return detail ? json(detail) : error("Question not found", 404);
+    return detail ? json(publicQuestion(detail)) : error("Question not found", 404);
   }
   if (path === "/api/version") {
     const buildId = deps.version?.();
@@ -194,15 +229,13 @@ function routes(
       summary: runSummary(run),
       availablePanels,
       selectedPanel: selectedPanel ?? null,
-      ...report,
+      cases: report.cases,
+      panels: report.panels,
+      costs: report.costs,
       variants: report.variants.map((v) => {
         const variant = run.spec.variants.find((x) => x.id === v.variant);
         return variant ? { ...v, ...modelIdentity(variant.model) } : v;
       }),
-      grades: report.grades.map((g) => ({
-        ...g,
-        judge: { ...g.judge, ...modelIdentity(g.judge.model) },
-      })),
     });
   }
   if (path === "/api/audits") {

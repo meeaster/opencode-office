@@ -64,7 +64,6 @@ struct Case {
     kind: Option<CaseKind>,
     prompt: String,
     refs: Vec<String>,
-    expect: Option<Key>,
     checks: Vec<String>,
     rubric: Option<Rubric>,
     #[serde(rename = "answerKeyVersion")]
@@ -74,17 +73,6 @@ struct Case {
 struct Rubric {
     criteria: Vec<String>,
     notes: Option<String>,
-}
-#[derive(Deserialize)]
-struct Key {
-    kind: CaseKind,
-    defects: Option<Vec<Finding>>,
-    acceptable: Option<Vec<Finding>>,
-    provisional: Option<bool>,
-}
-#[derive(Deserialize)]
-struct Finding {
-    description: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -483,26 +471,6 @@ impl Definition {
                     s,
                     dark,
                 ));
-            if let Some(key) = &k.expect {
-                let mut lines = vec![];
-                if key.kind == CaseKind::Clean {
-                    lines.push("Clean".to_owned());
-                }
-                for f in key.defects.iter().flatten() {
-                    lines.push(f.description.clone());
-                }
-                for f in key.acceptable.iter().flatten() {
-                    lines.push(format!("Acceptable: {}", f.description));
-                }
-                page = page.child(fold(
-                    "Answer key",
-                    &k.version(),
-                    &lines.join("\n\n"),
-                    1,
-                    s,
-                    dark,
-                ));
-            }
             let mut checks = k.checks.clone();
             if let Some(r) = &k.rubric {
                 checks.extend(r.criteria.clone());
@@ -516,12 +484,6 @@ impl Definition {
                 s,
                 dark,
             ));
-            if k.expect
-                .as_ref()
-                .is_some_and(|key| key.provisional == Some(true))
-            {
-                page = page.child(label("Provisional key", 13., 500., c.warning.fg).pt(8.));
-            }
             return self.history(page, Some(k), s, dark);
         }
         let reps: usize = self.coverage.iter().map(|v| v.completed).sum();
