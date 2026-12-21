@@ -55,6 +55,7 @@ cat >startup.mjs <<'JS'
 import { strict as assert } from "node:assert"
 import { desktop } from "/src/nix/helper/windows-opencode.ts"
 import compose from "/src/nix/helper/commands/compose.ts"
+import windows from "/src/nix/helper/commands/windows.ts"
 const stateDir = process.env.HOME + "/state"
 const m = { stateDir, name:"fixture", dir:process.cwd(), machine:{claim:stateDir+"/machine"},
   policy:{minimumReleaseAgeHours:72,sources:{releases:["https://github.com/anomalyco/opencode/releases/download/"]}} }
@@ -96,6 +97,20 @@ await assert.rejects(desktop({...m.policy, sources:{releases:[]}}, m.policy.sour
 assert.equal((await ensure(false)).state, "missing")
 asset.created_at = new Date().toISOString()
 await assert.rejects(ensure(), /younger/)
+const run = tools => windows({ name:"fixture", policy:m.policy, tools, windows:{ appData:null, localAppData:null,
+  installs:{ opencode:{ kind:"installer", version:"2.5.1", source:m.policy.sources.releases[0].slice(0,-1),
+    target:{ root:"local", path:"Programs/OpenCode" } } } } }, ["up","--upgrade"], { available:true, ps })
+const fetched = globalThis.fetch
+globalThis.fetch = async url => new Response(await query(String(url)))
+await assert.rejects(run({}), /younger/)
+await assert.rejects(run({ opencode:{ minAgeHours:null } }), /younger/)
+await assert.rejects(run({ opencode:{ minAgeHours:1 } }), /younger/)
+assert.equal(installs, 0)
+await run({ opencode:{ minAgeHours:0 } })
+assert.equal(installs, 1)
+globalThis.fetch = fetched
+installs = 0
+observed = ""
 asset.created_at = date
 asset.digest = "missing"
 await assert.rejects(ensure(), /metadata mismatch/)

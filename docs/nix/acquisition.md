@@ -160,6 +160,8 @@ wait wins. The tool name and recipe must match, or for a fixed release like
 time evidence, approved sources, exact hashes and all applicable signature and
 Socket Firewall checks. Only the primary release gets the override. Dependencies,
 companion archives, Git inputs, images and directory-wide audits keep their floors.
+The OpenCode Desktop installer on Windows is the same release, so it follows
+`office.tools.opencode.minAgeHours` too.
 
 `office.policy.ages` raises the floor for named tool consumers. Profile admission takes the maximum of the trusted and candidate floors for the selected consumers. The directory audit applies the strictest configured consumer age to all package and direct-release pins. Extend the
 built-in source lists in the **trusted** profile, for example:

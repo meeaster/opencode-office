@@ -14,6 +14,7 @@ type Install = {
 interface Office {
   name: string
   policy: Policy
+  tools?: Record<string, { minAgeHours?: number | null }>
   windows?: {
     appData: string | null
     localAppData: string | null
@@ -30,7 +31,9 @@ async function reconcile(m: Office, item: Install, action: string, windows: type
   if (!windows.available && (!override || item.kind !== "sync")) { return unavailable }
   const upgrade = action === "upgrade"
   if (item.kind === "installer") {
-    return desktop(m.policy, item.source, item.version, upgrade, windows.ps)
+    const hours = m.tools?.opencode?.minAgeHours
+    return desktop(m.policy, item.source, item.version, upgrade, windows.ps, undefined,
+      typeof hours === "number" ? { toolHours: hours } : undefined)
   }
   let root = override
   if (!root) {

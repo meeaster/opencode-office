@@ -1,4 +1,5 @@
 import { list, object, parse, string } from "./admission-json.ts"
+import type { Age } from "./admission-packages.ts"
 import { age, metadata } from "./admission-packages.ts"
 
 export interface Policy {
@@ -26,7 +27,7 @@ foreach ($exe in @('opencode-desktop.exe','OpenCode.exe')) {
 }`
 
 export async function desktop(policy: Policy, source: string, version: string, upgrade: boolean,
-  ps: (script: string) => string, query = metadata) {
+  ps: (script: string) => string, query = metadata, minimum: Age = policy.minimumReleaseAgeHours) {
   let observed: string | null
   try { observed = ps(probe) || null }
   catch { return { state: "unavailable", reason: "Cannot read the Windows uninstall registry" } }
@@ -47,8 +48,8 @@ export async function desktop(policy: Policy, source: string, version: string, u
     throw new Error("OpenCode Windows installer metadata mismatch")
   }
   const now = Date.now()
-  age(string(release.published_at), policy.minimumReleaseAgeHours, now)
-  age(string(asset.created_at), policy.minimumReleaseAgeHours, now)
+  age(string(release.published_at), minimum, now)
+  age(string(asset.created_at), minimum, now)
   const result = ps(`
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('opencode-desktop-' + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $dir | Out-Null
