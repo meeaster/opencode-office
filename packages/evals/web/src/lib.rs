@@ -371,7 +371,7 @@ fn judges(s: &State, page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
     let mut grid = Table::new(
         s,
         w,
-        126.,
+        166.,
         "Judge",
         vec![
             Header::new("Mean", "Mean score across runs"),
@@ -380,9 +380,12 @@ fn judges(s: &State, page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
         ],
         dark,
     );
-    for judge in &audit.judges {
+    let (measured, unmeasured): (Vec<_>, Vec<_>) = audit.judges.iter().partition(|j| {
+        j.mean_score.is_some() || j.mean_peer_mae.is_some() || j.leniency_delta.is_some()
+    });
+    for judge in &measured {
         grid.named(
-            &table::compact(&judge.display_name),
+            &judge.display_name,
             judge.display_name.clone(),
             vec![
                 decimal(judge.mean_score),
@@ -393,7 +396,29 @@ fn judges(s: &State, page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
             ],
         );
     }
-    page.child(grid.view("judge-table"))
+    let mut page = if measured.is_empty() {
+        page
+    } else {
+        page.child(grid.view("judge-table"))
+    };
+    if !unmeasured.is_empty() {
+        page = page
+            .child(
+                questions::toggle(
+                    &format!("Unmeasured judges · {}", unmeasured.len()),
+                    s.info,
+                    dark,
+                )
+                .on_press(|s: &mut State| s.info = !s.info),
+            )
+            .child(rule(dark));
+        if s.info {
+            for judge in unmeasured {
+                page = page.child(questions::prose(&judge.display_name, dark));
+            }
+        }
+    }
+    page
 }
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();

@@ -2,7 +2,7 @@ use crate::{
     State, button, label, link, navigate,
     questions::{heading, money},
     rule, run_date,
-    table::{Header, Table, compact},
+    table::{Header, Table},
 };
 use rune::{El, col, el, row};
 use rune_theme_opencode as oc;
@@ -325,7 +325,7 @@ impl Definition {
                 format!("{} cases", r.cases.len())
             };
             let sub = format!(
-                "{caption} · {}/{} cells · {}/{} trial{}",
+                "{caption}\n{}/{} cells · {}/{} trial{}",
                 r.covered_cells,
                 r.total_cells,
                 r.completed_trials,
@@ -374,13 +374,15 @@ impl Definition {
             .setups
             .iter()
             .map(|v| {
-                Header::new(
-                    format!("{} · {}", compact(&v.display_name), v.skill()),
+                Header::stacked(
+                    &v.display_name,
+                    v.skill(),
                     format!("{} · {}", v.display_name, v.skill()),
+                    110.,
                 )
             })
             .collect();
-        let mut table = Table::new(s, w, 121., "Case", headers, dark);
+        let mut table = Table::new(s, w, 169., "Case", headers, dark);
         for case in &self.cases {
             let path = s.with_panel(format!("case/{}/{}", summary.id, case.id));
             let target = path.clone();
@@ -388,8 +390,8 @@ impl Definition {
                 .w_full()
                 .on_press(move |_: &mut State| navigate(&target, false))
                 .child(
-                    label(&case_name(&case.id), 13., 540., c.text_strong)
-                        .w(114.)
+                    label(&case_name(&case.id), 12., 540., c.text_strong)
+                        .w(166.)
                         .truncate_fade(),
                 );
             table.custom(left, 44., |i, width, column| {

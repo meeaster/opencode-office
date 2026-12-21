@@ -51,6 +51,7 @@ struct Cell {
 struct Measures {
     n: usize,
     score: Option<f64>,
+    scored_reviews: Option<usize>,
     bugs_caught: Option<usize>,
     known_bugs: Option<usize>,
     important_false_alarms_per_clean: Option<f64>,
@@ -274,6 +275,34 @@ pub fn grid(
                 .w_full()
                 .wrap(),
         );
+        if judge && cells.iter().all(|cell| cell.observed.n == 0) {
+            page = page.child(crate::questions::prose(
+                "No eligible votes. Prices and timing are unavailable.",
+                dark,
+            ));
+            for cell in cells {
+                let name = format!("{} · {}", cell.name, cell.effort);
+                let mut r = crate::questions::line().child(
+                    label(&name, 14., 550., c.text_strong)
+                        .grow(1.)
+                        .shrink()
+                        .wrap(),
+                );
+                if let Some(j) = invalid(audit, cell) {
+                    r = r.child(invalid_chip(j, dark));
+                }
+                page = page
+                    .child(
+                        link(
+                            &name,
+                            format!("model/judge/{}", js_sys::encode_uri_component(&cell.id)),
+                        )
+                        .child(r.child(crate::questions::arrow(dark)).h(44.)),
+                    )
+                    .child(rule(dark));
+            }
+            continue;
+        }
         let mut tabs = row().role("tablist").label("Measure").w_full();
         for (i, &metric) in metrics.iter().enumerate() {
             let on = i == selected;
@@ -410,7 +439,11 @@ pub fn grid(
         }
         let unit = if judge { "vote" } else { "review" };
         let second = if metric == "Cost" { "time" } else { "cost" };
-        let mode = billing(cells.iter().map(|cell| &cell.observed));
+        let mode = if judge && cells.iter().all(|x| x.observed.cost.is_none()) {
+            "No prices recorded for these votes.".to_owned()
+        } else {
+            billing(cells.iter().map(|cell| &cell.observed))
+        };
         page = page
             .child(grid.view("effort"))
             .child(
@@ -479,7 +512,22 @@ fn measures_table(
         false,
     );
     for metric in measures(judge) {
-        let numbers = arms.iter().map(|a| value(a, metric, judge)).collect();
+        let numbers: Vec<_> = arms
+            .iter()
+            .map(|a| {
+                let v = value(a, metric, judge);
+                if *metric == "Score"
+                    && let Some(n) = a.scored_reviews
+                {
+                    format!("{v} (n={n})")
+                } else {
+                    v
+                }
+            })
+            .collect();
+        if judge && numbers.iter().all(|x| matches!(x.as_str(), "—" | "—*")) {
+            continue;
+        }
         if *metric == "Alarms" {
             table.named(
                 if judge {
@@ -494,7 +542,11 @@ fn measures_table(
             table.line(meaning(metric, judge), numbers, false);
         }
     }
-    let mode = billing(arms.into_iter());
+    let mode = if judge && arms.iter().all(|a| a.cost.is_none()) {
+        "No price recorded for these votes.".to_owned()
+    } else {
+        billing(arms.into_iter())
+    };
     page = page.child(table.view(kind));
     page.child(label(mode, 12.5, 450., c.text_base).pt(6.).pb(12.))
 }
@@ -547,7 +599,14 @@ pub fn profile(
             .iter()
             .map(|c| (c.effort.as_str(), &c.observed))
             .collect();
-        page = measures_table(s, page, "Observed", &columns, judge, w, dark);
+        if judge && columns.iter().all(|(_, m)| m.n == 0) {
+            page = page.child(crate::questions::prose(
+                "No eligible votes. Prices and timing are unavailable.",
+                dark,
+            ));
+        } else {
+            page = measures_table(s, page, "Observed", &columns, judge, w, dark);
+        }
     }
     page = page.child(
         label("Evidence by question", 18., 620., c.text_strong)
