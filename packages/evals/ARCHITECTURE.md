@@ -113,6 +113,12 @@ such as `claude-agent/opus` matches any single version of its family. Side
 requests such as titles are listed apart and never change that status. Claude
 leaves no reliable record of them, so theirs can be null, meaning unrecorded.
 
+Reviews and judges use the same reader. Judges share a server, so each answer is looked up by
+its session. A review in the `personal` environment has no isolated home to read, so its
+version is unknown. [Versions](src/core/versions.ts) owns what the reports show and which
+reviews count when an alias has moved; question selection applies it, so answers, plans and
+rankings agree.
+
 **Limits.** The builder can read its own provider sign-in. It receives an
 access token without the refresh token, and a build is refused if that token
 would expire first. Usage, sessions and the answering model come from files

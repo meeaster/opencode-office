@@ -273,7 +273,11 @@ test("invisible-only reasons fail grading and retain the cost", () => {
   writeFileSync(f.mode, JSON.stringify({ ...reply, reason: "\u200b" }));
   expect(f.run(f.preview().plan).exitCode).toBe(1);
   expect(f.load()[0].listwise).toMatchObject([
-    { status: "invalid", metrics: { reportedCost: 0.01 } },
+    {
+      status: "invalid",
+      metrics: { reportedCost: 0.01 },
+      answered: { answered: [{ model: "fixture-answer" }] },
+    },
   ]);
 });
 

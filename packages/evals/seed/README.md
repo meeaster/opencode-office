@@ -622,6 +622,29 @@ Only score, recall and false-alarm measures can be threshold or comparison
 criteria. Price, elapsed time and usage are context. Incomplete pricing is
 flagged on the arm and cannot veto quality. Request budgets still apply.
 
+#### Which version answered
+
+A Claude alias such as `claude-agent/opus` moves to new versions over time. Reviews and judge
+requests record the version that answered, and the report shows it, such as **Opus 5.6**. Other
+models keep the name requested; their recorded answer is in the JSON.
+
+- Reviews by different versions are never pooled. The newest version that answered speaks for
+  the alias. Earlier reviews stay saved, and the report says what stopped counting. The next
+  budget plan can then ask for new reviews to replace them.
+- Judge votes keep counting whichever version judged.
+- If the version wasn't recorded, the review still counts and the report says so. It stops
+  counting only if it was made before the newest version's first review.
+
+For records saved before versions were recorded, list what an alias meant until a given time in
+an optional `evals/model-history.yaml`. A recorded answer always wins, and the report marks a
+name taken from this file as inferred from the date. Saved records aren't changed.
+
+```yaml
+- alias: claude-agent/opus
+  name: claude-opus-5-5
+  validUntil: "2026-01-31T12:00:00Z"
+```
+
 #### Show an existing diagnostic snapshot
 
 For a private preview of a three-model preference question with all three

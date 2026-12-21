@@ -3,6 +3,7 @@ import { pairVotes, link, matchPairs } from "./pairs.ts";
 import type { PairRecord } from "./pairs.ts";
 import { sampler } from "./confidence.ts";
 import { judgeKey } from "./votes.ts";
+import { versionOf } from "./versions.ts";
 import { family } from "./audit.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
@@ -65,6 +66,7 @@ function unblind(record: Completed, left: string) {
     voteId: record.voteId,
     promptVersion: record.promptVersion,
     judge: record.judge,
+    version: versionOf(record),
     createdAt: record.createdAt,
     draw: record.draw,
     seed: record.seed,

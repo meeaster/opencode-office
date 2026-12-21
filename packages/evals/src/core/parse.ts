@@ -1,6 +1,7 @@
 import { tokenLike } from "./redact.ts";
-import { failureReasons } from "./types.ts";
+import { answerSources, answerStatuses, failureReasons } from "./types.ts";
 import type {
+  Answered,
   SessionTreeMetrics,
   ModelUsage,
   Expectation,
@@ -560,6 +561,38 @@ function outcome(value: unknown): TrialOutcome {
       return fail("Unknown trial outcome");
   }
 }
+export function parseAnswered(value: unknown): Answered {
+  const m = object(value);
+  const status = answerStatuses.find((v) => v === m.status);
+  const source = m.source === null ? null : answerSources.find((v) => v === m.source);
+  if (!status || source === undefined) {
+    fail("Invalid answering model");
+  }
+  return {
+    requested: text(m.requested, "requested model"),
+    answered: list(m.answered, (v) => {
+      const a = object(v);
+      return { model: text(a.model, "model"), responses: usageCount(a.responses) };
+    }),
+    auxiliary:
+      m.auxiliary === null
+        ? null
+        : list(m.auxiliary, (v) => {
+            const a = object(v);
+            return { model: text(a.model, "model"), purpose: text(a.purpose, "purpose") };
+          }),
+    status,
+    source,
+  };
+}
+// Older records have none, and a damaged one must not hide a paid result.
+function recordedAnswer(value: unknown) {
+  try {
+    return value === undefined ? undefined : parseAnswered(value);
+  } catch {
+    return undefined;
+  }
+}
 function timestamp(row: Record<string, Json>) {
   const createdAt = row.createdAt === null ? null : number(row.createdAt);
   const missingReason =
@@ -575,6 +608,7 @@ export function parseTrial(value: unknown): Trial {
     caseId: id(t.caseId),
     variantId: id(t.variantId),
     rep: positive(t.rep, "rep"),
+    answered: recordedAnswer(t.answered),
     outcome: outcome(t.outcome),
   };
 }
@@ -607,6 +641,7 @@ export function parseGradePlan(g: Record<string, Json>) {
     promptVersion: text(g.promptVersion, "promptVersion"),
     answerKeyVersion: text(g.answerKeyVersion, "answerKeyVersion"),
     draw: number(g.draw),
+    answered: recordedAnswer(g.answered),
     ...timestamp(g),
     panel: id(g.panel),
     judge: judge(g.judge),

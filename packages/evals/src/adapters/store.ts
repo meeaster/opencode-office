@@ -11,6 +11,7 @@ import type { GradePlan } from "../core/types.ts";
 import { pairKey, parsePair } from "../core/pairs.ts";
 import type { PairRecord } from "../core/pairs.ts";
 import { modelIdentity } from "../core/model-name.ts";
+import { inferVersion, parseModelHistory } from "../core/versions.ts";
 import type { Backoff, Limits } from "../core/dispatch.ts";
 import { sampler, peaks } from "./machine.ts";
 import { status, staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
@@ -334,25 +335,42 @@ export function store(root: string, run: Id, sharedRoot?: string) {
 }
 export type Store = ReturnType<typeof store>;
 
+function modelHistory(root: string) {
+  const path = join(root, "model-history.yaml");
+  return existsSync(path) ? yaml(readFileSync(path, "utf8"), parseModelHistory) : [];
+}
 export function loadRuns(root: string, runIds: ReadonlyArray<Id>, evalId?: Id) {
   const panels = definitions(join(root, "panels"), parsePanel);
+  const history = modelHistory(root);
   return runIds.flatMap((runId) => {
     const storage = store(root, runId);
     const spec = storage.spec();
     if (evalId && spec.eval !== evalId) {
       return [];
     }
+    // Records without a date are older than dating itself, so their run's start stands in.
+    const started = Number(runId.split("-")[0]);
+    function dated<T extends { createdAt?: number | null }>(record: T, model?: string) {
+      const inferred = model && inferVersion(history, model, record.createdAt ?? started);
+      return inferred ? { ...record, inferred } : record;
+    }
+    // Builds record their own answering model.
+    const models = new Map(
+      spec.cases.some((c) => c.build) ? [] : spec.variants.map((v) => [v.id, v.model]),
+    );
+    const vote = <T extends GradePlan & { createdAt?: number | null }>(g: T) =>
+      dated(g, g.judge.model);
     return [
       {
         runId,
         panels,
         spec,
-        trials: storage.trials(),
+        trials: storage.trials().map((t) => dated(t, models.get(t.variantId))),
         checks: storage.checks(),
         attempts: storage.attempts(),
         reviewAttempts: storage.reviewAttempts(),
-        grades: storage.grades(),
-        pairs: storage.pairs(),
+        grades: storage.grades().map(vote),
+        pairs: storage.pairs().map(vote),
         listwise: storage.listwise(spec.cases),
       },
     ];

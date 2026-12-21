@@ -1,5 +1,6 @@
 import { protectCredentials, protect, evidence } from "./redaction.ts";
 import type { Snapshot } from "./session-db.ts";
+import { installAnsweredHook, readAnswered } from "./answered.ts";
 import { installHook, captureWindows } from "./signals.ts";
 import { providerOf } from "../core/quota.ts";
 import { object } from "../core/parse.ts";
@@ -334,6 +335,9 @@ async function isolated(
   mkdirSync(dir, { recursive: true });
   if (provider === "openai") {
     installHook(dir);
+  }
+  if (provider !== "claude-agent") {
+    installAnsweredHook(dir, provider);
   }
   for (const skill of skills) {
     const target = join(dir, "skills", skill.name);
@@ -746,7 +750,9 @@ export async function invoke(
             : "completed",
     );
     const usage = last?.metrics ?? metrics(env.OPENCODE_DB || hostDb, sessionId ?? "");
+    const answered = home && !remote ? readAnswered(home, v.model) : undefined;
     const partial = {
+      answered,
       sessionId,
       metrics: {
         ...usage,
@@ -781,6 +787,7 @@ export async function invoke(
     }
     return {
       status: "completed" as const,
+      answered,
       sessionId,
       wallMs,
       output,
@@ -794,7 +801,7 @@ export async function invoke(
   }
 }
 export function capture(
-  result: Awaited<ReturnType<typeof invoke>>,
+  { answered: _, ...result }: Awaited<ReturnType<typeof invoke>>,
   save: (data: string) => string,
 ): TrialOutcome {
   if (result.status === "failed" || result.status === "quota_exhausted") {

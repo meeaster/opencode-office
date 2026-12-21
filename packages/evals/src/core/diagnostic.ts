@@ -3,14 +3,15 @@ import type { RunSnapshot } from "./audit.ts";
 import { listwiseMatches } from "./listwise.ts";
 import type { ListwiseHistory } from "./listwise.ts";
 import { trialKey } from "./matrix.ts";
-import { modelLabel } from "./model-name.ts";
 import { digest, eligiblePairVotes, link, pairKey } from "./pairs.ts";
+import type { PairRecord } from "./pairs.ts";
 import { diagnosticText } from "./redact.ts";
 import { pairJudges } from "./quality.ts";
 import type { Question } from "./question-schema.ts";
 import type { Catalog, QuestionDetail } from "./questions.ts";
 import { select } from "./questions.ts";
 import { judgeKey } from "./votes.ts";
+import { versionNames, versionOf } from "./versions.ts";
 
 type History = ReadonlyArray<RunSnapshot & ListwiseHistory>;
 export type Snapshot = {
@@ -25,6 +26,9 @@ function requireMatch<T>(ok: T): asserts ok {
     throw Error("Incompatible diagnostic snapshot");
   }
 }
+
+// Each library labels old records by date itself.
+const asSaved = (v: PairRecord) => digest({ ...v, inferred: undefined });
 
 function reason(value: string) {
   return diagnosticText(value).replaceAll(/(?<![\w/:])\/[^\s"'<>`]+\/[^\s"'<>`]*/g, "[path]");
@@ -133,7 +137,9 @@ export function diagnosticAssessments(
         const officialVote = p.votes.findIndex((b) => b.voteId === v.voteId);
         const prior = official.get(v.voteId);
         if (reused) {
-          requireMatch(officialVote >= 0 && prior?.length === 1 && digest(prior[0]) === digest(v));
+          requireMatch(
+            officialVote >= 0 && prior?.length === 1 && asSaved(prior[0]) === asSaved(v),
+          );
         } else {
           requireMatch(!prior);
         }
@@ -176,13 +182,14 @@ export function diagnosticAssessments(
           listwise,
           ...(reused ? { officialVote } : { reason: reason(v.result.reasons) }),
         };
-        return [{ key, judge: v.judge, relation }];
+        return [{ key, model: v.judge.model, version: versionOf(v), relation }];
       });
     }),
   );
   const judges = [...Map.groupBy(items, (item) => item.key).values()].map((group) => {
     const relations = group.map((item) => item.relation);
-    return { identity: modelLabel(group[0].judge.model), ...counts(relations), relations };
+    const names = versionNames(group);
+    return { identity: names.label(group[0].model), ...counts(relations), relations };
   });
   const totals = counts(items.map((item) => item.relation));
   const results = rankings.project().map((r) => ({ ...r, reason: reason(r.reason) }));

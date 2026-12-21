@@ -6,6 +6,7 @@ import { rollup } from "./costs.ts";
 import { caseRevision } from "./identity.ts";
 import { trialKey } from "./matrix.ts";
 import { modelIdentity, modelName } from "./model-name.ts";
+import { byVersion, versionNames, versionOf } from "./versions.ts";
 import { digest, link, matchPairs, pairKey } from "./pairs.ts";
 import { patchMethod, patchPlan } from "./patch-pairs.ts";
 import type { CompletedPatchVote, PatchPair, PatchVote, SavedPatchVote } from "./patch-pairs.ts";
@@ -135,8 +136,6 @@ export function buildEntry(
 }
 export const entryName = (e: BuildEntry) => modelName(e.answered ?? e.model);
 const requested = (e: BuildEntry) => e.model.split("#")[0];
-// Versions compare by number: 5.10 is newer than 5.6.
-const byVersion = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
 /** An alias can move to a new version between builds. Only the newest one answers for the model. */
 function markOlder(entries: Array<BuildEntry>) {
   const newest = new Map(
@@ -399,7 +398,11 @@ function publicVote(v: CompletedPatchVote, left: BuildEntry, right: BuildEntry) 
   const prefer = (p: "A" | "B" | "none") => (p === "none" ? p : side(p));
   return {
     voteId: v.voteId,
-    judge: { ...modelIdentity(v.judge.model), family: family(v.judge.model) },
+    judge: {
+      ...versionNames([{ model: v.judge.model, version: versionOf(v) }]).identity(v.judge.model),
+      family: family(v.judge.model),
+    },
+    version: versionOf(v),
     /** Which side, if any, came from the judge's own model family. */
     sameFamily: relation(v.judge, related(left), related(right)),
     draw: v.draw,
@@ -741,6 +744,8 @@ export function withBuildResults(
     arms: [],
     referencedReviews: builds.entries.length,
     assessments: undefined,
+    olderVersions: [],
+    versionNotes: [],
     comparisons: [],
     optionalGrades: undefined,
     status,

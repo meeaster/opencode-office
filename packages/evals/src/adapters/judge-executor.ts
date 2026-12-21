@@ -1,4 +1,5 @@
 import { captureWindows } from "./signals.ts";
+import { awaitAnswered, readAnswered } from "./answered.ts";
 import { protect, evidence } from "./redaction.ts";
 import { supervised } from "./process.ts";
 import { temporaryRoot } from "./lifecycle.ts";
@@ -7,7 +8,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { judgeKey } from "../core/votes.ts";
 import { providerOf } from "../core/quota.ts";
-import type { Judge, Json } from "../core/types.ts";
+import type { Answered, Judge, Json, SessionTreeMetrics } from "../core/types.ts";
 import { object, text } from "../core/parse.ts";
 import type { Launch } from "./opencode.ts";
 import { judgeEnvironment, quotaSignal } from "./opencode.ts";
@@ -22,6 +23,13 @@ type Request = {
   prompt: string;
   seconds: number;
   observe?: (data: Snapshot) => void;
+};
+// Another judge transport need not know which model answered.
+type Settled = {
+  sessionId: string;
+  wallMs: number;
+  metrics: SessionTreeMetrics;
+  answered?: Answered;
 };
 type Signals = {
   launches?: ReadonlyMap<string, Launch>;
@@ -202,6 +210,7 @@ async function open(
           wallMs: Date.now() - started,
           metrics,
           sessionId: undefined,
+          answered: undefined,
         };
       }
       const sid = text(object(created.data).id, "session");
@@ -333,7 +342,17 @@ async function open(
       }
       const metrics = publish(status);
       captureWindows(office, provider, home, join(home, "opencode.db"), sid);
-      const common = { sessionId: sid, wallMs: Date.now() - started, metrics };
+      const wallMs = Date.now() - started;
+      const answered =
+        status === "completed"
+          ? await awaitAnswered(home, judge.model, sid)
+          : readAnswered(home, judge.model, sid);
+      const common: Settled = {
+        sessionId: sid,
+        wallMs,
+        metrics,
+        answered,
+      };
       if (status === "completed") {
         return { ...common, status, output };
       }

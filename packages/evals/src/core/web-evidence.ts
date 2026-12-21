@@ -4,7 +4,7 @@ import type { JobSession, jobHistory } from "./jobs.ts";
 import type { QuestionDetail } from "./questions.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Case, GradeRecord, Id, Trial } from "./types.ts";
-import { modelIdentity } from "./model-name.ts";
+import { reviewerNames, versionNames, versionOf } from "./versions.ts";
 import { trialKey } from "./matrix.ts";
 import { trialVotes } from "./votes.ts";
 import { explainQuality } from "./quality.ts";
@@ -159,7 +159,10 @@ function identity(run: RunSnapshot, t: Trial) {
     caseId: t.caseId,
     variantId: t.variantId,
     rep: t.rep,
-    displayName: variant ? modelIdentity(variant.model).displayName : t.variantId,
+    displayName: variant
+      ? reviewerNames([{ spec: run.spec, trials: [t] }]).name(variant.model)
+      : t.variantId,
+    version: versionOf(t),
   };
 }
 
@@ -190,7 +193,10 @@ function publicTrials(
       status: t.outcome.status,
       checks: (checks.get(key) ?? []).map(({ id, status, output }) => ({ id, status, output })),
       grades: (votes.get(key) ?? []).map(({ grade, score }) => ({
-        judge: modelIdentity(grade.judge.model),
+        judge: versionNames([{ model: grade.judge.model, version: versionOf(grade) }]).identity(
+          grade.judge.model,
+        ),
+        version: versionOf(grade),
         draw: grade.draw,
         score: score.score,
         reason: score.reason,
@@ -255,6 +261,8 @@ export function publicQuestion(
     explanation:
       calibration || !d.quality ? undefined : explainQuality(d.question, d.quality.groups),
     gaps: d.gaps,
+    olderVersions: d.olderVersions,
+    versionNotes: d.versionNotes,
     gapCounts: d.gapCounts,
     pairedGrades: d.pairedGrades,
     comparisons: publicComparisons(d, calibration),

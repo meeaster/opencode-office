@@ -375,6 +375,7 @@ export function patchOffice() {
                 sessionId: "judge-session",
                 wallMs: 2000,
                 metrics: usage(model, 0.05, row.toolCalls),
+                answered: answeredBy(model, ["claude-opus-5-6"], "claude-transcript"),
               };
               if (row.quota) {
                 limits.block(model);

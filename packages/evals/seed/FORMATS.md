@@ -273,6 +273,25 @@ Each attempt is saved in `runs/<run>/builds/`, its checks in
 `runs/<run>/build-checks/`, and its patch and sessions in `artifacts/`.
 Patches are byte exact, so filter them before display. A patch containing a
 known credential is not saved.
+## Answering model
+
+Reviews, scores, pair votes, rankings, patch votes and failed judge attempts can have an
+`answered` field, in the same form as a build's `model`:
+
+```json
+{
+  "requested": "claude-agent/opus#medium",
+  "answered": [{ "model": "claude-opus-5-6", "responses": 1 }],
+  "auxiliary": null,
+  "status": "match",
+  "source": "claude-transcript"
+}
+```
+
+The field is optional and never part of a prompt, plan ID or vote identity. A missing or
+unreadable one means the version is unknown; the result still counts. See
+[Which version answered](README.md#which-version-answered).
+
 ## Evidence checks
 
 `office-eval evidence-check [--format json|md]` reads the library without

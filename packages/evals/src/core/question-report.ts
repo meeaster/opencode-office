@@ -5,7 +5,7 @@ import { caughtDefects } from "./effort.ts";
 import type { Judge } from "./types.ts";
 import type { pairJudging } from "./costs.ts";
 import { subjectCosts } from "./costs.ts";
-import { modelName, modelLabel } from "./model-name.ts";
+import { versionNames, versionOf } from "./versions.ts";
 import type { Row } from "./questions.ts";
 import type { Question } from "./question-schema.ts";
 import type { qualityEvidence } from "./quality.ts";
@@ -190,13 +190,21 @@ export function measures(rows: Array<Row>) {
   };
 }
 
+const reviewNames = (rows: Array<Row>) =>
+  versionNames(rows.map((r) => ({ model: r.model, version: versionOf(r.trial) })));
 export function scoresByJudge(rows: Array<Row>, slots: Array<Judge>, reviews: Array<Row>) {
+  const names = reviewNames(reviews);
+  const judges = versionNames(
+    rows.flatMap((r) =>
+      r.votes.map(({ grade }) => ({ model: grade.judge.model, version: versionOf(grade) })),
+    ),
+  );
   const subjects = new Map(reviews.map((r) => [link(r), r.model]));
   const scores = rows.flatMap((r) =>
     byJudge(r.votes).map(({ key, group, score }) => ({
       key,
       caseId: r.task.id,
-      model: modelName(subjects.get(link(r)) ?? r.model),
+      model: names.name(subjects.get(link(r)) ?? r.model),
       score,
       reasons: group.map((v) => v.score.reason),
     })),
@@ -205,8 +213,8 @@ export function scoresByJudge(rows: Array<Row>, slots: Array<Judge>, reviews: Ar
     const grades = scores.filter((v) => v.key === judgeKey(judge));
     return {
       id: sha256(judgeKey(judge)),
-      displayName: modelName(judge.model),
-      identity: modelLabel(judge.model),
+      displayName: judges.name(judge.model),
+      identity: judges.label(judge.model),
       score: average(grades.map((g) => g.score)),
       grades: grades.map(({ caseId, model, score, reasons }) => ({
         caseId,
@@ -233,12 +241,14 @@ export function votesByJudge(pairs: Pairs) {
     }),
   );
   return [...Map.groupBy(ballots, (b) => b.key).values()].map((group) => {
+    const { model } = group[0].vote.judge;
+    const names = versionNames(group.map((b) => ({ model, version: b.vote.version })));
     const comparable = group.filter((b) => b.majority !== undefined);
     const count = (side: string) => group.filter((b) => b.vote.preferred === side).length;
     return {
       id: sha256(group[0].key),
-      displayName: modelName(group[0].vote.judge.model),
-      identity: modelLabel(group[0].vote.judge.model),
+      displayName: names.name(model),
+      identity: names.label(model),
       choices: group.map((b) => b.vote.preferred),
       arm: count("arm"),
       against: count("against"),
@@ -260,6 +270,7 @@ export function preferenceReport(
   const best = q.compare.by === "model";
   const skill = q.compare.by === "skill";
   const reviews = new Map(rows.map((r) => [link(r), r]));
+  const names = reviewNames(rows);
   const groups = quality.groups.map((g) => {
     const side = (key: string, position: "left" | "right") => {
       const items = g.pairs.map((p) => {
@@ -291,7 +302,7 @@ export function preferenceReport(
         : best
           ? name
           : (name.split(" · ")[1] ?? name);
-      const identity = modelLabel(items[0]?.model ?? (skill ? g.model : null) ?? modelFor(key));
+      const identity = names.label(items[0]?.model ?? (skill ? g.model : null) ?? modelFor(key));
       const metrics = measures(items);
       const mean = average(alarms);
       return {
@@ -305,7 +316,7 @@ export function preferenceReport(
     };
     const arm = side(g.armKey, "left");
     const against = side(g.againstKey, "right");
-    const name = skill && g.model ? modelName(g.model) : display(g.armKey);
+    const name = skill && g.model ? names.name(g.model) : display(g.armKey);
     const title = best
       ? `${arm.label} vs ${against.label}`
       : skill

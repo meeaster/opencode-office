@@ -431,7 +431,7 @@ function readReply(output: string, quotes: Packet["quotes"]) {
 export async function judgePatches(
   executor: Pick<ReturnType<typeof judgeExecutor>, "run" | "cancelled">,
   root: string,
-  request: PatchRequest & { reservedUsd: number | null },
+  planned: PatchRequest & { reservedUsd: number | null },
   timeout: number,
   limits: ReturnType<typeof providerLimits>,
   limit: ReturnType<typeof spendingLimit>,
@@ -440,7 +440,7 @@ export async function judgePatches(
   if (limits.stops.size) {
     return;
   }
-  const { plan, c, patches } = request;
+  const { plan, c, patches } = planned;
   const { judge } = plan;
   const finish = job?.start({ case: c.id, model: judge.model, judge: judge.id });
   const started = Date.now();
@@ -459,8 +459,10 @@ export async function judgePatches(
       metrics: summarizeSessionTree([], {}),
       // The session never opened, or its answer was lost with the server.
       sessionId: "",
+      answered: undefined,
     };
   }
+  const request = { ...planned, plan: { ...plan, answered: reply.answered } };
   const { wallMs, metrics } = reply;
   const common = { wallMs, metrics, sessionId: reply.sessionId || undefined };
   if (reply.status === "quota_exhausted") {

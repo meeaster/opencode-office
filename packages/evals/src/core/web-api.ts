@@ -12,7 +12,8 @@ import {
   publicText,
 } from "./web-evidence.ts";
 import { modelGrid } from "./profiles.ts";
-import { providerName, modelIdentity } from "./model-name.ts";
+import { providerName } from "./model-name.ts";
+import { reviewerNames } from "./versions.ts";
 import type { Job, jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
 import { summary } from "./questions.ts";
@@ -95,6 +96,7 @@ const cell = (c: { caseId: string; variantId: string }) => JSON.stringify([c.cas
 export function runSummary(run: RunSnapshot) {
   const { runId, spec, trials } = run;
   const { usd, billing, partial } = runCosts(trials, run.grades, run).total;
+  const names = reviewerNames([run]);
   const timestamp = Number(runId.split("-")[0]);
   return {
     runId,
@@ -104,7 +106,7 @@ export function runSummary(run: RunSnapshot) {
     coveredCells: new Set(trials.filter((t) => t.outcome.status === "completed").map(cell)).size,
     createdAt: Number.isSafeInteger(timestamp) ? timestamp : null,
     cases: spec.cases.map((c) => c.id),
-    models: spec.variants.map((v) => ({ variant: v.id, ...modelIdentity(v.model) })),
+    models: spec.variants.map((v) => ({ variant: v.id, ...names.identity(v.model) })),
     variants: spec.variants.map((v) => v.id),
     panels: panels(run),
     completedTrials: trials.filter((t) => t.outcome.status === "completed").length,
@@ -236,6 +238,7 @@ function routes(
       return error("Panel not found", 404);
     }
     const { report, counted } = scoredRun(run, selectedPanel);
+    const names = reviewerNames([run]);
     return json({
       runId,
       eval: run.spec.eval,
@@ -253,7 +256,7 @@ function routes(
       costs: report.costs,
       variants: report.variants.map((v) => {
         const variant = run.spec.variants.find((x) => x.id === v.variant);
-        return variant ? { ...v, ...modelIdentity(variant.model) } : v;
+        return variant ? { ...v, ...names.identity(variant.model) } : v;
       }),
     });
   }

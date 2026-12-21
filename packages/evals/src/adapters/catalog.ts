@@ -9,7 +9,7 @@ import { reportCases, questions } from "./questions.ts";
 import { loadRuns, listRuns, definitions } from "./store.ts";
 import { publicCase } from "../core/web-evidence.ts";
 import { runSummary } from "../core/web-api.ts";
-import { modelIdentity } from "../core/model-name.ts";
+import { reviewerNames } from "../core/versions.ts";
 
 export function evalCatalog(root: string, target?: Id) {
   const base = join(root, "definitions");
@@ -81,6 +81,7 @@ export function catalogEntry({
     rubric: c.rubric ? { criteria: c.rubric.criteria, notes: c.rubric.notes } : null,
     checks: c.checks.map((x) => x.id),
   }));
+  const names = reviewerNames(runs);
   const setups = [
     ...new Map(
       runs.flatMap((r) =>
@@ -90,7 +91,7 @@ export function catalogEntry({
               v.id,
               {
                 id: v.id,
-                ...modelIdentity(v.model),
+                ...names.identity(v.model),
                 axes: { skill: v.axes?.skill },
                 environment: v.environment.kind,
               },

@@ -40,7 +40,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { id, parseCase, parsePanel, parseVariant, positive, unique, yaml } from "./core/parse.ts";
 import { pendingCells, trialKey } from "./core/matrix.ts";
-import type { RunSpec, TrialOutcome, Check, Id } from "./core/types.ts";
+import type { RunSpec, Trial, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
 import { questionVotes, audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
 import { startEvalServer } from "./adapters/server.ts";
@@ -236,6 +236,7 @@ async function run(
         const start = performance.now();
         let outcome: TrialOutcome;
         let usage: TrialOutcome["metrics"];
+        let answered: Trial["answered"];
         let checks: Array<Check> = [];
         let built: { task: BuildCase; build: BuildRecord } | undefined;
         try {
@@ -273,6 +274,7 @@ async function run(
                 launches.get(variant),
               );
               usage = result.metrics;
+              answered = result.answered;
               outcome = capture(result, (body) => storage.artifact(key, "output", body));
               if (outcome.status === "completed") {
                 const diff = w.diff();
@@ -312,7 +314,7 @@ async function run(
           outcome = { ...outcome, status: "failed", reason: "interrupted", exitCode: null };
           checks = [];
         }
-        storage.saveTrial({ ...cell, outcome }, checks);
+        storage.saveTrial({ ...cell, answered, outcome }, checks);
         // The paid work is already on record, so an interrupted check never repeats a build.
         if (built && outcome.status !== "quota_exhausted" && !lifetime?.signal.aborted) {
           const saved = await builder.checkSaved(definitionDir, built.task, built.build, storage);

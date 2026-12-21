@@ -2,13 +2,13 @@ import type { RunSnapshot } from "./audit.ts";
 import { sha256 } from "./identity.ts";
 import { listwiseMatches } from "./listwise.ts";
 import type { ListwiseHistory, ListwiseRecord } from "./listwise.ts";
-import { modelLabel } from "./model-name.ts";
 import { link } from "./pairs.ts";
 import type { qualityEvidence } from "./quality.ts";
 import type { Question } from "./question-schema.ts";
 import type { Catalog, Row } from "./questions.ts";
 import type { Judge } from "./types.ts";
 import { judgeKey } from "./votes.ts";
+import { versionNames } from "./versions.ts";
 import type { Vote } from "./votes.ts";
 import { trialKey } from "./matrix.ts";
 
@@ -193,7 +193,9 @@ export function supportingAssessments(
   }
   const judges = [...Map.groupBy(ballots, ({ v }) => judgeKey(v.judge)).values()].map((items) => {
     const relations = items.map(relation);
-    return { identity: modelLabel(items[0].v.judge.model), ...counts(relations), relations };
+    const { model } = items[0].v.judge;
+    const names = versionNames(items.map(({ v }) => ({ model, version: v.version })));
+    return { identity: names.label(model), ...counts(relations), relations };
   });
   return {
     ...counts(judges.flatMap((j) => j.relations)),

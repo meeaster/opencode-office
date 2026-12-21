@@ -127,7 +127,8 @@ export async function grade(
   limit: ReturnType<typeof spendingLimit>,
   job?: JobWriter,
 ) {
-  const { plan, c } = request;
+  const { c } = request;
+  let { plan } = request;
   const pair = "pairPrompt" in request;
   const { judge, unblind } = plan;
 
@@ -148,8 +149,10 @@ export async function grade(
       wallMs: Date.now() - started,
       metrics: summarizeSessionTree([], {}),
       sessionId: undefined,
+      answered: undefined,
     };
   }
+  plan = { ...plan, answered: result.answered };
   const rank = listwise && { ...plan, method: listwise.method, prompt };
   if (result.status === "quota_exhausted") {
     if (rank) {

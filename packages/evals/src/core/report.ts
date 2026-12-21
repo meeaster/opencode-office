@@ -1,6 +1,6 @@
 import type { RunSnapshot } from "./audit.ts";
 import { reviewDigests, ordinaryVotes, historicalCase } from "./questions.ts";
-import { modelIdentity } from "./model-name.ts";
+import { judgeNames } from "./versions.ts";
 import { reportPanels, byJudge, judgeSet, trialVotes, judgeKey } from "./votes.ts";
 import { runCosts, costTable } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
@@ -44,6 +44,7 @@ export function scoredRun(
   const members = judgeSet(available, panels);
   const selected =
     panel === undefined ? grades : grades.filter((g) => members.has(judgeKey(g.judge)));
+  const names = judgeNames([{ grades: selected }]);
   const grouped = trialVotes(selected);
   function votesFor(key: string, panels: ReadonlyArray<Panel>) {
     const votes = grouped.get(key) ?? [];
@@ -98,7 +99,7 @@ export function scoredRun(
       const judges = [...Map.groupBy(votes, (v) => v.model)]
         .map(([model, items]) => ({
           judge: items[0].judge,
-          ...modelIdentity(model),
+          ...names.identity(model),
           score: stats(items.map((v) => v.score)),
         }))
         .sort((a, b) => a.judge.localeCompare(b.judge));

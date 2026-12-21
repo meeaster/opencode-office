@@ -102,6 +102,23 @@ export type SessionTreeMetrics = {
   errors: number;
   partial: boolean;
 };
+export const answerStatuses = ["match", "mismatch", "mixed", "unknown"] as const;
+export const answerSources = ["claude-transcript", "provider-response"] as const;
+/** Which model answered, next to the one requested. */
+export type Answered = {
+  requested: string;
+  answered: Array<{ model: string; responses: number }>;
+  /** Side requests, such as titles. They never affect the status. Null when not recorded. */
+  auxiliary: Array<{ model: string; purpose: string }> | null;
+  status: (typeof answerStatuses)[number];
+  source: (typeof answerSources)[number] | null;
+};
+/** Never part of a prompt, a plan or a vote's identity. */
+export type Answers = {
+  answered?: Answered;
+  /** Read from the record's date when loading a library. Never saved. */
+  inferred?: string;
+};
 type Interrupted = { metrics?: SessionTreeMetrics; sessionId?: string };
 export type QuotaExhausted = Interrupted & {
   status: "quota_exhausted";
@@ -136,12 +153,13 @@ export type TrialOutcome =
       exitCode: number | null;
       reason: (typeof failureReasons)[number];
     });
-export type Trial = Cell & {
-  reviewDigest?: string;
-  createdAt?: number | null;
-  missingReason?: string;
-  outcome: TrialOutcome;
-};
+export type Trial = Cell &
+  Answers & {
+    reviewDigest?: string;
+    createdAt?: number | null;
+    missingReason?: string;
+    outcome: TrialOutcome;
+  };
 export type Check = {
   trialKey: string;
   id: Id;
@@ -149,7 +167,7 @@ export type Check = {
   wallMs: number;
   output: string;
 };
-export type GradePlan = {
+export type GradePlan = Answers & {
   draw: number;
   promptVersion: string;
   answerKeyVersion: string;

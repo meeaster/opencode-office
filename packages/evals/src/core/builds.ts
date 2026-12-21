@@ -3,6 +3,7 @@ import {
   id,
   list,
   object,
+  parseAnswered,
   parseMetrics,
   positive,
   quotaTime,
@@ -11,14 +12,12 @@ import {
 } from "./parse.ts";
 import { sha256 } from "./identity.ts";
 import { failureReasons } from "./types.ts";
-import type { BuildSpec, Id, Json, SessionTreeMetrics, TrialOutcome } from "./types.ts";
+import type { Answered, BuildSpec, Id, Json, SessionTreeMetrics, TrialOutcome } from "./types.ts";
 
 export const buildMethod = "build-v1";
 export const checksMethod = "build-checks-v1";
 
 const endings = ["finished", "failed", "timed_out", "interrupted", "quota_exhausted"] as const;
-const identities = ["match", "mismatch", "mixed", "unknown"] as const;
-const sources = ["claude-transcript", "provider-response"] as const;
 const missingPatch = ["too_large", "contains_credential", "capture_failed"] as const;
 const applied = ["applied", "invalid", "no_patch", "unmodified", "not_checked"] as const;
 const statuses = ["passed", "failed", "did_not_run"] as const;
@@ -36,14 +35,6 @@ const reasons = [
 ] as const;
 const cleanups = ["removed", "failed"] as const;
 
-export type Answered = {
-  requested: string;
-  answered: Array<{ model: string; responses: number }>;
-  /** Side requests, such as titles. They never affect the status. Null when not recorded. */
-  auxiliary: Array<{ model: string; purpose: string }> | null;
-  status: (typeof identities)[number];
-  source: (typeof sources)[number] | null;
-};
 export type BuildPatch =
   | {
       status: "saved";
@@ -172,7 +163,6 @@ function patch(value: unknown): BuildPatch {
 export function parseBuildRecord(value: unknown): BuildRecord {
   const b = object(value);
   const end = object(b.end),
-    model = object(b.model),
     inputs = object(b.inputs);
   return {
     method: method(b, buildMethod),
@@ -184,21 +174,7 @@ export function parseBuildRecord(value: unknown): BuildRecord {
         end.reason === undefined ? undefined : choice(failureReasons, end.reason, "failure reason"),
     },
     wallMs: count(b.wallMs),
-    model: {
-      requested: text(model.requested, "requested model"),
-      answered: list(model.answered, (v) => {
-        const a = object(v);
-        return { model: text(a.model, "model"), responses: count(a.responses) };
-      }),
-      auxiliary: optional(model.auxiliary, (rows) =>
-        list(rows, (v) => {
-          const a = object(v);
-          return { model: text(a.model, "model"), purpose: text(a.purpose, "purpose") };
-        }),
-      ),
-      status: choice(identities, model.status, "model status"),
-      source: optional(model.source, (v) => choice(sources, v, "model source")),
-    },
+    model: parseAnswered(b.model),
     patch: patch(b.patch),
     sessionsPath: optional(b.sessionsPath, artifactPath),
     outputPath: optional(b.outputPath, artifactPath),
@@ -266,7 +242,7 @@ export function buildEnd(outcome: TrialOutcome): BuildRecord["end"] {
 // Providers may answer with a dated snapshot of a version.
 export const version = (model: string) => model.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "");
 // A Claude alias such as opus asks for whichever version of that family is current.
-function asked(requested: string, answered: string) {
+export function asked(requested: string, answered: string) {
   const [, provider, name] = /^([^/]+)\/([^#]+)/.exec(requested) ?? [];
   return provider === "claude-agent" && /^[a-z]+$/.test(name)
     ? new RegExp(`^claude-${name}-\\d`).test(answered)
@@ -340,11 +316,15 @@ export function sideModels(state: string, responses: ReadonlyArray<string>): Ans
   }
 }
 // The provider hook logs one line per response with the kind of request it served.
-export function loggedModels(lines: string) {
+export function loggedModels(lines: string, session?: string) {
   const rows = lines.split("\n").flatMap((line) => {
     try {
-      const { model, kind } = object(JSON.parse(line));
-      return typeof model === "string" && typeof kind === "string" ? [{ model, kind }] : [];
+      const { model, kind, sessionID } = object(JSON.parse(line));
+      return typeof model === "string" &&
+        typeof kind === "string" &&
+        (session === undefined || session === sessionID)
+        ? [{ model, kind }]
+        : [];
     } catch {
       return [];
     }

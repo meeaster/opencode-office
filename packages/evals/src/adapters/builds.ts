@@ -13,11 +13,11 @@ import {
   sideModels,
   transcriptModels,
 } from "../core/builds.ts";
-import type { Answered, BuildChecks, BuildRecord, CheckResult } from "../core/builds.ts";
+import type { BuildChecks, BuildRecord, CheckResult } from "../core/builds.ts";
 import { caseRevision, sha256 } from "../core/identity.ts";
 import { object } from "../core/parse.ts";
 import { providerOf } from "../core/quota.ts";
-import type { BuildSpec, Case, TrialOutcome, Variant } from "../core/types.ts";
+import type { Answered, BuildSpec, Case, TrialOutcome, Variant } from "../core/types.ts";
 import {
   homeDir,
   openBuilder,
@@ -34,7 +34,6 @@ import type { Launch } from "./opencode.ts";
 import { within } from "./paths.ts";
 import { execute } from "./process.ts";
 import { evidence, leaks, safeJson } from "./redaction.ts";
-import { installAnsweredHook } from "./answered.ts";
 import type { Store } from "./store.ts";
 
 export type BuildCase = Case & { build: BuildSpec };
@@ -272,8 +271,6 @@ export function buildRunner(office: string, signal?: AbortSignal) {
                     `Claude sign-in needs the same OpenCode here and in the build image (${source.opencode})`,
                   );
                 }
-              } else {
-                installAnsweredHook(join(home, "config/opencode"), provider);
               }
               const settings = join(home, "config/opencode/opencode.json");
               writeFileSync(settings, readFileSync(settings, "utf8").replaceAll(home, homeDir));

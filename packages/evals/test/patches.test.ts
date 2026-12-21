@@ -285,6 +285,9 @@ test("votes can't win for a model that passes the checks less often", async () =
     state: "No clear winner",
   });
   expect(detail).toMatchObject({ state: "No clear winner", status: "not_met" });
+  // The Claude vote names the version that judged.
+  const voters = detail.builds.matchups[0].pairs.flatMap((r) => r.votes);
+  expect(new Set(voters.map((v) => v.judge.displayName))).toContain("Opus 5.6 · medium");
   o.build({ variant: "terra", rep: 3, files: good });
   await o.judge((p) => reply(p, goodPatch));
   expect(results(o)).toMatchObject({ state: "Terra 6.1 · medium", status: "met" });
