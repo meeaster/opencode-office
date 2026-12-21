@@ -2,7 +2,9 @@ import { evidenceCheck } from "./evidence.ts";
 import { currentRoster, readAudits } from "./audits.ts";
 import { judgeBaseline } from "./reference-report.ts";
 import { reportRun } from "./questions.ts";
-import { redact } from "./redaction.ts";
+import { homedir, userInfo } from "node:os";
+import { evalTemp } from "./lifecycle.ts";
+import { evidence } from "./redaction.ts";
 import { evalCatalog } from "./catalog.ts";
 import { cachedUsage, machineReport, roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
@@ -21,7 +23,8 @@ function dependencies(officeDir: string): EvalApiDeps {
   const usage = cachedUsage();
   const cache: QuestionCache = new Map();
   return {
-    filterMetadata: redact,
+    filterMetadata: evidence,
+    hostPaths: { office: officeDir, home: homedir(), user: userInfo().username, temp: evalTemp },
     evidenceWarning: () => evidenceCheck(root).warning,
     roster: () => currentRoster(root),
     audits: () => readAudits(root),

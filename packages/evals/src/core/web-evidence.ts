@@ -74,18 +74,50 @@ export function publicCase(task: Case) {
   };
 }
 
-// workspace() uses eval-workspace-<random>/<run>-<trial> as the checkout.
-// The capture adapter may already have substituted [workspace] for that root.
-const hostPath =
-  /(?<![\w./\\])(?:file:\/\/|[a-z]:[\\/]|\\\\|~?\/|\[workspace\][\\/]|(?:[\w.-]+[\\/])*(?:subagent-reports|session-reports)[\\/])[^\s"'<>`]+/gi;
-const checkout = /^(?:\[workspace\]|.*[\\/]eval-workspace-[\w-]+[\\/][^\\/]+)[\\/](.+)$/;
-export function publicText(value: string, filter: (v: string) => string) {
-  return filter(value).replaceAll(hostPath, (path) => {
-    if (/(?:^|[\\/])(?:session-reports|subagent-reports|\.\.)(?:[\\/]|$)/i.test(path)) {
-      return "[path]";
+// A slash may be a URL, API route, unit, shell example or repository citation.
+// Match actual host prefixes even inside flags such as -I and -C.
+export function publicText(
+  filter: (value: string) => string,
+  host?: { office: string; home: string; user: string; temp: string },
+) {
+  const roots = new Map<string, string>();
+  if (host) {
+    roots.set(host.home, "~");
+    roots.set("~" + host.user, "~");
+    roots.set(host.office, "[office]");
+    roots.set(host.temp, "[temp]");
+  }
+  const prefix = host
+    ? new RegExp(
+        "(?:" +
+          [...roots.keys()]
+            .sort((a, b) => b.length - a.length)
+            .map((path) => RegExp.escape(path))
+            .join("|") +
+          ")" +
+          String.raw`(?=/|$|[^\w.-]|\.(?![\w.-]))`,
+        "g",
+      )
+    : null;
+  const checkout = host
+    ? new RegExp(
+        RegExp.escape(host.temp) + String.raw`/eval-(?:workspace-[\w-]+/[^/\s]+|home-[\w-]+)/`,
+        "g",
+      )
+    : null;
+  return (text: string) => {
+    let value = filter(text).replaceAll(
+      /(?:file:\/\/|(?<![\w])(?:[a-z]:[\\/](?!\/)|\\\\)|(?:[\w.-]+[\\/])*(?:subagent-reports|session-reports)[\\/])[^\s"'<>`]*[^\s"'<>`),.;:\]]/gi,
+      "[path]",
+    );
+    if (checkout) {
+      value = value.replaceAll(checkout, "");
     }
-    return checkout.exec(path)?.[1] ?? "[path]";
-  });
+    if (prefix) {
+      value = value.replaceAll(prefix, (match) => roots.get(match) ?? match);
+    }
+    return value.replaceAll("[workspace]/", "");
+  };
 }
 
 function identity(run: RunSnapshot, t: Trial) {

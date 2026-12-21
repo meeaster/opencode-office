@@ -22,6 +22,7 @@ export interface EvalApiDeps {
   roster?: () => ReturnType<typeof parseRoster>;
   audits?: () => Array<AuditRecord>;
   baseline?: () => object | null;
+  hostPaths?: Parameters<typeof publicText>[1];
   filterMetadata?: (value: string) => string;
   evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
   machine?: () => object;
@@ -301,10 +302,10 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "", serveHost?: stri
     throw Error("Expected a Serve hostname without port");
   }
   const prefix = normalizeBasePath(basePath);
-  const filterMetadata = deps.filterMetadata ?? filterText;
+  const filterMetadata = publicText(deps.filterMetadata ?? filterText, deps.hostPaths);
   const json = response((body) =>
     JSON.stringify(body, (_, value: unknown) =>
-      typeof value === "string" ? publicText(value, filterMetadata) : value,
+      typeof value === "string" ? filterMetadata(value) : value,
     ),
   );
   return (request: Request, serveAsset?: (path: string) => Response | Promise<Response>) => {

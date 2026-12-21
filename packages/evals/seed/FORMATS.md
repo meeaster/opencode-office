@@ -317,9 +317,11 @@ or family's split assignment.
 Only existing calibration aggregates are public. Keep source labels,
 decoy and control texts and definitions, reference bindings, split
 assignments, per-item results, fingerprints and reference runs private.
-Filter credentials, host paths and session or subagent report paths.
-Preserve repository-relative citations, stripping the evaluated checkout
-prefix when present. Stored records are never served directly.
+Filter known credentials and recognized credential formats using the evidence
+filter. Preserve shell examples, URLs, API paths, generic tilde paths and
+repository citations. Substitute the server's actual office, home and temp
+roots, strip evaluation checkout and temporary home prefixes, and redact
+file URLs, drive paths, UNC and session or subagent report paths. Stored records are never served directly.
 
 - `GET /api/evals/:id` includes each case's `expect` (defects or clean,
   provisional status and acceptable findings) and answer-key version.

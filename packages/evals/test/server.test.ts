@@ -7,7 +7,8 @@ import { answerKeyVersion, promptVersion } from "../src/core/blind.ts";
 import { eventChannel } from "../src/adapters/events.ts";
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { evalTemp } from "../src/adapters/lifecycle.ts";
+import { homedir, userInfo, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startEvalServer } from "../src/adapters/server.ts";
 import { atomic, startJob, listJobs, store } from "../src/adapters/store.ts";
@@ -1029,31 +1030,75 @@ test("ordinary keys, grades and reviews are identical with no split, dev or hold
   }
 });
 
-test("review text removes host and report paths but preserves checkout-relative locations", async () => {
+test("reviews preserve shell, URL, API and repository evidence while replacing known host values", async () => {
   const officeDir = fixture();
-  const paths = [
-    "/home/example/project/file.md",
-    "~/private/key",
-    "file:///private/source.ts",
-    String.raw`C:\Users\example\file.md`,
-    String.raw`\\host\private\file`,
-    ".office/subagent-reports/session/report.md",
-    "session-reports/result.md",
-    "/tmp/opencode/eval-home-abcdef/.secret",
-    "/tmp/opencode/eval-workspace-abc123/work-one__sample__rep-1/skills/github/SKILL.md:23",
-    "[workspace]/src/core/x.ts:59–69",
+  const keep = [
+    "`ssh://`",
+    "https://github.com/…",
+    "`// TODO`",
+    "GET /api/runs/:id",
+    "$/review",
+    "`/bin/sh`",
+    "--secret-file /dev/null --env-file /dev/null",
+    "([P1]/[P2]),",
+    "configs/<profile>/<target>/skills (src/core/paths.ts:160-166)",
+    "~/.actrc",
+    "~/.mindframe-z/homes/<alias>.lock",
     "./README.md:204",
+    "1/2",
+    "provider/model#high",
+    "v1.2.3",
     "`GH_TOKEN: gh auth token`",
+  ].join(" ");
+  const examples = [
+    ["-I" + officeDir + "/include", "-I[office]/include"],
+    ["git -C" + homedir() + "/…", "git -C~/…"],
+    ["~" + userInfo().username + "/office/…", "~/office/…"],
+    [evalTemp + "/scratch/file", "[temp]/scratch/file"],
+    [evalTemp + "/eval-home-abcdef/.secret", ".secret"],
+    [
+      evalTemp + "/eval-workspace-abc123/work-one__sample__rep-1/skills/github/SKILL.md:23",
+      "skills/github/SKILL.md:23",
+    ],
+    ["[workspace]/src/core/x.ts:59–69", "src/core/x.ts:59–69"],
+    ["file:///private/source.ts),", "[path]),"],
+    [String.raw`C:\Users\example\file.md.;`, "[path].;"],
+    [String.raw`\\host\private\file:`, "[path]:"],
+    [".office/subagent-reports/session/report.md", "[path]"],
+    ["session-reports/result.md", "[path]"],
   ];
-  seed(officeDir, "work", "demo", paths.join(" "));
+  const message = (i: number) => keep + " " + examples.map((row) => row[i]).join(" ");
+  seed(officeDir, "work", "demo", message(0));
   const server = startEvalServer({ officeDir, port: 0 });
   try {
     const res = await fetch(new URL("/api/runs/work/trials/one__sample__rep-1", server.url));
-    expect(await res.json()).toMatchObject({
-      text:
-        "Review text: " +
-        "[path] ".repeat(8) +
-        "skills/github/SKILL.md:23 src/core/x.ts:59–69 ./README.md:204 `GH_TOKEN: gh auth token`",
+    expect(await res.json()).toMatchObject({ text: "Review text: " + message(1) });
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("auth examples survive in reviews and judge reasons while known credentials are filtered", async () => {
+  const officeDir = fixture(),
+    secret = crypto.randomUUID();
+  const examples = [
+    "It sends Authorization: Bearer ${token} to the API; cookie: session handling is fine",
+    "declares token: string",
+    "`secret: env.SESSION_SECRET`",
+    "Basic auth header",
+  ].join("\n");
+  seed(officeDir, "work", "demo", examples + "\n" + secret);
+  protect(secret);
+  const server = startEvalServer({ officeDir, port: 0 });
+  try {
+    const get = async (suffix: string) =>
+      (await fetch(new URL("/api/runs/work" + suffix, server.url))).json();
+    const filtered = examples + "\n[redacted]";
+    expect(await get("?panel=first")).toMatchObject({
+      trials: [{ grades: [{ reason: filtered }] }],
+    });
+    expect(await get("/trials/one__sample__rep-1")).toMatchObject({
+      text: "Review text: " + filtered,
     });
   } finally {
     await server.stop(true);
@@ -1069,8 +1114,7 @@ test("trial GET serves only the matching canonical ordinary review and filters p
     officeDir,
     "work",
     "demo",
-    "useful finding password=hidden-value /home/example/private/file.md .office/subagent-reports/session/report.md " +
-      secret,
+    "useful finding password=hidden-value .office/subagent-reports/session/report.md " + secret,
   );
   protect(secret);
   const server = startEvalServer({ officeDir, port: 0 });
@@ -1082,9 +1126,8 @@ test("trial GET serves only the matching canonical ordinary review and filters p
     const body = await response.text();
     expect(body).toContain("Review text: useful finding");
     expect(body).not.toContain(secret);
-    expect(body).not.toMatch(
-      /hidden-value|private|subagent-reports|outputPath|sessionId|artifacts/,
-    );
+    expect(body).toContain("password=hidden-value");
+    expect(body).not.toMatch(/private|subagent-reports|outputPath|sessionId|artifacts/);
     expect((await get("work", key + "2")).status).toBe(404);
     expect((await get("work", "..%2Fprivate")).status).toBe(404);
     const source = join(root, "runs/work/artifacts", key + ".output");

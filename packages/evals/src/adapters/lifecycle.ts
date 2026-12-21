@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-const temp = "/tmp/opencode";
+export const evalTemp = "/tmp/opencode";
 
 function startTicks(pid: number) {
   const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -38,7 +38,7 @@ export function ownerGone(marker: string) {
     throw error;
   }
 }
-export function temporaryRoot(kind: "home" | "server" | "workspace", base = temp) {
+export function temporaryRoot(kind: "home" | "server" | "workspace", base = evalTemp) {
   mkdirSync(base, { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(base, `eval-${kind}-`));
   try {
@@ -53,7 +53,7 @@ export function temporaryRoot(kind: "home" | "server" | "workspace", base = temp
   }
 }
 
-export function sweepOrphans(base = temp) {
+export function sweepOrphans(base = evalTemp) {
   mkdirSync(base, { recursive: true, mode: 0o700 });
   for (const entry of readdirSync(base, { withFileTypes: true })) {
     if (!entry.isDirectory() || !/^eval-(?:home|server|workspace)-[\w-]+$/.test(entry.name)) {
