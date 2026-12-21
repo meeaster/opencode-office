@@ -2,9 +2,8 @@ import { asked, version } from "./builds.ts";
 import { modelLabel } from "./model-name.ts";
 import { InputError, list, object, text } from "./parse.ts";
 import type { RunSnapshot } from "./audit.ts";
-import type { Answers } from "./types.ts";
+import type { Answers, Version } from "./types.ts";
 
-export type Version = { models: Array<string>; basis: "recorded" | "date" };
 type Item = { model: string; version: Version | undefined };
 
 const base = (model: string) => model.split("#")[0];
@@ -27,22 +26,18 @@ export function parseModelHistory(value: unknown) {
     return { alias, name, validUntil };
   }).sort((a, b) => a.validUntil - b.validUntil);
 }
-export function inferVersion(
+export function versionAt(
   history: ReturnType<typeof parseModelHistory>,
   model: string,
   at: number,
-) {
-  return history.find((h) => h.alias === base(model) && at <= h.validUntil)?.name;
+): Version | undefined {
+  const known = history.find((h) => h.alias === base(model) && at <= h.validUntil);
+  return known && { models: [known.name] };
 }
 
-/** A recorded answer always beats the date. */
-export function versionOf({ answered, inferred }: Answers): Version | undefined {
+export function versionOf({ answered, version: known }: Answers): Version | undefined {
   const models = [...new Set(answered?.answered.map((a) => version(a.model)))].sort(byVersion);
-  return models.length
-    ? { models, basis: "recorded" }
-    : inferred
-      ? { models: [inferred], basis: "date" }
-      : undefined;
+  return models.length ? { models } : known;
 }
 
 const versionLabel = (models: ReadonlyArray<string>) =>
@@ -158,7 +153,7 @@ export function versionReport<T extends Review & { votes: ReadonlyArray<unknown>
     const links = new Set(group.map(link));
     return {
       model: base(first.model),
-      displayName: models.length ? versionLabel(models) : `${alias}, version unknown`,
+      displayName: models.length ? versionLabel(models) : `${alias}, version not recorded`,
       reviews: group.length,
       scores: group.reduce((n, r) => n + r.votes.length, 0),
       pairVotes: pairs.filter(
@@ -175,21 +170,11 @@ export function versionReport<T extends Review & { votes: ReadonlyArray<unknown>
       ),
     ].flatMap(([model, group]) => {
       const unknown = group.filter((i) => !i.version).length;
-      const dated = Map.groupBy(
-        group.filter((i) => i.version?.basis === "date"),
-        (i) => versionLabel(i.version?.models ?? []),
-      );
-      return [
-        ...[...dated].map(
-          ([name, found]) =>
-            `${name} is inferred from the date for ${plural(found.length, unit)}. The records don't say which version answered.`,
-        ),
-        ...(unknown
-          ? [
-              `${plural(unknown, unit)} by ${modelLabel(model).displayName} count${unknown === 1 ? "s" : ""}, but the version that answered is unknown.`,
-            ]
-          : []),
-      ];
+      return unknown
+        ? [
+            `${plural(unknown, unit)} by ${modelLabel(model).displayName} count${unknown === 1 ? "s" : ""}, but the version that answered wasn't recorded.`,
+          ]
+        : [];
     });
   const names = versionNames(reviews);
   return {

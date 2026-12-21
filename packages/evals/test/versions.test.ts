@@ -83,7 +83,7 @@ const question = parseQuestion(
     "\n---\nBackground",
 );
 const metrics = summarizeSessionTree([], {});
-type Answer = Pick<Trial, "answered" | "inferred">;
+type Answer = Pick<Trial, "answered" | "version">;
 function run(name: string, createdAt: number, reviewer: Answer = {}, judge: Answer = {}) {
   const trials = spec.cases.flatMap((c) =>
     spec.variants.map((v) => {
@@ -158,32 +158,30 @@ function comparisonPlanOf(p: PairRecord): GradePlan {
 }
 const answer = (...runs: Array<ReturnType<typeof run>>) =>
   evaluateQuestion(question, runs, catalog);
-const dated = { inferred: "claude-opus-5-5" };
+const labelled = { version: { models: ["claude-opus-5-5"] } };
 
-test("a label changes only the shown name and says it comes from the date", () => {
+test("a label changes only the shown name", () => {
   const plain = run("1-a", until - 10);
-  const label = <T extends object>(r: T) => ({ ...r, ...dated });
-  const labelled = {
+  const label = <T extends object>(r: T) => ({ ...r, ...labelled });
+  const named = {
     ...plain,
     trials: plain.trials.map((t) => (t.variantId === "opus" ? label(t) : t)),
     pairs: plain.pairs.map((p) => (p.judge.id === "opus" ? label(p) : p)),
   };
   const before = answer(plain),
-    after = answer(labelled);
+    after = answer(named);
   expect(before.arms.map((a) => a.displayName)).toEqual(["Opus · medium", "Sol 6.2 · medium"]);
   expect(after.arms.map((a) => a.displayName)).toEqual(["Opus 5.5 · medium", "Sol 6.2 · medium"]);
   expect(after.quality?.groups[0].byJudge.map((j) => j.displayName)).toEqual([
     "Opus 5.5 · medium",
     "Sol 6.2 · medium",
   ]);
-  expect(after.quality?.groups[0].pairs[0].votes[0].version).toEqual({
-    models: ["claude-opus-5-5"],
-    basis: "date",
-  });
-  expect(after.versionNotes).toEqual([
-    "Opus 5.5 is inferred from the date for 2 reviews. The records don't say which version answered.",
-    "Opus 5.5 is inferred from the date for 2 judge votes. The records don't say which version answered.",
+  expect(after.quality?.groups[0].pairs[0].votes[0].version).toEqual(labelled.version);
+  expect(before.versionNotes).toEqual([
+    "2 reviews by Opus count, but the version that answered wasn't recorded.",
+    "2 judge votes by Opus count, but the version that answered wasn't recorded.",
   ]);
+  expect(after.versionNotes).toEqual([]);
   // Everything else is the same answer.
   const same = (d: typeof before) =>
     JSON.parse(
@@ -195,8 +193,8 @@ test("a label changes only the shown name and says it comes from the date", () =
 });
 
 test("the newest version answers and earlier reviews stay visible without counting", () => {
-  const old = run("1-old", until - 10, dated, dated);
-  const next = run("2-new", until + 10, { answered: by("claude-opus-5-6") }, dated);
+  const old = run("1-old", until - 10, labelled, labelled);
+  const next = run("2-new", until + 10, { answered: by("claude-opus-5-6") }, labelled);
   expect(answer(old).arms.map((a) => a.n)).toEqual([2, 2]);
   const d = answer(old, next);
   expect(d.arms.map((a) => [a.displayName, a.n])).toEqual([
@@ -221,12 +219,15 @@ test("the newest version answers and earlier reviews stay visible without counti
   expect(d.versionNotes[0]).toBe(note);
   expect(publicQuestion(d)).toMatchObject({
     olderVersions: [{ reviews: 2 }],
-    versionNotes: [note, expect.anything()],
+    versionNotes: [note],
   });
   expect(formatQuestions([d], true)).toContain(note);
 
   // Different judge versions count together and both are named.
-  const mixed = answer(old, run("3-late", until + 20, dated, { answered: by("claude-opus-5-6") }));
+  const mixed = answer(
+    old,
+    run("3-late", until + 20, labelled, { answered: by("claude-opus-5-6") }),
+  );
   expect(mixed.quality?.groups[0].byJudge.map((j) => j.displayName)).toContain(
     "Opus 5.5 + Opus 5.6 · medium",
   );
@@ -291,7 +292,7 @@ test("the recorded answer never reaches a prompt, a plan or a vote's identity", 
       missingReason: "Score only",
     })),
   });
-  const recorded = { ...saved, answered: by("claude-opus-5-6"), ...dated };
+  const recorded = { ...saved, answered: by("claude-opus-5-6"), ...labelled };
   expect(gradeKey(recorded)).toBe(gradeKey(saved));
   expect(pairKey(recorded)).toBe(pairKey(saved));
   expect(plan([recorded])).toEqual(plan([saved]));
@@ -335,7 +336,7 @@ test("judge requests save who answered, whether or not the reply is usable", asy
       );
     }
     const [run1] = loadRuns(root, [key]);
-    const six = { models: ["claude-opus-5-6"], basis: "recorded" as const };
+    const six = { models: ["claude-opus-5-6"] };
     expect(run1.pairs.map(versionOf)).toEqual([six]);
     expect(run1.attempts.map((a) => [a.status, versionOf(a)])).toEqual([["invalid", six]]);
   } finally {
@@ -382,13 +383,13 @@ test("a library labels old alias records by date without rewriting them", () => 
       const [r] = loadRuns(root, [key]);
       return [...r.trials, ...r.grades].map((x) => versionOf(x));
     };
-    const six = { models: ["claude-opus-5-6"], basis: "recorded" as const };
-    const five = { models: ["claude-opus-5-5"], basis: "date" as const };
+    const six = { models: ["claude-opus-5-6"] };
+    const five = { models: ["claude-opus-5-5"] };
     expect(versions()).toEqual([undefined, undefined, six, undefined, undefined]);
     writeFileSync(join(root, "model-history.yaml"), JSON.stringify(history));
     // The undated grade takes its run's start.
     expect(versions()).toEqual([five, undefined, six, five, five]);
-    expect(JSON.stringify(s.trials())).not.toContain("inferred");
+    expect(JSON.stringify(s.trials())).not.toContain('"version"');
     for (const bad of [
       { ...history[0], name: "claude-sonnet-5-5" },
       { ...history[0], alias: sol },

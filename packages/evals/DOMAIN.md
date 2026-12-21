@@ -109,7 +109,7 @@ judges see each pair in opposite orders.
 An **alias** such as Opus means whichever version is current. The **answering version** is the
 one that did the work. A review belongs to its answering version, and only the newest version
 speaks for the alias. A review with an unknown version still counts unless it predates that
-version. An **inferred** version comes from the record's date, never from the record itself.
+version.
 
 ## How questions use evidence
 

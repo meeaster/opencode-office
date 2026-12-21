@@ -113,11 +113,12 @@ export type Answered = {
   status: (typeof answerStatuses)[number];
   source: (typeof answerSources)[number] | null;
 };
+export type Version = { models: Array<string> };
 /** Never part of a prompt, a plan or a vote's identity. */
 export type Answers = {
   answered?: Answered;
-  /** Read from the record's date when loading a library. Never saved. */
-  inferred?: string;
+  /** The version that answered, set when loading a library. Never saved. */
+  version?: Version;
 };
 type Interrupted = { metrics?: SessionTreeMetrics; sessionId?: string };
 export type QuotaExhausted = Interrupted & {

@@ -7,11 +7,11 @@ import { forecast } from "../core/timing.ts";
 import type { TimedItem } from "../core/timing.ts";
 import { toolEntry } from "./session-db.ts";
 import type { Snapshot } from "./session-db.ts";
-import type { GradePlan } from "../core/types.ts";
+import type { Answers, GradePlan } from "../core/types.ts";
 import { pairKey, parsePair } from "../core/pairs.ts";
 import type { PairRecord } from "../core/pairs.ts";
 import { modelIdentity } from "../core/model-name.ts";
-import { inferVersion, parseModelHistory } from "../core/versions.ts";
+import { parseModelHistory, versionAt, versionOf } from "../core/versions.ts";
 import type { Backoff, Limits } from "../core/dispatch.ts";
 import { sampler, peaks } from "./machine.ts";
 import { status, staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
@@ -350,22 +350,26 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, evalId?: Id) {
     }
     // Records without a date are older than dating itself, so their run's start stands in.
     const started = Number(runId.split("-")[0]);
-    function dated<T extends { createdAt?: number | null }>(record: T, model?: string) {
-      const inferred = model && inferVersion(history, model, record.createdAt ?? started);
-      return inferred ? { ...record, inferred } : record;
+    function versioned<T extends Answers & { createdAt?: number | null }>(
+      record: T,
+      model?: string,
+    ) {
+      const version =
+        versionOf(record) ?? (model && versionAt(history, model, record.createdAt ?? started));
+      return version ? { ...record, version } : record;
     }
     // Builds record their own answering model.
     const models = new Map(
       spec.cases.some((c) => c.build) ? [] : spec.variants.map((v) => [v.id, v.model]),
     );
     const vote = <T extends GradePlan & { createdAt?: number | null }>(g: T) =>
-      dated(g, g.judge.model);
+      versioned(g, g.judge.model);
     return [
       {
         runId,
         panels,
         spec,
-        trials: storage.trials().map((t) => dated(t, models.get(t.variantId))),
+        trials: storage.trials().map((t) => versioned(t, models.get(t.variantId))),
         checks: storage.checks(),
         attempts: storage.attempts(),
         reviewAttempts: storage.reviewAttempts(),

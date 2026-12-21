@@ -635,15 +635,7 @@ models keep the name requested; their recorded answer is in the JSON.
 - If the version wasn't recorded, the review still counts and the report says so. It stops
   counting only if it was made before the newest version's first review.
 
-For records saved before versions were recorded, list what an alias meant until a given time in
-an optional `evals/model-history.yaml`. A recorded answer always wins, and the report marks a
-name taken from this file as inferred from the date. Saved records aren't changed.
-
-```yaml
-- alias: claude-agent/opus
-  name: claude-opus-5-5
-  validUntil: "2026-01-31T12:00:00Z"
-```
+For records without a version, an optional `evals/model-history.yaml` lists which version (`name`) each `alias` meant until a given time (`validUntil`).
 
 #### Show an existing diagnostic snapshot
 

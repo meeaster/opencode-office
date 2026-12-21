@@ -27,8 +27,8 @@ function requireMatch<T>(ok: T): asserts ok {
   }
 }
 
-// Each library labels old records by date itself.
-const asSaved = (v: PairRecord) => digest({ ...v, inferred: undefined });
+// Each library works out versions when loading.
+const asSaved = (v: PairRecord) => digest({ ...v, version: undefined });
 
 function reason(value: string) {
   return diagnosticText(value).replaceAll(/(?<![\w/:])\/[^\s"'<>`]+\/[^\s"'<>`]*/g, "[path]");
