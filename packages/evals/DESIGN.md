@@ -186,7 +186,10 @@ labels when revealing ranked tiers and the judge's reason. Show one
 ranking's time and price together, without summing across pairs.
 
 When a question has a **Same-family judgments** snapshot, place it inside
-Supporting assessments. Show **Excluded from the result** before expansion.
+Supporting assessments, before the ordinary comparisons. Show **Excluded
+from the result** before expansion. When both blocks appear, introduce the
+second with **Official pair votes** and explain that scores and rankings
+are for comparison only.
 Show the latest judgment in local time. Separate extra preferences from
 reused official votes. Count each ranking once. Agreement compares the same judge's
 pair choice and ranking on matched reviews; it cannot establish correctness

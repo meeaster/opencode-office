@@ -146,8 +146,15 @@ impl Counts {
 }
 
 impl Comparison {
-    fn ranking_detail(&self, page: El, q: &Quality, rankings: &[Ranking], dark: bool) -> El {
-        let page = page.child(section_row("Ranking", &self.detail(), dark));
+    fn ranking_detail(
+        &self,
+        page: El,
+        q: &Quality,
+        rankings: &[Ranking],
+        reference: &str,
+        dark: bool,
+    ) -> El {
+        let page = page.child(section_row("Ranking", &self.detail(reference), dark));
         match self.ranking.and_then(|i| rankings.get(i)) {
             Some(ranking) => ranking.view(page, q, dark),
             None => page,
@@ -160,10 +167,10 @@ impl Comparison {
             _ => "unavailable",
         }
     }
-    fn detail(&self) -> String {
+    fn detail(&self, reference: &str) -> String {
         match self.agrees {
-            Some(true) => "Agrees with vote".into(),
-            Some(false) => "Differs from vote".into(),
+            Some(true) => format!("Agrees with {reference}"),
+            Some(false) => format!("Differs from {reference}"),
             None => reason(&self.status),
         }
     }
@@ -188,13 +195,22 @@ impl Assessments {
         let Some(support) = &a.assessments else {
             return page;
         };
+        if a.diagnostic.is_some() {
+            page = page
+                .child(heading("Official pair votes", dark))
+                .child(prose(
+                    "Only pair votes count. Scores and rankings are for comparison.",
+                    dark,
+                ));
+        } else {
+            page = page.child(prose(
+                "The pairwise rule decides. Same reviews, judge and draw.",
+                dark,
+            ));
+        }
         support.view(page, q, &a.question.id, s, dark)
     }
     fn view(&self, mut page: El, q: &Quality, question: &str, s: &State, dark: bool) -> El {
-        page = page.child(prose(
-            "The pairwise rule decides. Same reviews, judge and draw.",
-            dark,
-        ));
         page = self.counts.view(page, dark);
         if !self.rankings.is_empty() {
             let n = self.rankings.len();
@@ -239,7 +255,7 @@ impl Assessments {
                     if let Some(j) = g.by_judge.iter().find(|j| j.vote_ids.contains(&v.vote_id)) {
                         page = vote(page, g, p, v, j, "Pair vote", s, dark);
                     }
-                    page = page.child(section_row("Scores", &r.score.detail(), dark));
+                    page = page.child(section_row("Scores", &r.score.detail("vote"), dark));
                     if r.score.status == "process_mismatch" {
                         page = page.child(prose(
                             "The scores and pair vote used different process references.",
@@ -259,7 +275,7 @@ impl Assessments {
                         }
                     }
                     if let Some(c) = &r.listwise {
-                        page = c.ranking_detail(page, q, &self.rankings, dark);
+                        page = c.ranking_detail(page, q, &self.rankings, "vote", dark);
                     }
                     page = page.child(crate::evals::entry(
                         "Case and source runs",
@@ -477,7 +493,7 @@ mod tests {
         .unwrap();
         assert_eq!(r.score.arm, Some(0));
         assert_eq!(r.score.result(), "unavailable");
-        assert_eq!(r.score.detail(), "Stale");
+        assert_eq!(r.score.detail("vote"), "Stale");
         assert!(r.listwise.is_none());
     }
 
@@ -488,6 +504,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(c.result(), "none");
-        assert_eq!(c.detail(), "Differs from vote");
+        assert_eq!(c.detail("vote"), "Differs from vote");
+        assert_eq!(c.detail("pick"), "Differs from pick");
     }
 }

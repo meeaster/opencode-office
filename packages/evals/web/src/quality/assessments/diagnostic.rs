@@ -181,13 +181,13 @@ impl SnapshotJudge {
             let Some(p) = g.pairs.get(r.pair) else {
                 continue;
             };
-            let (method, title, reason) = match &r.source {
-                Source::Extra { reason } => ("Extra pick", "Extra preference", reason),
+            let (method, title, reference, reason) = match &r.source {
+                Source::Extra { reason } => ("Extra pick", "Extra preference", "pick", reason),
                 Source::Official { vote } => {
                     let Some(v) = p.votes.get(*vote) else {
                         continue;
                     };
-                    ("Reused vote", "Reused official vote", &v.reasons)
+                    ("Reused vote", "Reused official vote", "vote", &v.reasons)
                 }
             };
             let expanded = s.disclosure.preference == Some(index);
@@ -216,7 +216,7 @@ impl SnapshotJudge {
                     .child(review(&g.against, &p.right, &p.case_id, b, dark))
                     .child(prose(reason, dark));
                 if let Some(c) = &r.listwise {
-                    page = c.ranking_detail(page, q, rankings, dark);
+                    page = c.ranking_detail(page, q, rankings, reference, dark);
                 }
             }
         }
