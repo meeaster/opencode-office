@@ -24,7 +24,7 @@ and high effort.
 
 **Audits** shows unrecorded rule changes and unexplained losses of reviews
 or votes above the investigations and their participant costs. The list
-shows the current audit team. Open a date for the team that ran that audit.
+shows the current audit team. A configuration error replaces only the team, leaving the history readable. Open a date for the team that ran that audit.
 The bar divides decided proposals in proportion to the counts below it.
 Votes kept and questions needing evidence are snapshots at completion.
 Tap any proposal for its rationale, trigger, challenge, citations and originators.

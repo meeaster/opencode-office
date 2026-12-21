@@ -323,3 +323,28 @@ test("an overstated claim retains the original percentage and corrected denomina
   expect(output).toContain(summary);
   expect(output).toContain("Evidence (overstated)");
 });
+test("invalid roster leaves audit history readable and identifies the roster", async () => {
+  using f = fixture();
+  f.create("trial");
+  const api = createEvalApi({
+    audits: () => readAudits(f.root),
+    roster: () => currentRoster(f.root),
+    listRuns: () => [],
+    loadRun() {
+      throw Error();
+    },
+    loadAllRuns: () => [],
+  });
+  const valid =
+    'auditors: ["demo/one#high"]\nchecker: "demo/two#low"\nchallenger: "demo/three#low"\n';
+  for (const text of ["auditors: [", valid + "private: extra", valid.replace("three", "one")]) {
+    writeFileSync(join(f.root, "audits/roster.yaml"), text);
+    const res = await api(new Request("http://localhost/api/audits"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      roster: [],
+      rosterError: expect.stringMatching(/roster/i),
+      audits: [{ id: "trial" }],
+    });
+  }
+});

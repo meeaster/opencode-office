@@ -239,9 +239,20 @@ function routes(
     });
   }
   if (path === "/api/audits") {
+    let roster: ReturnType<typeof parseRoster> = [];
+    let rosterError: string | undefined;
+    try {
+      roster = deps.roster?.() ?? [];
+    } catch (cause) {
+      rosterError =
+        cause instanceof Error && cause.message.includes("Challenger must be independent")
+          ? "Invalid audit roster: the challenger must be independent of the auditors."
+          : "Cannot read the audit roster. Check audits/roster.yaml syntax and fields.";
+    }
     return json({
       warning: deps.evidenceWarning?.() ?? "",
-      roster: deps.roster?.() ?? [],
+      roster,
+      rosterError,
       audits: (deps.audits?.() ?? []).map(auditSummary),
     });
   }

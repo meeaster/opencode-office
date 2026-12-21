@@ -11,6 +11,8 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 pub struct Index {
     warning: String,
+    #[serde(rename = "rosterError")]
+    roster_error: Option<String>,
     audits: Vec<Summary>,
     roster: Vec<Member>,
 }
@@ -362,6 +364,9 @@ pub fn list(mut page: El, index: &Index, dark: bool) -> El {
                     .child(summary(a, true, dark)),
             )
             .child(rule(dark))
+    }
+    if let Some(error) = &index.roster_error {
+        return page.child(prose(error, dark));
     }
     roster(page, "Current auditors", &index.roster, dark)
 }
