@@ -75,9 +75,6 @@ export function buildLaunch(office: string, variant: Variant) {
   if (e.kind !== "minimal" || e.mcps.length) {
     throw Error(`${variant.id}: an isolated build needs a minimal environment without MCP servers`);
   }
-  if (provider === "claude-agent" && !/^claude-agent\/claude-[a-z]+-\d/.test(variant.model)) {
-    throw Error(`${variant.id}: name a Claude version, not an alias, for a build`);
-  }
   providerRoute(provider);
   const launch = resolveLaunch(office, variant.model, e);
   const name = variant.model.slice(provider.length + 1).split("#")[0];
@@ -295,7 +292,6 @@ export function buildRunner(office: string, signal?: AbortSignal) {
                       : {}),
                     OPENCODE_DISABLE_AUTOUPDATE: "1",
                     OPENCODE_DISABLE_MODELS_FETCH: "1",
-                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
                   },
                   ["opencode", ...args],
                 );

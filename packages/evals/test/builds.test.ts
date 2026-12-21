@@ -85,6 +85,19 @@ test("only responses that did the build work decide who answered", () => {
   expect(status(["claude-opus-5-60"])).toBe("mismatch");
   expect(status([])).toBe("unknown");
 
+  // An alias accepts any one version of its family and records which it was.
+  const alias = (models: Array<string>) =>
+    answeredBy("claude-agent/opus#medium", models, "claude-transcript");
+  expect(alias(["claude-opus-5-6", "claude-opus-5-6"])).toMatchObject({
+    status: "match",
+    answered: [{ model: "claude-opus-5-6", responses: 2 }],
+  });
+  expect(alias(["claude-opus-5-5", "claude-opus-5-5-20261001"]).status).toBe("match");
+  expect(alias(["claude-opus-5-5", "claude-opus-5-6"]).status).toBe("mixed");
+  expect(alias(["claude-opus-5-6", "claude-sonnet-5-6"]).status).toBe("mixed");
+  expect(alias(["claude-sonnet-5-6"]).status).toBe("mismatch");
+  expect(alias([]).status).toBe("unknown");
+
   // Content blocks repeat a message ID. Local errors and truncated lines name no model.
   const responses = transcriptModels(
     [
@@ -284,7 +297,7 @@ test("the gateway forwards TLS for its provider and nothing else", async () => {
   }
 });
 
-test("a build gets a sign-in it cannot refresh, and literal Claude versions keep effort and price", () => {
+test("a build gets a sign-in it cannot refresh", () => {
   const root = mkdtempSync(join(tmpdir(), "build-login-"));
   try {
     const db = new Database(join(root, "host.db"), { create: true });
@@ -297,15 +310,6 @@ test("a build gets a sign-in it cannot refresh, and literal Claude versions keep
     ]);
     const login = { type: "oauth", access: "fixture-access-1", refresh: "fixture-refresh-1" };
     db.run(insert, ["openai", JSON.stringify({ ...login, expires: Date.now() + hour })]);
-    db.run("CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT)");
-    const price = { input: 2, output: 10, cache: { read: 0.1, write: 2.5 } };
-    const snapshot = [
-      { info: { id: "anthropic" }, models: [{ id: "claude-sonnet-5-5", cost: [price] }] },
-    ];
-    const base = Buffer.from(Bun.gzipSync(JSON.stringify(snapshot))).toString("base64");
-    db.run("INSERT INTO kv VALUES ('models-dev:v9:catalog',?)", [
-      JSON.stringify({ base, digest: "x" }),
-    ]);
     db.close();
     mkdirSync(join(root, "claude"));
     writeFileSync(
@@ -319,14 +323,6 @@ test("a build gets a sign-in it cannot refresh, and literal Claude versions keep
         other: "private",
       }),
     );
-    const variants = ["medium", "extreme"].map((id) => ({ id, settings: { effort: id } }));
-    mkdirSync(join(root, "config"));
-    writeFileSync(
-      join(root, "config/opencode.json"),
-      JSON.stringify({
-        providers: { "claude-agent": { models: { "claude-sonnet-5-5": { variants } } } },
-      }),
-    );
     writeFileSync(join(root, "opencode"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     const result = Bun.spawnSync(
       [process.execPath, join(import.meta.dir, "build-login.fixture.ts"), root],
@@ -335,7 +331,6 @@ test("a build gets a sign-in it cannot refresh, and literal Claude versions keep
           PATH: process.env.PATH,
           HOME: root,
           OPENCODE_DB: join(root, "host.db"),
-          OPENCODE_CONFIG_DIR: join(root, "config"),
           CLAUDE_CONFIG_DIR: join(root, "claude"),
           OFFICE_EVALS_OPENCODE_BIN: join(root, "opencode"),
         },
@@ -349,9 +344,6 @@ test("a build gets a sign-in it cannot refresh, and literal Claude versions keep
       claude: expect.stringContaining("fixture-access-2"),
       openai: expect.stringContaining("fixture-access-1"),
       expired: "The sign-in expires before this build could finish. Refresh it, then retry",
-      alias: expect.stringContaining("name a Claude version"),
-      efforts: [{ id: "medium", settings: { effort: "medium" } }],
-      price: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, tiers: [] },
     });
   } finally {
     rmSync(root, { recursive: true, force: true });

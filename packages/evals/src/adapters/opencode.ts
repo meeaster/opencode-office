@@ -214,26 +214,13 @@ function choices(value: Json, allowed: Array<string>) {
 }
 
 // Model settings, headers and bodies can contain credentials even inside one model.
-function modelDefinition(provider: string, model: Record<string, Json>) {
+function modelDefinition(model: Record<string, Json>) {
   const limit = fields(model.limit);
   const capabilities = fields(model.capabilities);
   const reasoning = fields(capabilities.reasoning);
   const modalities = ["text", "audio", "image", "video", "pdf"];
   const summaries = fields(model.settings).thinkingSummaries;
-  // A literal Claude version missing from the cached model list has no effort levels without these.
-  const efforts =
-    provider === "claude-agent" && Array.isArray(model.variants)
-      ? model.variants.flatMap((v) => {
-          const { id, settings } = fields(v);
-          return typeof id === "string" &&
-            ["low", "medium", "high", "xhigh", "max"].includes(id) &&
-            fields(settings).effort === id
-            ? [{ id, settings: { effort: id } }]
-            : [];
-        })
-      : [];
   return {
-    variants: efforts.length ? efforts : undefined,
     name: label(model.name),
     family: label(model.family),
     modelID: label(model.modelID),
@@ -305,7 +292,7 @@ function customModel(provider: string, model: string) {
           package: packageName(entry.package),
           api: endpoint(entry.api),
           settings: baseURL ? { baseURL } : undefined,
-          models: { [model]: modelDefinition(provider, object(models[model])) },
+          models: { [model]: modelDefinition(object(models[model])) },
         },
       },
     };

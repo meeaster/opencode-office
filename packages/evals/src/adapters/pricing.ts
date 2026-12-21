@@ -66,12 +66,6 @@ function catalog(encoded: string, claude?: string) {
       pricing[`${provider}/${id}`] = { ...prices(base), tiers, context };
     }
   }
-  // Literal versions are priced even when the subscription's model list omits them.
-  for (const [key, price] of Object.entries(pricing)) {
-    if (key.startsWith("anthropic/claude-")) {
-      pricing["claude-agent/" + key.slice("anthropic/".length)] = price;
-    }
-  }
   const aliases = claude ? object(JSON.parse(claude)).models : [];
   if (Array.isArray(aliases)) {
     for (const alias of aliases) {

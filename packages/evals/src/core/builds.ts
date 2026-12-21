@@ -263,10 +263,14 @@ export function buildEnd(outcome: TrialOutcome): BuildRecord["end"] {
   return { status: outcome.status };
 }
 
-// Providers may answer with a dated snapshot of the requested version.
-function sameVersion(requested: string, answered: string) {
-  const suffix = answered.startsWith(requested) ? answered.slice(requested.length) : null;
-  return suffix !== null && /^(?:|-\d{8}|-\d{4}-\d{2}-\d{2})$/.test(suffix);
+// Providers may answer with a dated snapshot of a version.
+const version = (model: string) => model.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "");
+// A Claude alias such as opus asks for whichever version of that family is current.
+function asked(requested: string, answered: string) {
+  const [, provider, name] = /^([^/]+)\/([^#]+)/.exec(requested) ?? [];
+  return provider === "claude-agent" && /^[a-z]+$/.test(name)
+    ? new RegExp(`^claude-${name}-\\d`).test(answered)
+    : answered === version(name);
 }
 export function answeredBy(
   requested: string,
@@ -285,16 +289,17 @@ export function answeredBy(
   if (!answered.length) {
     return { requested, answered, auxiliary, status: "unknown", source: null };
   }
-  const name = requested.slice(requested.indexOf("/") + 1).split("#")[0];
+  const versions = new Set(responses.map(version));
   return {
     requested,
     answered,
     auxiliary,
-    status: answered.every((a) => sameVersion(name, a.model))
-      ? "match"
-      : answered.length > 1
+    status:
+      versions.size > 1
         ? "mixed"
-        : "mismatch",
+        : [...versions].every((v) => asked(requested, v))
+          ? "match"
+          : "mismatch",
     source,
   };
 }

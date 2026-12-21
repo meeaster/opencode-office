@@ -265,8 +265,9 @@ build:
   repository and `EVAL_REPORT` is where the command writes JUnit XML.
 - `tests` is the exact number that must run. Tests skipped by a filter don't
   count, so one file can serve several checks through `bun test -t`.
-- Setups need a `minimal` environment without MCP servers. Name Claude
-  versions literally, such as `claude-agent/claude-sonnet-5-6#medium`.
+- Setups need a `minimal` environment without MCP servers. A Claude alias such
+  as `claude-agent/opus#medium` uses the current version of that family. The
+  build records which version answered.
 
 Each attempt is saved in `runs/<run>/builds/`, its checks in
 `runs/<run>/build-checks/`, and its patch and sessions in `artifacts/`.

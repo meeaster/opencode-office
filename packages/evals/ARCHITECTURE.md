@@ -108,7 +108,8 @@ decides whether a build is eligible for comparison.
 reads the responding model from Claude Code's transcripts, which OpenCode
 keeps only for the main session and its subagents. For other providers a
 [hook](src/adapters/answered.ts) reads it from each response. A different
-version is a mismatch, several are mixed, and no record is unknown. Side
+version is a mismatch, several are mixed, and no record is unknown. An alias
+such as `claude-agent/opus` matches any single version of its family. Side
 requests such as titles are listed apart and never change that status. Claude
 leaves no reliable record of them, so theirs can be null, meaning unrecorded.
 
