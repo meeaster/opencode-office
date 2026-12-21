@@ -18,6 +18,8 @@ import { reportPanels } from "./votes.ts";
 import type { QuestionDetail } from "./questions.ts";
 import { summary } from "./questions.ts";
 import { questionVotes, audit } from "./audit.ts";
+import { auditDevelopment } from "./audit-development.ts";
+import type { DevelopmentBaseline } from "./audit-development.ts";
 import type { RunSnapshot } from "./audit.ts";
 import { id, InputError, unique } from "./parse.ts";
 import { runCosts } from "./costs.ts";
@@ -47,7 +49,7 @@ export interface EvalApiDeps {
   evidenceWarning?: () => string;
   roster?: () => ReturnType<typeof parseRoster>;
   audits?: () => Array<AuditRecord>;
-  baseline?: () => object | null;
+  baseline?: () => DevelopmentBaseline | null;
   hostPaths?: Parameters<typeof publicText>[1];
   filterMetadata?: (value: string) => string;
   evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
@@ -284,12 +286,15 @@ function routes(
     if (runs !== undefined && selected.some((runId) => !known.includes(runId))) {
       return error("Run not found", 404);
     }
-    return json(
-      audit(
-        deps.loadAllRuns(selected, evalId === undefined ? undefined : id(evalId)),
-        questionVotes(deps.questions?.() ?? []),
-      ),
+    const report = audit(
+      deps.loadAllRuns(selected, evalId === undefined ? undefined : id(evalId)),
+      questionVotes(deps.questions?.() ?? []),
     );
+    const development = auditDevelopment(deps.baseline, evalId, runs);
+    return json({
+      ...report,
+      judges: report.judges.map((judge) => ({ ...judge, development: development(judge.model) })),
+    });
   }
   if (path === "/api/models" || path.startsWith("/api/models/")) {
     const role = filter(params, "role"),

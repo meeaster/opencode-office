@@ -411,6 +411,7 @@ export function audit(
     const requests = valid + invalid;
     return {
       requests,
+      valid,
       invalid,
       ...current.stats(model),
       invalidRate: requests ? invalid / requests : null,
