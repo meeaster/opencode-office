@@ -99,6 +99,9 @@ Use editable `executor-apps/<slug>/{package.json,index.ts,...}` under the worksp
 
 ## Evals viewer
 
+To exercise the viewer without a service or subscription, see the
+[offline review fixture](../../packages/evals/fixture/README.md).
+
 `office.evals.web.enable` requires [office.evals.enable](agents.md#module-switches).
 `office up` starts `evals-web`; `office status` shows pending changes. Review
 all held changes before `office up --upgrade`. Keep this loopback service
