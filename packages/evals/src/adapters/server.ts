@@ -209,6 +209,7 @@ function viewerRoot(path: string, privatePaths: Array<string>) {
   }
 }
 export function startEvalServer({
+  report,
   host = "127.0.0.1",
   serveHost = process.env.OFFICE_EVALS_SERVE_HOST,
   port = 8789,
@@ -216,6 +217,7 @@ export function startEvalServer({
   webDir,
   officeDir,
 }: {
+  report?: EvalApiDeps;
   host?: string;
   serveHost?: string;
   port?: number;
@@ -230,13 +232,15 @@ export function startEvalServer({
     throw Error("Expected a loopback host");
   }
   const prefix = normalizeBasePath(basePath);
-  const deps = dependencies(officeDir);
+  const deps = report ?? dependencies(officeDir);
   const root =
     webDir === undefined
       ? undefined
       : viewerRoot(
           webDir,
-          ["references", "audits"].map((folder) => join(officeDir, "evals", folder)),
+          report?.simulation
+            ? [officeDir]
+            : ["references", "audits"].map((folder) => join(officeDir, "evals", folder)),
         );
   if (root) {
     const version = () => {

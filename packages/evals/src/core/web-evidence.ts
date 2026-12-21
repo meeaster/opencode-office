@@ -249,3 +249,32 @@ export function publicQuestion(d: QuestionDetail & { ruleHistory?: Array<unknown
     byJudge: calibration ? undefined : d.byJudge,
   };
 }
+
+// A question's own selection and vote policy apply even when the viewer
+// switches the panel on a run. Never infer membership from a plan or eval ID.
+export function runQuestions(runId: Id, details: ReadonlyArray<QuestionDetail>) {
+  return details.flatMap((d) => {
+    if (visibility({ kind: "question", role: d.role }) !== "ordinary") {
+      return [];
+    }
+    const rows = d.evidence.filter((e) => e.runId === runId);
+    if (!rows.length) {
+      return [];
+    }
+    const pairs =
+      d.quality?.groups.flatMap((g) =>
+        g.pairs.filter((p) => p.left.startsWith(runId + "/") || p.right.startsWith(runId + "/")),
+      ) ?? [];
+    return [
+      {
+        id: d.question.id,
+        title: d.question.title,
+        reviews: rows.length,
+        eligibleGrades: new Set(rows.flatMap((e) => e.voteIds)).size,
+        pairVotes: d.quality
+          ? new Set(pairs.flatMap((p) => p.votes.map((v) => v.voteId))).size
+          : null,
+      },
+    ];
+  });
+}

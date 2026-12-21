@@ -873,7 +873,7 @@ export function evaluateQuestion(
         headline: calibration
           ? `${q.referenceStatus === "draft" ? "Draft key · " : ""}${calibration.paired.length ? `${calibration.paired.length} matched grades` : "No paired grades yet"}`
           : votes
-            ? `${criteria.filter((c) => c.result !== "insufficient").length} of ${criteria.length} targets settled · ${votes} grades`
+            ? `${criteria.filter((c) => c.result !== "insufficient").length} of ${criteria.length} target${criteria.length === 1 ? "" : "s"} settled · ${votes} grade${votes === 1 ? "" : "s"}`
             : `${trials} reviews · no eligible grades yet`,
         missing: !gaps.length
           ? null

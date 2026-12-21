@@ -3,7 +3,14 @@ import type { AuditRecord, parseRoster } from "./audit-record.ts";
 import { filterText } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
-import { publicJob, publicSession, publicRun, publicQuestion, publicText } from "./web-evidence.ts";
+import {
+  publicJob,
+  publicSession,
+  publicRun,
+  runQuestions,
+  publicQuestion,
+  publicText,
+} from "./web-evidence.ts";
 import { modelGrid } from "./profiles.ts";
 import { providerName, modelIdentity } from "./model-name.ts";
 import type { Job, jobHistory } from "./jobs.ts";
@@ -18,6 +25,25 @@ import { scoredRun } from "./report.ts";
 import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
+  simulation?: {
+    task: string;
+    source: string;
+    revision: string;
+    runtime: string;
+    roles: Array<{
+      role: string;
+      model: string;
+      wallMs: number;
+      elapsedMs: number;
+      guide: string | null;
+      usage: { input: number; output: number } | null;
+      sessions: Array<{
+        child: boolean;
+        wallMs: number | null;
+        tools: Array<{ name: string; wallMs: number | null }>;
+      }>;
+    }>;
+  };
   evidenceWarning?: () => string;
   roster?: () => ReturnType<typeof parseRoster>;
   audits?: () => Array<AuditRecord>;
@@ -92,6 +118,15 @@ function filter(params: URLSearchParams, key: string) {
   return values.length ? values[0] : undefined;
 }
 
+function linkedQuestions(runId: Id, deps: EvalApiDeps) {
+  try {
+    return runQuestions(runId, deps.questions?.() ?? []);
+  } catch {
+    // A broken question must not make its source reviews inaccessible.
+    return null;
+  }
+}
+
 function routes(
   path: string,
   params: URLSearchParams,
@@ -123,7 +158,11 @@ function routes(
             })
           : null,
       }));
-    return json({ running: summaryRows(running), recent: summaryRows(recent) });
+    return json({
+      simulated: deps.simulation ? true : undefined,
+      running: summaryRows(running),
+      recent: summaryRows(recent),
+    });
   }
   if (path === "/api/questions") {
     return json((deps.questions?.() ?? []).map(summary));
@@ -191,6 +230,8 @@ function routes(
       runId,
       eval: run.spec.eval,
       summary: runSummary(run),
+      questions: linkedQuestions(runId, deps),
+      simulation: deps.simulation,
       availablePanels,
       selectedPanel: selectedPanel ?? null,
       trials: evidence.trials(report.grades, counted),

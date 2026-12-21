@@ -1,3 +1,4 @@
+import { runQuestions } from "../src/core/web-evidence.ts";
 import { auditCommand, readAudits } from "../src/adapters/audits.ts";
 import { audit } from "./audit.fixture.ts";
 import { fixtureCli } from "./cli.fixture.ts";
@@ -1195,4 +1196,21 @@ test("partial reviewer and judging prices use separate samples and split bundled
   expect(
     evaluateQuestion(q, [{ ...r, grades: [] }], catalog).arms[0].measureRows?.at(-1),
   ).toMatchObject({ n: 0, value: null, unavailable: "No recorded judging price" });
+});
+
+test("reverse links use selected rows, distinguish eligible grades and omit calibration", () => {
+  const q = parseQuestion(raw);
+  const current = run();
+  const unrelated = run("other");
+  const d = evaluateQuestion(q, [current, unrelated], catalog);
+  const stale = evaluateQuestion(
+    { ...q, id: id("ungraded") },
+    [{ ...current, grades: [] }],
+    catalog,
+  );
+  expect(runQuestions(current.runId, [d, stale, { ...d, role: "judge" }])).toEqual([
+    { id: q.id, title: q.title, reviews: 4, eligibleGrades: 4, pairVotes: null },
+    { id: id("ungraded"), title: q.title, reviews: 4, eligibleGrades: 0, pairVotes: null },
+  ]);
+  expect(runQuestions(id("absent"), [d])).toEqual([]);
 });
