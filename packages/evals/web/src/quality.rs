@@ -16,8 +16,13 @@ use rune::{Align, El, col, el, row};
 use rune_theme_opencode as oc;
 use serde::Deserialize;
 
+mod decision;
+pub use decision::Explanation;
+
 #[derive(Default)]
 pub struct Disclosure {
+    why: bool,
+    flag: Option<(String, usize)>,
     pair: Option<String>,
     vote: Option<String>,
     reason: Option<String>,
@@ -367,10 +372,13 @@ impl Quality {
         }
         page
     }
-    pub fn rows(&self, mut page: El, a: &Answer, w: f32, dark: bool) -> El {
+    pub fn rows(&self, mut page: El, a: &Answer, s: &State, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         let mode = a.question.compare.by.as_str();
         let best = mode == "model";
+        if let Some(explanation) = &a.explanation {
+            page = explanation.intro(page, best, &a.verdict.result, s, dark);
+        }
         page = page.child(
             line()
                 .pt(17.)
@@ -425,6 +433,11 @@ impl Quality {
                         .child(note(g.coverage(), dark))
                         .child(confidence(g.confidence.value, dark)),
                 );
+            }
+            if s.disclosure.why
+                && let Some(explanation) = &a.explanation
+            {
+                page = explanation.details(page, g, a, s, dark);
             }
             page = page.child(rule(dark));
         }
@@ -1197,83 +1210,111 @@ pub fn evidence(mut page: El, a: &Answer, path: &str, s: &State, w: f32, dark: b
         .child(rule(dark))
         .child(section_row("Review pairs", &each, dark));
     for p in &g.pairs {
-        let id = p.left.clone();
-        let open = s.disclosure.pair.as_ref() == Some(&id);
-        let name = format!(
-            "{}{}",
-            crate::evals::case_name(&p.case_id),
-            if p.complete { "" } else { " · partial" }
-        );
-        let votes = marks(p.votes.iter().map(|v| v.preferred.as_str()), dark);
-        let mut body = line().gap(6.).child(
-            label(&name, 13.5, 540., c.text_strong)
-                .grow(1.)
-                .shrink()
-                .wrap(),
-        );
-        if p.votes.len() <= 6 {
-            body = body.child(votes);
-        }
-        body = body.child(crate::questions::chevron(open, dark));
-        let mut item = col().w_full().gap(7.).py(14.).child(body);
-        if p.votes.len() > 6 {
-            item = item.child(marks(p.votes.iter().map(|v| v.preferred.as_str()), dark).w_full());
-        }
-        page = page
-            .child(
-                col()
-                    .role("button")
-                    .focusable(true)
-                    .label(format!("{name} · {} votes", p.votes.len()))
-                    .min_h(48.)
-                    .expanded(open)
-                    .w_full()
-                    .child(item)
-                    .on_press(move |s: &mut State| {
-                        s.disclosure.pair = (!open).then(|| id.clone());
-                        s.disclosure.vote = None;
-                        s.disclosure.reason = None;
-                    }),
-            )
-            .child(rule(dark));
-        if open {
-            for (side, key) in [(&g.arm, &p.left), (&g.against, &p.right)] {
-                let label = format!("Read review · {}", side.label);
-                let mut row = line().gap(6.);
-                let caption =
-                    if let Some(tag) = g.side_tag(if key == &p.left { "arm" } else { "against" }) {
-                        row = row.child(tag.button(dark).w(tag.width()));
-                        "Read review"
-                    } else {
-                        &label
-                    };
-                page = page
-                    .child(
-                        row.child(
-                            link(&label, format!("review/{key}")).w(0.).grow(1.).child(
-                                line()
-                                    .h(44.)
-                                    .child(note(caption, dark).shrink().wrap_anywhere())
-                                    .child(arrow(dark)),
-                            ),
-                        ),
-                    )
-                    .child(rule(dark));
-            }
-            for v in &p.votes {
-                if let Some(j) = g.by_judge.iter().find(|j| j.vote_ids.contains(&v.vote_id)) {
-                    page = page.child(j.identity.tag().button(dark));
-                    page = vote(page, g, p, v, j, "Vote", s, dark);
-                }
-            }
-            page = page.child(crate::evals::entry(
-                "Case and source runs",
-                format!("evidence/{}/{}", a.question.id, p.case_id),
-                "",
-                "",
-                dark,
-            ));
-        }
+        page = pair_row(page, a, g, p, "", s, dark);
     }
     page.child(g.key(dark))
+}
+
+fn pair_row(
+    mut page: El,
+    a: &Answer,
+    g: &Matchup,
+    p: &Pair,
+    prefix: &str,
+    s: &State,
+    dark: bool,
+) -> El {
+    let c = &oc::kit(dark).c;
+
+    let id = format!("{}:{}", g.id, p.left);
+    let open = s.disclosure.pair.as_ref() == Some(&id);
+    let name = format!(
+        "{prefix}{}{}",
+        crate::evals::case_name(&p.case_id),
+        if p.complete { "" } else { " · partial" }
+    );
+    let votes = marks(p.votes.iter().map(|v| v.preferred.as_str()), dark);
+    let mut body = line().gap(6.).child(
+        label(&name, 13.5, 540., c.text_strong)
+            .grow(1.)
+            .shrink()
+            .wrap(),
+    );
+    if p.votes.len() <= 6 {
+        body = body.child(votes);
+    }
+    body = body.child(crate::questions::chevron(open, dark));
+    let mut item = col().w_full().gap(7.).py(14.).child(body);
+    if p.votes.len() > 6 {
+        item = item.child(marks(p.votes.iter().map(|v| v.preferred.as_str()), dark).w_full());
+    }
+    page = page
+        .child(
+            col()
+                .role("button")
+                .focusable(true)
+                .label(format!("{name} · {} votes · {}", p.votes.len(), g.title))
+                .min_h(48.)
+                .expanded(open)
+                .w_full()
+                .child(item)
+                .on_press(move |s: &mut State| {
+                    s.disclosure.flag = None;
+                    s.disclosure.pair = (!open).then(|| id.clone());
+                    s.disclosure.vote = None;
+                    s.disclosure.reason = None;
+                }),
+        )
+        .child(rule(dark));
+    if open {
+        page = review_links(page, g, p, dark);
+        for v in &p.votes {
+            if let Some(j) = g.by_judge.iter().find(|j| j.vote_ids.contains(&v.vote_id)) {
+                page = page.child(j.identity.tag().button(dark));
+                page = vote(page, g, p, v, j, "Vote", s, dark);
+            }
+        }
+        page = page.child(crate::evals::entry(
+            "Case and source runs",
+            format!("evidence/{}/{}", a.question.id, p.case_id),
+            "",
+            "",
+            dark,
+        ));
+    }
+    page
+}
+
+fn review_links(mut page: El, g: &Matchup, p: &Pair, dark: bool) -> El {
+    for (side, key) in [(&g.arm, &p.left), (&g.against, &p.right)] {
+        let label = format!("Read review · {}", side.label);
+        let mut row = line().gap(6.);
+        let caption = if let Some(tag) = g.side_tag(if key == &p.left { "arm" } else { "against" })
+        {
+            row = row.child(tag.button(dark).w(tag.width()));
+            "Read review"
+        } else {
+            &label
+        };
+        page = page
+            .child(
+                row.child(
+                    link(
+                        &format!("{label} · {}", crate::evals::case_name(&p.case_id)),
+                        format!("review/{key}"),
+                    )
+                    .w(0.)
+                    .grow(1.)
+                    .child(
+                        line()
+                            .h(44.)
+                            .child(note(caption, dark).shrink().wrap_anywhere())
+                            .child(arrow(dark)),
+                    ),
+                ),
+            )
+            .child(rule(dark));
+    }
+
+    page
 }

@@ -136,6 +136,24 @@ it currently clears both the preference and false-alarm bars. A narrow
 vote lead can still be **no lean**. A final **No** means the challenger
 failed its test. A best model must beat every rival.
 
+On a pairwise report, open **Why too early?**, **Why no winner?** or
+the corresponding result explanation. Read each side's vote share against
+the threshold. A tie in the totals means the two sides received equal
+numbers of votes. The **Tie** count on the bar counts explicit votes for
+neither side. A missing vote contributes to neither count.
+
+Open a reported false alarm for the judge's finding, both reviews and the
+vote. The hypothetical result clears all serious reports against that
+side in that matchup alone. Votes and coverage stay fixed. For the best
+model, winning that matchup can still leave a rival unbeaten or coverage
+short. Open **Split votes** to compare opposing choices on one review pair,
+including choices from different draws.
+
+Complete pairs include extra repetitions. Only repetitions up to each
+case's minimum can fill required slots. A partially judged pair can have
+votes without counting as complete. Missing votes refer to existing pairs,
+including extra pairs.
+
 Tap the vote bar to open a matchup, then **How each judge voted** or
 **The numbers**. Open a judge to inspect votes by case, differences and
 full reasons. Judge pills include effort. Compare efforts under **Models → Judges**.

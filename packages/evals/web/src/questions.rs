@@ -151,10 +151,15 @@ fn symbol(result: &str) -> &'static str {
     }
 }
 pub(super) fn score(v: &Verdict, value: f64, dark: bool) -> El {
+    let icon = if v.status == "No clear winner" {
+        "mixed"
+    } else {
+        symbol(&v.result)
+    };
     let mut out = line()
         .gap(6.)
         .flex_wrap()
-        .child(badge(symbol(&v.result), &v.status, dark).shrink());
+        .child(badge(icon, &v.status, dark).shrink());
     if let Some(lean) = &v.lean {
         out = out.child(
             label(
@@ -433,7 +438,7 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
         if best {
             page = page.child(prose(&a.headline, dark).pt(12.));
         }
-        page = q.rows(page, a, w, dark);
+        page = q.rows(page, a, s, w, dark);
     } else if judge {
         page = page.child(heading(&a.headline, dark));
         for g in &a.comparisons {

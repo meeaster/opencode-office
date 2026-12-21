@@ -172,6 +172,12 @@ Give each vote control an accessible name with the judge's full identity
 and choice. Include the case, setup and repetition in the accessible name
 of each run's review link.
 
+Keep the pairwise explanation next to the vote bars. Name the side and
+matchup when a judge reports a false alarm. Show the effect of clearing
+reports only when the server supplies it. Keep missing votes, equal vote
+totals and explicit ties distinct. Reuse the review and vote controls for
+split preferences.
+
 ### Coverage, cost and uncertainty
 
 - In **All-run audit**, keep response validity, development checks and peer
