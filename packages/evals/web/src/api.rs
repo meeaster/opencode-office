@@ -331,6 +331,7 @@ pub struct PriorCriterion {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
+    pub assessments: Option<crate::quality::Assessments>,
     pub explanation: Option<crate::quality::Explanation>,
     pub rule_history: Vec<PriorRule>,
     pub quality: Option<crate::quality::Quality>,

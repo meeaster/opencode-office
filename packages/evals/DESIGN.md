@@ -178,6 +178,13 @@ reports only when the server supplies it. Keep missing votes, equal vote
 totals and explicit ties distinct. Reuse the review and vote controls for
 split preferences.
 
+Keep **Supporting assessments** separate from the pairwise decision.
+Use the same side marks across methods. Count agreement over matched
+comparisons and show ties and missing work separately. Keep the judge,
+draw, case and both review identities accessible. Preserve the anonymous
+labels when revealing ranked tiers and the judge's reason. Show one
+ranking's time and price together, without summing across pairs.
+
 ### Coverage, cost and uncertainty
 
 - In **All-run audit**, keep response validity, development checks and peer

@@ -439,6 +439,9 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
             page = page.child(prose(&a.headline, dark).pt(12.));
         }
         page = q.rows(page, a, s, w, dark);
+        if let Some(support) = &a.assessments {
+            page = support.view(page, q, &a.question.id, s, dark);
+        }
     } else if judge {
         page = page.child(heading(&a.headline, dark));
         for g in &a.comparisons {

@@ -165,6 +165,7 @@ impl Explanation {
                             judge.identity.tag().full()
                         ))
                         .on_press(move |s: &mut State| {
+                            s.disclosure.assessment = None;
                             s.disclosure.pair = None;
                             s.disclosure.vote = None;
                             s.disclosure.reason = None;
@@ -190,18 +191,29 @@ impl Explanation {
                 ));
             }
         }
-        page = page.child(
-            note(
-                format!(
-                    "Complete pairs: {} · Distinct cases: {}\nCases with {}+ reps: {} (min {})",
-                    r.complete_pairs, r.distinct_cases, p.min_reps, r.completed_cases, p.min_cases
-                ),
-                dark,
-            )
-            .w_full()
-            .wrap()
-            .py(6.),
+        let pairs = if r.complete_pairs == 1 {
+            "pair"
+        } else {
+            "pairs"
+        };
+        let cases = if r.distinct_cases == 1 {
+            "case"
+        } else {
+            "cases"
+        };
+        let mut sample = format!(
+            "{} complete {pairs} · {} {cases}",
+            r.complete_pairs, r.distinct_cases
         );
+        if p.min_reps > 1 {
+            sample.push_str(&format!(
+                "\nCases with {}+ reps: {} (min {})",
+                p.min_reps, r.completed_cases, p.min_cases
+            ));
+        } else if r.distinct_cases != p.min_cases {
+            sample.push_str(&format!(" (min {})", p.min_cases));
+        }
+        page = page.child(note(sample, dark).w_full().wrap().py(6.));
         if r.missing_pairs > 0 {
             let mut gap = format!(
                 "{}/{} pairs count · Still needed: {}",

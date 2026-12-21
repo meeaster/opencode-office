@@ -818,9 +818,14 @@ pub fn reliability(mut page: El, audit: &crate::api::Audit, s: &State, dark: boo
                     ),
             );
         if open {
+            let limitation = if d.draws.is_some() {
+                "Draws can repeat the same example. The number of distinct examples is unknown."
+            } else {
+                &d.limitation
+            };
             page = page
                 .child(label("Development checks", 15., 620., c.text_strong))
-                .child(prose(&d.limitation, dark));
+                .child(prose(limitation, dark));
             for check in &d.checks {
                 let o = &check.counts;
                 let unit = if o.n == 1 { "draw" } else { "draws" };

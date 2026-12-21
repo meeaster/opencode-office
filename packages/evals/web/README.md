@@ -154,6 +154,23 @@ case's minimum can fill required slots. A partially judged pair can have
 votes without counting as complete. Missing votes refer to existing pairs,
 including extra pairs.
 
+Open **Supporting assessments** to compare each pair vote with rubric scores
+and, for a three-model comparison, a ranking of the same reviews. The pairwise
+rule decides the answer. These checks add no cases or confidence.
+
+- **Matched** counts comparable results over eligible pair votes, keeping
+  judge, effort and draw fixed. **Agree** counts identical choices over
+  matched results. Two ties agree. **Ties** counts ties from that supporting
+  method. A dash means unavailable. The counts below a method explain gaps.
+- Under each judge, compare the marks beside **Vote**, **Scores** and
+  **Ranking** with the two sides. Tap the comparison for the original
+  **Pair vote**, scores out of ten and the judge's reasons. Tap a score or
+  ranked review for its saved text. **Case and source runs** opens the case.
+- One ranking can supply three comparisons. Read tiers from the top;
+  reviews in the same tier tied. Candidate letters belong to that blind
+  ranking. Its time and price apply to the whole ranking, even when it
+  appears under more than one pair.
+
 Tap the vote bar to open a matchup, then **How each judge voted** or
 **The numbers**. Open a judge to inspect votes by case, differences and
 full reasons. Judge pills include effort. Compare efforts under **Models → Judges**.

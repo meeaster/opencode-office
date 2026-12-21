@@ -16,11 +16,15 @@ use rune::{Align, El, col, el, row};
 use rune_theme_opencode as oc;
 use serde::Deserialize;
 
+mod assessments;
+pub use assessments::Assessments;
 mod decision;
 pub use decision::Explanation;
 
 #[derive(Default)]
 pub struct Disclosure {
+    support: bool,
+    assessment: Option<String>,
     why: bool,
     flag: Option<(String, usize)>,
     pair: Option<String>,
@@ -972,7 +976,7 @@ fn vote(
             .wrap_anywhere(),
     );
     if let Some(tag) = g.side_tag(&v.preferred) {
-        body = body.child(tag.button(dark));
+        body = body.child(tag.button(dark).max_w(170.));
     } else {
         action = action.child(note(g.name(&v.preferred), dark).shrink().wrap_anywhere());
     }
@@ -1259,6 +1263,7 @@ fn pair_row(
                 .w_full()
                 .child(item)
                 .on_press(move |s: &mut State| {
+                    s.disclosure.assessment = None;
                     s.disclosure.flag = None;
                     s.disclosure.pair = (!open).then(|| id.clone());
                     s.disclosure.vote = None;
