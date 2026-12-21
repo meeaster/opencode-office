@@ -95,7 +95,7 @@ fn measures(judge: bool) -> &'static [&'static str] {
 fn meaning(metric: &str, judge: bool) -> &'static str {
     match (metric, judge) {
         ("Score", _) => "Score / 10",
-        ("Bugs", _) => "Bugs caught",
+        ("Bugs", _) => "Majority finds",
         ("Alarms", false) => "Important alarms / clean",
         ("Key", _) => "Answer-key accuracy",
         ("Alarms", true) => "False alarm agreement",

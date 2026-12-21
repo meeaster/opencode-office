@@ -74,8 +74,6 @@ pub struct Gaps {
 }
 #[derive(Deserialize)]
 pub struct Targets {
-    passed: usize,
-    total: usize,
     grades: usize,
 }
 #[derive(Deserialize)]
@@ -83,6 +81,8 @@ pub struct Target {
     label: String,
     goal: String,
     observed: String,
+    status: String,
+    sample: String,
 }
 
 pub(super) fn line() -> El {
@@ -246,7 +246,7 @@ fn targets(mut page: El, a: &Answer, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     page = page.child(
         line()
-            .child(heading(&format!("{} of {} targets met", t.passed, t.total), dark).shrink())
+            .child(heading("Quality targets", dark).shrink())
             .child(note(format!("{} grades", t.grades), dark).pt(10.)),
     );
     for item in &a.criteria {
@@ -266,7 +266,8 @@ fn targets(mut page: El, a: &Answer, dark: bool) -> El {
                                 .child(label(&target.observed, 14., 500., c.text_strong)),
                         ),
                 )
-                .child(note(format!("Target: {}", target.goal), dark).pb(10.));
+                .child(note(format!("Target: {}", target.goal), dark).pb(4.))
+                .child(prose(&format!("{} · {}", target.status, target.sample), dark).pb(9.));
         } else {
             page = page
                 .child(prose(&item.text, dark))

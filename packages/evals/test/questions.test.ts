@@ -1118,3 +1118,54 @@ test("a case prompt change blocks zero-retirement decisions, backfills and finis
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+function routineSample(cleanOnly: boolean) {
+  const q = parseQuestion(
+    documentFor([threshold, { ...threshold, measure: "defect_recall", op: "gte", value: 0.5 }], {
+      selector: { eval: "demo", cases: "all", variants: ["a"], panel: "p" },
+      measures: ["important_false_alarms", "defect_recall"],
+    }),
+  );
+  const r = run();
+  const other = { id: id("j2"), model: "other/judge" };
+  const panel = { ...catalog.panels[0], judges: [...catalog.panels[0].judges, other] };
+  const extra = run().grades;
+  for (const grade of extra) {
+    grade.judge = other;
+    for (const score of grade.scores)
+      for (const defect of score.defects ?? []) defect.found = false;
+  }
+  return evaluateQuestion(
+    q,
+    [
+      {
+        ...r,
+        grades: [...r.grades, ...extra].filter(
+          (g) => !cleanOnly || g.scores[0].trialKey.startsWith("clean"),
+        ),
+      },
+    ],
+    { ...catalog, panels: [panel] },
+  );
+}
+test("two clean grades on one review cannot supply an overall lean without recall", () => {
+  const d = routineSample(true);
+  expect(d.leaning).toBeNull();
+  expect(summary(d).state).toBe("Too early · no overall lean");
+  expect(d.criteria).toMatchObject([
+    { target: { status: "Provisionally within target", sample: "1 review · 2 grades" } },
+    { target: { status: "Unscored", n: 0 } },
+  ]);
+  expect(d.headline).not.toContain("targets met");
+});
+test("split judges on one of two defects show 25% in both target and numbers", () => {
+  const d = routineSample(false);
+  expect(d.criteria[1]).toMatchObject({ target: { observed: "25%", n: 4 } });
+  expect(d.arms[0].measureRows?.[0]).toMatchObject({
+    label: "Bugs caught",
+    value: 0.25,
+    n: 4,
+    denominator: "defect calls",
+  });
+  expect(d.arms[0].measures?.defectRecall).toBe(0);
+});

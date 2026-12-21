@@ -188,6 +188,13 @@ export function recorded({ task }: Row, score: Score) {
     defects.every((d) => score.defects?.some((t) => t.id === d.id))
   );
 }
+function defectCalls(rows: Array<Row>) {
+  return rows.flatMap((r) =>
+    findingsByJudge(r.votes, (score) =>
+      recorded(r, score) ? (score.defects?.map((d) => Number(d.found)) ?? []) : [],
+    ),
+  );
+}
 function alarmGrades(rows: Array<Row>, important = false) {
   return rows.flatMap((r) =>
     r.task.expect?.kind === "clean"
@@ -234,13 +241,7 @@ function summarize(key: Id, rows: Array<Row>) {
     cases: counts.length,
     reps: counts.length ? Math.min(...counts) : 0,
     score: mean(rows.flatMap((r) => byJudge(r.votes).map((v) => v.score))),
-    defectRecall: mean(
-      rows.flatMap((r) =>
-        findingsByJudge(r.votes, (score) =>
-          recorded(r, score) ? (score.defects?.map((d) => Number(d.found)) ?? []) : [],
-        ),
-      ),
-    ),
+    defectRecall: mean(defectCalls(rows)),
     falseAlarmsPerClean: alarms(rows),
     billing: costs.cost.billing,
     judgeBilling: judgeTotals.cost.billing,
@@ -269,7 +270,12 @@ function measure(rows: Array<Row>, name: Question["measures"][number]) {
       return null;
   }
 }
-function threshold(rule: Extract<Criterion, { kind: "threshold" }>, rows: Array<Row>) {
+function threshold(
+  rule: Extract<Criterion, { kind: "threshold" }>,
+  rows: Array<Row>,
+  result: Result,
+  sufficient: boolean,
+) {
   const recall = rule.measure === "defect_recall";
   const label = recall
     ? "Bugs caught"
@@ -283,7 +289,27 @@ function threshold(rule: Extract<Criterion, { kind: "threshold" }>, rows: Array<
       ? `${Number((100 * v).toFixed(2))}%`
       : `${Number(v.toFixed(4))}${rule.measure.endsWith("alarms") ? " per clean case" : ""}`;
   const value = measure(rows, rule.measure);
+  const sample = (r: Row) =>
+    recall ? defectCalls([r]) : rule.measure === "score" ? byJudge(r.votes) : alarmGrades([r]);
+  const counts = rows.map((r) => sample(r).length).filter(Boolean);
+  const reviews = counts.length;
+  const n = counts.reduce((a, b) => a + b, 0);
+  const unit = recall ? "defect call" : "grade";
+  const status =
+    result === "insufficient"
+      ? "Unscored"
+      : sufficient
+        ? result === "met"
+          ? "Target met"
+          : "Outside target"
+        : result === "met"
+          ? "Provisionally within target"
+          : "Provisionally outside target";
   return {
+    status,
+    reviews,
+    n,
+    sample: `${reviews} review${reviews === 1 ? "" : "s"} · ${n} ${unit}${n === 1 ? "" : "s"}`,
     label,
     goal: `${rule.op === "gte" ? "at least" : "at most"} ${format(rule.value)}`,
     observed: value === null ? "Unscored" : format(value),
@@ -500,12 +526,10 @@ export function evaluateQuestion(
         measures: observed,
         measureRows:
           observed &&
-          measureRows(
-            observed,
-            arm.importantFalseAlarmsPerClean,
-            alarmGrades(items, true).length,
-            false,
-          ),
+          measureRows(observed, arm.importantFalseAlarmsPerClean, alarmGrades(items, true).length, {
+            value: arm.defectRecall,
+            n: defectCalls(items).length,
+          }),
         judgeMetrics: metrics,
         ...arm,
         displayName:
@@ -731,10 +755,13 @@ export function evaluateQuestion(
       const named =
         winner && q.compare.by === "model" ? arms.find((a) => a.key === winner) : undefined;
       const detail = named ? raw.replace(named.key, () => named.displayName) : raw;
+      const enough = sufficient(q, rule, completeGroups, keys);
       const target =
-        rule.kind === "threshold" ? threshold(rule, groups.get(rule.arm) ?? []) : undefined;
+        rule.kind === "threshold"
+          ? threshold(rule, groups.get(rule.arm) ?? [], result, enough)
+          : undefined;
       const item = { id, text, result, detail, confidence: ratings[i], target };
-      if (!sufficient(q, rule, completeGroups, keys)) {
+      if (!enough) {
         if (!gaps.length) {
           gap(`Need ${minCases} matched cases × ${minReps} reps for ${rule.id}.`);
         }
@@ -763,11 +790,28 @@ export function evaluateQuestion(
         : criteria.every((c) => c.result === "not_met")
           ? "not_met"
           : "mixed";
+  const unscored = criteria.some(
+    (c) => c.result === "insufficient" && !("leaning" in c && c.leaning),
+  );
   const directions = new Set(
-    criteria.flatMap((c) => ("leaning" in c && c.leaning ? [c.leaning] : [])),
+    criteria.map((c) =>
+      c.result === "met"
+        ? ("toward_met" as const)
+        : c.result === "not_met"
+          ? ("toward_not_met" as const)
+          : "leaning" in c
+            ? c.leaning
+            : null,
+    ),
   );
   const leaning =
-    directions.size > 1 ? ("mixed" as const) : (directions.values().next().value ?? null);
+    unscored || !criteria.some((c) => c.result === "insufficient")
+      ? null
+      : directions.size > 1
+        ? ("mixed" as const)
+        : (directions.values().next().value ?? null);
+  const incompleteRule =
+    unscored && criteria.some((c) => c.result !== "insufficient" || ("leaning" in c && c.leaning));
   const votes = arms.reduce((n, a) => n + a.eligibleVotes, 0);
   const trials = arms.reduce((n, a) => n + a.n, 0);
   const passed = criteria.filter((c) => c.result === "met").length;
@@ -779,9 +823,11 @@ export function evaluateQuestion(
     .filter(Boolean)
     .join(" · ");
   const ordinaryState =
-    status === "mixed" && calibration
-      ? "Varies by judge"
-      : answer({ result: status === "mixed" ? "not_met" : status, leaning });
+    incompleteRule && status === "insufficient"
+      ? "Too early · no overall lean"
+      : status === "mixed" && calibration
+        ? "Varies by judge"
+        : answer({ result: status === "mixed" ? "not_met" : status, leaning });
   const report = quality
     ? preferenceReport(
         q,
@@ -799,16 +845,18 @@ export function evaluateQuestion(
         verdict: verdict(
           status,
           ordinaryState,
-          leaning === "toward_met"
-            ? "Leaning yes"
-            : leaning === "toward_not_met"
-              ? "Leaning no"
-              : null,
+          incompleteRule
+            ? "No overall lean"
+            : leaning === "toward_met"
+              ? "Leaning yes"
+              : leaning === "toward_not_met"
+                ? "Leaning no"
+                : null,
         ),
         headline: calibration
           ? `${q.referenceStatus === "draft" ? "Draft key · " : ""}${calibration.paired.length ? `${calibration.paired.length} matched grades` : "No paired grades yet"}`
           : votes
-            ? `${passed} of ${criteria.length} targets met · ${votes} grades`
+            ? `${criteria.filter((c) => c.result !== "insufficient").length} of ${criteria.length} targets settled · ${votes} grades`
             : `${trials} reviews · no eligible grades yet`,
         missing: !gaps.length
           ? null
@@ -816,6 +864,10 @@ export function evaluateQuestion(
             ? "More matched grades needed."
             : needs || gaps[0].text,
       };
+  if (quality && incompleteRule && report.verdict.result === "insufficient") {
+    report.state = "Too early · no overall lean";
+    report.verdict = verdict("insufficient", report.state, "No overall lean");
+  }
   return {
     ...report,
     gapCounts:

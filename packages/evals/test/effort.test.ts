@@ -695,7 +695,7 @@ test("blind preference, not cost or score, settles each model with paired confid
     arm: {
       identity: { effort: "high" },
       measureRows: [
-        { label: "Bugs caught" },
+        { label: "Majority recall" },
         { label: "False alarms", n: 5 },
         { unit: "characters" },
         { unit: "ms" },

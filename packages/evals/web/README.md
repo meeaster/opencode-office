@@ -146,8 +146,7 @@ A failed refresh keeps the previous results visible.
 Costs for subscription usage are API-equivalent estimates. Per-review
 costs cover the reviewer alone. Matchups show paired averages; profiles
 use all observed reviews. An
-asterisk marks partial estimates. Bugs caught is the percentage of known
-defects found; false alarms are counted per clean case. A dash means the
+asterisk marks partial estimates. Bugs caught uses the threshold’s judge calls, averaging repeat draws first. Majority recall averages strict-majority results across scored defect reviews. An unscored required target prevents an overall lean. Each target shows its own review and observation counts; false alarms are counted per clean case. A dash means the
 measure was not recorded.
 
 ## Build and serve

@@ -59,19 +59,29 @@ export function measureRows(
   m: ReturnType<typeof measures>,
   alarms: number | null,
   count: number,
-  paired: boolean,
+  ordinary: { value: number | null; n: number } | null,
 ) {
   return [
-    measureRow(
-      "Bugs caught",
-      "percent",
-      "Mean share of known bugs caught by judge majority per scored defect review.",
-      m.defectRecall,
-      m.defectReviews,
-      "defect reviews",
-      "No scored defect reviews",
-    ),
-    paired
+    ordinary
+      ? measureRow(
+          "Bugs caught",
+          "percent",
+          "Share of judge calls finding a known defect. Repeat draws are averaged per judge, review and defect.",
+          ordinary.value,
+          ordinary.n,
+          "defect calls",
+          "No scored defect reviews",
+        )
+      : measureRow(
+          "Majority recall",
+          "percent",
+          "Mean share of known bugs caught by judge majority per scored defect review.",
+          m.defectRecall,
+          m.defectReviews,
+          "defect reviews",
+          "No scored defect reviews",
+        ),
+    !ordinary
       ? measureRow(
           "False alarms",
           "count",
@@ -258,7 +268,7 @@ export function preferenceReport(
         ...metrics,
         alarms: mean,
         judgedPairs: alarms.length,
-        measureRows: measureRows(metrics, mean, alarms.length, true),
+        measureRows: measureRows(metrics, mean, alarms.length, null),
       };
     };
     const arm = side(g.armKey, "left");
