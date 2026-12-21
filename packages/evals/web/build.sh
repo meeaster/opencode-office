@@ -131,6 +131,7 @@ bundle="$stage/dist"
   --out-dir "$bundle" --out-name app "$stage/target/wasm32-unknown-unknown/release/evals_rune.wasm"
 cp "$here/index.html" "$project"/rune/themes/opencode/assets/fonts/*-LICENSE.txt "$bundle/"
 cp "$project/rune/LICENSE" "$bundle/Rune-LICENSE.txt"
+cp "$here/OpenCode-LICENSE.txt" "$bundle/"
 cp "$project/rune/THIRD_PARTY_NOTICES.md" "$bundle/Rune-THIRD-PARTY-NOTICES.txt"
 for crate in "$stage"/cargo/registry/src/*/*; do
   for notice in "$crate"/{LICENSE,LICENCE,COPYING,NOTICE}*; do

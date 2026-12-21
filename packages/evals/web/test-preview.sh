@@ -26,6 +26,7 @@ refuse "outside CI" OFFICE_EVALS_VIEWER_RELEASE=1
 refuse "outside CI" NIX_BUILD_TOP="$tmp"
 
 bash "$here/build.sh" "$tmp/viewer"
+cmp "$here/OpenCode-LICENSE.txt" "$tmp/viewer"/assets/*/OpenCode-LICENSE.txt
 python3 - "$tmp/viewer" <<'PY'
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
