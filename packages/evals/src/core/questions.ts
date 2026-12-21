@@ -818,7 +818,10 @@ export function evaluateQuestion(
       };
   return {
     ...report,
-    gapCounts: { reviews: missingReviews, judgeVotes: gradeCount, cleanConfirmations: unconfirmed },
+    gapCounts:
+      quality || calibration
+        ? undefined
+        : { reviews: missingReviews, judgeVotes: gradeCount, cleanConfirmations: unconfirmed },
     targets: { passed, grades: votes, total: criteria.length },
     pairedGrades: calibration?.paired.length,
     ...effortData(

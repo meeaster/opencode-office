@@ -274,7 +274,9 @@ fn targets(mut page: El, a: &Answer, dark: bool) -> El {
         }
         page = page.child(rule(dark));
     }
-    let g = &a.gap_counts;
+    let Some(g) = &a.gap_counts else {
+        return page;
+    };
     if g.reviews + g.judge_votes + g.clean_confirmations > 0 {
         let mut counts = line().flex_wrap().gap(6.).py(12.);
         for (n, name) in [

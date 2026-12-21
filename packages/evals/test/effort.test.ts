@@ -900,3 +900,9 @@ test("dev and holdout question and model GETs expose only calibration aggregates
     }
   }
 });
+test("missing pair votes never produce zero ordinary gap counts", () => {
+  const { r, records } = pairedSample();
+  const report = evaluateQuestion(q, [{ ...r, pairs: records.slice(1) }], catalog);
+  expect(report.gaps.some((g) => g.kind === "pairVotes" && g.count)).toBe(true);
+  expect(report.gapCounts).toBeUndefined();
+});
