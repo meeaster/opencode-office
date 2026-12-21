@@ -189,56 +189,119 @@ impl Review {
             )
             .child(prose(&self.who.setup(&self.eval), dark).pb(12.))
             .child(rule(dark));
+        // Historical artifacts concatenate text events without recording boundaries.
+        // Restore paragraph spacing before a joined bold lead-in only in the view.
         let mut fence = None;
         for line in self.text.lines() {
             let trimmed = line.trim_start();
             if let Some(marker) = fence {
                 if trimmed.starts_with(marker) {
                     fence = None;
-                    continue;
-                }
-                page = page.child(
-                    label(line, 13., 450., c.text_strong)
-                        .font(TextStyle::new(13., 450.).mono().lh(19.))
-                        .w_full()
-                        .wrap_anywhere()
-                        .py(2.),
-                );
-            } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                fence = Some(if trimmed.starts_with("```") {
-                    "```"
                 } else {
-                    "~~~"
-                });
+                    page = page.child(
+                        label(line, 13., 450., c.text_strong)
+                            .font(TextStyle::new(13., 450.).mono().lh(19.))
+                            .w_full()
+                            .wrap_anywhere()
+                            .py(2.),
+                    );
+                }
+            } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                fence = Some(&trimmed[..3]);
             } else if trimmed.is_empty() {
                 page = page.child(rune::el().h(8.));
-            } else if let Some(title) = trimmed
-                .trim_start_matches('#')
-                .strip_prefix(' ')
-                .filter(|_| trimmed.starts_with('#'))
-            {
-                page = page.child(heading(title, dark));
             } else {
-                let strong = trimmed.starts_with("**") && trimmed.ends_with("**");
-                let content = if strong && trimmed.len() > 4 {
-                    &trimmed[2..trimmed.len() - 2]
-                } else {
-                    line
-                };
-                page = page.child(
-                    label(
-                        content,
-                        15.,
-                        if strong { 620. } else { 440. },
-                        c.text_strong,
-                    )
-                    .font(TextStyle::new(15., if strong { 620. } else { 440. }).lh(22.))
-                    .w_full()
-                    .wrap_anywhere()
-                    .py(4.),
-                );
+                let mut rest = line;
+                while let Some(at) = joined_heading(rest) {
+                    page = page
+                        .child(paragraph(&rest[..at], dark))
+                        .child(rune::el().h(10.));
+                    rest = &rest[at..];
+                }
+                page = page.child(paragraph(rest, dark));
             }
         }
         page.pb(24.)
+    }
+}
+
+fn joined_heading(line: &str) -> Option<usize> {
+    line.match_indices("**").find_map(|(at, _)| {
+        if !line[..at].ends_with(['.', '!', '?']) {
+            return None;
+        }
+        let (lead, _) = line[at + 2..].split_once("**")?;
+        lead.ends_with(':').then_some(at)
+    })
+}
+
+fn paragraph(line: &str, dark: bool) -> El {
+    let trimmed = line.trim_start();
+    let hashes = trimmed.len() - trimmed.trim_start_matches('#').len();
+    let heading = (1..=6).contains(&hashes) && trimmed[hashes..].starts_with(' ');
+    let bullet = ["- ", "* ", "+ "]
+        .into_iter()
+        .find_map(|mark| trimmed.strip_prefix(mark));
+    let body = if heading {
+        &trimmed[hashes + 1..]
+    } else {
+        bullet.unwrap_or(trimmed)
+    };
+    let mut content = if bullet.is_some() {
+        "•  ".to_owned()
+    } else {
+        String::new()
+    };
+    let mut spans = Vec::new();
+    inline(body, &mut content, &mut spans);
+    let style = if heading {
+        TextStyle::new(17., 620.).lh(24.)
+    } else {
+        TextStyle::new(15., 440.).lh(22.)
+    };
+    rune::rich(content, spans)
+        .font(style)
+        .color(oc::kit(dark).c.text_strong)
+        .pt(if heading { 12. } else { 4. })
+        .pb(4.)
+        .pl(((line.len() - trimmed.len()).min(6) * 6) as f32)
+        .w_full()
+        .wrap_anywhere()
+}
+
+fn inline(mut src: &str, content: &mut String, spans: &mut Vec<rune::Span>) {
+    let mut bold = false;
+    while !src.is_empty() {
+        if let Some(rest) = src.strip_prefix("**")
+            && (bold || rest.contains("**"))
+        {
+            bold = !bold;
+            src = rest;
+            continue;
+        }
+        let start = content.len();
+        let code = src.strip_prefix('`').and_then(|rest| rest.split_once('`'));
+        if let Some((literal, rest)) = code {
+            content.push_str(literal);
+            src = rest;
+        } else {
+            let end = src
+                .char_indices()
+                .skip(1)
+                .find(|(_, ch)| matches!(ch, '*' | '`'))
+                .map_or(src.len(), |(i, _)| i);
+            content.push_str(&src[..end]);
+            src = &src[end..];
+        }
+        if (bold || code.is_some()) && start < content.len() {
+            let mut span = rune::Span::new(start, content.len());
+            if bold {
+                span = span.bold();
+            }
+            if code.is_some() {
+                span = span.mono().size(13.);
+            }
+            spans.push(span);
+        }
     }
 }
