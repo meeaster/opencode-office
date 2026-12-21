@@ -1,3 +1,4 @@
+import type { Diagnostic } from "./diagnostic.ts";
 import type { JobSession, jobHistory } from "./jobs.ts";
 import type { QuestionDetail } from "./questions.ts";
 import type { RunSnapshot } from "./audit.ts";
@@ -216,7 +217,9 @@ function publicComparisons(d: QuestionDetail, calibration: boolean) {
   }));
 }
 
-export function publicQuestion(d: QuestionDetail & { ruleHistory?: Array<unknown> }) {
+export function publicQuestion(
+  d: QuestionDetail & { ruleHistory?: Array<unknown>; diagnostic?: Diagnostic },
+) {
   const { id, title, decision, selector, compare } = d.question;
   const calibration = visibility({ kind: "question", role: d.role }) === "aggregate";
   return {
@@ -241,6 +244,7 @@ export function publicQuestion(d: QuestionDetail & { ruleHistory?: Array<unknown
     criteria: d.criteria,
     arms: d.arms,
     quality: d.quality,
+    diagnostic: calibration ? undefined : d.diagnostic,
     assessments: calibration ? undefined : d.assessments,
     explanation:
       calibration || !d.quality ? undefined : explainQuality(d.question, d.quality.groups),

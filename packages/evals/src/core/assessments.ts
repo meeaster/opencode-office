@@ -53,6 +53,42 @@ function projectRanking(record: Ranking, positions: Map<string, Position>) {
   };
 }
 
+export function rankingProjection(groups: Groups) {
+  const positions = new Map<string, Position>();
+  groups.forEach((g, group) =>
+    g.pairs.forEach((p, pair) => {
+      positions.set(p.left, { group, pair, side: "arm" });
+      positions.set(p.right, { group, pair, side: "against" });
+    }),
+  );
+  const rankings = new Map<string, { record: Ranking; index: number }>();
+  function relation(
+    record: Ranking,
+    p: { left: string; right: string },
+    preferred: Ballot["preferred"],
+  ) {
+    const place = (key: string) =>
+      record.result.tiers.findIndex((tier) => tier.some((label) => record.unblind[label] === key));
+    const left = place(p.left),
+      right = place(p.right);
+    if (left < 0 || right < 0 || !Object.values(record.unblind).every((k) => positions.has(k))) {
+      return;
+    }
+    const saved = rankings.get(record.requestId);
+    if (saved && saved.record !== record) {
+      return;
+    }
+    const ranking = saved?.index ?? rankings.size;
+    rankings.set(record.requestId, { record, index: ranking });
+    // Earlier tiers rank higher. A shared place is a tie, including at the bottom.
+    return { ranking, ...compare(right, left, preferred) };
+  }
+  return {
+    compare: relation,
+    project: () => [...rankings.values()].map(({ record }) => projectRanking(record, positions)),
+  };
+}
+
 export function supportingAssessments(
   q: Question,
   groups: Groups,
@@ -68,17 +104,14 @@ export function supportingAssessments(
   const pairReference = sha256((q.quality && catalog.references?.get(q.quality.panel)) ?? "");
   const reviews = new Map(rows.map((row) => [link(row), row]));
   const history = new Map(runs.map((run) => [run.runId, run]));
-  const positions = new Map<string, Position>();
+  const projection = rankingProjection(groups);
   const ballots = groups.flatMap((g, group) =>
     g.pairs.flatMap((p, pair) => {
-      positions.set(p.left, { group, pair, side: "arm" });
-      positions.set(p.right, { group, pair, side: "against" });
       return p.votes.map((v, vote) => ({ group, pair, vote, p, v }));
     }),
   );
   const byId = Map.groupBy(ballots, ({ v }) => v.voteId);
   const scores = new Map<Vote, number>();
-  const rankings = new Map<string, { record: Ranking; index: number }>();
 
   function scoreSide(key: string, ballot: Ballot, selected?: Vote) {
     const row = reviews.get(key);
@@ -147,24 +180,7 @@ export function supportingAssessments(
       if (match?.status !== "completed") {
         return { status: match?.status ?? "corrupt" };
       }
-      const record = match.ranking;
-      const place = (key: string) =>
-        record.result.tiers.findIndex((tier) =>
-          tier.some((label) => record.unblind[label] === key),
-        );
-      const left = place(p.left),
-        right = place(p.right);
-      if (left < 0 || right < 0 || !Object.values(record.unblind).every((k) => positions.has(k))) {
-        return { status: "corrupt" };
-      }
-      const saved = rankings.get(record.requestId);
-      if (saved && saved.record !== record) {
-        return { status: "corrupt" };
-      }
-      const ranking = saved?.index ?? rankings.size;
-      rankings.set(record.requestId, { record, index: ranking });
-      // Earlier tiers rank higher. A shared place is a tie, including at the bottom.
-      return { ranking, ...compare(right, left, v.preferred) };
+      return projection.compare(match.ranking, p, v.preferred) ?? { status: "corrupt" };
     }
     return { ...base, score: scoreComparison(), listwise: rankingComparison() };
   }
@@ -183,6 +199,6 @@ export function supportingAssessments(
     ...counts(judges.flatMap((j) => j.relations)),
     judges,
     scores: [...scores.keys()].map(({ score }) => ({ value: score.score, reason: score.reason })),
-    rankings: [...rankings.values()].map(({ record }) => projectRanking(record, positions)),
+    rankings: projection.project(),
   };
 }

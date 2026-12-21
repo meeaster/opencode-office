@@ -15,7 +15,6 @@ import { modelGrid } from "./profiles.ts";
 import { providerName, modelIdentity } from "./model-name.ts";
 import type { Job, jobHistory } from "./jobs.ts";
 import { reportPanels } from "./votes.ts";
-import type { QuestionDetail } from "./questions.ts";
 import { summary } from "./questions.ts";
 import { questionVotes, audit } from "./audit.ts";
 import { auditDevelopment } from "./audit-development.ts";
@@ -57,7 +56,7 @@ export interface EvalApiDeps {
   room?: () => Promise<Room>;
   job?: (key: Id) => Job | undefined;
   jobs?: () => ReturnType<typeof jobHistory>;
-  questions?: (target?: Id) => Array<QuestionDetail & { ruleHistory?: Array<unknown> }>;
+  questions?: (target?: Id) => Array<Parameters<typeof publicQuestion>[0]>;
   version?: () => string | undefined;
   events?: () => Response;
   listRuns(): ReadonlyArray<Id>;

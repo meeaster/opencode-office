@@ -1,3 +1,4 @@
+import type { DiagnosticReader } from "./diagnostic.ts";
 import { processReference } from "./paths.ts";
 import { pinCase } from "./workspace.ts";
 import type { Question } from "../core/question-schema.ts";
@@ -137,7 +138,12 @@ export type QuestionCache = Map<
   Id,
   { fingerprint: string; detail: ReturnType<typeof evaluateQuestion> }
 >;
-export function questionDetails(root: string, target?: Id, cache?: QuestionCache) {
+export function questionDetails(
+  root: string,
+  target?: Id,
+  cache?: QuestionCache,
+  diagnostic?: DiagnosticReader,
+) {
   const selected = questions(root, target);
   if (!selected.length) {
     return [];
@@ -154,7 +160,11 @@ export function questionDetails(root: string, target?: Id, cache?: QuestionCache
       const detail =
         prior?.fingerprint === fingerprint ? prior.detail : evaluateQuestion(q, runs, catalog);
       cache?.set(q.id, { fingerprint, detail });
-      return { ...detail, ruleHistory: ruleHistory(root, q.id) };
+      return {
+        ...detail,
+        ruleHistory: ruleHistory(root, q.id),
+        diagnostic: target ? diagnostic?.(detail, catalog, runs) : undefined,
+      };
     }),
   );
 }

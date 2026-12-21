@@ -103,9 +103,14 @@ A judge's report of a meaningful or critical false alarm can block a win in
 that matchup even when the vote share clears the threshold. The explanation
 identifies unmet conditions and points back to the work.
 
-Supporting assessments help investigate a decision. Agreement on the same
-reviews adds no independent cases. A judge can be consistent and still be
-wrong. An audit examines the reliability of these answers. Reference checks use
+Supporting assessments help investigate a decision. A **diagnostic assessment**
+records an additional judgment of the same saved work. The judge can share
+a model family with a reviewer. The question's rule determines which votes
+count. Showing an excluded judgment leaves that rule unchanged. Comparing
+a ranking with an existing vote adds no new vote or independent case.
+
+Agreement on the same reviews adds no independent cases. A judge can be
+consistent and still be wrong. An audit examines the reliability of these answers. Reference checks use
 examples with verified labels to assess judges. They do not add ordinary
 review trials to a question.
 

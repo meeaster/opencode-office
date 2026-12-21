@@ -585,6 +585,42 @@ Only score, recall and false-alarm measures can be threshold or comparison
 criteria. Price, elapsed time and usage are context. Incomplete pricing is
 flagged on the arm and cannot veto quality. Request budgets still apply.
 
+#### Show an existing diagnostic snapshot
+
+For a private preview of a three-model preference question with all three
+matchups, supply one trusted, isolated office to the viewer process. Its
+`evals/` must contain the original cross-family question, a second question
+with `judgePolicy: all`, the same panels, setups, cases and saved reviews,
+and the additional judgments. Only the second question's ID, title,
+decision text and body may otherwise differ. Keep this office outside the
+viewer assets and the live evidence library. Grant the preview account
+read access only. Keep the report behind authenticated access: reasons
+can contain sensitive text even after filtering.
+
+For example, add this environment setting to the existing preview command,
+keeping its usual office, loopback port, base path and viewer directory:
+
+```sh
+OFFICE_EVALS_DIAGNOSTIC='{"officeDir":"/srv/private/snapshot","question":"best","diagnostic":"extra"}' \
+  office-eval serve --web-dir /srv/viewer
+```
+
+Open the original question and expand **Supporting assessments**. On
+`GET /api/questions/best`, check `diagnostic.status` for `ready`.
+`asOf` is the latest displayed additional judgment in epoch milliseconds.
+`extra` counts excluded pair preferences; `reused` counts existing votes
+shown to compare with a ranking. Read `agreed / matched` over pair comparisons,
+including shared places. A missing match contributes nothing. Agreement
+cannot establish correctness, and shared family alone cannot establish bias.
+
+Without a valid mapping the section is absent. Missing or incompatible
+snapshots give `unavailable` on the mapped preference question. Check both
+question files and the selected work against the live office. The process
+reads the snapshot once and checks the live work on each detail request.
+Restart the preview with a replacement snapshot to refresh it or without
+the variable to remove it. Reload the page after restarting. This setting
+does not run judges, write evidence or change any decision or cost.
+
 ## Subscription room
 
 `office-eval room` and `GET /api/room` return the same JSON. Refresh on

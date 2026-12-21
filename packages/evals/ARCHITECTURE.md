@@ -165,6 +165,26 @@ places yield relative positions within the group. Each ranking contributes
 one record for cost and time even when three pair relations refer to it.
 Neither method contributes to the pair tally, coverage or resampling.
 
+### Diagnostic snapshot
+
+The [HTTP adapter](src/adapters/diagnostic.ts) can load a trusted, isolated
+office once at startup. It reads two question definitions, their catalog and
+ordinary run records for the selected experiment. Only the configured
+question detail requests a [diagnostic comparison](src/core/diagnostic.ts).
+It runs after the ordinary question cache lookup, using the same current
+inputs as the report. No diagnostic records enter the cache or run library.
+
+The snapshot's original question must match the live one. Its second
+question can change the ID, title, decision text and body and must switch
+from cross-family to all judges. The comparison checks panels and process
+references, the selected trials, case revisions, grading keys, reviewer
+setups and artifact digests. It uses ordinary ballot eligibility and listwise
+matching on the same judge, agent and draw. Ambiguous votes or an incompatible
+snapshot make the comparison unavailable. A reused vote must match its live
+record, and appears only alongside a ranking excluded from the result.
+The projection shares the ordinary ranking and tie logic and links to the
+live review indexes. It never evaluates the second question's conclusion.
+
 ## Reports and viewer
 
 Run reports show individual work and panel scores. The [Used by links](src/core/web-evidence.ts)

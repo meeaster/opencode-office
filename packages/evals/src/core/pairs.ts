@@ -244,7 +244,7 @@ export function comparisonPlan(
     unblind: mapping,
   };
 }
-export function pairVotes(
+export function eligiblePairVotes(
   pair: Pair,
   judges: ReadonlyArray<Judge>,
   panel: GradePlan["panel"],
@@ -252,7 +252,7 @@ export function pairVotes(
   history: ReadonlyArray<PairRecord>,
 ) {
   const keys = new Set([link(pair.left), link(pair.right)]);
-  const votes = history
+  return history
     .filter((r) => r.status === "completed")
     .filter((record) => {
       if (!keys.has(record.unblind.A) || !keys.has(record.unblind.B)) {
@@ -263,7 +263,9 @@ export function pairVotes(
         return !exclusion(record, plan) && pairKey(record) === pairKey(plan);
       });
     });
-  return latestVotes(votes, (v) => v);
+}
+export function pairVotes(...args: Parameters<typeof eligiblePairVotes>) {
+  return latestVotes(eligiblePairVotes(...args), (v) => v);
 }
 export function comparisonPrompt(
   pair: Pair,
