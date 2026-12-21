@@ -161,6 +161,12 @@ separately and never draw a missing vote as a tie.
 
 - Name the selected setups and give distinct cases and repetitions separately.
   Extra repetitions on one case cannot replace another case.
+- Pair a coverage bar with a counted unit and the actual case count. Cap
+  progress at the minimum; never cap represented or complete case counts.
+  Tap the bar for the minimum and gaps. Keep these out of the rule disclosure.
+- Use setup headers once across score, time and cost. Share a single key
+  for missing prices and keep each measure's sample and definition one
+  drill-down away.
 - Distinguish the next increment from everything still needed to settle.
   Show a target's own sample when other targets use different evidence.
 - Separate workflow and judging cost and time. Label estimates, partial

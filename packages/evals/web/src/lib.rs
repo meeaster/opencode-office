@@ -42,6 +42,7 @@ struct State {
     info: bool,
     gaps: bool,
     criteria: bool,
+    coverage: bool,
     disclosure: quality::Disclosure,
     group: Option<usize>,
     saved_role: Option<usize>,
@@ -113,6 +114,7 @@ impl State {
             self.info = false;
             self.gaps = false;
             self.criteria = false;
+            self.coverage = false;
             self.group = None;
             self.saved_role = None;
             self.disclosure = Default::default();
@@ -763,6 +765,7 @@ pub fn start() {
         info: false,
         gaps: false,
         criteria: false,
+        coverage: false,
         disclosure: Default::default(),
         group: None,
         saved_role: None,

@@ -125,8 +125,8 @@ function metrics(cost: number) {
     {},
   );
 }
-function run(runId = "r", swap = false, unstructured = false): RunSnapshot {
-  const trials = spec.cases.flatMap((c) =>
+function run(runId = "r", swap = false, unstructured = false, cases = spec.cases): RunSnapshot {
+  const trials = cases.flatMap((c) =>
     spec.variants.map((v) =>
       parseTrial({
         createdAt: 1,
@@ -143,7 +143,7 @@ function run(runId = "r", swap = false, unstructured = false): RunSnapshot {
       }),
     ),
   );
-  const grades = spec.cases.map((task) =>
+  const grades = cases.map((task) =>
     parseGrade({
       createdAt: 1,
       status: "completed",
@@ -197,7 +197,7 @@ function run(runId = "r", swap = false, unstructured = false): RunSnapshot {
       }),
     }),
   );
-  return { spec, trials, grades, checks: [], runId: id(runId) };
+  return { spec: { ...spec, cases }, trials, grades, checks: [], runId: id(runId) };
 }
 test("question front matter, axes, expectations and closed criterion schema reject ambiguous inputs", () => {
   expect(parseQuestion(raw)).toMatchObject({ body: "Background" });
@@ -552,26 +552,47 @@ test("coverage separates the current case from the minimum and counts only grade
   const detail = (runs: Array<RunSnapshot>) =>
     evaluateQuestion(question, runs, { ...catalog, cases });
   const d = detail([first]);
-  expect(d.targets.coverage).toBe(
-    [
-      "Setup: a only",
-      "Minimum: 8 distinct cases × 2 repetitions",
-      "1 case represented · 0 complete",
-      "1/16 graded reviews · 15 remaining",
-    ].join("\n"),
-  );
-  expect(d.missing).toBe(
-    "On current cases: 1 review needed.\nAdd 7 distinct cases to reach the minimum.",
-  );
+  expect(d.targets.coverage).toEqual({
+    scope: "Selected: a",
+    minimum: "Minimum: 8 distinct cases × 2 repetitions",
+    rows: [
+      {
+        summary: "1/16 graded reviews · 1 case",
+        fraction: 1 / 16,
+        detail: "0 cases complete · 15 graded reviews left",
+      },
+    ],
+  });
+  expect(d.missing).toBe("On current cases: 1 review needed.\nAdd 7 distinct cases.");
   const ungraded = detail([{ ...first, grades: [] }]);
-  expect(ungraded.targets.coverage).toContain("0/16 graded reviews");
+  expect(ungraded.targets.coverage?.rows[0].summary).toContain("0/16 graded reviews");
   expect(ungraded.missing).toContain("1 review · 1 judge vote needed.");
   const repeated = detail([first, sample("second"), sample("third")]);
-  expect(repeated.targets.coverage).toContain(
-    "1 case represented · 1 complete\n2/16 graded reviews",
-  );
+  expect(repeated.targets.coverage?.rows[0]).toMatchObject({
+    fraction: 2 / 16,
+    detail: "1 case complete · 14 graded reviews left",
+  });
   expect(repeated.status).toBe("insufficient");
-  expect(repeated.missing).toBe("Add 7 distinct cases to reach the minimum.");
+  expect(repeated.missing).toBe("Add 7 distinct cases.");
+  const ten = Array.from({ length: 10 }, (_, i) => ({ ...cases[0], id: id("clean-" + i) }));
+  const extra = evaluateQuestion(
+    question,
+    ["one", "two"].map((name) => run(name, false, false, ten)),
+    { ...catalog, cases: ten },
+  );
+  expect(extra.targets.coverage?.rows[0]).toEqual({
+    summary: "16/16 graded reviews · 10 cases",
+    fraction: 1,
+    detail: "10 cases complete · 0 graded reviews left",
+  });
+});
+
+test("score comparisons show the directional goal only with both scored setups", () => {
+  const question = parseQuestion(documentFor([{ ...compare, margin: 0.5 }]));
+  const result = evaluateQuestion(question, [run()], catalog);
+  expect(result.targets.scoreGoal).toBe("Score goal: new > none + 0.5");
+  expect(evaluateQuestion(question, [], catalog).targets.scoreGoal).toBeUndefined();
+  expect(evaluateQuestion(parseQuestion(raw), [run()], catalog).targets.scoreGoal).toBeUndefined();
 });
 
 test("criteria require paired case and rep minima before reporting a verdict", () => {
@@ -582,15 +603,21 @@ test("criteria require paired case and rep minima before reporting a verdict", (
   const early = evaluateQuestion(two, [first], catalog);
   expect(early.status).toBe("insufficient");
   expect(early.criteria[1]).toMatchObject({ result: "insufficient", leaning: "toward_met" });
-  expect(early.criteria[1].detail).toContain("8.000 vs 7.500");
+  expect(early.criteria[1].detail).toContain("new 8.000 vs none 7.500");
   const unbalanced = {
     ...second,
     trials: second.trials.filter((t) => t.caseId === "bug" || t.variantId === "a"),
   };
   const uneven = evaluateQuestion(two, [first, unbalanced], catalog);
   expect(uneven.criteria[1].result).toBe("insufficient");
-  expect(uneven.targets.coverage).toContain("Setups: a, b");
-  expect(uneven.targets.coverage).toContain("3/4 matched repetitions · 1 remaining");
+  expect(
+    uneven.targets.coverage?.rows.some(
+      (r) =>
+        r.summary.includes("3/4 matched reps") &&
+        r.fraction === 0.75 &&
+        r.detail.includes("1 matched rep left"),
+    ),
+  ).toBe(true);
   expect(evaluateQuestion(two, [first, second], catalog).criteria[1].result).toBe("met");
   const more = { ...q, settle: { ...q.settle, minCases: 3 } };
   expect(evaluateQuestion(more, [second], catalog).criteria[0]).toMatchObject({
@@ -1027,7 +1054,7 @@ test("routine review quality survives partial and expensive pricing", () => {
   expect(d.status).toBe("met");
   expect(d.arms[0]).toMatchObject({ partial: true, costPerTrial: 10, usageWindowShare: null });
   expect(d.criteria[1]).toMatchObject({
-    target: { label: "Bugs caught", goal: "at least 50%", observed: "50%" },
+    target: { label: "Bugs caught", goal: "at least 50%", shortGoal: "Goal ≥50%", observed: "50%" },
   });
   const early = evaluateQuestion(q, [{ ...r, grades: [] }], catalog);
   expect(early.gapCounts).toEqual({ reviews: 0, judgeVotes: 2, cleanConfirmations: 0 });

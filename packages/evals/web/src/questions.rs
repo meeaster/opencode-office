@@ -4,7 +4,7 @@ use crate::{
     audits::{badge, chip, mark},
     button, label, link, rule, run_link, title,
 };
-use rune::{El, col, row};
+use rune::{El, col, el, row};
 use rune_theme_opencode as oc;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -66,14 +66,29 @@ pub struct Verdict {
     pub lean: Option<String>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Targets {
-    grades: usize,
-    coverage: Option<String>,
+    sample: String,
+    coverage: Option<Coverage>,
+    pub score_goal: Option<String>,
 }
 #[derive(Deserialize)]
+struct Coverage {
+    scope: Option<String>,
+    minimum: String,
+    rows: Vec<Progress>,
+}
+#[derive(Deserialize)]
+struct Progress {
+    summary: String,
+    fraction: f32,
+    detail: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Target {
     label: String,
-    goal: String,
+    short_goal: String,
     observed: String,
     status: String,
     reviews: usize,
@@ -236,59 +251,108 @@ pub(super) fn toggle(text: &str, open: bool, dark: bool) -> El {
             .child(chevron(open, dark)),
     )
 }
-fn targets(mut page: El, a: &Answer, dark: bool) -> El {
-    let t = &a.targets;
+fn targets(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
     let c = &oc::kit(dark).c;
-    page = page.child(
-        line()
-            .child(heading("Quality targets", dark).shrink())
-            .child(
-                note(
-                    format!("{} grade{}", t.grades, if t.grades == 1 { "" } else { "s" }),
-                    dark,
-                )
-                .pt(10.),
-            ),
-    );
-    for item in &a.criteria {
-        if let Some(target) = &item.target {
-            page = page
+    let t = &a.targets;
+    if let Some(goal) = &t.score_goal {
+        page = page.child(
+            line()
+                .pt(14.)
+                .gap(8.)
                 .child(
-                    line()
-                        .gap(4.)
-                        .py(11.)
-                        .flex_wrap()
-                        .child(label(&target.label, 14., 590., c.text_strong))
-                        .child(
-                            row()
-                                .center_y()
-                                .gap(5.)
-                                .child(mark(symbol(&item.result), dark))
-                                .child(label(&target.observed, 14., 500., c.text_strong)),
-                        ),
+                    label(goal, 15., 590., c.text_strong)
+                        .grow(1.)
+                        .shrink()
+                        .wrap_anywhere(),
                 )
-                .child(note(format!("Target: {}", target.goal), dark).pb(4.))
-                .child(note(&target.sample, dark).pb(6.));
-            if target.reviews > 0 {
-                page = page.child(prose(&target.status, dark).pb(8.));
+                .child(note(&t.sample, dark)),
+        );
+    } else {
+        for item in &a.criteria {
+            if let Some(target) = &item.target {
+                let mut actual = row().center_y().gap(5.);
+                if a.criteria.len() > 1 {
+                    actual = actual.child(mark(symbol(&item.result), dark));
+                }
+                page = page
+                    .child(
+                        line()
+                            .pt(14.)
+                            .gap(6.)
+                            .flex_wrap()
+                            .child(label(&target.label, 15., 590., c.text_strong))
+                            .child(actual.child(label(&target.observed, 19., 650., c.text_strong)))
+                            .child(note(&target.short_goal, dark)),
+                    )
+                    .child(note(&target.sample, dark).pt(3.).wrap());
+            } else {
+                page = page
+                    .child(prose(&item.text, dark).pt(12.))
+                    .child(prose(item.detail.as_deref().unwrap_or("Unscored"), dark));
             }
-        } else {
-            page = page
-                .child(prose(&item.text, dark))
-                .child(prose(item.detail.as_deref().unwrap_or("Unscored"), dark));
         }
-        page = page.child(rule(dark));
+        if a.criteria.len() != 1 || a.criteria[0].target.is_none() {
+            page = page.child(note(&t.sample, dark));
+        }
     }
     if let Some(coverage) = &t.coverage {
-        page = page
-            .child(heading("Coverage", dark))
-            .child(prose(coverage, dark));
+        if let Some(scope) = &coverage.scope {
+            page = page.child(prose(scope, dark));
+        }
+        let mut body = col().w_full().gap(5.);
+        let mut accessible = String::from("Coverage");
+        for (index, item) in coverage.rows.iter().enumerate() {
+            accessible.push_str(&format!(", {}", item.summary));
+            body = body
+                .child(
+                    line()
+                        .gap(7.)
+                        .child(if index == 0 {
+                            label("Coverage", 13., 600., c.text_strong)
+                        } else {
+                            el()
+                        })
+                        .child(
+                            label(&item.summary, 13., 490., c.text_base)
+                                .grow(1.)
+                                .shrink()
+                                .wrap_anywhere(),
+                        )
+                        .child(chevron(s.coverage, dark)),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .h(5.)
+                        .radius(3.)
+                        .fill(c.border_weak)
+                        .child(el().h(5.).radius(3.).w(w * item.fraction).fill(c.info.fg)),
+                );
+        }
+        page = page.child(
+            el().role("button")
+                .focusable(true)
+                .label(accessible)
+                .expanded(s.coverage)
+                .w_full()
+                .pt(15.)
+                .pb(10.)
+                .child(body)
+                .on_press(|s: &mut State| s.coverage = !s.coverage),
+        );
+        if s.coverage {
+            page = page.child(prose(&coverage.minimum, dark));
+            for item in &coverage.rows {
+                page = page.child(prose(&item.detail, dark));
+            }
+            if let Some(m) = &a.missing {
+                page = page.child(prose(m, dark));
+            }
+        }
     }
-    if let Some(missing) = &a.missing {
-        page = page.child(prose(missing, dark));
-    }
-    page.child(rule(dark))
+    page
 }
+
 pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
     let c = &oc::kit(dark).c;
     let judge = a.question.compare.by == "judge";
@@ -358,23 +422,10 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
             page = page.child(prose(m, dark));
         }
     } else {
-        page = targets(page, a, dark);
+        page = targets(page, a, dark, s, w);
     }
     if a.quality.is_none() && !judge {
-        page = page.child(heading("Per review", dark));
-        for arm in &a.arms {
-            let name = match arm.models.as_slice() {
-                [m] if a.question.compare.by == "skill" => {
-                    &format!("{} · {}", m.display_name, arm.display_name)
-                }
-                [m] => &m.display_name,
-                _ => &arm.display_name,
-            };
-            page = page.child(chip(name, dark));
-            if let Some(rows) = &arm.measure_rows {
-                page = crate::quality::expenses(page, rows, dark);
-            }
-        }
+        page = crate::quality::expenses(page, a, s, w, dark);
     } else if best {
         let billing = cost_label(a.arms.iter().map(|arm| arm.billing));
         let partial = if a.arms.iter().any(|arm| arm.partial) {
@@ -419,12 +470,31 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
         page = page.child(prose(&a.question.decision, dark));
         if let Some(q) = &a.quality {
             page = q.requirements(page, dark);
-        }
-        if let Some(coverage) = &a.targets.coverage {
-            page = page.child(prose(coverage, dark));
-        }
-        if let Some(m) = &a.missing {
-            page = page.child(prose(m, dark));
+            if let Some(m) = &a.missing {
+                page = page.child(prose(m, dark));
+            }
+        } else if !judge {
+            for item in &a.criteria {
+                if (a.targets.score_goal.is_some() || item.target.is_some())
+                    && item.text != a.question.decision
+                {
+                    page = page.child(prose(&item.text, dark));
+                }
+                if a.targets.score_goal.is_some() {
+                    if let Some(detail) = &item.detail {
+                        page = page.child(prose(detail, dark));
+                    }
+                }
+                if let Some(target) = &item.target {
+                    if a.criteria.len() == 1 {
+                        page = page.child(note(&a.targets.sample, dark));
+                    }
+                    if target.reviews > 0 {
+                        page = page
+                            .child(prose(&format!("{}: {}", target.label, target.status), dark));
+                    }
+                }
+            }
         }
         for prior in &a.rule_history {
             let date = prior.at.split('T').next().unwrap_or(&prior.at);

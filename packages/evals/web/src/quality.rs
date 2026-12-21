@@ -525,33 +525,107 @@ impl Measure {
         }
     }
 }
-pub fn expenses(mut page: El, rows: &[Measure], dark: bool) -> El {
-    let c = &oc::kit(dark).c;
-    for m in rows
+pub fn expenses(mut page: El, a: &Answer, s: &State, w: f32, dark: bool) -> El {
+    let arms: Vec<_> = a
+        .arms
         .iter()
-        .filter(|m| matches!(m.unit.as_str(), "USD" | "ms"))
+        .filter_map(|arm| arm.measure_rows.as_ref().map(|rows| (arm, rows)))
+        .collect();
+    let Some((first, rows)) = arms.first() else {
+        return page;
+    };
+    let common = match first.models.as_slice() {
+        [m] if a.question.compare.by != "model" && arms.iter().all(|(arm,_)| matches!(arm.models.as_slice(), [other] if other.display_name == m.display_name)) => Some(&m.display_name),
+        _ => None,
+    };
+    if let Some(model) = common {
+        page = page.child(note(model, dark).pt(10.).w_full().wrap());
+    }
+    let headers = arms
+        .iter()
+        .map(|(arm, _)| {
+            let full = arm
+                .models
+                .iter()
+                .map(|m| m.display_name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if full.is_empty() || full == arm.display_name {
+                return Header::new(&arm.display_name, &arm.display_name);
+            }
+            let identity = format!("{} · {full}", arm.display_name);
+            if common.is_some() {
+                Header::new(&arm.display_name, identity)
+            } else {
+                Header::stacked(&arm.display_name, &full, identity, 86.)
+            }
+        })
+        .collect();
+    let mut table = Table::new(s, w, 108., "Per review", headers, dark);
+    if a.targets.score_goal.is_some() {
+        table.line(
+            "Score",
+            arms.iter()
+                .map(|(arm, _)| {
+                    arm.score.map_or_else(
+                        || "—".into(),
+                        |v| {
+                            format!("{v:.3}")
+                                .trim_end_matches('0')
+                                .trim_end_matches('.')
+                                .to_owned()
+                        },
+                    )
+                })
+                .collect(),
+            true,
+        );
+    }
+    let mut partial = false;
+    let mut missing = false;
+    let mut missing_time = false;
+    let mut modes = vec![];
+    for (i, m) in rows
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| matches!(m.unit.as_str(), "USD" | "ms"))
     {
-        let mut sample = format!("{} review{}", m.n, if m.n == 1 { "" } else { "s" });
-        if let Some(mode) = m.billing {
-            sample.push_str(" · ");
-            sample.push_str(cost_label([mode].into_iter()));
-        }
-        if let Some(reason) = &m.unavailable {
-            sample = reason.clone();
-        } else if m.partial {
-            sample.push_str(" · partial");
-        }
-        page = page
-            .child(
-                line()
-                    .py(5.)
-                    .child(label(&m.label, 14., 540., c.text_strong))
-                    .child(label(m.text(), 14., 610., c.text_strong)),
-            )
-            .child(note(sample, dark).w_full().wrap().pb(4.));
+        let values = arms
+            .iter()
+            .map(|(_, items)| {
+                let item = &items[i];
+                missing |= item.value.is_none();
+                missing_time |= item.value.is_none() && item.unit == "ms";
+                if item.value.is_some() {
+                    partial |= item.partial;
+                    modes.extend(item.billing);
+                }
+                item.text()
+            })
+            .collect();
+        table.line(&m.label, values, false);
+    }
+    page = page.child(table.view("review-expenses"));
+    let mut notes = vec![];
+    if !modes.is_empty() {
+        notes.push(cost_label(modes.into_iter()));
+    }
+    if missing {
+        notes.push(if missing_time {
+            "— unavailable"
+        } else {
+            "— price unavailable"
+        });
+    }
+    if partial {
+        notes.push("* partial");
+    }
+    if !notes.is_empty() {
+        page = page.child(note(notes.join(" · "), dark).w_full().wrap().pt(6.).pb(10.));
     }
     page
 }
+
 fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     page = page.child(header("The numbers", dark)).child(

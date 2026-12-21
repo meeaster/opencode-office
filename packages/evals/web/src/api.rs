@@ -348,6 +348,7 @@ pub struct Criterion {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Arm {
+    pub score: Option<f64>,
     pub display_name: String,
     pub measure_rows: Option<Vec<crate::quality::Measure>>,
     pub models: Vec<Model>,

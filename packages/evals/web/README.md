@@ -4,12 +4,17 @@ This mobile Rune client reads the same origin as `office-eval serve`. The bundle
 contains no evaluation data. **Questions** groups reviewer reports by area. Read each answer, confidence
 and summary together. Tap a report for model comparisons and measured prices.
 Open **What counts as a win?** for the current rule and archived rules with their recorded outcomes.
-For ordinary reviewer questions, **Coverage** names the selected setups and shows
-progress toward the minimum distinct cases and repetitions. Only fully graded
-repetitions count toward this minimum. Comparisons use the smaller count across
-both sides of each case. Extra repetitions cannot replace another case.
-Work on current cases and additional cases are listed separately. These are
-evidence gaps; a budgeted preview determines what will run next.
+For ordinary reviewer questions, read the setup columns across **Per review**.
+Review and judging time and prices are separate. Tap a column header for its
+full name or open **The numbers → Definitions and sample sizes** for the basis
+of each value. A dash means unavailable, including when a price is unknown.
+
+Tap **Coverage** for the minimum, completed cases and remaining work. A
+matched rep counts one fully graded repetition on each side of the same case.
+Only the bar and its fraction stop at the minimum. Case counts include every
+represented case, even after the minimum is met. Extra repetitions cannot
+replace another case. Gaps on current cases and additional cases are listed
+separately. A budgeted preview determines what will run next.
 
 Open **Cases and source runs**, then a case. **Full run** opens the whole batch,
 including setups outside the question. Each **Review** opens the saved output

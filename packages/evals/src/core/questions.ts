@@ -322,6 +322,7 @@ function threshold(
     n,
     sample: `${reviews} review${reviews === 1 ? "" : "s"} · ${n} ${unit}${n === 1 ? "" : "s"}`,
     label,
+    shortGoal: `Goal ${rule.op === "gte" ? "≥" : "≤"}${format(rule.value)}`,
     goal: `${rule.op === "gte" ? "at least" : "at most"} ${format(rule.value)}`,
     observed: value === null ? "Unscored" : format(value),
   };
@@ -390,7 +391,7 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
       {
         pass:
           c.op === "lte" ? a <= b - c.margin : c.op === "gt" ? a > b + c.margin : a >= b + c.margin,
-        detail: `${model ? modelName(model) : c.arm}: ${a.toFixed(3)} vs ${b.toFixed(3)}`,
+        detail: `${model ? `${modelName(model)}: ` : ""}${c.arm} ${a.toFixed(3)} vs ${c.against} ${b.toFixed(3)}`,
       },
     ];
   });
@@ -431,7 +432,7 @@ function ruleProgress(
 ) {
   const { minCases, minReps, criteria } = q.settle;
   const pair = "against" in rule;
-  const unit = pair ? "matched repetition" : "graded review";
+  const unit = pair ? "matched rep" : "graded review";
   const required = minCases * minReps;
   const groups = matched.length ? matched : [{ model: undefined, reps: [] }];
   return groups.map(({ model, reps }) => {
@@ -444,28 +445,72 @@ function ruleProgress(
     ]
       .filter(Boolean)
       .join(" · ");
-    return `${label ? `${label}: ` : ""}${count(best.filter((n) => n > 0).length, "case")} represented · ${best.filter((n) => n >= minReps).length} complete\n${done}/${count(required, unit)} · ${required - done} remaining`;
+    const represented = count(reps.filter((n) => n > 0).length, "case");
+    const complete = reps.filter((n) => n >= minReps).length;
+    const prefix = label ? `${label}: ` : "";
+    return {
+      summary: `${prefix}${done}/${count(required, unit)} · ${represented}`,
+      fraction: done / required,
+      detail: `${prefix}${count(complete, "case")} complete · ${count(required - done, unit)} left`,
+    };
   });
 }
 
-function coverageText(q: Question, progress: Array<string>) {
+function coverageReport(q: Question, rows: ReturnType<typeof ruleProgress>, labels: Array<string>) {
   const { variants } = q.selector;
   const scope = Array.isArray(variants)
-    ? variants.length === 1
-      ? `Setup: ${variants[0]} only`
-      : `Setups: ${variants.join(", ")}`
+    ? variants.length === labels.length && variants.every((id) => labels.includes(id))
+      ? null
+      : `Selected: ${variants.join(", ")}`
     : `Setups: ${
         Object.entries(variants.axes)
           .map(([k, v]) => `${k} = ${v}`)
           .join(", ") || "all"
       }`;
   const { minCases, minReps } = q.settle;
-  return [
+  return {
     scope,
-    `Minimum: ${count(minCases, "distinct case")} × ${count(minReps, "repetition")}`,
-    ...new Set(progress),
-  ].join("\n");
+    minimum: `Minimum: ${count(minCases, "distinct case")} × ${count(minReps, "repetition")}`,
+    rows: [...new Map(rows.map((row) => [row.summary, row])).values()],
+  };
 }
+
+function scoreGoal(
+  q: Question,
+  arms: Array<{
+    key: Id;
+    displayName: string;
+    models: Array<{ model: string }>;
+    score: number | null;
+  }>,
+) {
+  const [rule] = q.settle.criteria;
+  if (
+    q.settle.criteria.length !== 1 ||
+    rule.kind !== "compare" ||
+    rule.measure !== "score" ||
+    arms.length !== 2 ||
+    arms.some((a) => a.score === null)
+  ) {
+    return undefined;
+  }
+  // A pooled score cannot stand in for a within-model comparison.
+  if (
+    rule.scope === "any_model" &&
+    new Set(arms.flatMap((a) => a.models.map((m) => m.model))).size !== 1
+  ) {
+    return undefined;
+  }
+  const left = arms.find((a) => a.key === rule.arm);
+  const right = arms.find((a) => a.key === rule.against);
+  if (!left || !right) {
+    return undefined;
+  }
+  const op = rule.op === "gt" ? ">" : rule.op === "gte" ? "≥" : "≤";
+  const margin = rule.margin ? ` ${rule.op === "lte" ? "−" : "+"} ${rule.margin}` : "";
+  return `Score goal: ${left.displayName} ${op} ${right.displayName}${margin}`;
+}
+
 function reviewerCoverage(
   rule: Extract<Criterion, { kind: "reviewer_effort" }>,
   ready: Array<Row>,
@@ -808,7 +853,7 @@ export function evaluateQuestion(
       const { result, winner } = check(rule, sample);
       return result === "insufficient" ? null : (winner ?? result);
     });
-  const progress: Array<string> = [];
+  const progress: ReturnType<typeof ruleProgress> = [];
   const completeGroups = calibration || effort.length ? groups : Map.groupBy(ready, (r) => r.key);
   const criteria =
     quality?.criteria ??
@@ -934,8 +979,7 @@ export function evaluateQuestion(
             ? "More matched grades needed."
             : [
                 needs && `On current cases: ${needs} needed.`,
-                minCases > cases.size &&
-                  `Add ${count(minCases - cases.size, "distinct case")} to reach the minimum.`,
+                minCases > cases.size && `Add ${count(minCases - cases.size, "distinct case")}.`,
               ]
                 .filter(Boolean)
                 .join("\n") || gaps[0].text,
@@ -953,8 +997,17 @@ export function evaluateQuestion(
     targets: {
       passed,
       grades: votes,
+      sample: count(votes, "grade"),
       total: criteria.length,
-      coverage: calibration || quality ? undefined : coverageText(q, progress),
+      coverage:
+        calibration || quality
+          ? undefined
+          : coverageReport(
+              q,
+              progress,
+              arms.map((a) => a.displayName),
+            ),
+      scoreGoal: calibration || quality ? undefined : scoreGoal(q, arms),
     },
     pairedGrades: calibration?.paired.length,
     ...effortData(
