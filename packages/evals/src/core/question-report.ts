@@ -87,7 +87,7 @@ export function measureRows(
           "Important false alarms per clean review and judge, averaging repeat draws first.",
           alarms,
           count,
-          "clean review grades",
+          "clean grades",
           "No clean reviews with alarm grades",
         ),
     measureRow(

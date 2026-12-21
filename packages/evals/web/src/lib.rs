@@ -604,7 +604,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             Some(Page::Evidence(answer, case, definition)) => {
                 questions::evidence(page, answer, Some((case, definition)), dark)
             }
-            Some(Page::Question(answer)) => questions::detail(page, answer, dark, s),
+            Some(Page::Question(answer)) => questions::detail(page, answer, dark, s, w),
             Some(Page::Matchup(answer, id)) => quality::evidence(page, answer, id, s, w, dark),
             Some(Page::Report(answer, id)) => quality::ordinary(page, answer, id, s, w, dark),
             Some(Page::Models(index, audit, questions)) => {

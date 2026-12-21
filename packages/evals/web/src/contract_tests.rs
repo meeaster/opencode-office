@@ -21,10 +21,10 @@ fn unknown_job_and_phase_do_not_hide_other_jobs() {
 fn report_state_is_supplied_by_the_server() {
     let summary: api::Summary = from_value(json!({
         "id":"trial","area":"testing","title":"Example","headline":"Result","role":"reviewer",
-        "state":"Too early · leaning high","confidence":{"value":19}
+        "verdict":{"status":"Too early","lean":"Leaning high","result":"insufficient"},"confidence":{"value":19}
     }))
     .unwrap();
-    assert_eq!(summary.state, "Too early · leaning high");
+    assert_eq!(summary.verdict.lean.as_deref(), Some("Leaning high"));
 }
 
 #[test]

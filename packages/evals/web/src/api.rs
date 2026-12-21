@@ -243,7 +243,7 @@ async fn request<T: DeserializeOwned>(url: &str) -> Result<Option<T>, String> {
 pub struct Summary {
     pub role: Role,
     pub confidence: Confidence,
-    pub state: String,
+    pub verdict: crate::questions::Verdict,
     pub id: String,
     pub area: String,
     pub title: String,
@@ -318,16 +318,21 @@ pub struct Answer {
     pub by_judge: Option<Vec<crate::quality::Scorer>>,
     pub comparisons: Vec<crate::questions::Comparison>,
     pub confidence: Confidence,
-    pub state: String,
+    pub verdict: crate::questions::Verdict,
     pub missing: Option<String>,
     pub question: Question,
     pub headline: String,
     pub criteria: Vec<Criterion>,
+    pub gap_counts: crate::questions::Gaps,
+    pub targets: crate::questions::Targets,
+    pub paired_grades: Option<usize>,
     pub arms: Vec<Arm>,
     pub runs: Vec<String>,
 }
 #[derive(Deserialize)]
 pub struct Criterion {
+    pub target: Option<crate::questions::Target>,
+    pub result: String,
     pub text: String,
     pub detail: Option<String>,
 }
@@ -335,8 +340,7 @@ pub struct Criterion {
 #[serde(rename_all = "camelCase")]
 pub struct Arm {
     pub display_name: String,
-    pub measures: Option<crate::quality::Measures>,
-    pub important_false_alarms_per_clean: Option<f64>,
+    pub measure_rows: Option<Vec<crate::quality::Measure>>,
     pub models: Vec<Model>,
     pub cost_per_trial: Option<f64>,
     pub wall_ms_per_trial: Option<f64>,

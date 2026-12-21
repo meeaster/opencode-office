@@ -51,12 +51,20 @@ Neutral chips also identify kind and area. A chevron opens one row.
 | Red cross | Rejected, wrong, failed check or missed control |
 | Amber triangle | Evidence overstated |
 | Neutral ring | Interpretive evidence |
-| Amber hourglass | Awaiting check or pending |
+| Amber hourglass | Awaiting check, pending or **Too early** |
+| Neutral bold lean | Direction reported by the server; may vary by matchup |
+| Blue circle / blue segment | Left choice |
+| Hatched mark / segment | Tie |
+| Ink square / ink segment | Right choice |
+| Price and time under a choice | Per-review context, independent of the verdict |
 | Back arrow | Reverted |
 | Filled and hollow dots beside “Raised by” | Auditors who raised the proposal, out of all auditors |
 | Green dot / amber ring in the grid | Pass / caught in prose only |
 
 Grid marks count observations by category, in no particular draw order.
+Show one mark per observation for individual votes and small samples.
+Keep confidence to one value per result. Reserve green on question pages
+for a passed test. Vote leads and provisional leans stay neutral.
 Invalid answers use a separate fraction of attempts. Tap a column heading
 for the full model and effort. Row labels stay pinned during horizontal drag.
 
@@ -73,6 +81,13 @@ Tap a matchup for the vote split, then **How each judge voted** or
 full reasons. Judge effort lives under **Models → Judges**. For ordinary
 grades, use **How each judge scored** and **The numbers**.
 Tap a review pair and a judge to open **What’s different** and **Full reason**.
+The agreement disclosure explains the comparison against other judges.
+In **The numbers**, each column is a setup. Open **Definitions and sample sizes**
+for the denominator behind each average. A dash means unavailable; zero
+is an observation. Pair progress counts completed repetitions up to the
+requirement per case. **What counts as a win?** gives distinct-case coverage.
+Routine review shows each target with its observed result. Clean cases under
+**Still needed** require confirmation.
 
 **Running** appears across the viewer while evaluations are active.
 Tap a job for progress, elapsed times, spend against budget and the latest

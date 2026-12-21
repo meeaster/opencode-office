@@ -1,9 +1,10 @@
 use crate::{
     State,
     api::{Answer, Billing, Role, Summary},
+    audits::{badge, chip, mark},
     button, label, link, rule, run_link, title,
 };
-use rune::{El, col, el, row};
+use rune::{El, col, row};
 use rune_theme_opencode as oc;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -58,26 +59,77 @@ pub(super) fn prose(text: &str, dark: bool) -> El {
 pub(super) fn arrow(dark: bool) -> El {
     rune::icon(&oc::icons::CHEVRON_RIGHT, 16.).color(oc::kit(dark).c.text_base)
 }
-fn ink(dark: bool) -> rune::Color {
-    let c = &oc::kit(dark).c;
-    c.success.fg.mix(c.text_strong, 0.38)
+#[derive(Deserialize)]
+pub struct Verdict {
+    pub result: String,
+    pub status: String,
+    pub lean: Option<String>,
 }
-pub(super) fn score(name: &str, value: f64, dark: bool) -> El {
-    let c = &oc::kit(dark).c;
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gaps {
+    reviews: usize,
+    judge_votes: usize,
+    clean_confirmations: usize,
+}
+#[derive(Deserialize)]
+pub struct Targets {
+    passed: usize,
+    total: usize,
+    grades: usize,
+}
+#[derive(Deserialize)]
+pub struct Target {
+    label: String,
+    goal: String,
+    observed: String,
+}
+
+pub(super) fn line() -> El {
+    row().w_full().center_y().justify_between()
+}
+pub(super) fn note(text: impl Into<String>, dark: bool) -> El {
+    label(text, 12.5, 510., oc::kit(dark).c.text_base)
+}
+pub(super) fn confidence(value: f64, dark: bool) -> El {
     row()
         .center_y()
-        .w_full()
-        .gap(7.)
-        .child(label(name, 14., 600., ink(dark)).grow(1.).shrink().wrap())
-        .child(
-            row().w(44.).h(6.).fill(c.border_weak).radius(3.).child(
-                el().w((value as f32) * 0.44)
-                    .h(6.)
-                    .radius(3.)
-                    .fill(ink(dark)),
-            ),
-        )
-        .child(label(format!("{value:.0}/100"), 13., 600., ink(dark)))
+        .gap(4.)
+        .child(note("Confidence", dark))
+        .child(label(
+            format!("{value:.0}/100"),
+            12.5,
+            650.,
+            oc::kit(dark).c.text_strong,
+        ))
+}
+fn symbol(result: &str) -> &'static str {
+    match result {
+        "met" => "verified",
+        "not_met" => "wrong",
+        "insufficient" => "awaiting",
+        _ => "mixed",
+    }
+}
+pub(super) fn score(v: &Verdict, value: f64, dark: bool) -> El {
+    let mut out = line()
+        .gap(6.)
+        .flex_wrap()
+        .child(badge(symbol(&v.result), &v.status, dark).shrink());
+    if let Some(lean) = &v.lean {
+        out = out.child(
+            label(
+                lean,
+                if lean.len() > 13 { 13. } else { 15. },
+                630.,
+                oc::kit(dark).c.text_strong,
+            )
+            .grow(1.)
+            .shrink()
+            .wrap(),
+        );
+    }
+    out.child(confidence(value, dark))
 }
 pub fn entry(page: El, q: &Summary, dark: bool) -> El {
     let c = &oc::kit(dark).c;
@@ -91,9 +143,9 @@ pub fn entry(page: El, q: &Summary, dark: bool) -> El {
                     col()
                         .grow(1.)
                         .shrink()
-                        .gap(5.)
+                        .gap(8.)
                         .child(label(&q.title, 17., 600., c.text_strong).w_full().wrap())
-                        .child(score(&q.state, q.confidence.value, dark))
+                        .child(score(&q.verdict, q.confidence.value, dark))
                         .child(label(&q.headline, 13.5, 450., c.text_base).w_full().wrap()),
                 )
                 .child(arrow(dark)),
@@ -121,7 +173,6 @@ pub fn home(mut page: El, questions: &[Summary], dark: bool) -> El {
                 .pt(20.)
                 .pb(6.),
             )
-            .child(prose("Answers and confidence out of 100", dark))
             .child(rule(dark));
         for q in items {
             page = entry(page, q, dark);
@@ -163,6 +214,17 @@ pub struct Effort {
     pub effort: String,
     pub observed: crate::quality::Measures,
 }
+pub(super) fn chevron(open: bool, dark: bool) -> El {
+    rune::icon(
+        if open {
+            &crate::audits::UP
+        } else {
+            &oc::icons::CHEVRON_DOWN
+        },
+        18.,
+    )
+    .color(oc::kit(dark).c.text_base)
+}
 pub(super) fn toggle(text: &str, open: bool, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     button(text).expanded(open).w_full().child(
@@ -176,10 +238,69 @@ pub(super) fn toggle(text: &str, open: bool, dark: bool) -> El {
                     .shrink()
                     .wrap(),
             )
-            .child(label(if open { "−" } else { "+" }, 18., 500., c.text_base)),
+            .child(chevron(open, dark)),
     )
 }
-pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State) -> El {
+fn targets(mut page: El, a: &Answer, dark: bool) -> El {
+    let t = &a.targets;
+    let c = &oc::kit(dark).c;
+    page = page.child(
+        line()
+            .child(heading(&format!("{} of {} targets met", t.passed, t.total), dark).shrink())
+            .child(note(format!("{} grades", t.grades), dark).pt(10.)),
+    );
+    for item in &a.criteria {
+        if let Some(target) = &item.target {
+            page = page
+                .child(
+                    line()
+                        .gap(4.)
+                        .py(11.)
+                        .flex_wrap()
+                        .child(label(&target.label, 14., 590., c.text_strong))
+                        .child(
+                            row()
+                                .center_y()
+                                .gap(5.)
+                                .child(mark(symbol(&item.result), dark))
+                                .child(label(&target.observed, 14., 500., c.text_strong)),
+                        ),
+                )
+                .child(note(format!("Target: {}", target.goal), dark).pb(10.));
+        } else {
+            page = page
+                .child(prose(&item.text, dark))
+                .child(prose(item.detail.as_deref().unwrap_or("Unscored"), dark));
+        }
+        page = page.child(rule(dark));
+    }
+    let g = &a.gap_counts;
+    if g.reviews + g.judge_votes + g.clean_confirmations > 0 {
+        let mut counts = line().flex_wrap().gap(6.).py(12.);
+        for (n, name) in [
+            (g.reviews, "review"),
+            (g.judge_votes, "judge vote"),
+            (g.clean_confirmations, "clean case"),
+        ] {
+            if n > 0 {
+                counts = counts.child(label(
+                    format!("{n} {name}{}", if n == 1 { "" } else { "s" }),
+                    14.,
+                    540.,
+                    c.text_strong,
+                ));
+            }
+        }
+        page = page
+            .child(heading("Still needed", dark))
+            .child(counts)
+            .child(rule(dark));
+    } else if let Some(m) = &a.missing {
+        page = page.child(prose(m, dark));
+    }
+    page
+}
+pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
     let c = &oc::kit(dark).c;
     let judge = a.question.compare.by == "judge";
     let best = a.question.compare.by == "model";
@@ -191,30 +312,41 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State) -> El {
                 .pt(18.)
                 .pb(10.),
         )
-        .child(label(&a.state, 20., 620., ink(dark)).w_full().wrap().pb(6.))
-        .child(score("Confidence", a.confidence.value, dark))
-        .child(prose(&a.headline, dark));
+        .child(score(&a.verdict, a.confidence.value, dark).py(10.))
+        .child(rule(dark));
+    let observed_judges = a
+        .comparisons
+        .iter()
+        .any(|g| g.candidate.observed.recorded() || g.base.observed.recorded());
     if let Some(q) = &a.quality {
-        page = q.rows(page, a, dark);
+        if best {
+            page = page.child(prose(&a.headline, dark).pt(12.));
+        }
+        page = q.rows(page, a, w, dark);
     } else if judge {
+        page = page.child(heading(&a.headline, dark));
         for g in &a.comparisons {
-            let title = format!(
-                "{} · {} vs {}",
-                g.decision.group, g.candidate.effort, g.base.effort
-            );
+            if a.paired_grades == Some(0)
+                && !g.candidate.observed.recorded()
+                && !g.base.observed.recorded()
+            {
+                continue;
+            }
             page = page
-                .child(rule(dark))
-                .child(
-                    label(title, 15., 600., c.text_strong)
-                        .pt(12.)
-                        .w_full()
-                        .wrap(),
-                )
-                .child(score(
-                    g.decision.state.as_deref().unwrap_or_default(),
-                    g.decision.confidence,
+                .child(heading(
+                    &format!(
+                        "{} · {} vs {}",
+                        g.decision.group, g.candidate.effort, g.base.effort
+                    ),
                     dark,
-                ));
+                ))
+                .child(
+                    line()
+                        .child(
+                            prose(g.decision.state.as_deref().unwrap_or_default(), dark).shrink(),
+                        )
+                        .child(confidence(g.decision.confidence, dark)),
+                );
             for e in [&g.candidate, &g.base]
                 .into_iter()
                 .filter(|e| e.observed.recorded())
@@ -225,78 +357,55 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State) -> El {
                 ));
             }
         }
-    } else {
-        for criterion in &a.criteria {
-            page = page
-                .child(
-                    label(&criterion.text, 15., 560., c.text_strong)
-                        .w_full()
-                        .wrap()
-                        .pt(10.),
-                )
-                .child(prose(
-                    criterion.detail.as_deref().unwrap_or("Unscored"),
-                    dark,
-                ));
+        if observed_judges {
+            let mode = cost_label(
+                a.comparisons
+                    .iter()
+                    .flat_map(|g| [g.candidate.observed.billing, g.base.observed.billing]),
+            );
+            page = page.child(note(format!("Per vote · {mode} · * partial"), dark));
         }
+        if let Some(m) = &a.missing {
+            page = page.child(prose(m, dark));
+        }
+    } else {
+        page = targets(page, a, dark);
     }
-    if best || a.quality.is_none() && !judge {
-        page = page.child(rule(dark));
+    if best || (a.quality.is_none() && !judge) {
+        let billing = cost_label(a.arms.iter().map(|arm| arm.billing));
+        let partial = if a.arms.iter().any(|arm| arm.partial) {
+            " · * partial"
+        } else {
+            ""
+        };
+        page = page.child(
+            line()
+                .child(label("Per review", 16., 620., c.text_strong))
+                .child(note(format!("{billing}{partial}"), dark))
+                .pt(16.)
+                .pb(6.),
+        );
         for arm in &a.arms {
             let name = match arm.models.as_slice() {
                 [m] => &m.display_name,
                 _ => &arm.display_name,
             };
             page = page.child(
-                row()
-                    .w_full()
-                    .center_y()
+                line()
+                    .py(9.)
                     .gap(6.)
-                    .pt(8.)
-                    .child(
-                        label(name, 14., 500., c.text_strong)
-                            .grow(1.)
-                            .shrink()
-                            .wrap(),
-                    )
+                    .child(chip(name, dark).shrink())
                     .child(label(
                         cost(arm.cost_per_trial, arm.partial, arm.wall_ms_per_trial),
                         14.,
-                        600.,
+                        580.,
                         c.text_strong,
                     )),
             );
         }
     }
-    let billing = if let Some(q) = &a.quality {
-        q.billing()
-    } else if judge {
-        cost_label(
-            a.comparisons
-                .iter()
-                .flat_map(|g| [g.candidate.observed.billing, g.base.observed.billing]),
-        )
-    } else {
-        cost_label(a.arms.iter().map(|arm| arm.billing))
-    };
-    if judge && billing == "Billing unknown" {
-        page = page.child(prose("Price and time per vote unavailable.", dark));
-    } else {
-        page = page.child(prose(
-            &format!(
-                "Per {} · {billing} · * partial price",
-                if judge { "vote" } else { "review" }
-            ),
-            dark,
-        ));
-    }
-    if a.quality.is_none() {
+    if a.quality.is_none() && (!judge || a.paired_grades != Some(0) || observed_judges) {
         page = crate::quality::paths(page, &format!("report/{}", a.question.id), false, dark);
-    }
-    if let Some(m) = &a.missing {
-        page = page
-            .child(heading("What’s missing", dark))
-            .child(prose(m, dark));
     }
     page = page.child(rule(dark)).child(
         toggle("What counts as a win?", s.criteria, dark)
@@ -304,11 +413,20 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State) -> El {
     );
     if s.criteria {
         page = page.child(prose(&a.question.decision, dark));
+        if let Some(q) = &a.quality {
+            page = q.requirements(page, dark);
+        }
+        if let Some(m) = &a.missing {
+            page = page.child(prose(m, dark));
+        }
         for prior in &a.rule_history {
             let date = prior.at.split('T').next().unwrap_or(&prior.at);
             page = page
                 .child(heading(
-                    &format!("Previous rule v{} · {date} · {}", prior.version, prior.status),
+                    &format!(
+                        "Previous rule v{} · {date} · {}",
+                        prior.version, prior.status
+                    ),
                     dark,
                 ))
                 .child(prose(&prior.rule, dark));

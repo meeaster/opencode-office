@@ -33,9 +33,9 @@ struct Impact {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Model {
-    display_name: String,
-    effort: String,
+pub(crate) struct Model {
+    pub display_name: String,
+    pub effort: String,
 }
 #[derive(Deserialize)]
 struct Member {
@@ -115,7 +115,7 @@ static WAIT: Icon = Icon {
     view: 16.,
     body: r#"<path d="M2 2H14M2 14H14M4 2V4L12 12V14M12 2V4L4 12V14" stroke="currentColor" stroke-width="1.3" fill="none"/>"#,
 };
-static UP: Icon = Icon {
+pub(crate) static UP: Icon = Icon {
     name: "collapse-row",
     view: 16.,
     body: r#"<path d="M4 10L8 6L12 10" stroke="currentColor" fill="none"/>"#,
@@ -140,7 +140,7 @@ fn tone(key: &str, dark: bool) -> Color {
     }
     .mix(c.text_strong, 0.22)
 }
-fn mark(key: &str, dark: bool) -> El {
+pub(crate) fn mark(key: &str, dark: bool) -> El {
     let glyph = match key {
         "verified" | "held" | "applied" => &oc::icons::CHECK,
         "scheduled" => &CLOCK,
@@ -166,7 +166,7 @@ fn line() -> El {
 fn title(name: &str, dark: bool) -> El {
     label(name, 23., 690., oc::kit(dark).c.text_strong)
 }
-fn chip(text: &str, dark: bool) -> El {
+pub(crate) fn chip(text: &str, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     row()
         .radius(5.)
@@ -182,7 +182,7 @@ fn chip(text: &str, dark: bool) -> El {
                 .wrap_anywhere(),
         )
 }
-fn badge(key: &str, text: &str, dark: bool) -> El {
+pub(crate) fn badge(key: &str, text: &str, dark: bool) -> El {
     let ink = tone(key, dark);
     row()
         .center_y()
@@ -194,7 +194,7 @@ fn badge(key: &str, text: &str, dark: bool) -> El {
         .child(mark(key, dark))
         .child(label(text, 12., 550., ink).shrink().wrap_anywhere())
 }
-fn model_chip(m: &Model, dark: bool) -> El {
+pub(crate) fn model_chip(m: &Model, dark: bool) -> El {
     chip(
         &compact(&format!("{} · {}", m.display_name, m.effort)),
         dark,
@@ -205,7 +205,7 @@ fn members<'a>(people: impl Iterator<Item = &'a Member>, dark: bool) -> El {
         r.child(model_chip(&m.model, dark))
     })
 }
-fn legend<'a>(models: impl Iterator<Item = &'a Model>, dark: bool) -> El {
+pub(crate) fn legend<'a>(models: impl Iterator<Item = &'a Model>, dark: bool) -> El {
     let levels = models.map(|m| m.effort.as_str()).collect::<Vec<_>>();
     let keys = [
         ("high", "H high"),
