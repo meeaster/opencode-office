@@ -410,14 +410,29 @@ export function quota(o: Record<string, Json>): QuotaExhausted {
     resetsAt: o.resetsAt === undefined ? undefined : quotaTime(o.resetsAt),
   };
 }
+function usageCount(value: unknown) {
+  const n = number(value);
+  if (n < 0 || !Number.isSafeInteger(n)) {
+    fail("Expected a nonnegative usage count");
+  }
+  return n;
+}
+function usageCost(item: Record<string, Json>) {
+  const reportedCost = number(item.reportedCost);
+  const estimatedCost = number(item.estimatedCost);
+  if (reportedCost < 0 || estimatedCost < 0 || !Number.isFinite(reportedCost + estimatedCost)) {
+    fail("Expected finite nonnegative usage costs");
+  }
+  return { reportedCost, estimatedCost };
+}
 function parseTokens(value: unknown) {
   const t = object(value);
   return {
-    input: number(t.input),
-    output: number(t.output),
-    reasoning: number(t.reasoning),
-    cacheRead: number(t.cacheRead),
-    cacheWrite: number(t.cacheWrite),
+    input: usageCount(t.input),
+    output: usageCount(t.output),
+    reasoning: usageCount(t.reasoning),
+    cacheRead: usageCount(t.cacheRead),
+    cacheWrite: usageCount(t.cacheWrite),
   };
 }
 export function parseMetrics(value: unknown): SessionTreeMetrics {
@@ -427,11 +442,10 @@ export function parseMetrics(value: unknown): SessionTreeMetrics {
   }
   return {
     tokens: parseTokens(m.tokens),
-    reportedCost: number(m.reportedCost),
-    estimatedCost: number(m.estimatedCost),
-    errors: number(m.errors),
-    toolCalls: number(m.toolCalls),
-    subagents: number(m.subagents),
+    ...usageCost(m),
+    errors: usageCount(m.errors),
+    toolCalls: usageCount(m.toolCalls),
+    subagents: usageCount(m.subagents),
     partial: m.partial,
     partialReasons: list(m.partialReasons, string),
     byModel: list(m.byModel, (v): ModelUsage => {
@@ -443,8 +457,7 @@ export function parseMetrics(value: unknown): SessionTreeMetrics {
         model: text(item.model, "model"),
         billing: item.billing,
         tokens: parseTokens(item.tokens),
-        reportedCost: number(item.reportedCost),
-        estimatedCost: number(item.estimatedCost),
+        ...usageCost(item),
       };
     }),
   };

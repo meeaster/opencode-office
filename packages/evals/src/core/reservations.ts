@@ -94,18 +94,21 @@ export function quotes(runs: ReadonlyArray<RunSnapshot>, cases: ReadonlyArray<Ca
             usd: observed.reduce((n, s) => n + s.usd, 0) / observed.length,
           }
         : base;
-    if (!point) {
+    if (!point || !Number.isFinite(point.usd) || point.usd <= 0) {
       return;
     }
     const pool = recent.length ? recent : history;
     const factor =
       matched.length >= 5
-        ? ratio(matched)
+        ? Math.max(1, ratio(matched))
         : Math.max(
             pool.length >= 5 && recent.length && point.source === "observed" ? 1 : 2,
             ratio(pool),
           );
-    return { ...point, factor, reservedUsd: point.usd * factor };
+    const reservedUsd = point.usd * factor;
+    if (Number.isFinite(reservedUsd) && reservedUsd >= point.usd) {
+      return { ...point, factor, reservedUsd };
+    }
   }
   return {
     review: (model: string, task: Case, base?: Estimate) => quote(reviews, model, task.id, base),

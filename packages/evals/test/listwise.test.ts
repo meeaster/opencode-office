@@ -17,6 +17,8 @@ import type { QuestionCache } from "../src/adapters/questions.ts";
 import { questionDetails, reportRun, questionInputs } from "../src/adapters/questions.ts";
 import { listwiseMatches, listwiseRequest, listwiseVerdict } from "../src/core/listwise.ts";
 import { trialKey } from "../src/core/matrix.ts";
+import { sha256 } from "../src/core/identity.ts";
+import { quotes } from "../src/core/reservations.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { comparisonPlan, parsePairResponse } from "../src/core/pairs.ts";
 import { parsePanel, parseSpec, id } from "../src/core/parse.ts";
@@ -39,6 +41,7 @@ test("only a complete partition with a reason can express ties", () => {
     { tiers: [labels.slice(1)] },
     { tiers: [labels, [labels[0]]] },
     { reason: " " },
+    { reason: "\u200b\t\u200d\u2060\u202c\u00ad\ufe0f\u2800\u0301" },
     { scores: [] },
   ]) {
     expect(() => listwiseVerdict({ ...reply, ...bad })).toThrow();
@@ -194,7 +197,7 @@ db.run("insert into session_message values (?)",[JSON.stringify({cost:0.01,token
 db.close();
 const mode=readFileSync(${JSON.stringify(mode)},"utf8");
 if(mode==="quota"){console.error("402");process.exit(1)}
-const text=mode==="valid"?JSON.stringify(${JSON.stringify(reply)}):"{}";
+const text=mode==="valid"?JSON.stringify(${JSON.stringify(reply)}):mode;
 console.log(JSON.stringify({part:{text}}));`,
     { mode: 0o700 },
   );
@@ -248,6 +251,73 @@ console.log(JSON.stringify({part:{text}}));`,
     },
   };
 }
+test("invisible-only reasons fail grading and retain the cost", () => {
+  using f = fixture();
+  writeFileSync(f.mode, JSON.stringify({ ...reply, reason: "\u200b" }));
+  expect(f.run(f.preview().plan).exitCode).toBe(1);
+  expect(f.load()[0].listwise).toMatchObject([
+    { status: "invalid", metrics: { reportedCost: 0.01 } },
+  ]);
+});
+
+test("a new checksum cannot validate blank reasons, corrupt usage or a different blinded packet", () => {
+  using f = fixture();
+  expect(f.run(f.preview().plan).exitCode).toBe(0);
+  const dir = join(f.root, "runs/saved-a/listwise");
+  const [file] = readdirSync(dir);
+  const saved: { prompt: string; metrics: ReturnType<typeof summarizeSessionTree> } = JSON.parse(
+    readFileSync(join(dir, file), "utf8"),
+  );
+  rmSync(join(dir, file));
+  for (const change of [
+    { result: { ...reply, reason: "\u200b" } },
+    { metrics: { ...saved.metrics, reportedCost: -1 } },
+    {
+      metrics: { ...saved.metrics, byModel: [{ ...saved.metrics.byModel[0], estimatedCost: -1 }] },
+    },
+    { metrics: { ...saved.metrics, tokens: { ...saved.metrics.tokens, input: -1 } } },
+    { metrics: { ...saved.metrics, toolCalls: 0.5 } },
+    { prompt: "other prompt" },
+    { prompt: saved.prompt.replace("Rank these", "Reorder these") },
+    { prompt: saved.prompt.replace("Inspect the fee", "Inspect the cart") },
+    { prompt: saved.prompt.replace("Threshold wrong", "Something else") },
+    { prompt: saved.prompt.replace("diff 1", "diff 2") },
+    { prompt: saved.prompt.replace('"processRef":""', '"processRef":"new"') },
+  ]) {
+    const data = JSON.stringify({ ...saved, ...change });
+    const path = join(dir, file.split("-")[0] + "-" + sha256(data) + ".json");
+    writeFileSync(path, data);
+    const runs = f.load();
+    expect(runs[0].listwise[0].status).toBe("corrupt");
+    expect(
+      listwiseMatches(f.q, select(f.q, runs, f.catalog), f.catalog, runs).matches.get("edge-0")
+        ?.status,
+    ).toBe("corrupt");
+    rmSync(path);
+  }
+});
+
+test("malformed price history fails closed before issuing a preview", () => {
+  using f = fixture();
+  const dir = join(f.root, "runs/saved-b/grades");
+  const path = join(dir, readdirSync(dir)[0]);
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  saved.metrics.reportedCost = -1;
+  saved.metrics.byModel[0].reportedCost = -1;
+  writeFileSync(path, JSON.stringify(saved));
+  const preview = f.cli("--budget", "1", "--dry-run");
+  expect(preview.exitCode).toBe(1);
+  expect(preview.stderr.toString()).toContain("nonnegative usage costs");
+  expect(preview.stderr.toString()).not.toContain("Plan ID");
+  expect(existsSync(f.log)).toBeFalse();
+  const prices = quotes([], []);
+  for (const usd of [-1, 0, Number.NaN, Infinity, Number.MAX_VALUE]) {
+    expect(
+      prices.judge("peer/j", 3, false, "version", { source: "unobserved", usd }),
+    ).toBeUndefined();
+  }
+});
+
 test("join current edges and scores by exact review, judge and draw", () => {
   using f = fixture();
   const { q, catalog, rows } = f;

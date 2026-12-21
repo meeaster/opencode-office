@@ -244,11 +244,11 @@ export function store(root: string, run: Id, sharedRoot?: string) {
         createdAt: g.createdAt === undefined ? Date.now() : g.createdAt,
       });
     },
-    listwise: () =>
-      files(join(dir, "listwise"), ".json").map((file) => {
+    listwise(cases?: RunSpec["cases"]) {
+      return files(join(dir, "listwise"), ".json").map((file) => {
         try {
           const data = read(join("listwise", file));
-          const record = parseListwise(JSON.parse(data));
+          const record = parseListwise(JSON.parse(data), cases ?? this.spec().cases);
           if (file === pairKey(record) + "-" + sha256(data) + ".json") {
             return record;
           }
@@ -256,7 +256,8 @@ export function store(root: string, run: Id, sharedRoot?: string) {
           // A broken supporting assessment must not hide the question's existing decision.
         }
         return { status: "corrupt" as const, key: file.split("-")[0] };
-      }),
+      });
+    },
     saveListwise(
       record: GradePlan & {
         method: string;
@@ -281,7 +282,7 @@ export function store(root: string, run: Id, sharedRoot?: string) {
         null,
         2,
       );
-      parseListwise(JSON.parse(data));
+      parseListwise(JSON.parse(data), this.spec().cases);
       atomic(join(dir, "listwise", pairKey(record) + "-" + sha256(data) + ".json"), data);
     },
     pairs: () => records("pairs", parsePair),
@@ -323,7 +324,7 @@ export function loadRuns(root: string, runIds: ReadonlyArray<Id>, evalId?: Id) {
         reviewAttempts: storage.reviewAttempts(),
         grades: storage.grades(),
         pairs: storage.pairs(),
-        listwise: storage.listwise(),
+        listwise: storage.listwise(spec.cases),
       },
     ];
   });
