@@ -1,0 +1,152 @@
+# Office Evals architecture
+
+Office Evals runs OpenCode workflows and saves the work separately from judgments about it.
+A question can use evidence from several runs, and several questions can use the same run.
+Correcting an answer key can require new judgments while leaving the original work reusable.
+
+See [DOMAIN.md](DOMAIN.md) for terminology, the [operator guide](seed/README.md) for commands
+and [input formats](seed/FORMATS.md) for examples. The CLI and file formats call an experiment `eval`.
+
+```text
+Experiment, cases, variants ──┐
+Questions, panels ────────────┴─► office-eval: plan and admit work
+                                    │                    │
+                                    ▼                    ▼
+                           OpenCode trials         Blind grading
+                           and shell checks       ▲           │
+                                    │             │           │
+                                    ▼             │           ▼
+                             Saved work ──────────┘       Saved votes
+                                    │                         │
+                                    └──────────┬──────────────┘
+                                               ▼
+Current questions and grading rules ──► Selection and reports
+                                         │              │
+                                         ▼              ▼
+                                   CLI Markdown     Loopback API
+                                      or JSON           │
+                                                        ▼
+                                                   Rune viewer
+```
+
+The [Office module](../../nix/modules/evals/default.nix) installs `office-eval`, seeds the
+office's editable `evals/` directory and optionally runs the web service.
+[The CLI](src/cli.ts) coordinates work. [Core](src/core/) owns planning, identity,
+eligibility and aggregation. [Adapters](src/adapters/) handle Git, OpenCode, process
+supervision, storage and HTTP. Reports can be rebuilt from files without running models.
+
+## Admission and cost
+
+A question run plans missing comparisons and grading together. A standalone matrix
+can run first and be graded separately. A dry run resolves the work, prices and
+reservations. The owner authorizes scope and spend outside the CLI. The
+[plan ID](src/adapters/approval.ts) checks that execution matches the preview;
+it cannot establish consent. Writer claims prevent competing updates to a run.
+
+Each invocation has a budget. The dispatcher reserves a guarded estimate before
+starting each request. Provider limits, subscription reserves and machine pressure
+can further restrict dispatch. A quota hold blocks new work for that provider
+across experiments. An in-flight request can exceed its reservation and the budget.
+
+Usage includes descendant sessions. [Cost accounting](src/core/costs.ts) separates
+workflow and judging costs. A judge request can yield multiple votes; reports
+allocate its cost across them. Positive recorded message costs take precedence
+over catalog estimates. Missing measurements can leave totals partial.
+Subscription figures estimate what the same usage would cost via API.
+
+## Execution and trust
+
+Each trial runs one case, variant and repetition in a [temporary workspace](src/adapters/workspace.ts).
+Independent shallow Git repositories expose the pinned commits and their immediate
+parents. The runner verifies copied input packets and takes the diff baseline after
+copying them. This limits visible history and keeps supplied files out of the change.
+
+[OpenCode](src/adapters/opencode.ts) runs in one of two configurations:
+
+- `personal` inherits the normal environment and can attach to the existing service.
+- `minimal` runs standalone with a disposable home and database, selected resources
+  and project configuration disabled unless explicitly inherited. It provisions
+  local provider credentials temporarily. External login support is specific to
+  Claude Agent; custom plugins and credential refresh may not work.
+
+**Both configurations retain host filesystem and network access.** On completion,
+the runner captures the response and diff before running [checks](src/adapters/checks.ts)
+in the workspace. Checks run through `sh` with the host environment and paths to the
+saved output and external checks. Keeping checks outside the workspace reduces accidental
+exposure. It provides no access control. Use trusted tasks, repositories and commands.
+
+### Offline container example
+
+The [code review fixture](fixture/README.md) has a separate entry point and
+capture directory. It exercises collection and replay without a subscription.
+The regular CLI still uses the host configurations above.
+
+One Nix-built Office image starts three fresh containers with networking disabled.
+Two receive the same pinned checkout and different frozen copies of a review
+skill. OpenCode runs the tools and child sessions. A local provider scripts
+the replies and token counts. The third container grades the blinded reviews.
+This example depends on trusted fixture inputs: the tools and the server run
+as the same user.
+
+The [fixture driver](fixture/review.ts) saves inputs, session trees, tool results,
+checks, provider exchanges and the judge request, mapping and grades. Replay
+checks the capture against its manifest and the fixture definition in the
+same checkout. It can reconstruct the report after the containers and editable
+skill copies are gone. Missing required evidence stops replay. Checksums detect
+accidental changes; they cannot establish who produced a capture.
+
+Replay builds an in-memory report using the ordinary question rules. It supplies
+the viewer with a simulation flag and summaries of the saved sessions. Raw
+traffic stays in the private capture. The fixture never writes simulated
+observations into the live run library.
+
+## Evidence and grading
+
+The [file store](src/adapters/store.ts) keeps each run under `evals/runs/<id>/`.
+`run.json` records resolved cases, variants and cells. The runner writes filtered
+artifacts and check results before publishing the trial record by atomic rename.
+Readers use that record as the completion marker. A failed check remains a separate
+observation on a completed trial. Job and session snapshots under `runs/.jobs/`
+track execution independently.
+
+Grading reads saved responses and diffs. The [blind bundle](src/core/blind.ts)
+shuffles labels and saves the mapping back to trials. The text itself can reveal
+identity. [Judge servers](src/adapters/judge-executor.ts) are reused by judge identity
+with tools denied. Ordinary grades record scores and findings; [pair votes](src/core/pairs.ts)
+record preference or a tie, reasons and differences. Failed or invalid requests
+remain inspectable separately from successful votes.
+
+## What counts
+
+[Question selection](src/core/questions.ts) scans completed trials across runs,
+including runs without a question tag. It applies case and variant selectors and
+excludes a case when the current definition has the same ID but a different
+[revision](src/core/identity.ts). The revision covers the prompt, workspace, source
+and input packets alongside the ID. The rubric and answer key can change independently.
+
+[Vote selection](src/core/votes.ts) checks the panel's exact judge (model including
+effort, plus agent), answer key, judging prompt, process reference and original
+labeled bundle with its artifact digests. Recorded tool use disqualifies a vote.
+Questions can also exclude same-family judgments. A superseded grade stays on disk;
+a missing eligible score stays missing. `evidence-check` explains exclusions.
+
+A question applies its criteria and minimum coverage to the selected evidence.
+[Confidence](src/core/confidence.ts) takes the lower of coverage and stability
+under resampling for each criterion, then the lowest across criteria. A stable
+result can still reflect unrepresentative cases or biased judges.
+
+## Reports and viewer
+
+Run reports show individual work and panel scores. The [Used by links](src/core/web-evidence.ts)
+come from the trials each ordinary question selects and the votes it counts.
+Changing the panel displayed on a run leaves those question rules intact.
+Question reports explain
+conclusions and gaps. Historical audits retain visibility into earlier judgments,
+failures and spend. The [HTTP adapter](src/adapters/server.ts) supplies these
+records to the [GET-only API](src/core/web-api.ts), which filters evidence for
+display. The [Rune WebAssembly viewer](web/README.md) fetches JSON and refreshes
+affected views on server-sent events. It cannot dispatch work.
+
+The service binds to loopback and checks the request host. It has no user login.
+Reports can contain sensitive work even after filtering. Any proxy exposing
+the viewer and API must enforce access itself.
