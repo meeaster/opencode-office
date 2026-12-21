@@ -30,4 +30,7 @@ otherwise use `emerging`. Mark an absent role as unobserved.
 
 Preserve counterexamples. Require two runs or multiple cases for recommendations
 unless a structural bug is reproducible. Regrades share the same output.
-Check proposed changes on held-out tasks and seek owner approval before adoption.
+During an owner-requested audit, apply supported evaluation improvements that
+preserve evidence. Log the rationale and recheck the benefit. Defer changes
+that retire evidence until safeguards and independent held-out tests establish
+a real gain. Obtain separate authorization for spending or workflow changes.

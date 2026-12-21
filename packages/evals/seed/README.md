@@ -16,8 +16,9 @@ office-eval questions better
 office-eval run --question better --budget 2 --concurrency 1 --dry-run
 ```
 
-**Stop for owner approval.** Show the exact cases, candidates and judges
-(including efforts), estimates, reservations and proposed dollar budget.
+Obtain owner authorization for the intent, candidates (including efforts)
+and spending cap. The agent checks cases, judges, estimates, reservations
+and the plan ID against that authorization before dispatch.
 If the only gap is missing prices, the owner can supply a conservative USD
 estimate per unpriced review or ordinary judge request for one case and one
 repetition. For example, preview a $0.25 estimate per request:

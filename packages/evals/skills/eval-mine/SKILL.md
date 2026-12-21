@@ -1,6 +1,6 @@
 ---
 name: eval-mine
-description: Mine recent OpenCode sessions and Git history for realistic evaluation tasks, rank candidates or draft case YAML for curation.
+description: Mine recent OpenCode sessions and Git history for realistic evaluation tasks, select representative cases and draft case YAML.
 ---
 
 Read `evals/FORMATS.md` for the local case format. Use the requested repositories
@@ -20,5 +20,6 @@ and date range; otherwise sample the past week and state that scope.
    For each finalist give provenance, a reason for its rank, contamination
    risks and a proposed hidden check or rubric. Check that a regression test
    distinguishes the starting revision from a known solution where feasible.
-4. Return a ranked shortlist and draft case YAML in the response. Flag missing
-   fixtures and checks. Leave evals untouched for human selection.
+4. Select cases that test the owner’s question. Return draft YAML for the
+   selected cases and explain what each tests. Flag missing
+   fixtures and checks. Mining alone authorizes no execution.
