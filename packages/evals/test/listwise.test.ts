@@ -11,7 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listJobs, listRuns, loadRuns, store } from "../src/adapters/store.ts";
-import { questionInputs } from "../src/adapters/questions.ts";
+import { createEvalApi } from "../src/core/web-api.ts";
+import { publicQuestion } from "../src/core/web-evidence.ts";
+import type { QuestionCache } from "../src/adapters/questions.ts";
+import { questionDetails, reportRun, questionInputs } from "../src/adapters/questions.ts";
 import { listwiseMatches, listwiseRequest, listwiseVerdict } from "../src/core/listwise.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
@@ -289,6 +292,12 @@ test("a third reviewer from the judge's family or a different repetition cannot 
   runs[2].spec.variants[0].model = "peer/c#low";
   const match = () => listwiseMatches(q, select(q, runs, catalog), catalog, runs);
   expect(match().matches.get("edge-0")?.status).toBe("ineligible");
+  expect(evaluateQuestion(q, runs, catalog).assessments?.listwise).toEqual({
+    matched: 0,
+    agreed: 0,
+    ties: 0,
+    unavailable: { ineligible: 1 },
+  });
   expect(match().pending).toHaveLength(0);
   runs[2].spec.variants[0].model = model;
   const other = { ...rows[2], trial: { ...rows[2].trial, rep: 2 } };
@@ -299,6 +308,9 @@ test("a third reviewer from the judge's family or a different repetition cannot 
     ...comparisonPlan({ left: rows[1], right: other }, edge.judge, edge.panel, "", 1),
   };
   expect(match().matches.size).toBe(3);
+  expect(evaluateQuestion(q, runs, catalog).assessments?.listwise?.unavailable).toEqual({
+    incomplete: 3,
+  });
   expect(match().pending).toHaveLength(0);
 });
 test("guarded CLI grades one anonymous request across runs and reuses it without changing the decision", () => {
@@ -348,6 +360,9 @@ test("guarded CLI grades one anonymous request across runs and reuses it without
     throw Error("Missing ranking");
   }
   runs[0].listwise[0] = { ...record, promptVersion: "superseded" };
+  expect(evaluateQuestion(q, runs, catalog).assessments?.listwise?.unavailable).toEqual({
+    stale: 3,
+  });
   expect(
     listwiseMatches(q, select(q, runs, catalog), catalog, runs).matches.get("edge-0")?.status,
   ).toBe("stale");
@@ -359,6 +374,10 @@ test("guarded CLI grades one anonymous request across runs and reuses it without
   expect(saved.prompt).toBe(prompt);
   writeFileSync(path, JSON.stringify({ ...saved, result: { ...reply, tiers: [labels] } }));
   const corrupt = load();
+  expect(evaluateQuestion(q, corrupt, catalog).assessments).toMatchObject({
+    rankings: [],
+    listwise: { matched: 0, unavailable: { corrupt: 3 } },
+  });
   expect(
     listwiseMatches(q, select(q, corrupt, catalog), catalog, corrupt).matches.get("edge-0")?.status,
   ).toBe("corrupt");
@@ -377,6 +396,11 @@ test("invalid and quota attempts retain usage, block old approval and never beco
   ).toBe("invalid");
   expect(run(p.plan).exitCode).toBe(6);
   writeFileSync(mode, "quota");
+  expect(evaluateQuestion(q, runs, catalog).assessments).toMatchObject({
+    rankings: [],
+    score: { matched: 3 },
+    listwise: { matched: 0, ties: 0, unavailable: { invalid: 3 } },
+  });
   expect(run(preview().plan).exitCode).toBe(3);
   expect(preview().stops).toContain("quota_exhausted: peer");
   expect(
@@ -385,4 +409,123 @@ test("invalid and quota attempts retain usage, block old approval and never beco
       .map((r) => r.status)
       .sort(),
   ).toEqual(["invalid", "quota_exhausted"]);
+});
+
+test("question detail traces one ranking and three scores across three dependent relations", async () => {
+  using f = fixture();
+  const { root, q, preview, run } = f;
+  const cache: QuestionCache = new Map();
+  const api = createEvalApi({
+    questions: (key) => questionDetails(root, key, cache),
+    listRuns: () => listRuns(root),
+    loadRun: (key) => reportRun(root, key),
+    loadAllRuns: () => f.load(),
+    filterMetadata: (value) => value.replaceAll("private", "[filtered]"),
+  });
+  async function get() {
+    const response = await api(new Request("http://localhost/api/questions/best"));
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).not.toContain("private");
+    const result: ReturnType<typeof publicQuestion> = JSON.parse(text);
+    if (!result.assessments || !result.quality) {
+      throw Error("Expected ordinary pair comparisons");
+    }
+    return { ...result, assessments: result.assessments, quality: result.quality };
+  }
+  const before = await get();
+  expect(before.assessments).toMatchObject({
+    total: 3,
+    score: { matched: 3, agreed: 0, ties: 0, unavailable: {} },
+    listwise: { matched: 0, agreed: 0, ties: 0, unavailable: { missing: 3 } },
+    rankings: [],
+  });
+  expect(run(preview().plan).exitCode).toBe(0);
+  const after = await get();
+  const { assessments, ...official } = after;
+  expect({ ...official, assessments: before.assessments }).toEqual(before);
+  expect(assessments).toMatchObject({
+    total: 3,
+    listwise: { matched: 3, agreed: 1, ties: 1, unavailable: {} },
+    judges: [
+      {
+        identity: { model: "peer/j#high", effort: "high" },
+        total: 3,
+        score: { matched: 3, agreed: 0 },
+        listwise: { matched: 3, agreed: 1 },
+      },
+    ],
+    rankings: [{ reason: reply.reason, costUsd: 0.01 }],
+  });
+  expect(assessments.scores).toHaveLength(3);
+  expect(assessments.rankings).toHaveLength(1);
+  expect(JSON.stringify(assessments)).not.toMatch(
+    /saved-|__rep|unblind|requestId|voteId|packetDigest|sessionId|prompt|seed|processRef|rawResponse/,
+  );
+  const ranking = f.load().flatMap((r) => r.listwise)[0];
+  if (ranking.status !== "completed") {
+    throw Error("Expected ranking");
+  }
+  const [tiers] = assessments.rankings.map((r) => r.tiers);
+  expect(tiers.map((tier) => tier.map((item) => item.label))).toEqual(reply.tiers);
+  for (const { label, group, pair, side } of tiers.flat()) {
+    if (group === undefined || pair === undefined) {
+      throw Error("Missing review link");
+    }
+    const p = after.quality.groups[group].pairs[pair];
+    expect(side === "arm" ? p.left : p.right).toBe(ranking.unblind[label]);
+  }
+  const places = reply.tiers.map((tier) => tier.map((label) => ranking.unblind[label]));
+  for (const row of assessments.judges[0].relations) {
+    const p = after.quality.groups[row.group].pairs[row.pair];
+    expect(row.preferred).toBe(p.votes[row.vote].preferred);
+    const left = places.findIndex((t) => t.includes(p.left));
+    const right = places.findIndex((t) => t.includes(p.right));
+    expect(row.listwise).toMatchObject({
+      ranking: 0,
+      choice: left === right ? "none" : left < right ? "arm" : "against",
+      agrees: left === right,
+    });
+    expect(row.score).toMatchObject({
+      choice: row.group === 1 ? "against" : "arm",
+      agrees: false,
+    });
+  }
+  expect(assessments.scores[0]).toEqual({ value: 8, reason: "[filtered] score" });
+  const summary = await api(new Request("http://localhost/api/questions"));
+  expect(await summary.text()).not.toContain("assessments");
+  const detail = questionDetails(root, q.id)[0];
+  expect(publicQuestion({ ...detail, role: "judge" }).assessments).toBeUndefined();
+});
+
+test("score coverage needs both exact grades even on questions without a ranking rule", () => {
+  using f = fixture();
+  const { q, catalog } = f;
+  const runs = f.load();
+  const pairOnly = { ...q, settle: { ...q.settle, criteria: q.settle.criteria.slice(0, 1) } };
+  const report = () => evaluateQuestion(pairOnly, runs, catalog).assessments;
+  expect(report()).toMatchObject({ total: 1, score: { matched: 1, agreed: 0 } });
+  expect(report()?.listwise).toBeUndefined();
+  const grade = runs[1].grades[0];
+  if (grade.status !== "completed") {
+    throw Error("Missing score");
+  }
+  grade.scores[0].score = 8;
+  expect(report()?.score).toMatchObject({ matched: 1, agreed: 1, ties: 1 });
+  for (const [change, reason] of [
+    [{ judge: { ...grade.judge, agent: "other" } }, "missing"],
+    [{ judge: { ...grade.judge, model: "peer/j#low" } }, "missing"],
+    [{ draw: 2 }, "missing"],
+    [{ promptVersion: "old" }, "stale"],
+    [{ metrics: { ...summarizeSessionTree([], {}), toolCalls: 1 } }, "ineligible"],
+    [{ scores: [{ ...grade.scores[0], score: 11 }] }, "invalid"],
+  ] satisfies Array<[Partial<typeof grade>, string]>) {
+    runs[1].grades[0] = { ...grade, ...change };
+    expect(report()?.score).toEqual({
+      matched: 0,
+      agreed: 0,
+      ties: 0,
+      unavailable: { [reason]: 1 },
+    });
+  }
 });

@@ -122,6 +122,15 @@ with tools denied. Ordinary grades record scores and findings; [pair votes](src/
 record preference or a tie, reasons and differences. Failed or invalid requests
 remain inspectable separately from successful votes.
 
+Optional [listwise grading](src/core/listwise.ts) follows three matched pair
+edges back to the same three saved trials. It requires one eligible judge and
+draw on every edge and three distinct setups and models. A separate guarded
+`grade --listwise` invocation sends the independently shuffled group to a
+fresh, tool-free session. The judge orders all three labels in tiers and gives
+a reason. Each attempt has a separate versioned record with its own usage
+and timing. The file store checks the request key and file digest on read.
+Unreadable rankings cannot remove an ordinary vote or prevent a report.
+
 ## What counts
 
 [Question selection](src/core/questions.ts) scans completed trials across runs,
@@ -141,6 +150,21 @@ A question applies its criteria and minimum coverage to the selected evidence.
 under resampling for each criterion, then the lowest across criteria. A stable
 result can still reflect unrepresentative cases or biased judges.
 
+For pairwise quality questions, [the explanation](src/core/quality.ts) uses
+the selected votes, including those on incomplete pairs. Only complete panels
+earn coverage. It reports uncapped case and repetition counts alongside the
+rule's capped progress. To test the effect of reported false alarms, it clears
+one side's serious flags in one matchup and applies the same matchup and
+best-model rules with coverage fixed.
+
+[Supporting assessments](src/core/assessments.ts) start from eligible pair
+votes. Each score comparison requires both exact reviews, the same judge
+(including effort and agent), draw and process reference. The listwise
+comparison uses the same matching function as the planner. Order and shared
+places yield relative positions within the group. Each ranking contributes
+one record for cost and time even when three pair relations refer to it.
+Neither method contributes to the pair tally, coverage or resampling.
+
 ## Reports and viewer
 
 Run reports show individual work and panel scores. The [Used by links](src/core/web-evidence.ts)
@@ -152,6 +176,15 @@ failures and spend. The [HTTP adapter](src/adapters/server.ts) supplies these
 records to the [GET-only API](src/core/web-api.ts), which filters evidence for
 display. The [Rune WebAssembly viewer](web/README.md) fetches JSON and refreshes
 affected views on server-sent events. It cannot dispatch work.
+
+Question detail links explanations and comparisons to the existing pair and
+vote arrays by position in that response. Ranking labels point to review
+sides through these indexes. Private request records stay in the store.
+The [audit projection](src/core/audit-development.ts) attaches only aggregate
+development checks from the selected baseline to an unambiguous judge and
+effort. It separates structured passes, misses, prose-only catches and
+pending checks. It never reads holdout results. Missing checks leave
+ordinary response validity and peer agreement available.
 
 The service binds to loopback and checks the request host. It has no user login.
 Reports can contain sensitive work even after filtering. Any proxy exposing

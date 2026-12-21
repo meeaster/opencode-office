@@ -203,7 +203,7 @@ export function listwiseMatches(
     edges.size === 3 &&
     groups.every(({ rule }) => rule.kind === "preference" && rule.arm !== rule.against);
   const result = { supported, matches, pending, corrupt };
-  if (!supported) {
+  if (!groups.length) {
     return result;
   }
   const { panel, reference } = groups[0];
@@ -231,6 +231,10 @@ export function listwiseMatches(
       return { votes, sides: [pair.left, pair.right] };
     }),
   );
+  // Score comparisons also apply to questions without a three-way matchup.
+  if (!supported) {
+    return result;
+  }
   // Each matchup uses a trial at most once. Follow a shared endpoint, then require the closing edge.
   for (const first of edgesByGroup[0]) {
     const second = edgesByGroup[1].find((b) => b.sides.some((r) => first.sides.includes(r)));

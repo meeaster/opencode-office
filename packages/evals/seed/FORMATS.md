@@ -105,6 +105,17 @@ Count the request's measured costs once, even when several questions use it.
 Listwise costs are separate from ordinary and pairwise totals. Partial
 usage leaves cost uncertain. Job totals include the observed spend.
 
+The reason must contain visible text. On write and read, completed rankings
+must reproduce the anonymous prompt from the pinned case, original grading
+inputs and labeled reviews. Changing a file checksum alone cannot restore
+a mismatched packet. A corrupt ranking stays out of comparisons and blocks
+new listwise grading until inspected.
+
+Across saved usage records, costs must be finite and nonnegative and counts
+must be nonnegative integers, including per-model values. A malformed
+ordinary or pairwise record fails loading before a preview can use it.
+Missing or partial measurements retain their existing meanings.
+
 ## Approval
 
 Each preview prints a SHA-256 plan ID on stderr. The digest binds the
@@ -354,6 +365,20 @@ repository citations. Substitute the server's actual office, home and temp
 roots, strip evaluation checkout and temporary home prefixes, and redact
 file URLs, drive paths, UNC and session or subagent report paths. Stored records are never served directly.
 
+- `GET /api/questions/:id` can include `explanation` and `assessments` for
+  ordinary pairwise questions. All indexes start at zero and apply only to
+  this response. Match explanation groups by ID to `quality.groups`. Split
+  indexes refer to pairs; flags locate a pair, vote and difference.
+  Each `assessments.judges[].relations[]` points to
+  `quality.groups[group].pairs[pair].votes[vote]`. Score sides index
+  `assessments.scores`; `listwise.ranking` indexes `assessments.rankings`.
+  Tiers run best to worst. Each label points to a group, pair and side
+  (`arm` left, `against` right). Ranking cost and milliseconds belong
+  to that request once. A null cost is unknown. Unavailable comparisons
+  have a status and no choice; only a recorded tie has choice `none`.
+  `unavailable` counts pair relations by reason. An incomplete triangle
+  lacks a matched edge or ballot. Ineligible judges, stale evidence,
+  missing work, invalid responses and failed requests give no agreement.
 - `GET /api/evals/:id` includes each case's `expect` (defects or clean,
   provisional status and acceptable findings) and answer-key version.
 - `GET /api/runs/:id` includes `trials[]` with checks and ordinary grades for

@@ -8,6 +8,7 @@ import {
 } from "./question-report.ts";
 import { caseRevision, packetDigest, sha256 } from "./identity.ts";
 import { qualityEvidence } from "./quality.ts";
+import { supportingAssessments } from "./assessments.ts";
 import { comparisonWork } from "./comparison-work.ts";
 import { effortData, evidence } from "./profiles.ts";
 import { calibrate, judgeDecision, judgeMetrics } from "./calibration.ts";
@@ -990,6 +991,10 @@ export function evaluateQuestion(
   }
   return {
     ...report,
+    assessments:
+      quality && !calibration
+        ? supportingAssessments(q, quality.groups, reviews, catalog, snapshots, slots)
+        : undefined,
     gapCounts:
       quality || calibration
         ? undefined

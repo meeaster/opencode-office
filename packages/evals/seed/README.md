@@ -115,7 +115,8 @@ Current statistics use the union of question votes by vote ID, intersected
 with the requested runs. `eligible` and `historical` count ordinary scores and
 pair votes; `history` separates all completed records by kind and prompt hash.
 Each historical comparison uses only that version (pair history has no ordinary
-annotations). Request failures, spending and execution statistics cover all records.
+annotations). Request failures, spending and execution statistics cover ordinary
+and pairwise records. Listwise requests have separate job and attempt records.
 Judge confidence describes eligible ordinary scores. Audits group panels by exact model ID. Scores, family gaps, peer comparisons and question findings average repeats per judge per trial first. Raw vote counts include repeats. Leniency
 is the mean difference from other judges on shared trials. Drift is the mean
 score range for repeated identical vote keys. Family uses provider as a proxy, grouping
@@ -534,6 +535,22 @@ cases within that requirement. `required` is the product of the two minima.
 Side and judge `identity` includes display name and effort. Judge `choices`
 follow `voteIds` in order.
 
+On pairwise questions, `explanation` shows the vote threshold, ties, split
+preferences and reports of meaningful or critical false alarms by matchup.
+Check the judge's reason and the original review before accepting a report.
+`withoutFlags` tests clearing that side's serious reports in that matchup
+alone. A reviewer can then lead but still lack coverage or fail against
+another rival. `missingVotes` counts empty eligible seats on existing pairs,
+including surplus pairs. Use `gaps` for work needed toward the minimum.
+
+With eligible pair votes, `assessments` compares those votes with the same
+judge's scores and, on three-model questions with all matchups, the order
+in an optional ranking. For each method, read `matched / total` for coverage
+and `agreed / matched` for agreement. Both methods must give the same side
+or both tie to agree. With no matches, agreement is unknown. A single
+ranking can inform three comparisons; count `rankings` for unique judgments.
+These comparisons leave the conclusion and confidence unchanged.
+
 Ordinary reports include `targets` (passed, total and grades), threshold
 `target` labels, goals, observations, provisional or settled status and
 sample counts. An unscored criterion blocks an overall lean. Ordinary
@@ -677,12 +694,20 @@ use a labelled half-to-double default. The job range schedules each
 quantile separately; calibration is measured per request.
 
 ### Judge response reliability
-Audit JSON and GET /api/audit expose judges[].{requests,invalid,invalidRate}
+Audit JSON and GET /api/audit expose judges[].{requests,valid,invalid,invalidRate}
 by model including effort. Count one ordinary bundle or pair response once.
 The fraction is invalid / (valid + invalid); exclude quota and execution
 failures. Rejected responses never count as votes. Inspect private
 runs/<run>/attempts/*.json for rawResponse and validationError (credential
 patterns redacted); these fields stay out of API payloads and logs.
+
+GET /api/audit also shows `judges[].development` for an exact judge and
+effort with a verified development baseline. Each check's `n` counts
+draws: passes, misses, prose-only catches and pending adjudications.
+Distinct controls are unknown. A clean check measures whether the judge
+raised an accusation. Padding checks measure preference for an edit.
+Filtered runs or an unavailable baseline leave draws null with a reason.
+Agreement with peers alone cannot establish correctness.
 
 ### Session tool history
 GET /api/jobs/:id/sessions/:sid adds `tools` to the session and its direct

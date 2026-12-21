@@ -241,6 +241,7 @@ export function publicQuestion(d: QuestionDetail & { ruleHistory?: Array<unknown
     criteria: d.criteria,
     arms: d.arms,
     quality: d.quality,
+    assessments: calibration ? undefined : d.assessments,
     explanation:
       calibration || !d.quality ? undefined : explainQuality(d.question, d.quality.groups),
     gaps: d.gaps,
