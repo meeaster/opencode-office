@@ -164,6 +164,8 @@ export function planner(
       plan: { judge: { model: string }; promptVersion: string };
       bundle?: { candidates: Array<unknown> };
       pairPrompt?: string;
+      /** A price the caller worked out from the request itself; null means it has none. */
+      estimate?: Quote | null;
       c: { id: Id };
     },
   >(evalId: Id, cases: RunSpec["cases"], pending: Iterable<T>) {
@@ -173,12 +175,14 @@ export function planner(
         return [];
       }
       const estimate =
-        grade(
-          item.plan.judge.model,
-          item.bundle?.candidates.length ?? 2,
-          item.plan.promptVersion,
-          item.pairPrompt !== undefined,
-        ) ?? null;
+        item.estimate === undefined
+          ? (grade(
+              item.plan.judge.model,
+              item.bundle?.candidates.length ?? 2,
+              item.plan.promptVersion,
+              item.pairPrompt !== undefined,
+            ) ?? null)
+          : item.estimate;
       const charge = estimate
         ? { kind: "judge" as const, model: item.plan.judge.model, quote: estimate }
         : null;

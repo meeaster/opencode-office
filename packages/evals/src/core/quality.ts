@@ -82,14 +82,16 @@ function unblind(record: Completed, left: string) {
   };
 }
 type Vote = ReturnType<typeof unblind>;
-type Evidence = { caseId: Id; votes: Array<Vote>; complete: boolean };
+// What the tally and resampling need, whichever method collected the vote.
+type Ballot = Pick<Vote, "judge" | "preferred" | "differences">;
+type Evidence = { caseId: Id; votes: Array<Ballot>; complete: boolean };
 function serious(diff: Vote["differences"][number]) {
   return diff.falseAlarm && (diff.importance === "meaningful" || diff.importance === "critical");
 }
 function meetsShare(share: number | null, bar: number) {
   return share === null ? null : share >= bar;
 }
-function counts(votes: Array<Vote>, side: "arm" | "against") {
+function counts(votes: Array<Ballot>, side: "arm" | "against") {
   const levels = { none: 0, minor: 0, meaningful: 0, critical: 0 };
   let alarms = 0,
     wins = 0;
@@ -119,7 +121,7 @@ function matchupWinner(arm: Counts, against: Counts, bar: number) {
   const passes = (c: Counts) => meetsShare(c.share, bar) && !c.seriousFalseAlarms;
   return passes(arm) ? "arm" : passes(against) ? "against" : null;
 }
-function tally(votes: Array<Vote>, bar: number) {
+function tally(votes: Array<Ballot>, bar: number) {
   const arm = counts(votes, "arm"),
     against = counts(votes, "against");
   return {
@@ -134,7 +136,7 @@ function interval(xs: Array<number>) {
   xs.sort((a, b) => a - b);
   return xs.length ? [xs[24], xs[974]] : null;
 }
-function estimate(items: Array<Evidence>, q: Question, bar: number) {
+export function estimate(items: Array<Evidence>, q: Question, bar: number) {
   const { minCases, minReps } = q.settle;
   const cases = [
     ...Map.groupBy(
@@ -305,7 +307,7 @@ type Matchup = {
   rating: { result: string };
 };
 
-function modelDecision(groups: Array<Matchup>) {
+export function modelDecision(groups: Array<Matchup>) {
   const models = [...new Set(groups.flatMap((g) => [g.armKey, g.againstKey]))];
   const leader =
     models.find((m) =>

@@ -24,6 +24,7 @@ export type Estimate = {
     | "case-size"
     | "global"
     | "pair-uncached-peak"
+    | "patch-packet"
     | "pair-proxy"
     | "pair-request"
     | "request"
