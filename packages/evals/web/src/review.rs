@@ -305,3 +305,180 @@ fn inline(mut src: &str, content: &mut String, spans: &mut Vec<rune::Span>) {
         }
     }
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Contribution {
+    id: String,
+    title: String,
+    reviews: usize,
+    eligible_grades: usize,
+    pair_votes: Option<usize>,
+}
+
+#[derive(Deserialize)]
+pub struct Simulation {
+    task: String,
+    source: String,
+    revision: String,
+    runtime: String,
+    roles: Vec<Role>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Role {
+    role: String,
+    model: String,
+    wall_ms: u64,
+    elapsed_ms: u64,
+    guide: Option<String>,
+    usage: Option<Usage>,
+    sessions: Vec<Session>,
+}
+#[derive(Deserialize)]
+struct Usage {
+    input: u64,
+    output: u64,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Session {
+    child: bool,
+    wall_ms: Option<u64>,
+    tools: Vec<Tool>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Tool {
+    name: String,
+    wall_ms: Option<u64>,
+}
+
+fn duration(ms: Option<u64>) -> String {
+    ms.map(|n| format!("{n} ms"))
+        .unwrap_or_else(|| "Time unknown".into())
+}
+
+pub fn trail(mut page: El, results: &crate::api::Results, s: &State, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    if let Some(questions) = &results.questions {
+        if !questions.is_empty() {
+            page = page.child(heading("Used by", dark));
+            for q in questions {
+                let n = q.reviews;
+                let grades = q.eligible_grades;
+                let mut caption = format!(
+                    "{n} review{} · {grades} eligible grade{}",
+                    if n == 1 { "" } else { "s" },
+                    if grades == 1 { "" } else { "s" }
+                );
+                if let Some(count) = q.pair_votes {
+                    caption.push_str(&format!(
+                        " · {count} pair vote{}",
+                        if count == 1 { "" } else { "s" }
+                    ));
+                }
+                page = page.child(evals::entry(
+                    &q.title,
+                    format!("question/{}", q.id),
+                    &caption,
+                    "",
+                    dark,
+                ));
+            }
+        }
+    } else {
+        page = page.child(prose("Question links unavailable.", dark));
+    }
+    let Some(sim) = &results.simulation else {
+        return page;
+    };
+    page = page
+        .child(heading("Saved work", dark))
+        .child(prose("Scripted replies and usage · no charges", dark));
+    page = page.child(
+        toggle("Task and starting code", s.info, dark).on_press(|s: &mut State| s.info = !s.info),
+    );
+    if s.info {
+        page = page
+            .child(prose(&sim.task, dark))
+            .child(prose(&sim.source, dark))
+            .child(prose(
+                &format!("{} · commit {}", sim.runtime, sim.revision),
+                dark,
+            ));
+    }
+    page = page.child(rule(dark));
+    for (idx, role) in sim.roles.iter().enumerate() {
+        let open = s.saved_role == Some(idx);
+        let name = if role.guide.is_some() {
+            format!("Review · {}", role.role)
+        } else {
+            "Blind grading".into()
+        };
+        page = page.child(
+            toggle(&format!("{name} · {} ms", role.wall_ms), open, dark)
+                .on_press(move |s: &mut State| s.saved_role = (!open).then_some(idx)),
+        );
+        if open {
+            page = page.child(label(&role.model, 14., 580., c.text_strong).w_full().wrap());
+            let tokens = role
+                .usage
+                .as_ref()
+                .map(|u| format!("{} in · {} out", u.input, u.output))
+                .unwrap_or_else(|| "Usage incomplete".into());
+            page = page.child(prose(
+                &format!(
+                    "{tokens} · Price unknown\n{} ms including setup",
+                    role.elapsed_ms
+                ),
+                dark,
+            ));
+            if let Some(text) = &role.guide {
+                page = page
+                    .child(prose("code-review · advertised and loaded", dark))
+                    .child(prose(&format!("guide.txt: {text}"), dark));
+            } else {
+                page = page.child(prose("Both reviews in one request · no tools", dark));
+            }
+            for session in &role.sessions {
+                let name = if session.child {
+                    "Subagent"
+                } else {
+                    "Main session"
+                };
+                page = page.child(
+                    label(
+                        format!("{name} · {}", duration(session.wall_ms)),
+                        14.,
+                        560.,
+                        c.text_strong,
+                    )
+                    .pt(8.)
+                    .pb(4.),
+                );
+                for tool in &session.tools {
+                    page = page.child(
+                        rune::row()
+                            .w_full()
+                            .center_y()
+                            .gap(6.)
+                            .child(rune::icon(&oc::icons::CHECK, 14.).color(c.success.fg))
+                            .child(
+                                label(&tool.name, 14., 450., c.text_base)
+                                    .grow(1.)
+                                    .shrink()
+                                    .wrap(),
+                            )
+                            .child(label(duration(tool.wall_ms), 13., 450., c.text_base))
+                            .py(4.),
+                    );
+                }
+            }
+            page = page.child(rune::el().h(8.));
+        }
+        page = page.child(rule(dark));
+    }
+    page.child(heading("Scores and checks", dark))
+}

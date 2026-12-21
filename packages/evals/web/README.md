@@ -15,6 +15,16 @@ A run opened from History uses the eval's default judge panel. The **Judges**
 selector also offers **All judges**. If the requested panel is unavailable,
 the viewer indicates that it is showing all judges.
 
+**Used by** links a run back to reviewer questions that select its completed
+reviews. Each question applies its own panel and eligibility rules. A selected
+review can have zero eligible grades. Pair votes appear separately on preference
+questions. The panel chooser changes the run table only. Private calibration
+membership stays hidden.
+
+The [offline review fixture](../fixture/README.md) adds a simulation notice and
+**Saved work** disclosures to its isolated report. The normal viewer never loads
+fixture archives.
+
 **Models** compares efforts within a role. Select **Reviewers** or **Judges**,
 then choose a measure. Tap a model × effort cell for its profile and the
 questions and runs behind it. The all-run calibration table is under

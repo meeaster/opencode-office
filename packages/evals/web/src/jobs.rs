@@ -43,6 +43,8 @@ impl Kind {
 }
 #[derive(Deserialize)]
 pub struct Jobs {
+    #[serde(default)]
+    pub simulated: bool,
     running: Vec<Job>,
     recent: Vec<Job>,
 }

@@ -248,7 +248,13 @@ fn targets(mut page: El, a: &Answer, dark: bool) -> El {
     page = page.child(
         line()
             .child(heading("Quality targets", dark).shrink())
-            .child(note(format!("{} grades", t.grades), dark).pt(10.)),
+            .child(
+                note(
+                    format!("{} grade{}", t.grades, if t.grades == 1 { "" } else { "s" }),
+                    dark,
+                )
+                .pt(10.),
+            ),
     );
     for item in &a.criteria {
         if let Some(target) = &item.target {
@@ -382,6 +388,9 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
         page = page.child(heading("Per review", dark));
         for arm in &a.arms {
             let name = match arm.models.as_slice() {
+                [m] if a.question.compare.by == "skill" => {
+                    &format!("{} · {}", m.display_name, arm.display_name)
+                }
                 [m] => &m.display_name,
                 _ => &arm.display_name,
             };
@@ -541,7 +550,11 @@ pub fn evidence(
                     &caption,
                     target(format!("run/{}", e.run_id)),
                     &format!("{date} · {key}"),
-                    &format!("{} votes", votes.len()),
+                    &format!(
+                        "{} vote{}",
+                        votes.len(),
+                        if votes.len() == 1 { "" } else { "s" }
+                    ),
                     dark,
                 ));
             }

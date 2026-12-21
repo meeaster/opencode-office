@@ -20,6 +20,9 @@ pub struct Run {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Report {
+    #[serde(default)]
+    questions: Option<Vec<crate::review::Contribution>>,
+    simulation: Option<crate::review::Simulation>,
     trials: Vec<crate::review::Trial>,
     available_panels: Vec<String>,
     variants: Vec<Variant>,
@@ -136,6 +139,8 @@ pub struct Column {
     costs: Option<Costs>,
 }
 pub struct Results {
+    pub questions: Option<Vec<crate::review::Contribution>>,
+    pub simulation: Option<crate::review::Simulation>,
     pub trials: Vec<crate::review::Trial>,
     pub columns: Vec<Column>,
     pub means: Vec<Option<f64>>,
@@ -203,6 +208,8 @@ impl Report {
         Page::Run(
             self.summary,
             Results {
+                questions: self.questions,
+                simulation: self.simulation,
                 trials: self.trials,
                 columns,
                 means,

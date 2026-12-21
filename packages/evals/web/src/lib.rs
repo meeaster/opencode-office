@@ -44,6 +44,7 @@ struct State {
     criteria: bool,
     disclosure: quality::Disclosure,
     group: Option<usize>,
+    saved_role: Option<usize>,
     metric: [usize; 2],
     jobs: Option<jobs::Jobs>,
     jobs_error: Option<String>,
@@ -113,6 +114,7 @@ impl State {
             self.gaps = false;
             self.criteria = false;
             self.group = None;
+            self.saved_role = None;
             self.disclosure = Default::default();
             self.recent = false;
             self.machine = false;
@@ -530,6 +532,20 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .on_press(State::refresh),
     );
     let mut header = col().w(w).child(bar).child(rule(dark));
+    if s.jobs.as_ref().is_some_and(|jobs| jobs.simulated) {
+        header = header.child(
+            label(
+                "Simulated · excluded from live results",
+                13.,
+                580.,
+                c.text_strong,
+            )
+            .pl(16.)
+            .py(7.)
+            .w_full()
+            .fill(c.layer_01),
+        );
+    }
     if s.update_available {
         header = header.child(
             row()
@@ -670,7 +686,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .pb(8.),
                     );
                 review::trials(
-                    scores(page, run, results, s, w, dark),
+                    scores(
+                        review::trail(page, results, s, dark),
+                        run,
+                        results,
+                        s,
+                        w,
+                        dark,
+                    ),
                     run,
                     &results.trials,
                     s,
@@ -740,6 +763,7 @@ pub fn start() {
         criteria: false,
         disclosure: Default::default(),
         group: None,
+        saved_role: None,
         metric: [0, 0],
         jobs: None,
         jobs_error: None,
