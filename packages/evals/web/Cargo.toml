@@ -9,7 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 rune = { path = "rune/crates/rune", default-features = false, features = ["web-browser", "cpu-boot", "full-runtime", "a11y-tree"] }
-rune-theme-opencode = { path = "rune/themes/opencode", features = ["slim-web-icons"] }
+rune-theme-opencode = { path = "rune/themes/opencode" }
 wasm-bindgen = "=0.2.129"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["Response", "Window", "Location"] }

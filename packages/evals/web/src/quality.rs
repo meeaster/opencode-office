@@ -1,13 +1,15 @@
 use crate::{
     State,
     api::{Answer, Billing, Confidence},
-    audits::{Model, badge, chip, legend, model_chip},
-    decimal, label, link,
+    audits::{badge, chip, legend},
+    decimal,
+    identity::{Model, Tag},
+    label, link,
     questions::{
         Verdict, arrow, confidence, cost, cost_label, heading, line, note, prose, score, toggle,
     },
     rule,
-    table::{Header, Table, compact},
+    table::{Header, Table},
     title,
 };
 use rune::{Align, El, col, el, row};
@@ -93,6 +95,7 @@ struct Ballot {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scorer {
+    identity: Option<Model>,
     id: String,
     display_name: String,
     score: Option<f64>,
@@ -169,32 +172,52 @@ impl Matchup {
             _ => "Unknown".into(),
         }
     }
+    fn side_tag(&self, key: &str) -> Option<Tag> {
+        let side = match key {
+            "arm" => &self.arm,
+            "against" => &self.against,
+            _ => return None,
+        };
+        let m = &side.identity;
+        (side.label == format!("{} · {}", m.display_name, m.effort)).then(|| m.tag())
+    }
+    fn side_label(&self, key: &str, dark: bool) -> El {
+        self.side_tag(key)
+            .map_or_else(|| chip(&self.name(key), dark), |tag| tag.button(dark))
+    }
+    fn sides(&self, mode: &str, dark: bool) -> El {
+        let left = self.arm.identity.tag();
+        let right = self.against.identity.tag();
+        if mode == "skill" && left.full() == right.full() {
+            return left.button(dark);
+        }
+        line()
+            .gap(4.)
+            .child(left.button(dark))
+            .child(note("vs", dark))
+            .child(right.button(dark))
+    }
     fn split(&self, mode: &str, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         let side = |x: &Side, key: &str| {
-            let show_model = matches!(mode, "variant" | "model");
-            let tag = if show_model && w < 310. {
-                label(
-                    compact(&format!(
-                        "{} · {}",
-                        x.identity.display_name, x.identity.effort
-                    )),
-                    12.,
-                    570.,
-                    c.text_strong,
-                )
-                .wrap()
-            } else if show_model {
-                model_chip(&x.identity, dark)
-            } else {
-                label(self.name(key), 13.5, 520., c.text_strong).wrap()
-            };
+            let mut tag = row().center_y().gap(4.).child(choice(key, dark));
+            if mode == "skill"
+                || (mode == "variant"
+                    && x.label != x.identity.effort
+                    && self.side_tag(key).is_none())
+            {
+                tag = tag.child(
+                    label(self.name(key), 13., 550., c.text_strong)
+                        .shrink()
+                        .wrap(),
+                );
+            }
             let count = label(x.wins.to_string(), 16., 640., c.text_strong);
             let r = row().gap(4.).center_y().shrink();
             if key == "arm" {
-                r.child(choice(key, dark)).child(tag.shrink()).child(count)
+                r.child(tag.shrink()).child(count)
             } else {
-                r.child(count).child(tag.shrink()).child(choice(key, dark))
+                r.child(count).child(tag.shrink())
             }
         };
         let labels = line()
@@ -262,12 +285,7 @@ impl Matchup {
                     .center_y()
                     .gap(5.)
                     .child(choice(key, dark))
-                    .child(label(
-                        self.name(key),
-                        13.,
-                        510.,
-                        oc::kit(dark).c.text_strong,
-                    )),
+                    .child(self.side_label(key, dark)),
             );
         }
         r
@@ -370,22 +388,12 @@ impl Quality {
                 ),
         );
         for g in &self.groups {
-            let mut body = col().w_full().gap(8.);
-            if mode == "skill" {
-                body = body.child(
-                    line().child(model_chip(&g.arm.identity, dark)).child(
-                        label(
-                            g.verdict.lean.as_ref().unwrap_or(&g.verdict.status),
-                            14.,
-                            600.,
-                            c.text_strong,
-                        )
-                        .shrink()
-                        .wrap(),
-                    ),
-                );
-            } else if !best
-                && (g.verdict.lean != a.verdict.lean || g.verdict.result != a.verdict.result)
+            page = page.child(g.sides(mode, dark).pt(8.));
+            let mut body = col().w_full().gap(6.);
+            if !best
+                && (mode == "skill"
+                    || g.verdict.lean != a.verdict.lean
+                    || g.verdict.result != a.verdict.result)
             {
                 body = body.child(
                     label(
@@ -398,33 +406,27 @@ impl Quality {
                     .wrap(),
                 );
             }
-            if best {
-                body = body.child(
-                    line()
-                        .child(g.split(mode, w - 21., dark).w(w - 21.))
-                        .child(arrow(dark)),
-                );
-            } else {
-                body = body
-                    .child(g.split(mode, w, dark))
-                    .child(g.prices(dark))
-                    .child(
-                        line().child(note(g.coverage(), dark)).child(
-                            row()
-                                .center_y()
-                                .gap(4.)
-                                .child(confidence(g.confidence.value, dark))
-                                .child(arrow(dark)),
-                        ),
-                    );
+            body = body.child(
+                line()
+                    .child(g.split(mode, w - 21., dark).w(w - 21.))
+                    .child(arrow(dark)),
+            );
+            if !best {
+                body = body.child(g.prices(dark));
             }
-            page = page
-                .child(
-                    link(&g.title, format!("matchup/{}/{}", a.question.id, g.id))
-                        .py(if best { 10. } else { 14. })
-                        .child(body),
-                )
-                .child(rule(dark));
+            page = page.child(
+                link(&g.title, format!("matchup/{}/{}", a.question.id, g.id))
+                    .py(4.)
+                    .child(body),
+            );
+            if !best {
+                page = page.child(
+                    line()
+                        .child(note(g.coverage(), dark))
+                        .child(confidence(g.confidence.value, dark)),
+                );
+            }
+            page = page.child(rule(dark));
         }
         if best {
             if let Some(m) = &a.missing {
@@ -474,7 +476,14 @@ pub fn paths(mut page: El, root: &str, paired: bool, dark: bool) -> El {
 fn columns(items: &[(&str, &str)]) -> Vec<Header> {
     items.iter().map(|(k, v)| Header::new(*k, *v)).collect()
 }
-fn judge_row(table: &mut Table, name: &str, route: String, values: Vec<String>, dark: bool) {
+fn judge_row(
+    table: &mut Table,
+    tag: Tag,
+    name: &str,
+    route: String,
+    values: Vec<String>,
+    dark: bool,
+) {
     let c = &oc::kit(dark).c;
     let left = link(name, route).h(44.).child(
         row()
@@ -482,12 +491,7 @@ fn judge_row(table: &mut Table, name: &str, route: String, values: Vec<String>, 
             .w_full()
             .gap(2.)
             .center_y()
-            .child(
-                label(compact(name), 13., 580., c.text_strong)
-                    .grow(1.)
-                    .shrink()
-                    .truncate_fade(),
-            )
+            .child(row().grow(1.).shrink().child(tag.mark(dark)))
             .child(arrow(dark)),
     );
     table.custom(left, 44., |i, w, column| {
@@ -535,15 +539,45 @@ pub fn expenses(mut page: El, a: &Answer, s: &State, w: f32, dark: bool) -> El {
         return page;
     };
     let common = match first.models.as_slice() {
-        [m] if a.question.compare.by != "model" && arms.iter().all(|(arm,_)| matches!(arm.models.as_slice(), [other] if other.display_name == m.display_name)) => Some(&m.display_name),
+        [m] if a.question.compare.by != "model"
+            && arms.iter().all(|(arm, _)| {
+                arm.display_name != m.display_name
+                    && matches!(arm.models.as_slice(), [other]
+                    if other.model == m.model && other.display_name == m.display_name)
+            }) =>
+        {
+            Some(m)
+        }
         _ => None,
     };
     if let Some(model) = common {
-        page = page.child(note(model, dark).pt(10.).w_full().wrap());
+        page = page.child(
+            Tag::display(&model.display_name, &model.model)
+                .button(dark)
+                .pt(10.),
+        );
     }
     let headers = arms
         .iter()
         .map(|(arm, _)| {
+            if let [m] = arm.models.as_slice() {
+                let tag = Tag::display(&m.display_name, &m.model);
+                if common.is_some() {
+                    return Header::new(
+                        &arm.display_name,
+                        format!("{} · {}", arm.display_name, tag.full()),
+                    );
+                }
+                return Header::model(
+                    tag,
+                    if m.display_name == arm.display_name {
+                        ""
+                    } else {
+                        &arm.display_name
+                    },
+                    86.,
+                );
+            }
             let full = arm
                 .models
                 .iter()
@@ -554,11 +588,7 @@ pub fn expenses(mut page: El, a: &Answer, s: &State, w: f32, dark: bool) -> El {
                 return Header::new(&arm.display_name, &arm.display_name);
             }
             let identity = format!("{} · {full}", arm.display_name);
-            if common.is_some() {
-                Header::new(&arm.display_name, identity)
-            } else {
-                Header::stacked(&arm.display_name, &full, identity, 86.)
-            }
+            Header::new(&arm.display_name, identity)
         })
         .collect();
     let mut table = Table::new(s, w, 108., "Per review", headers, dark);
@@ -628,17 +658,15 @@ pub fn expenses(mut page: El, a: &Answer, s: &State, w: f32, dark: bool) -> El {
 
 fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
-    page = page.child(header("The numbers", dark)).child(
-        label(
-            group.map_or(&a.question.title, |g| &g.title),
-            16.,
-            620.,
-            c.text_strong,
-        )
-        .w_full()
-        .wrap()
-        .pt(5.),
-    );
+    page = page.child(header("The numbers", dark));
+    if group.is_none() {
+        page = page.child(
+            label(&a.question.title, 16., 620., c.text_strong)
+                .w_full()
+                .wrap()
+                .pt(5.),
+        );
+    }
     if a.question.compare.by == "judge" {
         let mut table = Table::new(
             s,
@@ -662,10 +690,8 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
                     continue;
                 }
                 let j = m.judge_metrics.as_ref();
-                let name = format!("{} · {}", g.decision.group, e.effort);
-                table.named(
-                    &compact(&name),
-                    name,
+                table.model(
+                    Tag::new(&g.decision.group, &e.effort, &e.model),
                     vec![
                         m.n.to_string(),
                         pct(j.and_then(|x| x.classification)),
@@ -683,6 +709,7 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
             .child(prose(&a.headline, dark));
     }
     let mut setups = vec![];
+    let mut headers = vec![];
     if let Some(g) = group {
         for x in [&g.arm, &g.against] {
             let name = format!("{} · {}", x.identity.display_name, x.identity.effort);
@@ -691,6 +718,15 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
             } else {
                 name
             };
+            headers.push(Header::model(
+                x.identity.tag(),
+                if a.question.compare.by == "skill" {
+                    &x.label
+                } else {
+                    ""
+                },
+                80.,
+            ));
             setups.push((id, &x.measure_rows));
         }
         let n = g.pairs.len();
@@ -713,6 +749,18 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
                     [m] if a.arms.len() == 1 => &m.display_name,
                     _ => &arm.display_name,
                 };
+                headers.push(match arm.models.as_slice() {
+                    [m] => Header::model(
+                        Tag::display(&m.display_name, &m.model),
+                        if arm.display_name == m.display_name {
+                            ""
+                        } else {
+                            &arm.display_name
+                        },
+                        80.,
+                    ),
+                    _ => Header::new(name, name),
+                });
                 setups.push((name.clone(), rows));
             }
         }
@@ -720,16 +768,6 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
     let Some((_, rows)) = setups.first() else {
         return page.child(prose("No observations yet.", dark));
     };
-    let headers = setups
-        .iter()
-        .map(|(id, _)| match id.rsplit_once(" · ") {
-            Some((name, _)) if group.is_some() && a.question.compare.by == "skill" => {
-                Header::new(name.split_once(" · ").map_or(name, |(skill, _)| skill), id)
-            }
-            Some((name, effort)) => Header::stacked(name, effort, id.clone(), 80.),
-            None => Header::new(id, id),
-        })
-        .collect();
     let mut table = Table::new(s, w, 128., "Per review", headers, dark);
 
     for (i, m) in rows.iter().enumerate() {
@@ -815,6 +853,13 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
     page
 }
 
+impl Scorer {
+    fn tag(&self) -> Tag {
+        self.identity
+            .as_ref()
+            .map_or_else(|| Tag::display(&self.display_name, ""), Model::tag)
+    }
+}
 pub fn ordinary(mut page: El, a: &Answer, section: &str, s: &State, w: f32, dark: bool) -> El {
     if section == "numbers" {
         return numbers(page, a, None, s, w, dark);
@@ -825,17 +870,18 @@ pub fn ordinary(mut page: El, a: &Answer, section: &str, s: &State, w: f32, dark
         let Some(j) = judges.iter().find(|j| j.id == id) else {
             return page.child(prose("Judge unavailable", dark));
         };
-        page = page.child(heading(&j.display_name, dark));
+        page = page.child(j.tag().button(dark));
         if j.grades.is_empty() {
             return page.child(prose("No eligible grades yet.", dark));
         }
         for grade in &j.grades {
             page = page
                 .child(heading(&crate::evals::case_name(&grade.case_id), dark))
-                .child(prose(
-                    &format!("{} · {:.2}", grade.model, grade.score),
-                    dark,
-                ));
+                .child(
+                    line()
+                        .child(Tag::display(&grade.model, "").button(dark))
+                        .child(note(format!("Score {:.2}", grade.score), dark)),
+                );
             for reason in &grade.reasons {
                 page = page.child(prose(reason, dark));
             }
@@ -857,6 +903,7 @@ pub fn ordinary(mut page: El, a: &Answer, section: &str, s: &State, w: f32, dark
     for j in judges {
         judge_row(
             &mut table,
+            j.tag(),
             &j.display_name,
             format!("report/{}/judges/{}", a.question.id, j.id),
             vec![decimal(j.score), j.grades.len().to_string()],
@@ -873,45 +920,67 @@ fn vote(mut page: El, g: &Matchup, p: &Pair, v: &Vote, caption: &str, s: &State,
     let id = v.vote_id.clone();
     let open = s.disclosure.vote.as_ref() == Some(&id);
     let pick = format!("{caption} → {}", g.name(&v.preferred));
-    page = page.child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(7.)
-            .child(choice(&v.preferred, dark))
-            .child(
-                toggle(&pick, open, dark)
-                    .shrink()
-                    .on_press(move |s: &mut State| {
-                        s.disclosure.vote = (!open).then(|| id.clone());
-                        s.disclosure.reason = None;
-                    }),
-            ),
+    let mut body = row()
+        .w_full()
+        .center_y()
+        .gap(6.)
+        .child(choice(&v.preferred, dark));
+    let mut action = row()
+        .role("button")
+        .focusable(true)
+        .expanded(open)
+        .label(pick)
+        .center_y()
+        .min_h(44.)
+        .grow(1.)
+        .shrink()
+        .gap(6.)
+        .on_press(move |s: &mut State| {
+            s.disclosure.vote = (!open).then(|| id.clone());
+            s.disclosure.reason = None;
+        });
+    action = action.child(
+        label(caption, 14., 550., oc::kit(dark).c.text_strong)
+            .grow(1.)
+            .shrink()
+            .wrap_anywhere(),
     );
+    if let Some(tag) = g.side_tag(&v.preferred) {
+        body = body.child(tag.button(dark));
+    } else {
+        action = action.child(note(g.name(&v.preferred), dark).shrink().wrap_anywhere());
+    }
+    page = page.child(body.child(action.child(crate::questions::chevron(open, dark))));
     if !open {
         return page.child(rule(dark));
     }
     page = page.child(heading("What’s different", dark));
-    let name = |key: &str| {
-        g.name(if key == p.left {
+    let mut mapping = row().w_full().flex_wrap().gap(8.).py(6.);
+    for (letter, trial) in [("A", &v.unblind.a), ("B", &v.unblind.b)] {
+        let key = if trial == &p.left {
             "arm"
-        } else if key == p.right {
+        } else if trial == &p.right {
             "against"
         } else {
             "unknown"
-        })
-    };
-    page = page.child(prose(
-        &format!("A = {} · B = {}", name(&v.unblind.a), name(&v.unblind.b)),
-        dark,
-    ));
+        };
+        mapping = mapping.child(
+            row()
+                .center_y()
+                .gap(4.)
+                .shrink()
+                .child(note(letter, dark))
+                .child(g.side_label(key, dark)),
+        );
+    }
+    page = page.child(mapping);
     for d in &v.differences {
         let mut tags = row()
             .center_y()
             .flex_wrap()
             .gap(5.)
             .pt(10.)
-            .child(chip(&g.name(&d.side), dark))
+            .child(g.side_label(&d.side, dark))
             .child(chip(&title(&d.importance), dark));
         if d.false_alarm {
             tags = tags.child(badge("wrong", "False alarm", dark));
@@ -952,22 +1021,16 @@ pub fn evidence(mut page: El, a: &Answer, path: &str, s: &State, w: f32, dark: b
     if section == "numbers" {
         return numbers(page, a, Some(g), s, w, dark);
     }
-    let mode = if a.question.compare.by == "model" {
-        "model"
-    } else {
-        "detail"
-    };
+    let mode = a.question.compare.by.as_str();
     let votes = format!("{} votes", g.total);
     if section == "judges" {
-        let stacked = g.by_judge.iter().any(|j| j.choices.len() > 4);
+        let stacked = g
+            .by_judge
+            .iter()
+            .any(|j| j.choices.len() > 4 || j.identity.tag().width() > w - 135.);
         page = page
             .child(header("How each judge voted", dark))
-            .child(
-                label(&g.title, 16., 620., c.text_strong)
-                    .w_full()
-                    .wrap()
-                    .pt(5.),
-            )
+            .child(g.sides(mode, dark))
             .child(section_row(
                 &votes,
                 &format!("{} pairs", g.pairs.len()),
@@ -999,7 +1062,7 @@ pub fn evidence(mut page: El, a: &Answer, path: &str, s: &State, w: f32, dark: b
                 row()
                     .grow(1.)
                     .shrink()
-                    .child(model_chip(&j.identity, dark).shrink()),
+                    .child(j.identity.tag().mark(dark).shrink()),
             );
             if !stacked {
                 body = body.child(
@@ -1065,12 +1128,12 @@ pub fn evidence(mut page: El, a: &Answer, path: &str, s: &State, w: f32, dark: b
         }
         return page;
     }
-    page = page.child(header(&g.title, dark));
+    page = page.child(g.sides(mode, dark).pt(12.));
     if let Some(id) = section.strip_prefix("judges/") {
         let Some(j) = g.by_judge.iter().find(|j| j.id == id) else {
             return page.child(prose("Judge unavailable", dark));
         };
-        page = page.child(heading(&j.display_name, dark));
+        page = page.child(j.identity.tag().button(dark));
         for p in &g.pairs {
             for v in p.votes.iter().filter(|v| j.vote_ids.contains(&v.vote_id)) {
                 page = vote(page, g, p, v, &crate::evals::case_name(&p.case_id), s, dark);
@@ -1153,17 +1216,32 @@ pub fn evidence(mut page: El, a: &Answer, path: &str, s: &State, w: f32, dark: b
             .child(rule(dark));
         if open {
             for (side, key) in [(&g.arm, &p.left), (&g.against, &p.right)] {
-                page = page.child(crate::evals::entry(
-                    &format!("Read review · {}", side.label),
-                    format!("review/{key}"),
-                    "",
-                    "",
-                    dark,
-                ));
+                let label = format!("Read review · {}", side.label);
+                let mut row = line().gap(6.);
+                let caption =
+                    if let Some(tag) = g.side_tag(if key == &p.left { "arm" } else { "against" }) {
+                        row = row.child(tag.button(dark).w(tag.width()));
+                        "Read review"
+                    } else {
+                        &label
+                    };
+                page = page
+                    .child(
+                        row.child(
+                            link(&label, format!("review/{key}")).w(0.).grow(1.).child(
+                                line()
+                                    .h(44.)
+                                    .child(note(caption, dark).shrink().wrap_anywhere())
+                                    .child(arrow(dark)),
+                            ),
+                        ),
+                    )
+                    .child(rule(dark));
             }
             for v in &p.votes {
                 if let Some(j) = g.by_judge.iter().find(|j| j.vote_ids.contains(&v.vote_id)) {
-                    page = vote(page, g, p, v, &j.display_name, s, dark);
+                    page = page.child(j.identity.tag().button(dark));
+                    page = vote(page, g, p, v, "Vote", s, dark);
                 }
             }
             page = page.child(crate::evals::entry(

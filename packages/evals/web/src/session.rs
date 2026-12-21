@@ -318,12 +318,11 @@ impl Session {
             .w_full()
             .gap(6.)
             .center_y()
-            .child(
-                label(&name, 15., 620., c.text_strong)
-                    .grow(1.)
-                    .shrink()
-                    .wrap_anywhere(),
-            )
+            .child(row().grow(1.).shrink().child(if self.session_id.is_some() {
+                crate::Tag::display(&name, self.model.as_deref().unwrap_or("")).mark(dark)
+            } else {
+                crate::Tag::display(&name, self.model.as_deref().unwrap_or("")).button(dark)
+            }))
             .child(label(cost(std::iter::once(self)), 14., 550., c.text_strong));
         let container = if let Some(id) = &self.session_id {
             header = header.child(rune::icon(&oc::icons::CHEVRON_RIGHT, 16.).color(c.text_base));
@@ -475,10 +474,9 @@ impl Detail {
         let t = &s.metrics.tokens;
         page = page
             .child(
-                label(s.model(), 21., 630., c.text_strong)
-                    .pt(18.)
-                    .w_full()
-                    .wrap_anywhere(),
+                crate::Tag::display(&s.model(), s.model.as_deref().unwrap_or(""))
+                    .button(dark)
+                    .py(10.),
             )
             .child(line(
                 &format!("{} · {}", s.role.name(), case_name(&s.case)),

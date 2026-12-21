@@ -3,7 +3,9 @@ mod audits;
 #[cfg(test)]
 mod contract_tests;
 mod evals;
+mod identity;
 mod jobs;
+use identity::Tag;
 mod machine;
 mod models;
 mod quality;
@@ -260,7 +262,7 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
                                 .shrink()
                                 .truncate_fade(),
                         )
-                        .child(label(if s.choosing { "−" } else { "⌄" }, 18., 550., ink)),
+                        .child(questions::chevron(s.choosing, dark)),
                 ),
         )
         .child(rule(dark));
@@ -327,15 +329,10 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
                 .filter(|_| v.model.as_ref().is_some_and(|m| m.ends_with(" · high")))
                 .unwrap_or(name);
             let skill = if name == "no-skill" { "—" } else { name };
-            let short = match &v.model {
-                Some(model) => format!("{} · {skill}", table::compact(model)),
-                None => v.name.replace("no-skill", "—"),
-            };
-            let full = match &v.model {
-                Some(model) => format!("{model} · {}", name.replace('-', " ")),
-                None => v.name.replace('-', " "),
-            };
-            Header::new(short, full)
+            match &v.model {
+                Some(model) => Header::model(Tag::display(model, &v.model_id), skill, 88.),
+                None => Header::new(v.name.replace("no-skill", "—"), v.name.replace('-', " ")),
+            }
         })
         .collect();
     let mut grid = Table::new(s, w, 108., "Setup", headers, dark);
@@ -389,9 +386,8 @@ fn judges(s: &State, page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
         j.mean_score.is_some() || j.mean_peer_mae.is_some() || j.leniency_delta.is_some()
     });
     for judge in &measured {
-        grid.named(
-            &judge.display_name,
-            judge.display_name.clone(),
+        grid.model(
+            Tag::display(&judge.display_name, &judge.model),
             vec![
                 decimal(judge.mean_score),
                 judge
@@ -419,7 +415,7 @@ fn judges(s: &State, page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
             .child(rule(dark));
         if s.info {
             for judge in unmeasured {
-                page = page.child(questions::prose(&judge.display_name, dark));
+                page = page.child(Tag::display(&judge.display_name, &judge.model).button(dark));
             }
         }
     }
@@ -576,12 +572,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if let Some(detail) = &s.detail {
         header = header
+            .key("details-open")
             .child(
                 row()
                     .w_full()
                     .center_y()
                     .child(
                         label(detail, 14., 550., c.text_strong)
+                            .role("status")
+                            .label(detail.clone())
+                            .py(6.)
                             .grow(1.)
                             .shrink()
                             .wrap_anywhere(),
@@ -589,7 +589,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .child(
                         button("Close details")
                             .w(44.)
-                            .child(label("×", 21., 500., c.text_base))
+                            .child(rune::icon(&oc::icons::CLOSE, 20.).color(c.text_base))
                             .on_press(|s: &mut State| s.detail = None),
                     ),
             )
@@ -674,21 +674,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         label(title(&run.eval.replace('-', " ")), 22., 650., c.text_strong).pt(15.),
                     )
                     .child(
-                        label(
-                            format!(
-                                "{} · {}/{} trial{}",
-                                run_date(&run.run_id).unwrap_or_else(|| run.run_id.clone()),
-                                run.completed_trials,
-                                run.total_trials,
-                                if run.total_trials == 1 { "" } else { "s" }
-                            ),
-                            14.,
-                            450.,
-                            c.text_base,
+                        evals::clock(
+                            &run_date(&run.run_id).unwrap_or_else(|| run.run_id.clone()),
+                            dark,
                         )
-                        .pt(4.)
-                        .pb(8.),
-                    );
+                        .pt(5.),
+                    )
+                    .child(evals::run_counts(run, dark).py(8.));
                 review::trials(
                     scores(
                         review::trail(page, results, s, dark),

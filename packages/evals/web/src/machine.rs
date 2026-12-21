@@ -184,16 +184,7 @@ impl Machine {
                             .grow(1.)
                             .shrink()
                             .gap(3.)
-                            .child(
-                                label(
-                                    crate::session::model_name(&f.model),
-                                    15.,
-                                    570.,
-                                    c.text_strong,
-                                )
-                                .w_full()
-                                .wrap_anywhere(),
-                            )
+                            .child(crate::Tag::raw(&f.model).button(dark))
                             .child(label(f.kind.label(), 12.5, 480., c.text_base)),
                     )
                     .child(right),

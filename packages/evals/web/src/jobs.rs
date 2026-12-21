@@ -112,6 +112,8 @@ struct Progress {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Work {
+    #[serde(default)]
+    model: String,
     display_name: String,
     case: String,
     started_at: u64,
@@ -277,6 +279,19 @@ impl Job {
             |seconds| elapsed(0, (seconds * 1000.).round() as u64),
         )
     }
+    fn target_label(&self, text: &str, dark: bool) -> El {
+        let mut item = row().grow(1.).shrink();
+        if let [work] = self.progress().running.as_slice() {
+            item = item.child(crate::Tag::display(&work.display_name, &work.model).mark(dark));
+        } else {
+            item = item.child(
+                label(text, 13., 500., oc::kit(dark).c.text_strong)
+                    .shrink()
+                    .wrap_anywhere(),
+            );
+        }
+        item
+    }
     fn strip(&self, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         let caption = self.caption();
@@ -300,13 +315,8 @@ impl Job {
                 crate::questions::line()
                     .gap(7.)
                     .child(label(caption, 14., 620., self.tone(dark)))
-                    .child(
-                        label(target, 13., 500., c.text_strong)
-                            .grow(1.)
-                            .shrink()
-                            .wrap_anywhere(),
-                    )
-                    .child(label(actual, 14., 580., c.text_strong))
+                    .child(self.target_label(&target, dark))
+                    .child(crate::evals::clock(&actual, dark))
                     .child(crate::questions::arrow(dark)),
             )
             .child(
@@ -350,12 +360,7 @@ impl Job {
                 .center_y()
                 .gap(8.)
                 .child(label(caption, 13., 600., self.tone(dark)))
-                .child(
-                    label(target, 13., 500., c.text_strong)
-                        .grow(1.)
-                        .shrink()
-                        .truncate_fade(),
-                )
+                .child(self.target_label(&target, dark))
                 .child(label(count, 13., 600., c.text_strong))
                 .child(label(cost, 13., 450., c.text_base)),
         );
@@ -494,9 +499,8 @@ impl Job {
                                         .grow(1.)
                                         .shrink()
                                         .child(
-                                            label(&work.display_name, 15., 550., c.text_strong)
-                                                .w_full()
-                                                .wrap_anywhere(),
+                                            crate::Tag::display(&work.display_name, &work.model)
+                                                .button(dark),
                                         )
                                         .child(
                                             label(&work.case, 13., 450., c.text_base)

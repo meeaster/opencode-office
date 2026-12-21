@@ -1,8 +1,10 @@
 use crate::{
-    State, label,
+    State,
+    identity::Model,
+    label,
     questions::prose,
     rule,
-    table::{Header, Table, compact},
+    table::{Header, Table},
 };
 use rune::{Color, El, Icon, col, el, icon, row};
 use rune_theme_opencode as oc;
@@ -32,12 +34,6 @@ struct Summary {
 struct Impact {
     votes_kept: usize,
     questions_needing_evidence: usize,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Model {
-    pub display_name: String,
-    pub effort: String,
 }
 #[derive(Deserialize)]
 struct Member {
@@ -107,7 +103,7 @@ struct Cost {
     usd: f64,
 }
 
-static CLOCK: Icon = Icon {
+pub(crate) static CLOCK: Icon = Icon {
     name: "schedule-clock",
     view: 16.,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 3.5V8L11 10"/></g>"#,
@@ -196,21 +192,17 @@ pub(crate) fn badge(key: &str, text: &str, dark: bool) -> El {
         .child(mark(key, dark))
         .child(label(text, 12., 550., ink).shrink().wrap_anywhere())
 }
-pub(crate) fn model_chip(m: &Model, dark: bool) -> El {
-    chip(
-        &compact(&format!("{} · {}", m.display_name, m.effort)),
-        dark,
-    )
-}
 fn members<'a>(people: impl Iterator<Item = &'a Member>, dark: bool) -> El {
     people.fold(row().gap(6.).flex_wrap(), |r, m| {
-        r.child(model_chip(&m.model, dark))
+        r.child(m.model.tag().button(dark))
     })
 }
 pub(crate) fn legend<'a>(models: impl Iterator<Item = &'a Model>, dark: bool) -> El {
     let levels = models.map(|m| m.effort.as_str()).collect::<Vec<_>>();
     let keys = [
         ("high", "H high"),
+        ("xhigh", "XH extra high"),
+        ("max", "Max maximum"),
         ("medium", "M medium"),
         ("low", "L low"),
         ("unspecified", "? unspecified"),
@@ -266,7 +258,7 @@ fn roster(mut page: El, name: &str, team: &[Member], dark: bool) -> El {
                     )
                     .w(105.),
                 )
-                .child(model_chip(&m.model, dark).shrink()),
+                .child(m.model.tag().button(dark).shrink()),
         )
     }
     page.child(legend(team.iter().map(|m| &m.model), dark).pt(10.).pb(14.))
@@ -688,18 +680,7 @@ pub fn baseline(mut page: El, data: &Option<Baseline>, s: &State, w: f32, dark: 
         .iter()
         .map(|j| {
             let m = &j.model;
-            let short = m
-                .display_name
-                .split_whitespace()
-                .rev()
-                .find(|s| s.chars().all(char::is_alphabetic))
-                .unwrap_or(&m.display_name);
-            Header::stacked(
-                short,
-                &m.effort,
-                format!("{} · {}", m.display_name, m.effort),
-                min,
-            )
+            Header::model(m.tag(), "", min)
         })
         .collect();
     let mut grid = Table::new(s, w, 123., "Control", headers, dark);
@@ -744,7 +725,7 @@ pub fn baseline(mut page: El, data: &Option<Baseline>, s: &State, w: f32, dark: 
             .child(
                 line()
                     .py(10.)
-                    .child(model_chip(&j.model, dark).shrink())
+                    .child(j.model.tag().button(dark).shrink())
                     .child(label(&j.cost, 14., 540., c.text_strong)),
             )
             .child(rule(dark))

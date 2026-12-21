@@ -147,8 +147,8 @@ fn value(a: &Measures, metric: &str, judge: bool) -> String {
     }
 }
 
-fn rating(v: Option<f64>) -> String {
-    v.map_or_else(|| "".into(), |x| format!("{x:.0}/100"))
+fn rating(v: Option<f64>, dark: bool) -> El {
+    v.map_or_else(el, |x| crate::questions::confidence(x, dark))
 }
 fn effort_order(e: &str) -> usize {
     ["minimal", "low", "medium", "high", "xhigh", "max"]
@@ -283,10 +283,10 @@ pub fn grid(
             for cell in cells {
                 let name = format!("{} · {}", cell.name, cell.effort);
                 let mut r = crate::questions::line().child(
-                    label(&name, 14., 550., c.text_strong)
+                    row()
                         .grow(1.)
                         .shrink()
-                        .wrap(),
+                        .child(crate::Tag::new(&cell.name, &cell.effort, &cell.id).mark(dark)),
                 );
                 if let Some(j) = invalid(audit, cell) {
                     r = r.child(invalid_chip(j, dark));
@@ -356,22 +356,11 @@ pub fn grid(
             let left = col()
                 .w_full()
                 .h(70.)
-                .pt(15.)
-                .gap(4.)
                 .child(
-                    label(name, 14., 600., c.text_strong)
-                        .w_full()
-                        .truncate_fade(),
+                    crate::Tag::new(name, "", first.id.split('#').next().unwrap_or(&first.id))
+                        .button(dark),
                 )
-                .child(
-                    label(
-                        format!("Conf. {}", rating(confidence)),
-                        12.5,
-                        450.,
-                        c.text_base,
-                    )
-                    .w_full(),
-                );
+                .child(rating(confidence, dark));
             grid.custom(left, 70., |i, width, column| {
                 let Some(cell) = items.iter().find(|m| m.effort == *efforts[i]) else {
                     return el()
@@ -565,16 +554,9 @@ pub fn profile(
     page = page
         .child(label(role(judge), 14., 500., c.text_base).pt(18.))
         .child(
-            label(
-                format!("{} · {}", cell.name, cell.effort),
-                24.,
-                650.,
-                c.text_strong,
-            )
-            .w_full()
-            .wrap()
-            .pt(6.)
-            .pb(10.),
+            crate::Tag::new(&cell.name, &cell.effort, &cell.id)
+                .button(dark)
+                .py(8.),
         );
     if let Some(j) = invalid(audit, cell) {
         page = page.child(
@@ -622,21 +604,24 @@ pub fn profile(
         };
         let count = format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
         page = page.child(rule(dark)).child(
-            link(&e.title, format!("question/{}", e.id))
+            col()
+                .w_full()
                 .py(13.)
                 .gap(6.)
                 .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(8.)
-                        .child(
-                            label(&e.title, 16., 550., c.text_strong)
-                                .grow(1.)
-                                .shrink()
-                                .wrap(),
-                        )
-                        .child(rune::icon(&oc::icons::CHEVRON_RIGHT, 18.).color(c.text_base)),
+                    link(&e.title, format!("question/{}", e.id)).child(
+                        row()
+                            .w_full()
+                            .center_y()
+                            .gap(8.)
+                            .child(
+                                label(&e.title, 16., 550., c.text_strong)
+                                    .grow(1.)
+                                    .shrink()
+                                    .wrap(),
+                            )
+                            .child(rune::icon(&oc::icons::CHEVRON_RIGHT, 18.).color(c.text_base)),
+                    ),
                 )
                 .child(
                     row()
@@ -648,7 +633,7 @@ pub fn profile(
                                 .shrink()
                                 .wrap(),
                         )
-                        .child(label(rating(e.confidence), 13., 550., c.text_base)),
+                        .child(rating(e.confidence, dark)),
                 ),
         );
         for id in &e.runs {

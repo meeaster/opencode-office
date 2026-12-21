@@ -89,6 +89,8 @@ struct Rubric {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Setup {
+    #[serde(default)]
+    model: String,
     id: String,
     display_name: String,
     axes: Axes,
@@ -129,27 +131,53 @@ fn line(a: &str, b: &str, dark: bool) -> El {
         .child(label(a, 13.5, 500., c.text_strong).grow(1.).shrink().wrap())
         .child(label(b, 13.5, 500., c.text_base))
 }
+pub fn clock(text: &str, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    row()
+        .gap(5.)
+        .center_y()
+        .shrink()
+        .child(rune::icon(&crate::audits::CLOCK, 15.).color(c.text_base))
+        .child(label(text, 13., 500., c.text_base).shrink().wrap_anywhere())
+}
 fn coverage(d: &Summary, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
-    let eligible = d.total_cells;
-    let ratio = d.covered_cells as f32 / eligible.max(1) as f32;
-    let pct = if eligible == 0 {
-        "—".to_owned()
+    let fraction = if d.total_cells == 0 {
+        "—".into()
     } else {
-        format!("{:.0}%", 100. * ratio)
+        format!("{}/{}", d.covered_cells, d.total_cells)
     };
+    let ratio = d.covered_cells as f32 / d.total_cells.max(1) as f32;
     col()
         .w_full()
-        .gap(6.)
-        .child(line("Coverage", &pct, dark))
+        .gap(5.)
+        .child(line("Coverage", &format!("{fraction} combinations"), dark))
         .child(
-            row().w_full().h(5.).radius(3.).fill(c.border_weak).child(
-                el().h(5.)
-                    .radius(3.)
-                    .w(w * ratio.min(1.))
-                    .fill(c.success.fg),
-            ),
+            row()
+                .w(w)
+                .h(5.)
+                .radius(3.)
+                .fill(c.border_weak)
+                .child(el().h(5.).radius(3.).w(w * ratio.min(1.)).fill(c.info.fg)),
         )
+}
+pub fn counts(items: &[String], dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    items
+        .iter()
+        .fold(crate::questions::line().gap(5.).flex_wrap(), |r, t| {
+            r.child(label(t, 13., 520., c.text_base))
+        })
+}
+pub fn run_counts(r: &crate::api::Run, dark: bool) -> El {
+    counts(
+        &[
+            count(r.variants.len(), "setup"),
+            format!("{} planned", r.total_trials),
+            count(r.completed_trials, "trial"),
+        ],
+        dark,
+    )
 }
 fn count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
@@ -165,46 +193,46 @@ pub fn list(mut page: El, items: &[Summary], w: f32, dark: bool) -> El {
             .as_deref()
             .and_then(run_date)
             .unwrap_or_else(|| "—".into());
-        page = page.child(
-            col().w_full().pt(14.).child(
-                link(&s.title, format!("eval/{}", s.id))
-                    .border(1., c.border_weak)
-                    .radius(12.)
-                    .px(14.)
-                    .py(14.)
-                    .gap(11.)
+        let cases = count(s.case_count, "case");
+        let setups = count(s.setup_count, "setup");
+        let questions = count(s.question_count, "question");
+        let description = format!(
+            "{}, {cases}, {} bugged, {} clean, {setups}, {questions}, coverage {} of {} combinations, last run {date}, spend {}",
+            s.title,
+            s.defect_count,
+            s.clean_count,
+            s.covered_cells,
+            s.total_cells,
+            s.cost.text()
+        );
+        page = page
+            .child(
+                link(&description, format!("eval/{}", s.id))
+                    .py(15.)
+                    .gap(9.)
                     .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .child(
-                                label(&s.title, 18., 620., c.text_strong)
-                                    .grow(1.)
-                                    .shrink()
-                                    .wrap(),
-                            )
+                        crate::questions::line()
+                            .child(label(&s.title, 19., 620., c.text_strong).shrink().wrap())
                             .child(arrow(dark)),
                     )
-                    .child(line(
-                        &format!(
-                            "{} · {} defect · {} clean",
-                            count(s.case_count, "case"),
-                            s.defect_count,
-                            s.clean_count
-                        ),
-                        &count(s.setup_count, "setup"),
+                    .child(counts(
+                        &[
+                            cases,
+                            format!("{} bugged", s.defect_count),
+                            format!("{} clean", s.clean_count),
+                        ],
                         dark,
                     ))
-                    .child(coverage(s, w - 30., dark))
-                    .child(line(
-                        &count(s.question_count, "question"),
-                        &format!("Spend  {}", s.cost.text()),
-                        dark,
-                    ))
-                    .child(rule(dark))
-                    .child(line("Last run", &date, dark)),
-            ),
-        );
+                    .child(counts(&[setups, questions], dark))
+                    .child(coverage(s, w, dark))
+                    .child(
+                        crate::questions::line()
+                            .pt(4.)
+                            .child(clock(&format!("Last run {date}"), dark))
+                            .child(label(s.cost.text(), 13., 550., c.text_strong)),
+                    ),
+            )
+            .child(rule(dark));
     }
     page.child(label("≈ API-equivalent · * Partial", 12.5, 450., c.text_base).pt(12.))
 }
@@ -232,7 +260,6 @@ pub fn entry(name: &str, route: String, sub: &str, side: &str, dark: bool) -> El
         .child(rule(dark))
 }
 fn fold(name: &str, hint: &str, text: &str, idx: usize, s: &State, dark: bool) -> El {
-    let c = &oc::kit(dark).c;
     let open = s.group == Some(idx);
     let mut box_ = col().w_full().child(
         button(name)
@@ -245,12 +272,12 @@ fn fold(name: &str, hint: &str, text: &str, idx: usize, s: &State, dark: bool) -
                     .center_y()
                     .gap(6.)
                     .child(line(name, hint, dark).grow(1.).shrink())
-                    .child(label(if open { "−" } else { "+" }, 16., 500., c.text_base)),
+                    .child(crate::questions::chevron(open, dark)),
             ),
     );
     if open {
         box_ = box_.child(
-            label(text, 14., 450., c.text_base)
+            label(text, 14., 450., oc::kit(dark).c.text_base)
                 .w_full()
                 .wrap_anywhere()
                 .pb(12.),
@@ -300,11 +327,11 @@ impl Definition {
         }
         s.with_panel(path)
     }
-    pub fn setup(&self, id: &str) -> String {
-        self.setups.iter().find(|v| v.id == id).map_or_else(
-            || id.into(),
-            |v| format!("{} · {}", v.display_name, v.skill()),
-        )
+    pub fn setup(&self, id: &str) -> Option<(crate::Tag, &str)> {
+        self.setups
+            .iter()
+            .find(|v| v.id == id)
+            .map(|v| (crate::Tag::display(&v.display_name, &v.model), v.skill()))
     }
     fn history(&self, mut page: El, case: Option<&Case>, s: &State, dark: bool) -> El {
         let runs: Vec<_> = self
@@ -316,7 +343,7 @@ impl Definition {
         for r in runs {
             let caption = if case.is_some() {
                 match r.variants.as_slice() {
-                    [id] => self.setup(id),
+                    [id] => crate::api::short(&r.eval, id).to_owned(),
                     variants => format!("{} setups", variants.len()),
                 }
             } else if r.cases.len() == 1 {
@@ -327,21 +354,43 @@ impl Definition {
             } else {
                 format!("{} cases", r.cases.len())
             };
-            let sub = format!(
-                "{caption}\n{}/{} cells · {}/{} trial{}",
-                r.covered_cells,
-                r.total_cells,
-                r.completed_trials,
-                r.total_trials,
-                if r.total_trials == 1 { "" } else { "s" }
-            );
-            page = page.child(entry(
-                &run_date(&r.run_id).unwrap_or_else(|| r.run_id.clone()),
+            let date = run_date(&r.run_id).unwrap_or_else(|| r.run_id.clone());
+            let cells = format!("{}/{}", r.covered_cells, count(r.total_cells, "cell"));
+            let trials = format!("{}/{}", r.completed_trials, count(r.total_trials, "trial"));
+            let cost = r.cost.text();
+            let mut item = link(
+                &format!("{date}, {caption}, {cells}, {trials}, {cost}"),
                 self.run_path(s, &r.run_id),
-                &sub,
-                &r.cost.text(),
-                dark,
-            ));
+            )
+            .gap(4.)
+            .py(10.)
+            .child(
+                crate::questions::line()
+                    .gap(6.)
+                    .child(clock(&date, dark).grow(1.))
+                    .child(label(cost, 13., 550., oc::kit(dark).c.text_strong))
+                    .child(arrow(dark)),
+            );
+            if let [id] = r.variants.as_slice()
+                && case.is_some()
+            {
+                if let Some(tag) = r.setup_tag(id) {
+                    item = item.child(tag.mark(dark));
+                }
+            }
+            page = page
+                .child(
+                    item.child(
+                        label(caption, 14., 570., oc::kit(dark).c.text_strong)
+                            .w_full()
+                            .wrap_anywhere(),
+                    )
+                    .child(counts(
+                        &[count(r.variants.len(), "setup"), cells, trials],
+                        dark,
+                    )),
+                )
+                .child(rule(dark));
         }
         page.child(
             label(
@@ -358,18 +407,7 @@ impl Definition {
         let summary = &self.summary;
         page = page
             .child(col().w_full().pt(15.).child(coverage(summary, w, dark)))
-            .child(
-                label(
-                    format!(
-                        "{} / {} combinations · Reps per setup",
-                        summary.covered_cells, summary.total_cells
-                    ),
-                    13.,
-                    480.,
-                    c.text_base,
-                )
-                .pt(9.),
-            );
+            .child(label("Reps per setup", 13., 480., c.text_base).pt(9.));
         if self.setups.is_empty() {
             return page;
         }
@@ -377,11 +415,10 @@ impl Definition {
             .setups
             .iter()
             .map(|v| {
-                Header::stacked(
-                    &v.display_name,
+                Header::model(
+                    crate::Tag::display(&v.display_name, &v.model),
                     v.skill(),
-                    format!("{} · {}", v.display_name, v.skill()),
-                    110.,
+                    94.,
                 )
             })
             .collect();
@@ -437,7 +474,7 @@ impl Definition {
                         .center()
                         .fill(
                             c.bg_base
-                                .mix(c.success.fg, if cell.completed > 1 { 0.23 } else { 0.12 }),
+                                .mix(c.info.fg, if cell.completed > 1 { 0.23 } else { 0.12 }),
                         )
                         .child(label(cell.completed.to_string(), 14., 600., c.text_strong)),
                 )
@@ -537,19 +574,16 @@ impl Definition {
                     .wrap(),
             )
             .child(
-                label(
-                    format!(
-                        "{} · {} · {}",
+                counts(
+                    &[
                         count(self.cases.len(), "case"),
                         count(self.setups.len(), "setup"),
-                        count(reps, "completed trial")
-                    ),
-                    13.,
-                    450.,
-                    c.text_base,
+                        count(reps, "trial"),
+                    ],
+                    dark,
                 )
-                .pt(5.)
-                .pb(8.),
+                .pt(7.)
+                .pb(6.),
             );
         let mut tabs = row().role("tablist").label("Experiment sections").w_full();
         for (section, name, portion) in [

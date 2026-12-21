@@ -98,6 +98,8 @@ struct Stats {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Planned {
+    #[serde(default)]
+    model: String,
     variant: String,
     display_name: String,
 }
@@ -132,6 +134,7 @@ pub struct Calibration {
 }
 
 pub struct Column {
+    pub model_id: String,
     pub model: Option<String>,
     pub name: String,
     pub checks: String,
@@ -169,6 +172,7 @@ impl Report {
             .iter()
             .zip(&variants)
             .map(|(id, v)| Column {
+                model_id: run.model_id(id).to_owned(),
                 model: run
                     .models
                     .iter()
@@ -302,6 +306,8 @@ pub struct Confidence {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
+    #[serde(default)]
+    pub model: String,
     pub display_name: String,
 }
 #[derive(Deserialize)]
@@ -528,7 +534,7 @@ fn report_uses_filtered_costs_and_planned_order_with_missing_scores() {
     let other = json!({"usd":0.01,"billing":"api","partial":false});
     let report:Report=serde_json::from_value(json!({
         "summary":{"runId":"r","eval":"e","models":[
-            {"variant":"a","displayName":"Example 1 · low"},
+            {"variant":"a","model":"test/example-1#low","displayName":"Example 1 · low"},
             {"variant":"b","displayName":"Example 2 · low"}],
             "cost":cost,"cases":["one"],"variants":["a","b"],
             "completedTrials":1,"totalTrials":2,"totalCells":2,"coveredCells":1},
@@ -541,7 +547,23 @@ fn report_uses_filtered_costs_and_planned_order_with_missing_scores() {
         panic!("expected run")
     };
     assert_eq!(results.columns[0].model.as_deref(), Some("Example 1 · low"));
+    assert_eq!(results.columns[0].model_id, "test/example-1#low");
     assert_eq!(results.means, [None, Some(7.25)]);
     assert_eq!(results.cells[0], [None, Some(7.5)]);
     assert_eq!(results.columns[1].prices(), ["$0.01", "$0.75", "$0.75"]);
+}
+
+impl Run {
+    pub fn setup_tag(&self, variant: &str) -> Option<crate::Tag> {
+        self.models
+            .iter()
+            .find(|m| m.variant == variant)
+            .map(|m| crate::Tag::display(&m.display_name, &m.model))
+    }
+    pub fn model_id(&self, variant: &str) -> &str {
+        self.models
+            .iter()
+            .find(|m| m.variant == variant)
+            .map_or("", |m| m.model.as_str())
+    }
 }

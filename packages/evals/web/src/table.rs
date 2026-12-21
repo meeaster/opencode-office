@@ -1,52 +1,58 @@
-use crate::{State, label, rule};
+use crate::{State, identity::Tag, label, rule};
 use rune::{Align, El, col, row};
 use rune_theme_opencode as oc;
 
 pub struct Header {
+    tag: Option<Tag>,
     short: String,
     full: String,
-    second: Option<String>,
     minimum: f32,
 }
 
 impl Header {
     pub fn new(short: impl Into<String>, full: impl Into<String>) -> Self {
         Self {
+            tag: None,
             short: short.into(),
             full: full.into(),
-            second: None,
             minimum: 76.,
         }
     }
 
-    pub fn stacked(short: &str, effort: &str, full: String, minimum: f32) -> Self {
+    pub fn model(tag: Tag, setup: &str, minimum: f32) -> Self {
+        let mut full = tag.full();
+        if !setup.is_empty() {
+            full.push_str(" · ");
+            full.push_str(setup);
+        }
         Self {
-            short: short.to_owned(),
-            second: Some(effort.to_owned()),
+            short: setup.into(),
+            minimum: minimum.max(tag.width()),
             full,
-            minimum,
+            tag: Some(tag),
         }
     }
     fn width(&self) -> f32 {
-        let n = self.short.chars().count() as f32;
-        if let Some(second) = &self.second {
-            self.minimum
-                .max(6. + n * 7.5)
-                .max(5. + second.chars().count() as f32 * 7.)
-        } else {
-            self.minimum.max(20. + n * 7.4)
+        if self.tag.is_some() {
+            return self.minimum;
         }
+        let n = self.short.chars().count() as f32;
+        self.minimum.max(20. + n * 7.4)
     }
     fn cell(self, state: &State, width: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         let cell = state.detail_button(self.full).w(width);
-        if let Some(second) = self.second {
-            return cell.child(
-                col()
-                    .center()
-                    .child(label(self.short, 13., 610., c.text_strong))
-                    .child(label(second, 12., 470., c.text_base)),
-            );
+        if let Some(tag) = self.tag {
+            let mut body = col().center().w(width - 4.).child(tag.mark(dark));
+            if !self.short.is_empty() {
+                body = body.child(
+                    label(self.short, 12., 500., c.text_base)
+                        .w_full()
+                        .align(Align::Center)
+                        .truncate_fade(),
+                );
+            }
+            return cell.child(body);
         }
         cell.child(
             label(self.short, 13., 600., c.text_strong)
@@ -125,6 +131,22 @@ impl<'a> Table<'a> {
         );
     }
 
+    pub fn model(&mut self, tag: Tag, values: Vec<String>) {
+        let dark = self.dark;
+        let full = tag.full();
+        let left = self
+            .state
+            .detail_button(full.clone())
+            .w_full()
+            .child(row().w_full().center_y().child(tag.mark(dark)));
+        self.custom(left, 44., |i, width, column| {
+            label(&values[i], 14., 450., oc::kit(dark).c.text_strong)
+                .role("cell")
+                .label(format!("{full}, {column}: {}", values[i]))
+                .w(width)
+                .align(Align::Center)
+        });
+    }
     pub fn named(&mut self, name: &str, detail: String, values: Vec<String>) {
         self.add(name, Some(detail), values, false, None);
     }
@@ -206,19 +228,4 @@ impl<'a> Table<'a> {
 
 pub fn short_model(name: &str) -> &str {
     name.split_whitespace().next().unwrap_or(name)
-}
-
-pub fn compact(name: &str) -> String {
-    let Some((base, effort)) = name.rsplit_once(" · ") else {
-        return name.to_owned();
-    };
-    let level = match effort {
-        "medium" => "M",
-        "high" => "H",
-        "low" => "L",
-        "max" => "Max",
-        "unspecified" => "?",
-        other => other,
-    };
-    format!("{base} · {level}")
 }

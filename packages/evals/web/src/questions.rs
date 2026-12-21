@@ -102,16 +102,52 @@ pub(super) fn note(text: impl Into<String>, dark: bool) -> El {
     label(text, 12.5, 510., oc::kit(dark).c.text_base)
 }
 pub(super) fn confidence(value: f64, dark: bool) -> El {
+    gauge(value, false, dark)
+}
+fn gauge(value: f64, named: bool, dark: bool) -> El {
+    use rune::{LineCap, Path, Shape, canvas};
+    let c = &oc::kit(dark).c;
+    let start = -std::f32::consts::FRAC_PI_2;
+    let arc = |portion: f32| {
+        Path::arc(
+            [10., 10.],
+            8.,
+            start,
+            start + std::f32::consts::TAU * portion,
+        )
+    };
+    let meter = Shape::new()
+        .stroke_path(
+            &arc(1.),
+            3.,
+            LineCap::Butt,
+            c.bg_base
+                .mix(c.text_strong, if dark { 0.065 } else { 0.22 }),
+        )
+        .stroke_path(
+            &arc((value as f32 / 100.).clamp(0., 1.)),
+            3.,
+            LineCap::Butt,
+            c.info.fg.mix(c.text_strong, 0.25),
+        );
+    let title = format!("Confidence {value:.0}/100");
+    let help = format!(
+        "{title} · Evidence strength on a 0–100 scale, not a probability. Each criterion takes the lower of coverage and stability under resampling. The lowest criterion sets overall confidence. Cases may not represent other work."
+    );
+    let mut caption = col();
+    if named {
+        caption = caption.child(label("Confidence", 12., 500., c.text_base));
+    }
     row()
+        .gap(5.)
         .center_y()
-        .gap(4.)
-        .child(note("Confidence", dark))
-        .child(label(
-            format!("{value:.0}/100"),
-            12.5,
-            650.,
-            oc::kit(dark).c.text_strong,
-        ))
+        .min_h(34.)
+        .role("button")
+        .focusable(true)
+        .label(format!("{title}. How confidence works"))
+        .on_press(move |s: &mut State| s.show_detail(&help))
+        .child(canvas(meter).w(20.).h(20.))
+        .child(caption.child(label(format!("{value:.0}/100"), 13., 620., c.text_strong)))
 }
 fn symbol(result: &str) -> &'static str {
     match result {
@@ -139,27 +175,32 @@ pub(super) fn score(v: &Verdict, value: f64, dark: bool) -> El {
             .wrap(),
         );
     }
-    out.child(confidence(value, dark))
+    out.child(gauge(value, true, dark))
 }
 pub fn entry(page: El, q: &Summary, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     page.child(
-        link(&q.title, format!("question/{}", q.id)).py(14.).child(
-            row()
-                .center_y()
-                .gap(6.)
-                .w_full()
-                .child(
-                    col()
-                        .grow(1.)
-                        .shrink()
-                        .gap(8.)
-                        .child(label(&q.title, 17., 600., c.text_strong).w_full().wrap())
-                        .child(score(&q.verdict, q.confidence.value, dark))
-                        .child(label(&q.headline, 13.5, 450., c.text_base).w_full().wrap()),
-                )
-                .child(arrow(dark)),
-        ),
+        col()
+            .w_full()
+            .py(10.)
+            .child(
+                link(&q.title, format!("question/{}", q.id)).child(
+                    row()
+                        .center_y()
+                        .gap(6.)
+                        .w_full()
+                        .child(
+                            col()
+                                .grow(1.)
+                                .shrink()
+                                .gap(8.)
+                                .child(label(&q.title, 17., 600., c.text_strong).w_full().wrap())
+                                .child(label(&q.headline, 13.5, 450., c.text_base).w_full().wrap()),
+                        )
+                        .child(arrow(dark)),
+                ),
+            )
+            .child(score(&q.verdict, q.confidence.value, dark)),
     )
     .child(rule(dark))
 }
@@ -221,6 +262,8 @@ pub struct Decision {
 }
 #[derive(Deserialize)]
 pub struct Effort {
+    #[serde(default)]
+    pub model: String,
     pub effort: String,
     pub observed: crate::quality::Measures,
 }
@@ -296,9 +339,6 @@ fn targets(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
         }
     }
     if let Some(coverage) = &t.coverage {
-        if let Some(scope) = &coverage.scope {
-            page = page.child(prose(scope, dark));
-        }
         let mut body = col().w_full().gap(5.);
         let mut accessible = String::from("Coverage");
         for (index, item) in coverage.rows.iter().enumerate() {
@@ -341,6 +381,9 @@ fn targets(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
                 .on_press(|s: &mut State| s.coverage = !s.coverage),
         );
         if s.coverage {
+            if let Some(scope) = &coverage.scope {
+                page = page.child(prose(scope, dark));
+            }
             page = page.child(prose(&coverage.minimum, dark));
             for item in &coverage.rows {
                 page = page.child(prose(&item.detail, dark));
@@ -385,29 +428,20 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
             {
                 continue;
             }
-            page = page
-                .child(heading(
-                    &format!(
-                        "{} · {} vs {}",
-                        g.decision.group, g.candidate.effort, g.base.effort
-                    ),
-                    dark,
-                ))
-                .child(
+            page = page.child(
+                line()
+                    .pt(14.)
+                    .gap(5.)
+                    .child(prose(g.decision.state.as_deref().unwrap_or_default(), dark).shrink())
+                    .child(confidence(g.decision.confidence, dark)),
+            );
+            for e in [&g.candidate, &g.base] {
+                let tag = crate::Tag::new(&g.decision.group, &e.effort, &e.model);
+                page = page.child(
                     line()
-                        .child(
-                            prose(g.decision.state.as_deref().unwrap_or_default(), dark).shrink(),
-                        )
-                        .child(confidence(g.decision.confidence, dark)),
+                        .child(tag.button(dark))
+                        .child(note(e.observed.price(), dark)),
                 );
-            for e in [&g.candidate, &g.base]
-                .into_iter()
-                .filter(|e| e.observed.recorded())
-            {
-                page = page.child(prose(
-                    &format!("{} · {}", e.effort, e.observed.price()),
-                    dark,
-                ));
             }
         }
         if observed_judges {
@@ -441,22 +475,16 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
                 .pb(6.),
         );
         for arm in &a.arms {
-            let name = match arm.models.as_slice() {
-                [m] => &m.display_name,
-                _ => &arm.display_name,
+            let tag = match arm.models.as_slice() {
+                [m] => crate::Tag::display(&m.display_name, &m.model).button(dark),
+                _ => chip(&arm.display_name, dark),
             };
-            page = page.child(
-                line()
-                    .py(9.)
-                    .gap(6.)
-                    .child(chip(name, dark).shrink())
-                    .child(label(
-                        cost(arm.cost_per_trial, arm.partial, arm.wall_ms_per_trial),
-                        14.,
-                        580.,
-                        c.text_strong,
-                    )),
-            );
+            page = page.child(line().py(9.).gap(6.).child(tag.shrink()).child(label(
+                cost(arm.cost_per_trial, arm.partial, arm.wall_ms_per_trial),
+                14.,
+                580.,
+                c.text_strong,
+            )));
         }
     }
     if a.quality.is_none() && (!judge || a.paired_grades != Some(0) || observed_judges) {
@@ -519,12 +547,6 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
         }
     }
     page = page.child(rule(dark)).child(
-        toggle("How confidence works", s.info, dark).on_press(|s: &mut State| s.info = !s.info),
-    );
-    if s.info {
-        page=page.child(prose("The score measures how often the result holds when resampling these cases. Missing evidence caps it. The lowest score sets overall confidence. Cases may not represent other work.",dark));
-    }
-    page = page.child(rule(dark)).child(
         toggle("Cases and source runs", s.gaps, dark).on_press(|s: &mut State| s.gaps = !s.gaps),
     );
     if s.gaps {
@@ -535,6 +557,8 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Evidence {
+    #[serde(default)]
+    model: String,
     case_id: String,
     trial_id: String,
     trial: String,
@@ -607,17 +631,31 @@ pub fn evidence(
                 let mut parts = e.trial.split("__").skip(1);
                 let setup = parts.next().unwrap_or(&e.trial);
                 let rep = parts.next().unwrap_or_default().replace('-', " ");
-                page = page.child(crate::evals::entry(
-                    &format!("Review · {setup} · {rep}"),
-                    format!("review/{}/{}", e.run_id, e.trial),
-                    &format!("{} · {key}", definition.setup(setup)),
-                    &format!(
-                        "{} vote{}",
-                        votes.len(),
-                        if votes.len() == 1 { "" } else { "s" }
-                    ),
-                    dark,
-                ));
+                let configured = definition.setup(setup);
+                let tag = match &configured {
+                    Some((tag, _)) if e.model.is_empty() || tag.matches(&e.model) => {
+                        tag.button(dark)
+                    }
+                    _ => crate::Tag::raw(&e.model).button(dark),
+                };
+                page = page
+                    .child(line().gap(6.).child(tag).child(note(
+                        format!(
+                            "{} vote{} · {key}",
+                            votes.len(),
+                            if votes.len() == 1 { "" } else { "s" }
+                        ),
+                        dark,
+                    )))
+                    .child(crate::evals::entry(
+                        &format!("Review · {setup} · {rep}"),
+                        format!("review/{}/{}", e.run_id, e.trial),
+                        configured
+                            .filter(|(_, skill)| *skill != setup && *skill != "—")
+                            .map_or("", |(_, skill)| skill),
+                        "",
+                        dark,
+                    ));
             }
         }
         return page;

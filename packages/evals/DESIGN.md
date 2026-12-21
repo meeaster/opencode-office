@@ -67,8 +67,11 @@ behaviour and verification steps.
 ## Colors
 
 Use the OpenCode theme in Rune. Resolve roles through `oc::kit(dark).c`
-in each appearance. Keep the palette in the theme so that light and dark
-surfaces, borders and text change together.
+in each appearance. Resolve surfaces, borders and text together.
+Model marks use a separate
+identity palette in [identity.rs](web/src/identity.rs): teal for GPT,
+terracotta for Claude, blue for GLM, and neutral ink for unknown families.
+Keep status independent of family. Use the pinned Rune provider marks.
 
 | Meaning | Visual treatment |
 | --- | --- |
@@ -95,8 +98,9 @@ to 1.35 times the type size. Code blocks use an explicit 19 px line height.
 
 - Let long questions and explanations wrap. Keep headings short and identify
   the subject before the metric.
-- Keep **model · effort** together. When space requires H, M or L, provide
-  a visible key and a way to read the full name. Include the setup when the
+- Keep **model · effort** together. Show compact effort next to the name:
+  L, M, H, XH, Max or ? for unspecified. Preserve other effort names.
+  Tap for the full label and ID when supplied. Include the setup when the
   same model and effort appear on both sides.
 - Preserve repository-relative citations, code punctuation and paragraph
   breaks. A reviewer should be able to find the cited line from the report.
@@ -130,7 +134,12 @@ results. Keep that context visible on detail pages too.
 
 The neutral chip uses a 5 px radius and 6 px horizontal, 3 px vertical
 padding. Its tint mixes the page background with strong text at 5.5% in
-light mode and 8% in dark mode. Use the shared chip for identity and kind.
+light mode and 8% in dark mode. Use the neutral chip for kind and area.
+The model pill pairs the
+provider mark with a name and an inset effort label. Its ink uses OKLCH
+lightness 0.42 on light surfaces and 0.84 on dark. Let a long name fade
+inside a constrained row; keep its full value accessible. When the row
+navigates, put identity details on the destination or use separate controls.
 A chevron signals that a row opens. A status mark alone is not a control.
 
 ## Components
@@ -172,13 +181,21 @@ separately and never draw a missing vote as a tie.
 - Separate workflow and judging cost and time. Label estimates, partial
   prices and their denominators. Explain symbols locally: `—` unavailable,
   `0` measured zero. A scripted run can incur no charge and have no known price.
+- Show confidence as a blue arc and a score out of 100. Give the control
+  an accessible name including “Confidence” and its score. Tapping it
+  explains the index in the shared detail strip. Keep this action separate
+  from opening a question, comparison or model.
+- Use one compact line for case counts and another for setups and work.
+  Pair completed trials with the planned total; cells count distinct
+  case and setup combinations. Use a clock beside dates and durations.
 - Render the server's result and confidence. A visual component must never
   infer a winner from bar length or promote a lean to a settled answer.
 
 ### Following the work
 
 On a run, **Used by** shows which questions select its work and how much each
-counts. A question can select only part of the run. Distinguish a single
+counts. Keep up to two links visible; use a disclosure with the count for
+longer lists. A question can select only part of the run. Distinguish a single
 review from the full batch. Label historical grades excluded from current
 scores. Keep private calibration details out of all drill-downs.
 

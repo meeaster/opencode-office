@@ -16,10 +16,9 @@ struct Identity {
     variant_id: String,
 }
 impl Identity {
-    fn setup(&self, eval: &str) -> String {
+    fn variant(&self, eval: &str) -> String {
         format!(
-            "{} · {} · rep {}",
-            self.display_name,
+            "{} · rep {}",
             crate::api::short(eval, &self.variant_id),
             self.rep
         )
@@ -55,6 +54,8 @@ struct Grade {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Judge {
+    #[serde(default)]
+    model: String,
     display_name: String,
 }
 #[derive(Deserialize)]
@@ -73,7 +74,9 @@ pub fn trials(mut page: El, run: &crate::api::Run, rows: &[Trial], s: &State, da
     let mut index = 0;
     for t in rows {
         page = page.child(heading(&evals::case_name(&t.who.case_id), dark));
-        let setup = t.who.setup(&run.eval);
+        let setup = t.who.variant(&run.eval);
+        let tag = crate::Tag::display(&t.who.display_name, run.model_id(&t.who.variant_id));
+        page = page.child(tag.button(dark));
         if t.status == "completed" {
             page = page.child(evals::entry(
                 "Read review",
@@ -89,21 +92,24 @@ pub fn trials(mut page: El, run: &crate::api::Run, rows: &[Trial], s: &State, da
             ));
         }
         for check in &t.checks {
+            let status = crate::title(&check.status.replace('_', " "));
+            let key = match check.status.as_str() {
+                "passed" => "verified",
+                "failed" => "wrong",
+                _ => "mixed",
+            };
             page = page.child(
-                label(
-                    format!(
-                        "{} · {}",
-                        crate::title(&check.status.replace('_', " ")),
-                        check.id
+                rune::row()
+                    .w_full()
+                    .gap(5.)
+                    .center_y()
+                    .py(7.)
+                    .child(crate::audits::badge(key, &status, dark))
+                    .child(
+                        label(&check.id, 13., 500., c.text_strong)
+                            .shrink()
+                            .wrap_anywhere(),
                     ),
-                    14.,
-                    540.,
-                    c.text_strong,
-                )
-                .pt(10.)
-                .pb(6.)
-                .w_full()
-                .wrap_anywhere(),
             );
             if !check.output.is_empty() {
                 page = page.child(prose(&check.output, dark));
@@ -117,10 +123,28 @@ pub fn trials(mut page: El, run: &crate::api::Run, rows: &[Trial], s: &State, da
             index += 1;
             let open = s.group == Some(id);
             let status = if g.counted { "" } else { " · Historical" };
-            let name = format!("{} · {}{}", g.judge.display_name, g.score, status);
+            let name = format!("{} · score {}{}", g.judge.display_name, g.score, status);
             page = page.child(
-                toggle(&name, open, dark)
-                    .on_press(move |s: &mut State| s.group = (!open).then_some(id)),
+                crate::questions::line()
+                    .gap(5.)
+                    .child(crate::Tag::display(&g.judge.display_name, &g.judge.model).button(dark))
+                    .child(
+                        crate::button(&name)
+                            .min_w(48.)
+                            .expanded(open)
+                            .on_press(move |s: &mut State| s.group = (!open).then_some(id))
+                            .child(
+                                rune::row()
+                                    .center_y()
+                                    .child(label(
+                                        format!("{}{}", g.score, status),
+                                        14.,
+                                        600.,
+                                        c.text_strong,
+                                    ))
+                                    .child(crate::questions::chevron(open, dark)),
+                            ),
+                    ),
             );
             if open {
                 page = page
@@ -187,7 +211,8 @@ impl Review {
                 .w_full()
                 .wrap(),
             )
-            .child(prose(&self.who.setup(&self.eval), dark).pb(12.))
+            .child(crate::Tag::display(&self.who.display_name, "").button(dark))
+            .child(prose(&self.who.variant(&self.eval), dark).pb(12.))
             .child(rule(dark));
         // Historical artifacts concatenate text events without recording boundaries.
         // Restore paragraph spacing before a joined bold lead-in only in the view.
@@ -363,8 +388,22 @@ fn duration(ms: Option<u64>) -> String {
 pub fn trail(mut page: El, results: &crate::api::Results, s: &State, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     if let Some(questions) = &results.questions {
-        if !questions.is_empty() {
+        let many = questions.len() > 2;
+        if many {
+            page = page
+                .child(
+                    toggle(
+                        &format!("Used by · {} questions", questions.len()),
+                        s.gaps,
+                        dark,
+                    )
+                    .on_press(|s: &mut State| s.gaps = !s.gaps),
+                )
+                .child(rule(dark));
+        } else if !questions.is_empty() {
             page = page.child(heading("Used by", dark));
+        }
+        if !many || s.gaps {
             for q in questions {
                 let n = q.reviews;
                 let grades = q.eligible_grades;
@@ -422,7 +461,7 @@ pub fn trail(mut page: El, results: &crate::api::Results, s: &State, dark: bool)
                 .on_press(move |s: &mut State| s.saved_role = (!open).then_some(idx)),
         );
         if open {
-            page = page.child(label(&role.model, 14., 580., c.text_strong).w_full().wrap());
+            page = page.child(crate::Tag::display(&role.model, "").button(dark));
             let tokens = role
                 .usage
                 .as_ref()

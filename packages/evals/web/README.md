@@ -27,6 +27,8 @@ tap a step or case to inspect the task, checks and grading. **Coverage** shows
 completed repetitions per case and setup (model, effort and skill). Tap a
 setup header for its full name. **Questions** links to reports using this experiment. **History** lists runs, newest first.
 
+History counts cells (distinct case and setup combinations) separately
+from trials. A run shows setups, planned trials and completed trials.
 Each run is a batch of trials. A trial covers one case, setup and repetition.
 A grade assesses the trial’s output. A question applies its decision rule to
 eligible evidence across runs of one experiment.
@@ -36,7 +38,8 @@ selector also offers **All judges**. If the requested panel is unavailable,
 the viewer indicates that it is showing all judges.
 
 **Used by** links a run back to reviewer questions that select its completed
-reviews. Each question applies its own panel and eligibility rules. A selected
+reviews. When more than two questions use the run, tap **Used by** to
+see them. Each question applies its own panel and eligibility rules. A selected
 review can have zero eligible grades. Pair votes appear separately on preference
 questions. The panel chooser changes the run table only. Private calibration
 membership stays hidden.
@@ -49,8 +52,10 @@ fixture archives.
 then choose a measure. Tap a model × effort cell for its profile and the
 questions and runs behind it. The all-run calibration table is under
 **Models → Judges → All-run audit**. An invalid-rate chip marks judge efforts with invalid
-requests across all runs. Tap the effort for the counts. In compact labels, L, M and H stand for low, medium
-and high effort.
+requests across all runs. Tap the effort for the counts.
+Tap a model pill for the full name, effort and model ID where supplied.
+Model cells and linked judge rows open their profiles or votes; the pill
+on that page has the full identity.
 
 **Audits** shows unrecorded rule changes and unexplained losses of reviews
 or votes above the investigations and their participant costs. The list
@@ -70,8 +75,16 @@ unsuitable for ranking judges.
 ### Shared visual vocabulary
 
 Use the OpenCode theme in both appearances. Pair colour with a shape or
-label. Keep model and effort together in a neutral chip; include a visible
-key wherever effort is abbreviated (H high, M medium, L low, ? unspecified).
+label. Model pills use a family mark, name and compact effort (L low, M medium,
+H high, XH extra high, Max maximum, ? unspecified). Other effort names
+stay as supplied. Teal identifies GPT, terracotta Claude. Unknown families
+use a neutral pill. The Models grid shares efforts across columns.
+
+Provider marks come from the pinned Rune OpenCode theme’s
+`provider_icons` catalog (derived from `@opencode/ui` provider artwork).
+Rune is MIT licensed, © 2026 Anomaly. The bundle includes
+`Rune-LICENSE.txt` and `Rune-THIRD-PARTY-NOTICES.txt`. Marks belong to
+their respective owners. All vectors ship locally.
 Neutral chips also identify kind and area. A chevron opens one row.
 
 | Mark | Meaning |
@@ -106,11 +119,11 @@ it currently clears both the preference and false-alarm bars. A narrow
 vote lead can still be **no lean**. A final **No** means the challenger
 failed its test. A best model must beat every rival.
 
-Tap a matchup for the vote split, then **How each judge voted** or
+Tap the vote bar to open a matchup, then **How each judge voted** or
 **The numbers**. Open a judge to inspect votes by case, differences and
-full reasons. Judge effort lives under **Models → Judges**. For ordinary
-grades, use **How each judge scored** and **The numbers**.
-Tap a review pair and a judge to open **What’s different** and **Full reason**.
+full reasons. Judge pills include effort. Compare efforts under **Models → Judges**.
+For ordinary grades, use **How each judge scored** and **The numbers**.
+Tap a review pair and then the vote beside a judge to open **What’s different** and **Full reason**.
 The agreement disclosure explains the comparison against other judges.
 In **The numbers**, each column is a setup. Open **Definitions and sample sizes**
 for the denominator behind each average. A dash means unavailable; zero
@@ -167,8 +180,11 @@ Daily adds an allowance at each reset-relative day boundary. Flat uses a fixed
 ceiling; none uses provider quota.
 Reading, next step and reset times use local month/day and time. A missing reading is shown separately.
 
-Confidence is the lowest criterion score out of 100. Tap **How confidence
-works** or **What counts as a win?** for the explanation and thresholds.
+Tap the ring and score for **How confidence works**. Confidence is an
+index out of 100. Each criterion takes the lower of coverage and stability
+under resampling. The lowest criterion sets the overall score. A score
+of 80 does not mean an 80% chance of being right. Open **What counts as
+a win?** for thresholds.
 Swipe across table values to reveal columns. Row labels stay pinned.
 
 A dash in a skill header means no skill. Coverage uses defined cases × tested setups as its denominator. A repeated combination counts once. The API supplies coverage, spend, run scores and answer-key versions.
@@ -290,7 +306,7 @@ Use a completed ordinary review in a judged pair, with an answer key. Check both
 1. Expand **Answer key** on the case. Compare the description or clean
    expectation and provisional status with the case definition.
 2. Open the run. Match a check result and the judge names, efforts and scores
-   to the trial. Expand a grade and compare its reason, findings and false
+   to the trial. Tap the score beside a judge and compare its reason, findings and false
    alarms. Historical grades must remain readable when the mean is empty.
 3. Open **Read review**. Match the first and last paragraphs with the filtered
    trial response. Check wrapping, inline emphasis, code, nested lists and fenced code.
