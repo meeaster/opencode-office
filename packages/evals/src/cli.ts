@@ -55,6 +55,16 @@ import { capture, invoke, resolveLaunch, validateEnvironment } from "./adapters/
 import { runChecks } from "./adapters/checks.ts";
 import { judgeExecutor } from "./adapters/judge-executor.ts";
 import { grade, pendingGrades } from "./adapters/judges.ts";
+import {
+  buildSnapshots,
+  judgePatches,
+  patchReader,
+  patchRequests,
+  savePatchVote,
+  stillNeeded,
+} from "./adapters/patches.ts";
+import type { PatchRequest } from "./adapters/patches.ts";
+import { formatBuildResults, isBuildQuestion } from "./core/build-results.ts";
 import { buildLaunch, buildRunner, isBuild, validateBuild } from "./adapters/builds.ts";
 import type { BuildCase, BuildRunner } from "./adapters/builds.ts";
 import { checksRevision } from "./core/builds.ts";
@@ -74,6 +84,7 @@ office-eval run [experiment] [--question id,...] [--case id] [--variants id,...]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--concurrency N] [--timeout S] [--budget USD] [--dry-run | --plan ID]
 office-eval grade --pairwise --question id,... [--panel name] [--case id] [--variants id,...] [--seed N] [--allow-peak-price] [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run | --plan ID]
 office-eval grade --listwise --question id [--case id] [--judges provider/model#effort,...] [--seed N] [--bootstrap-usd USD] [--budget USD] [--dry-run | --plan ID]
+office-eval grade --patches --question id [--case id] [--seed N] [--only-keys key,...] [--bootstrap-usd USD] [--budget USD] [--dry-run | --plan ID]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
 office-eval check <experiment> --case id (--patch FILE | --unmodified)
 office-eval check <run-id> [--case id] (rerun the current checks on saved builds; no model requests)
@@ -122,9 +133,33 @@ function panel(name: string | undefined, override?: string) {
     : value.processReference && join(root, value.processReference);
   return { value, reference: path ? processReference(root, path) : "" };
 }
+const library = () => buildSnapshots(root, loadRuns(root, listRuns(root)));
+function buildQuestion(key: Id) {
+  const [
+    {
+      questions: [q],
+      catalog,
+    },
+  ] = questionInputs(root, [key]);
+  if (!isBuildQuestion(q, catalog.cases)) {
+    throw Error("Patch comparison requires a question about feature builds");
+  }
+  return { q, catalog };
+}
+function refuseBuildQuestions(inputs: ReturnType<typeof questionInputs>) {
+  for (const { questions, catalog } of inputs) {
+    for (const q of questions) {
+      if (isBuildQuestion(q, catalog.cases)) {
+        throw Error(
+          `${q.id} compares feature builds. Run them with \`run ${q.selector.eval} --variants\`, then use \`grade --patches\`.`,
+        );
+      }
+    }
+  }
+}
 // Room checks may await the network. Refresh shared state afterwards, at the queue boundary.
 function dispatchHistory(model: string) {
-  const runs = loadRuns(root, listRuns(root));
+  const runs = library();
   if (
     exhaustedProviders(runs, quotaReleases(root), Date.now(), privateHolds(root)).has(
       providerOf(model),
@@ -145,12 +180,14 @@ function savedReview(row: Row) {
   return { output: read(t.outputPath), diff: t.diffPath ? read(t.diffPath) : undefined };
 }
 function rankings(question: Id, history: ReturnType<typeof loadRuns>) {
+  const inputs = questionInputs(root, [question]);
+  refuseBuildQuestions(inputs);
   const [
     {
       questions: [q],
       catalog,
     },
-  ] = questionInputs(root, [question]);
+  ] = inputs;
   const result = listwiseMatches(q, select(q, history, catalog), catalog, history);
   if (!result.supported) {
     throw Error(
@@ -322,7 +359,7 @@ type Batch = {
       charges: Array<{ judge: Id; usd: number; reservedUsd: number; variants: Array<Id> }>;
     }
   >;
-  pending?: Array<PendingGrade & { reservedUsd: number | null }>;
+  pending?: Array<(PendingGrade | PatchRequest) & { reservedUsd: number | null }>;
 };
 const minutes = (s: number) => Number((s / 60).toFixed(1));
 let estimateTime: ReturnType<typeof wallTime>;
@@ -357,6 +394,19 @@ function schedule(batches: Array<Batch>, workers: number) {
     }
     if (b.pending) {
       for (const r of b.pending) {
+        if ("patches" in r) {
+          // Review timings say nothing about packets this large.
+          items.push({
+            stage: 1,
+            workers: providerLimit(providerOf(r.plan.judge.model)),
+            role: "judge",
+            model: r.plan.judge.model,
+            case: r.c.id,
+            finish: null,
+            basis: "no history",
+          });
+          continue;
+        }
         vote(r.plan.judge.model, r.c.id, Object.keys(r.plan.unblind).length, "pairPrompt" in r);
       }
     } else {
@@ -479,7 +529,13 @@ async function execute(
         b.pending?.map((r) => [
           r.plan,
           r.c,
-          "pairPrompt" in r ? r.pairPrompt : "listwise" in r ? r.listwise : r.bundle,
+          "patches" in r
+            ? [r.patches.method, r.patches.prompt, r.patches.attempts]
+            : "pairPrompt" in r
+              ? r.pairPrompt
+              : "listwise" in r
+                ? r.listwise
+                : r.bundle,
         ]),
       ]),
       judges: batches.map((b) =>
@@ -515,7 +571,7 @@ async function execute(
   const locks = new Set<string>();
   for (const batch of planned) {
     for (const item of batch.pending ?? []) {
-      if ("listwise" in item) {
+      if ("listwise" in item || "patches" in item) {
         for (const key of Object.values(item.plan.unblind)) {
           locks.add(key.split("/")[0]);
         }
@@ -615,7 +671,9 @@ async function execute(
           reservedUsd: request.reservedUsd,
           onCancel: () => {
             const metrics = summarizeSessionTree([], {});
-            if ("listwise" in request) {
+            if ("patches" in request) {
+              savePatchVote(root, request, { status: "interrupted", wallMs: 0, metrics });
+            } else if ("listwise" in request) {
               const { method, prompt } = request.listwise;
               storage.saveListwise({
                 ...request.plan,
@@ -635,10 +693,32 @@ async function execute(
             using _reservation = await tracker?.start(
               plan.judge.model,
               "vote",
-              pair ? 1 : request.bundle.candidates.length,
+              pair || "patches" in request ? 1 : request.bundle.candidates.length,
             );
             const history = dispatchHistory(plan.judge.model);
             if (!history) {
+              return;
+            }
+            if ("patches" in request) {
+              const { q, catalog } = buildQuestion(spec.questions[0]);
+              if (!stillNeeded(q, catalog, history, request)) {
+                throw new PlanMismatch("Builds or votes changed; check a fresh preview.");
+              }
+              const judged = await judgePatches(
+                executor,
+                root,
+                request,
+                spec.timeout,
+                limits,
+                limit,
+                job,
+              );
+              if (judged === false) {
+                judgeFailures++;
+              }
+              if (judged) {
+                print(`Recorded 1 patch vote for ${value.id}`);
+              }
               return;
             }
             if ("listwise" in request) {
@@ -813,6 +893,7 @@ async function main() {
       judges: { type: "string" },
       pairwise: { type: "boolean" },
       listwise: { type: "boolean" },
+      patches: { type: "boolean" },
       "allow-peak-price": { type: "boolean" },
       panel: { type: "string" },
       case: { type: "string" },
@@ -845,11 +926,13 @@ async function main() {
         ? "resume case variants budget bootstrap-usd concurrency timeout dry-run plan"
         : "question variants reps case judges budget bootstrap-usd concurrency timeout dry-run plan",
     "release-quota": "",
-    grade: o.listwise
-      ? "listwise question judges case budget bootstrap-usd seed dry-run plan"
-      : o.pairwise
-        ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run plan"
-        : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
+    grade: o.patches
+      ? "patches question case budget bootstrap-usd seed only-keys dry-run plan"
+      : o.listwise
+        ? "listwise question judges case budget bootstrap-usd seed dry-run plan"
+        : o.pairwise
+          ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run plan"
+          : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
     check: "case patch unmodified",
     report: "panel format promote",
     audit: "eval runs format",
@@ -884,7 +967,7 @@ async function main() {
         command === "evidence-check" ||
         command === "serve" ||
         command === "audit" ||
-        (command === "grade" && (o.pairwise || o.listwise))
+        (command === "grade" && (o.pairwise || o.listwise || o.patches))
           ? target !== undefined
           : !target))
   ) {
@@ -1008,7 +1091,10 @@ async function main() {
     print(
       format === "json"
         ? JSON.stringify(target ? details[0] : details.map(questionSummary), null, 2)
-        : formatQuestions(details, !!target),
+        : [
+            formatQuestions(details, !!target),
+            ...(target && details[0].builds ? formatBuildResults(details[0].builds) : []),
+          ].join("\n"),
     );
     return;
   }
@@ -1063,14 +1149,26 @@ async function main() {
     ).some(isBuild);
   // Builds are heavy. Run them one at a time unless asked otherwise.
   const concurrency = positive(Number(requested ?? (buildRun ? 1 : reviewLimit())), "concurrency");
-  const evals =
-    command === "run" && !o.resume
+  if (buildRun && (o.question || judges)) {
+    throw Error("Build runs take --variants; compare the finished patches with grade --patches");
+  }
+  const inputs =
+    command === "run" && !o.resume && !buildRun
       ? questionInputs(
           root,
           unique(o.question?.split(",").map(id) ?? [], (v) => v),
           target ? id(target) : undefined,
         )
       : [];
+  // Build questions have their own commands, so an unnamed selection leaves them out.
+  const evals = o.question
+    ? inputs
+    : inputs.filter(
+        ({ questions, catalog }) => !questions.some((q) => isBuildQuestion(q, catalog.cases)),
+      );
+  if (o.question) {
+    refuseBuildQuestions(evals);
+  }
   const byQuestion = command === "run" && !o.resume && (evals.length > 0 || !target || !!judges);
   if (o.budget !== undefined && !/^\d+(?:\.\d+)?$/.test(o.budget)) {
     throw Error("Expected a positive USD budget");
@@ -1081,7 +1179,7 @@ async function main() {
       : byQuestion || process.env.OFFICE_EVALS_INCREMENT_BUDGET !== undefined
         ? Number(process.env.OFFICE_EVALS_INCREMENT_BUDGET ?? 2)
         : null;
-  const history = command === "validate" ? [] : loadRuns(root, listRuns(root));
+  const history = command === "validate" ? [] : library();
   if (command !== "validate") {
     tracker = await trackRoom(root, history);
   }
@@ -1258,6 +1356,78 @@ async function main() {
     );
     return execute(batches, work, action, 1);
   }
+  if (command === "grade" && o.patches) {
+    if (!o.question) {
+      throw Error("Patch comparison requires --question");
+    }
+    const draw = Number(o.seed ?? 1);
+    if (!Number.isSafeInteger(draw)) {
+      throw Error("Expected integer seed");
+    }
+    const only = o["only-keys"] === undefined ? undefined : new Set(o["only-keys"].split(","));
+    const { q, catalog } = buildQuestion(id(o.question));
+    const found = patchRequests(root, q, catalog, history, {
+      draw,
+      only,
+      reader: patchReader(root),
+      pricing: pricingContext().pricing,
+      bootstrapUsd: work.filters.bootstrapUsd,
+    });
+    const planned = found.requests.filter((r) => work.task(r.c.id));
+    const known = new Set(planned.map((r) => pairKey(r.plan)));
+    const unmatched = [...(only ?? [])].filter((key) => !known.has(key));
+    if (unmatched.length) {
+      throw new PlanMismatch(`No patch comparison to request for ${unmatched.join(", ")}`);
+    }
+    const pending = work.requests(q.selector.eval, catalog.cases, planned);
+    print(
+      JSON.stringify(
+        {
+          method: "patches",
+          question: q.id,
+          budget,
+          guard: work.guard,
+          estUsd: work.total,
+          stops: [...work.stops],
+          requests: pending.map(({ plan, patches: { pair, prompt, attempts }, estimate }) => ({
+            key: pairKey(plan),
+            caseId: pair.left.task.id,
+            builds: [link(pair.left), link(pair.right)],
+            judge: plan.judge.model,
+            draw,
+            characters: prompt.length,
+            priorAttempts: attempts.length,
+            estimate,
+          })),
+          notRequested: {
+            blocked: planned.length - pending.length,
+            failedBefore: found.failed,
+            refusedPackets: found.refused,
+            ineligibleBuilds: found.ineligible,
+          },
+          unknownAnsweringModel: found.unknownModel,
+        },
+        null,
+        2,
+      ),
+    );
+    const batches = [...Map.groupBy(pending, (r) => r.patches.pair.left.run)].map(
+      ([run, items]): Batch => {
+        const p = panel(items[0].plan.panel);
+        return {
+          spec: { ...store(root, run).spec(), cells: [], questions: [q.id], timeout },
+          existing: run,
+          prices: new Map(),
+          pending: items,
+          estUsd: items.some((r) => r.usd === null)
+            ? null
+            : items.reduce((n, r) => n + (r.usd ?? 0), 0),
+          panels: [{ ...p, charges: [] }],
+        };
+      },
+    );
+    return execute(batches, work, action, 1);
+  }
   if (command === "grade" && o.pairwise) {
     if (!o.question || (!dry && budget === null)) {
       throw Error("Pair grading requires --question and a live --budget");
@@ -1277,12 +1447,14 @@ async function main() {
     const skip = new Set(o["skip-keys"]?.split(",") ?? []);
     const batches: Array<Batch> = [];
     const requests = [];
-    for (const { questions, catalog } of questionInputs(
+    const inputs = questionInputs(
       root,
       unique(o.question.split(",").map(id), (v) => v),
       undefined,
       o.panel === undefined ? undefined : id(o.panel),
-    )) {
+    );
+    refuseBuildQuestions(inputs);
+    for (const { questions, catalog } of inputs) {
       for (const q of questions) {
         if (!q.quality) {
           throw Error("Expected a preference question");

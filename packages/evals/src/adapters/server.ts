@@ -2,6 +2,7 @@ import { diagnosticSource } from "./diagnostic.ts";
 import { evidenceCheck } from "./evidence.ts";
 import { currentRoster, readAudits } from "./audits.ts";
 import { judgeBaseline } from "./reference-report.ts";
+import { buildDetail } from "./patches.ts";
 import { reportRun } from "./questions.ts";
 import { homedir, userInfo } from "node:os";
 import { evalTemp } from "./lifecycle.ts";
@@ -72,6 +73,10 @@ function dependencies(officeDir: string, source: ReturnType<typeof diagnosticSou
     questions: (target) => questionDetails(root, target, cache, source?.read),
     listRuns: () => listRuns(root),
     review: (run, t) => readReview(root, run, t),
+    build: (runId, key) => {
+      const run = reportRun(root, runId);
+      return buildDetail(root, run, key, run.currentCases);
+    },
     loadRun: (runId) => reportRun(root, runId),
     loadAllRuns: (ids, evalId) => loadAuditRuns(root, ids, evalId),
   };

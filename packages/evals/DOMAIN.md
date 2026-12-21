@@ -75,6 +75,35 @@ specific saved work under a particular grading method.
   task from judging it. A failed attempt can consume resources without adding
   a usable observation. An unknown price stays unknown.
 
+### Feature builds
+
+A **build** is a trial whose result is a patch. Its **checks** decide whether the
+patch does what was asked; an **essential** check must pass. Three outcomes follow:
+
+- **Passed**: every essential check passed. Only these builds are compared.
+- **Failed**: the model is responsible, for example a failed essential check, no
+  change or running out of time. A failed build is never a tie or a lost vote.
+- **No result**: nobody can say, for example a check that didn't run, checks that
+  changed since, a provider error or a different model answering.
+
+A **patch vote** is one judge's preference between two passing patches for the same
+request, starting commit and dependencies. It covers fit with the codebase,
+readability, reuse and scope. The judge sees the request, selected source and both
+patches, without names, builder messages, costs or check results. The two required
+judges see each pair in opposite orders.
+
+- A GPT and a Claude judge are always asked. A vote from a builder's own family is
+  labelled, and results also give the tally without those votes.
+- A judge may report a suspected bug. It is a **claim**, never a check result, and
+  can't decide a vote.
+- Checks and votes are reported separately. A model that passed its checks less often
+  than a rival can't win that matchup on votes.
+- One build per model and feature is **Too early**, whatever minimum the question sets.
+- A build carries the name of the version that answered, such as Opus 5.6, even when an
+  alias was requested. Versions are never pooled: only the newest one's builds count
+  towards an answer, and the rest are listed as an **older version**.
+- If the model that answered wasn't recorded, the build still counts and is marked.
+
 ## How questions use evidence
 
 A question selects an experiment, cases, setups and a panel. It can draw on

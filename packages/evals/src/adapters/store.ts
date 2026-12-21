@@ -770,7 +770,7 @@ export function watchResults(
           !file ||
           (kind !== "runs"
             ? /\.(?:json|md|yaml)$/.test(file)
-            : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs|listwise|attempts|build-checks)\/[^/]+)\.json$/.test(
+            : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs|listwise|attempts|build-checks|patch-votes)\/[^/]+)\.json$/.test(
                 file,
               ))
         ) {

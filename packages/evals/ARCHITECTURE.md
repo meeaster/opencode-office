@@ -175,6 +175,53 @@ a reason. Each attempt has a separate versioned record with its own usage
 and timing. The file store checks the request key and file digest on read.
 Unreadable rankings cannot remove an ordinary vote or prevent a report.
 
+### Patch comparison
+
+[Patch comparison](src/core/patch-pairs.ts) is a separate method, `patch-pair-v1`, with
+its own prompt, records and evaluator. `grade --patches` uses the ordinary dry run,
+plan ID, budget, quota and tool-free judge servers. Review votes, prompts and digests
+don't pass through it.
+
+- **Eligibility** has one owner, `eligibility()` in [builds](src/core/builds.ts). The
+  [evaluator](src/core/build-results.ts) adds the current case revision, then pairs
+  passing builds with identical inputs, reusing the review pairing and resampling.
+- **Versions.** Builds that requested the same model are grouped by the version that
+  answered. The highest version number counts, whatever its builds' outcomes; earlier
+  versions keep their outcome but leave the standings, costs and matchups. A pinned
+  version is a separate request, so two pinned versions can still be compared.
+- **Order.** Which patch is A is computed, not drawn. The GPT and Claude judges get
+  opposite orders, and the order alternates across cases, repetitions, draws and
+  matchups. It is part of the packet digest, the request key and so the plan ID. An
+  order already used for a pair is kept, so later builds can't invalidate its votes.
+- **Packet.** Judges get the request, both patches, and
+  [source from the starting commit](src/core/patch-context.ts): existing files either
+  patch changes (whole when small, otherwise the lines around each change), the
+  `AGENTS.md` or `CLAUDE.md` files above them, file names in those folders, and up to
+  two neighbors of each kind of new file. Gaps are marked. Nothing says which patch touched a file.
+- **Limits.** A patch over 200,000 characters or a packet over 520,000 is refused, as is
+  one that doesn't fit the judge's known context window. Patches are never cut. Binary
+  changes are refused too. The question shows the reason.
+- **Identity.** Patches go through credential redaction, then
+  [masking](src/core/patch.ts) of added lines that say who wrote them. Other mentions of
+  a model stay, because they can be product code, and are saved with the vote. A new
+  file named after a model is refused unless the repository or request already uses the name.
+  Writing style can still give a builder away.
+- **Reply.** Each aspect with a winner needs a citation, and at least one must quote a patch
+  exactly. Quotes that don't match are marked. Anything else is saved as invalid.
+- **Records.** `runs/<id>/patch-votes/` holds one file per attempt and
+  `patch-packets/` the exact text sent, both named by digest. A changed prompt,
+  rubric or patch stops a vote counting without making it unreadable. Changed checks
+  retire the build until it is checked again; the votes then count again, since judges
+  never saw the checks. Damaged files are counted and block new requests.
+- **No automatic retry.** A failed or invalid request is listed, and repeated only when its
+  key is named with `--only-keys` in a new plan.
+- **Price.** Requests are priced from packet size, or from earlier patch votes if those
+  cost more, and reserved at double. Review prices never stand in.
+
+Quotas and run costs include patch votes. The evaluator replaces the review-shaped answer of
+a build question. `/api/questions/<id>` adds `builds`, and
+`/api/runs/<run>/builds/<trial>` serves one build with its checks and patch.
+
 ## What counts
 
 [Question selection](src/core/questions.ts) scans completed trials across runs,

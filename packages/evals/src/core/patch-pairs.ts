@@ -1,10 +1,4 @@
-import {
-  answerKeyVersion,
-  buildBlindBundles,
-  judgeRevision,
-  promptVersion,
-  shuffleSeed,
-} from "./blind.ts";
+import { answerKeyVersion, judgeRevision, promptVersion } from "./blind.ts";
 import { packetDigest, sha256 } from "./identity.ts";
 import { digest, link } from "./pairs.ts";
 import {
@@ -22,7 +16,6 @@ import { builderNames, identityWords, maskIdentity, parsePatch } from "./patch.t
 import type { Leak } from "./patch.ts";
 import { contextRules, sourceContext } from "./patch-context.ts";
 import type { SourceTree } from "./patch-context.ts";
-import { judgeKey } from "./votes.ts";
 import type { Case, Cell, GradePlan, Id, Judge } from "./types.ts";
 
 export const patchMethod = "patch-pair-v1";
@@ -251,20 +244,21 @@ function version(task: Case) {
     judgeRevision(digest([patchMethod, instruction, contextRules, packetLimits])),
   );
 }
-export function patchPlan(pair: PatchPair, judge: Judge, panel: Id, draw: number): GradePlan {
+/** `first` is the build shown as patch A. */
+export function patchPlan(
+  pair: PatchPair,
+  judge: Judge,
+  panel: Id,
+  draw: number,
+  first: string,
+): GradePlan {
   const { left, right } = pair;
   const keys = [link(left), link(right)].sort();
-  if (keys[0] === keys[1]) {
+  const seed = keys.indexOf(first);
+  if (keys[0] === keys[1] || seed < 0) {
     throw new InputError("Expected two different builds");
   }
-  const seed = shuffleSeed(JSON.stringify([patchMethod, keys, judgeKey(judge)]), draw);
-  const { unblind } = buildBlindBundles(
-    keys.map((trialKey) => ({ trialKey, output: "" })),
-    undefined,
-    "",
-    seed,
-  );
-  const mapping = { A: unblind["Candidate A"], B: unblind["Candidate B"] };
+  const mapping = { A: first, B: keys[1 - seed] };
   const revision = {
     // Review references and answer keys have no role here; their slots stay constant.
     processRef: sha256(""),

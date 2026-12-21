@@ -264,7 +264,7 @@ export function buildEnd(outcome: TrialOutcome): BuildRecord["end"] {
 }
 
 // Providers may answer with a dated snapshot of a version.
-const version = (model: string) => model.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "");
+export const version = (model: string) => model.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "");
 // A Claude alias such as opus asks for whichever version of that family is current.
 function asked(requested: string, answered: string) {
   const [, provider, name] = /^([^/]+)\/([^#]+)/.exec(requested) ?? [];

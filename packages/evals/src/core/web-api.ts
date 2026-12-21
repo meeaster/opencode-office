@@ -62,6 +62,7 @@ export interface EvalApiDeps {
   listRuns(): ReadonlyArray<Id>;
   loadRun(runId: Id): RunSnapshot;
   review?: (run: Id, trial: RunSnapshot["trials"][number]) => string | null;
+  build?: (run: Id, trialKey: string) => object | null;
   loadAllRuns(runIds: ReadonlyArray<Id>, evalId?: Id): ReadonlyArray<RunSnapshot>;
 }
 
@@ -204,6 +205,14 @@ function routes(
         (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || b.runId.localeCompare(a.runId),
       ),
     );
+  }
+  const built = /^\/api\/runs\/([^/]+)\/builds\/([^/]+)$/.exec(path);
+  if (built) {
+    const runId = id(decodeURIComponent(built[1]));
+    const found = deps.listRuns().includes(runId)
+      ? deps.build?.(runId, decodeURIComponent(built[2]))
+      : null;
+    return found ? json(found) : error("Build not found", 404);
   }
   if (path.startsWith("/api/runs/")) {
     const match = /^\/api\/runs\/([^/]+)(?:\/trials\/([^/]+))?$/.exec(path);

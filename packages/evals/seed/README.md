@@ -439,6 +439,24 @@ with three pair votes; it adds no cases or votes and cannot change the
 decision or confidence. Inspect [listwise records](FORMATS.md#listwise-records)
 for reasons, timings and costs, including failed attempts.
 
+### Comparing feature builds
+
+For an experiment whose cases ask for a patch, register a `compare: {by: model}`
+question with `preference` rules and a `quality` panel holding a GPT judge and a Claude
+judge. Run the builds, then preview the comparison:
+
+```sh
+office-eval run features --variants terra,opus --reps 2 --budget 20 --dry-run
+office-eval grade --patches --question best-builder --budget 5 --dry-run
+```
+
+Only builds passing every essential check are compared. The preview's `notRequested`
+lists ineligible builds, refused packets, requests stopped by the budget or a hold, and requests that
+failed before. To repeat a failed one, name it with `--only-keys` in a new preview. Both judges
+are always asked, in opposite patch orders. If a Claude alias moved to a new version between
+builds, only the newest version's builds are compared; the others appear as `older_version`. The question stays **Too early** until each model has at least two judged
+repetitions per case. See [Patch comparison](../ARCHITECTURE.md#patch-comparison).
+
 ### Reviewer effort
 
 Use `compare: {by: variant}` with one `reviewer_effort` criterion per model:
