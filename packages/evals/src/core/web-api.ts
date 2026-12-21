@@ -27,7 +27,7 @@ export interface EvalApiDeps {
   room?: () => Promise<Room>;
   sessions?: (key: Id) => Array<JobSession>;
   jobs?: () => ReturnType<typeof jobHistory>;
-  questions?: (target?: Id) => Array<QuestionDetail & { ruleHistory?: unknown[] }>;
+  questions?: (target?: Id) => Array<QuestionDetail & { ruleHistory?: Array<unknown> }>;
   version?: () => string | undefined;
   events?: () => Response;
   listRuns(): ReadonlyArray<Id>;
@@ -96,7 +96,7 @@ function timedSession(s: JobSession) {
     wallMs: s.startedAt !== null && end !== null && end >= s.startedAt ? end - s.startedAt : null,
   };
 }
-function publicQuestion(d: QuestionDetail & { ruleHistory?: unknown[] }) {
+function publicQuestion(d: QuestionDetail & { ruleHistory?: Array<unknown> }) {
   const { id, title, decision, selector, compare } = d.question;
   const calibration = d.role === "judge";
   return {
@@ -230,6 +230,9 @@ function routes(
       availablePanels,
       selectedPanel: selectedPanel ?? null,
       cases: report.cases,
+      quotaExhausted: report.quotaExhausted,
+      quotaExhaustedGrades: report.quotaExhaustedGrades,
+      quotaExhaustedVotes: report.quotaExhaustedVotes,
       panels: report.panels,
       costs: report.costs,
       variants: report.variants.map((v) => {
@@ -243,9 +246,9 @@ function routes(
     let rosterError: string | undefined;
     try {
       roster = deps.roster?.() ?? [];
-    } catch (cause) {
+    } catch (error_) {
       rosterError =
-        cause instanceof Error && cause.message.includes("Challenger must be independent")
+        error_ instanceof Error && error_.message.includes("Challenger must be independent")
           ? "Invalid audit roster: the challenger must be independent of the auditors."
           : "Cannot read the audit roster. Check audits/roster.yaml syntax and fields.";
     }

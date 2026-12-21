@@ -200,12 +200,10 @@ export function jobHistory(jobs: ReadonlyArray<Job>, now: number, alive: (pid: n
   recent.sort((a, b) => (b.endedAt ?? b.heartbeatAt) - (a.endedAt ?? a.heartbeatAt));
   return {
     running,
-    recent: recent
-      .slice(0, 10)
-      .map((job) => ({
-        ...job,
-        elapsedS: job.endedAt === null || job.endedAt < job.startedAt ? null : job.elapsedS,
-      })),
+    recent: recent.slice(0, 10).map((job) => ({
+      ...job,
+      elapsedS: job.endedAt === null || job.endedAt < job.startedAt ? null : job.elapsedS,
+    })),
   };
 }
 
