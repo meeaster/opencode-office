@@ -81,16 +81,22 @@ The [code review fixture](fixture/README.md) has a separate entry point and
 capture directory. It exercises collection and replay without a subscription.
 The regular CLI still uses the host configurations above.
 
-One Nix-built Office image starts three fresh containers with networking disabled.
-Two receive the same pinned checkout and different frozen copies of a review
+One Nix-built cloud-bot image starts three fresh containers with networking
+disabled. The experiment spec describes planned settings. Each role records
+the skill inventory OpenCode returned. Two containers receive the same
+pinned checkout and different frozen copies of a review
 skill. OpenCode runs the tools and child sessions. A local provider scripts
 the replies and token counts. The third container grades the blinded reviews.
 This example depends on trusted fixture inputs: the tools and the server run
 as the same user.
 
 The [fixture driver](fixture/review.ts) saves inputs, session trees, tool results,
-checks, provider exchanges and the judge request, mapping and grades. Replay
-checks the capture against its manifest and the fixture definition in the
+check commands and process results, provider exchanges and the judge request,
+mapping and grades. The guest waits for the child result, the reviewer's
+final reply and successful idle, failing on timeout. Role times end at final
+idle, before export and the separately timed check. Replay verifies the
+judge's agent, system and user messages, tools, skills and staged directories.
+It checks the capture against its manifest and the fixture definition in the
 same checkout. It can reconstruct the report after the containers and editable
 skill copies are gone. Missing required evidence stops replay. Checksums detect
 accidental changes; they cannot establish who produced a capture.

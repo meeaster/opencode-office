@@ -14,7 +14,7 @@ import { evaluateQuestion } from "../src/core/questions.ts";
 import type { EvalApiDeps } from "../src/core/web-api.ts";
 import type { RunSnapshot } from "../src/core/audit.ts";
 import { catalogEntry } from "../src/adapters/catalog.ts";
-import { capture } from "./container.ts";
+import { capture, checkArgv, checkCommand } from "./container.ts";
 
 const variants = ["basic", "boundary"];
 const source = "export const fee = total => total > 50 ? 0 : 5;\n";
@@ -25,6 +25,7 @@ const panel = parsePanel({
   id: "simulated",
   judges: [{ id: "grader", model: "simulated/grader#high" }],
 });
+const reviewerSkills = ["browser", "code-review", "opencode", "report"];
 const spec = parseSpec({
   eval: "simulated-code-review",
   questions: ["skill", "recall"],
@@ -43,7 +44,7 @@ const spec = parseSpec({
         kind: "defects",
         defects: [{ id: "inclusive", description: "An order of 50 wrongly incurs a fee of 5." }],
       },
-      checks: [{ id: "reproduce", command: "fee(50) === 5" }],
+      checks: [{ id: "reproduce", command: checkCommand }],
     },
   ],
   variants: variants.map((name) => ({
@@ -52,7 +53,7 @@ const spec = parseSpec({
     axes: { skill: name },
     environment: {
       kind: "minimal",
-      skills: ["code-review"],
+      skills: reviewerSkills,
       instructions: [],
       mcps: [],
       projectConfig: "disable",
@@ -95,6 +96,14 @@ const questions = spec.questions.map((key) => {
   );
 });
 
+const fixture = {
+  spec,
+  panel,
+  questions,
+  profile: "cloud-bot",
+  environmentSource:
+    "Planned skills and project config; observed inventory is in each role record.",
+};
 function millis(value: unknown) {
   assert(
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
@@ -136,6 +145,9 @@ function message(value: unknown) {
     data: {
       text: data.text,
       outcome: data.outcome,
+      agent: data.agent,
+      finish: data.finish,
+      time: object(data.time),
       model: object(data.model ?? {}),
       tokens: {
         input: count(tokens.input),
@@ -163,20 +175,30 @@ function record(value: unknown) {
   assert(
     r.priceUsd === null && r.chargedUsd === 0 && r.priceReason === "No rates for scripted usage",
   );
-  const check = r.check && object(r.check);
+  const check = r.check === undefined ? null : object(r.check);
   return {
     id: text(r.id, "session"),
     image: r.image,
     cid: text(r.cid, "container"),
+    config: object(r.config),
     started: millis(r.started),
     wallMs: millis(r.wallMs),
+    startedAt: millis(r.startedAt),
     elapsedMs: millis(r.elapsedMs),
     output: text(r.output, "final response"),
     ref: r.ref,
     finalRef: r.finalRef,
     status: r.status,
     files: object(r.files),
-    check: check ? { fee: check.fee, wallMs: millis(check.wallMs) } : null,
+    check: check
+      ? {
+          argv: check.argv,
+          exitCode: check.exitCode,
+          stdout: text(check.stdout, "check stdout"),
+          stderr: check.stderr,
+          wallMs: millis(check.wallMs),
+        }
+      : null,
     inventory: list(r.inventory, (x) => text(x, "skill")),
     calls: list(r.calls, (x) => {
       const call = object(x);
@@ -209,16 +231,33 @@ function inspect(root: string, role: string, prompt: string) {
     main && main.parent === null && r.sessions.length === (judge ? 1 : 2),
     "Incomplete session tree",
   );
+  assert(
+    r.started <= main.created &&
+      main.created <= r.startedAt &&
+      main.idle - r.startedAt === r.wallMs &&
+      main.idle - r.started === r.elapsedMs,
+    "Inconsistent role timing",
+  );
   assert.equal(main.messages[0].data.text, prompt);
   assert.equal(main.messages.findLast((m) => m.type === "assistant")?.parts.at(-1)?.text, r.output);
   const rows = r.sessions.flatMap((s) => {
+    const idle = s.messages.at(-1);
+    const last = s.messages.at(-2);
     assert(
-      s.idle >= s.busy && s.messages.at(-1)?.data.outcome === "succeeded",
+      s.created <= s.busy &&
+        s.idle >= s.busy &&
+        idle?.type === "idle" &&
+        idle.data.outcome === "succeeded" &&
+        idle.data.time.created === s.idle &&
+        last?.type === "assistant" &&
+        last.data.finish === "stop" &&
+        millis(last.data.time.completed) <= s.idle,
       "Incomplete session",
     );
     return s.messages
       .filter((m) => m.type === "assistant")
       .map((m) => {
+        assert.equal(m.data.agent, s.parent ? "general" : "build", "Unexpected agent");
         const { tokens: t, model: actual } = m.data;
         assert.equal(`${actual?.providerID}/${actual?.id}#${actual?.variant}`, model);
         const calls = m.parts.filter((p) => p.type === "tool");
@@ -245,6 +284,38 @@ function inspect(root: string, role: string, prompt: string) {
     "Response does not match final message",
   );
   if (judge) {
+    assert.equal(r.config.model, model, "Unexpected judge model setting");
+    assert.deepEqual(
+      r.config.permissions,
+      [{ action: "*", resource: "*", effect: "deny" }],
+      "Unexpected judge permissions",
+    );
+    assert.deepEqual(r.inventory, ["browser", "opencode", "report"], "Unexpected judge inventory");
+    assert.deepEqual(r.files, {}, "Unexpected judge files");
+    assert(
+      r.check === null && r.status === null && r.finalRef === null && r.ref === undefined,
+      "Unexpected judge workspace",
+    );
+    assert.deepEqual(
+      main.messages.map((m) => m.type),
+      ["user", "assistant", "idle"],
+      "Unexpected judge history",
+    );
+    const [system, user, ...extra] = list(wire.messages, mapping);
+    assert(
+      system.role === "system" && user.role === "user" && !extra.length && user.content === prompt,
+      "Unexpected judge context",
+    );
+    // The pinned build includes the calendar date in its default system prompt.
+    const context = text(system.content, "judge system").replace(
+      /^Today's date: [A-Za-z]{3} [A-Za-z]{3} \d{1,2} \d{4}$/m,
+      "Today's date: <date>",
+    );
+    assert.equal(
+      sha256(context),
+      "bbdb45940bd4593d01028c70da32b13351f5652f75d57842f92960789e1e7e1a",
+      "Unexpected judge system prompt",
+    );
     assert(
       !list(wire.tools ?? [], mapping).length &&
         r.calls.length === 1 &&
@@ -267,14 +338,29 @@ function inspect(root: string, role: string, prompt: string) {
     assert.equal(r.ref, task.workspace[0].ref);
     assert.equal(r.finalRef, r.ref);
     assert.equal(r.status, "");
-    assert.equal(r.check?.fee, 5);
-    assert(
-      r.inventory.includes("code-review") &&
-        r.calls[0].raw.includes("Review changes for shipping defects."),
+    assert(r.check, "Missing check");
+    assert.deepEqual(r.check.argv, checkArgv, "Unexpected check command");
+    assert.equal(r.check.stderr, "", "Unexpected check error");
+    assert.equal(
+      r.check.stdout,
+      "Fee at 50: 5 instead of 0. No edits.\n",
+      "Unexpected check output",
     );
+    assert.equal(r.check.exitCode, 0, "Check did not reproduce the defect");
+    assert.deepEqual(r.inventory, reviewerSkills, "Unexpected reviewer inventory");
+    assert(r.calls[0].raw.includes("Review changes for shipping defects."));
     const child = r.sessions.find((s) => s.parent === r.id);
     const tools = main.messages.flatMap((m) => m.parts).filter((p) => p.type === "tool");
     assert(child && tools[2].state?.metadata.sessionID === child.id);
+    const result = main.messages.at(-3);
+    assert(
+      result?.type === "synthetic" &&
+        text(result.data.text, "background result").includes(
+          'sessionID="' + child.id + '" state="completed"',
+        ) &&
+        child.idle <= main.idle,
+      "Missing child result before final reply",
+    );
     assert.deepEqual(
       tools.map((t) => t.name),
       ["skill", "execute", "subagent"],
@@ -370,7 +456,7 @@ function run(root: string, image: string) {
   const inputs = join(root, "inputs");
   mkdirSync(join(inputs, "repo"), { recursive: true });
   writeFileSync(join(inputs, "repo/shipping.js"), source);
-  save(root, "task.json", { spec, panel, questions });
+  save(root, "task.json", fixture);
   const original = join(root, "library");
   mkdirSync(original);
   writeFileSync(join(original, "SKILL.md"), skill);
@@ -408,7 +494,7 @@ export function replay(root: string): EvalApiDeps {
   );
   assert.equal(
     read(root, "task.json"),
-    JSON.stringify({ spec, panel, questions }, null, 2),
+    JSON.stringify(fixture, null, 2),
     "Fixture definition changed",
   );
   assert.equal(read(root, "inputs/repo/shipping.js"), source);
@@ -442,9 +528,9 @@ export function replay(root: string): EvalApiDeps {
       assert(r.check);
       return {
         trialKey: candidates[i].trialKey,
-        id: id("reproduce"),
-        status: "passed",
-        output: `Fee at 50: ${r.check.fee} instead of 0. No edits.`,
+        id: task.checks[0].id,
+        status: r.check.exitCode === 0 ? "passed" : "failed",
+        output: r.check.stdout.trimEnd(),
         wallMs: r.check.wallMs,
       };
     }),

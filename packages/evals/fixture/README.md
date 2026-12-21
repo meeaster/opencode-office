@@ -69,12 +69,23 @@ a hard kill inspect only resources from this invocation.
 `inputs/` holds the pinned source and both full skill copies. Only the
 companion `guide.txt` differs. The fixture refreshes `library/` before
 grading. You can change it again and replay. Each review uses one frozen
-copy at the same path, with no answer key. The check runs after review:
-it passes when the incorrect fee is reproduced. Git status and the final
-commit establish whether the checkout changed.
+copy at the same path, with no answer key. After review, the driver runs
+the Bun command shown in the case. Each review's `check` records the actual
+argument vector, exit code, stdout, stderr and duration of that Docker exec.
+It checks for a clean working tree and reproduces the incorrect fee of 5.
+Replay also compares the final commit with the pinned commit. It requires
+the expected successful reproduction before reporting the exit status and
+stdout. A pass here confirms the bug exists.
 
 `task.json` includes the two questions, case, rubric, known bug, model
-settings and planned cells. `basic.json`, `boundary.json` and `judge.json`
+settings and planned cells. The spec's `minimal` environment describes the
+planned reviewer settings in the shared experiment format. The fixture
+actually starts the Nix **cloud-bot** profile. Its baseline skills are
+`browser`, `opencode` and `report`; reviewers also receive `code-review`.
+Empty instructions and MCP lists mean no additions requested by this case.
+Use each role's `inventory` for the skills OpenCode actually listed.
+
+`basic.json`, `boundary.json` and `judge.json`
 record the image ID, settings without secrets, inventory, actual tool and
 session history, timings, simulated usage and charge status. `calls` holds
 the loopback provider's request bodies and SSE responses without headers.
@@ -83,8 +94,20 @@ and reads of the companion and source prove invocation and file access.
 The script chooses its answer from those tool results. Effort is a configured
 OpenCode variant, with no simulated reasoning behavior.
 
+The guest allows 18 seconds from prompt submission for a final answer and
+successful idle event. A reviewer must first receive its child's result.
+Role time (`wallMs`) starts just before the prompt request (`startedAt`).
+Time including setup (`elapsedMs`) starts before staging the role's files
+(`started`). Both end at the main session's final idle timestamp, excluding
+polling delay, export, checks and cleanup. Individual session times run from
+creation to final idle. Child time overlaps the review.
+
 `judgment.json` stores the ordinary blinded prompt, packet binding, mapping
-and parsed results. The judge gets no tools or skill copy. The fixture reuses
+and parsed results. Replay requires one tool-free request from the build
+agent, the pinned default system prompt (normalizing the date), the exact
+blind user prompt, the three baseline skills and empty staged skill and
+work directories. This checks the observed judge context within the fixed
+example. The fixture reuses
 the ordinary prompt builder, parser and question rules. `complete.json`
 checks for accidental changes. Replay verifies the current fixture definition,
 inputs, sessions, tool results and grades, then rebuilds the report in memory.

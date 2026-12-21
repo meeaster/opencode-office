@@ -5,6 +5,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, cpSync } f
 import { join } from "node:path";
 import { evidence, protect } from "../src/adapters/redaction.ts";
 
+const snippet = `import { fee } from "/state/work/repo/shipping.js";
+const actual = fee(50);
+const status = Bun.spawnSync(["git", "status", "--porcelain"], {
+  cwd: "/state/work/repo", env: {...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null"}
+});
+if (status.exitCode !== 0 || status.stdout.length) throw Error("Expected a clean checkout: " + status.stderr + status.stdout);
+console.log("Fee at 50: " + actual + " instead of 0. No edits.");
+process.exitCode = actual === 5 ? 0 : 1;`;
+export const checkArgv = ["bun", "--no-install", "--no-env-file", "-e", snippet];
+export const checkCommand = checkArgv.slice(0, -1).join(" ") + " '" + snippet + "'";
+
 function command(cmd: Array<string>, stdin?: Uint8Array) {
   const result = Bun.spawnSync(cmd, { stdin: stdin ?? "ignore", timeout: 45_000 });
   if (result.exitCode !== 0) {
@@ -121,7 +132,8 @@ export function capture(
           "exec",
           "-i",
           "-e",
-          "REQUEST=" + JSON.stringify({ prompt, model, variant, judge, reply: grading?.reply }),
+          "REQUEST=" +
+            JSON.stringify({ started, prompt, model, variant, judge, reply: grading?.reply }),
           cid,
           "bun",
           "--no-install",
@@ -136,18 +148,24 @@ export function capture(
       const data = object(JSON.parse(result));
       if (!judge) {
         const checkStart = Date.now();
-        const fee = Number(
-          docker(
-            "exec",
-            cid,
-            "bun",
-            "--no-install",
-            "--no-env-file",
-            "-e",
-            'import {fee} from "/state/work/repo/shipping.js";console.log(fee(50))',
-          ),
+        const result = Bun.spawnSync(["docker", "exec", cid, ...checkArgv], {
+          stdin: "ignore",
+          timeout: 45_000,
+        });
+        const wallMs = Date.now() - checkStart;
+        const stdout = result.stdout.toString();
+        const stderr = result.stderr.toString();
+        assert(
+          !result.signalCode && evidence(stdout) === stdout && evidence(stderr) === stderr,
+          "Interrupted or filtered check",
         );
-        data.check = { fee, wallMs: Date.now() - checkStart };
+        data.check = {
+          argv: checkArgv,
+          exitCode: result.exitCode,
+          stdout,
+          stderr,
+          wallMs,
+        };
       }
       Reflect.deleteProperty(config.providers.simulated.settings, "apiKey");
       const record = {
@@ -161,7 +179,6 @@ export function capture(
         cid,
         config,
         started,
-        elapsedMs: Date.now() - started,
         ...data,
       };
       writeFileSync(join(root, role + ".json"), JSON.stringify(record, null, 2), { flag: "wx" });

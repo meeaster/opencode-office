@@ -181,7 +181,11 @@ if (stable < 4) {
   throw Error("Inventory " + inventory);
 }
 const files = task.judge
-  ? {}
+  ? Object.fromEntries(
+      ["inputs/skills", "work"].flatMap((dir) =>
+        fs.readdirSync("/state/" + dir).map((name) => [dir + "/" + name, true]),
+      ),
+    )
   : Object.fromEntries(
       [
         "inputs/skills/code-review/SKILL.md",
@@ -197,24 +201,42 @@ const {
 const db = new Database("/state/run.db", { readonly: true });
 const startedAt = Date.now();
 await api("session/" + id + "/prompt", { text: task.prompt, delivery: "steer" });
+const deadline = startedAt + 18_000;
+const state = db.query(
+  "select id,parent_id parent,time_created created,time_busy busy,time_idle idle from session_v2",
+);
+const tail = db.query(
+  "select type,data from session_message where session_id=? order by seq desc limit 3",
+);
+function finished(s) {
+  const [idle, reply, input] = tail.all(s.id);
+  if (idle?.type !== "idle" || reply?.type !== "assistant") {
+    return false;
+  }
+  const end = JSON.parse(idle.data);
+  const answer = JSON.parse(reply.data);
+  // A reviewer goes idle once before receiving the background result.
+  return (
+    end.outcome === "succeeded" &&
+    end.time.created === s.idle &&
+    answer.finish === "stop" &&
+    answer.time.completed <= s.idle &&
+    (task.judge || s.id !== id || input?.type === "synthetic")
+  );
+}
 let sessions;
-for (let i = 0; i < 180; i++) {
-  await sleep(100);
-  sessions = db
-    .query(
-      "select id,parent_id parent,time_created created,time_busy busy,time_idle idle from session_v2",
-    )
-    .all();
-  if (
-    sessions.length === (task.judge ? 1 : 2) &&
-    sessions.every((s) => s.idle && s.idle >= s.busy) &&
-    (task.judge ||
-      db
-        .query("select count(*) n from session_message where type='synthetic' and session_id=?")
-        .get(id).n)
-  ) {
+while (true) {
+  const rows = state.all();
+  if (Date.now() >= deadline) {
+    throw Error(
+      `Timed out after 18s waiting for ${task.judge ? "judge" : "child and final reviewer"} completion`,
+    );
+  }
+  if (rows.length === (task.judge ? 1 : 2) && rows.every(finished)) {
+    sessions = rows;
     break;
   }
+  await sleep(50);
 }
 for (const s of sessions) {
   s.messages = db
@@ -244,7 +266,8 @@ process.stdout.write(
     ref,
     id,
     startedAt,
-    wallMs: Date.now() - startedAt,
+    wallMs: root.idle - startedAt,
+    elapsedMs: root.idle - task.started,
     sessions,
     calls,
     status: task.judge ? null : git("status", "--porcelain"),
