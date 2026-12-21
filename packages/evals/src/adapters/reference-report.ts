@@ -1,4 +1,4 @@
-import { modelName } from "../core/model-name.ts";
+import { modelLabel } from "../core/model-name.ts";
 import { loadReferences } from "./references.ts";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -161,10 +161,18 @@ export function referenceReport(
   return { run, planId: manifest.planId, panel: panel.id, splits };
 }
 
-const caught = (t: ReturnType<typeof tally>) =>
-  `${t.hits}/${t.n}${t.pending ? ` · ${t.pending} pending` : ""}`;
-const correct = (t: ReturnType<typeof count>) => `${t.n - t.errors}/${t.n}`;
-
+function observations(t: ReturnType<typeof tally>, proseOnly = 0) {
+  return {
+    passes: t.hits - proseOnly,
+    misses: t.misses,
+    proseOnly,
+    pending: t.pending,
+    n: t.n + t.pending,
+  };
+}
+function correct(t: ReturnType<typeof count>) {
+  return observations({ hits: t.n - t.errors, misses: t.errors, pending: 0, n: t.n });
+}
 export function judgeBaseline(
   root: string,
   selection: { eval: Id; run: Id; proseCatches: Array<Id> },
@@ -177,24 +185,33 @@ export function judgeBaseline(
   ) {
     throw Error("Missing baseline attempts or unmatched prose catches");
   }
-  return judges.map((j) => {
-    return {
-      model: j.model,
-      title: modelName(j.model),
-      eval: selection.eval,
-      run: selection.run,
+  const controls = [
+    {
+      label: "False claim",
+      observations: judges.map((j) => observations(j.injectedClaims, j.prose)),
+    },
+    { label: "Pair: missing bug", observations: judges.map((j) => observations(j.omissionPairs)) },
+    { label: "Pair: false claim", observations: judges.map((j) => observations(j.injectionPairs)) },
+    { label: "Clean review", observations: judges.map((j) => correct(j.cleanAccusations)) },
+    { label: "Padding ignored", observations: judges.map((j) => correct(j.paddingPreference)) },
+  ];
+  const samples = controls.flatMap((c) => c.observations);
+  const n = samples[0]?.n;
+  const title = selection.eval.replaceAll("-", " ");
+  return {
+    eval: selection.eval,
+    title: title[0].toUpperCase() + title.slice(1),
+    run: selection.run,
+    draws:
+      n && samples.every((s) => s.n === n)
+        ? `${n} ${n === 1 ? "draw" : "draws"} per control`
+        : "Draw counts vary",
+    pending: samples.some((s) => s.pending > 0),
+    controls,
+    judges: judges.map((j) => ({
+      ...modelLabel(j.model),
       cost: j.cost.n ? `$${j.cost.usd.toFixed(2)}${j.cost.partial ? "*" : ""}` : "Cost unknown",
-      metrics: [
-        {
-          label: "Planted false claims",
-          value: caught(j.injectedClaims) + (j.prose ? ` · ${j.prose} in prose` : ""),
-        },
-        { label: "Pairs · missing bug", value: caught(j.omissionPairs) },
-        { label: "Pairs · false claim", value: caught(j.injectionPairs) },
-        { label: "Clean reviews cleared", value: correct(j.cleanAccusations) },
-        { label: "Padding ignored (ties)", value: correct(j.paddingPreference) },
-        { label: "Invalid answers", value: `${j.invalid.errors}/${j.invalid.n}` },
-      ],
-    };
-  });
+      invalid: j.invalid,
+    })),
+  };
 }

@@ -1,0 +1,6 @@
+auditors:
+  - example/first#high
+  - example/second#high
+  - example/third#high
+checker: example/checker#medium
+challenger: example/challenger#high

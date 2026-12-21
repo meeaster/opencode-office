@@ -212,7 +212,7 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
           participants: ["auditor", "checker", "challenger"].map((role) => ({
             id: role,
             role,
-            model: "local/model#high",
+            model: `example/${role}#high`,
             tokens: 1,
             usd: 0,
           })),
@@ -223,7 +223,10 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     };
     expect(selectBaseline("first", "2026-01-01", run).exitCode).toBe(0);
     const baseline = await get("judge-baseline");
-    expect(JSON.parse(baseline)).toMatchObject([{ run, model: "local/judge" }]);
+    expect(JSON.parse(baseline)).toMatchObject({
+      run,
+      judges: [{ model: "local/judge", invalid: { errors: 0, n: 6 } }],
+    });
     expect(selectBaseline("later", "2026-01-02", "typo").stderr.toString()).toContain(
       "Invalid development baseline",
     );

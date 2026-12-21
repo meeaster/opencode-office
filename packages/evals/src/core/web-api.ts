@@ -1,5 +1,5 @@
-import { auditSummary, auditReport, changes } from "./audit-record.ts";
-import type { AuditRecord } from "./audit-record.ts";
+import { auditSummary, auditReport, changeDays } from "./audit-record.ts";
+import type { AuditRecord, parseRoster } from "./audit-record.ts";
 import { filterText } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
@@ -18,8 +18,9 @@ import type { Id } from "./types.ts";
 
 export interface EvalApiDeps {
   evidenceWarning?: () => string;
+  roster?: () => ReturnType<typeof parseRoster>;
   audits?: () => Array<AuditRecord>;
-  baseline?: () => Array<object>;
+  baseline?: () => object | null;
   filterMetadata?: (value: string) => string;
   evals?: (key?: Id) => Array<{ summary: object; detail: object }>;
   machine?: () => object;
@@ -207,6 +208,7 @@ function routes(
   if (path === "/api/audits") {
     return json({
       warning: deps.evidenceWarning?.() ?? "",
+      roster: deps.roster?.() ?? [],
       audits: (deps.audits?.() ?? []).map(auditSummary),
     });
   }
@@ -216,20 +218,10 @@ function routes(
     return a ? json(auditReport(a)) : error("Audit not found", 404);
   }
   if (path === "/api/changes") {
-    return json(
-      changes(deps.audits?.() ?? []).map((c) => ({
-        audit: c.audit,
-        id: c.id,
-        title: c.title,
-        date: c.date,
-        claim: c.claim,
-        retirement: c.retirement,
-        result: c.rechecks.at(-1)?.result ?? "Not checked yet",
-      })),
-    );
+    return json(changeDays(deps.audits?.() ?? []));
   }
   if (path === "/api/judge-baseline") {
-    return json(deps.baseline?.() ?? []);
+    return json(deps.baseline?.() ?? null);
   }
   if (path === "/api/audit") {
     const evalId = filter(params, "eval");

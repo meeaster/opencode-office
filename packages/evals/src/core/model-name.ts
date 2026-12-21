@@ -1,4 +1,7 @@
-export function modelName(model: string) {
+export function modelLabel(model: string | null) {
+  if (!model) {
+    return { model, displayName: "Unknown", effort: "unspecified" };
+  }
   const [path, effort] = model.split("#");
   const slug = path.slice(path.lastIndexOf("/") + 1);
   const words = slug
@@ -9,7 +12,11 @@ export function modelName(model: string) {
     .split(/[- ]/)
     .map((word) => (word === "glm" ? "GLM" : word.charAt(0).toUpperCase() + word.slice(1)))
     .join(" ");
-  return `${name} · ${effort ?? "unspecified"}`;
+  return { model, displayName: name, effort: effort ?? "unspecified" };
+}
+export function modelName(model: string) {
+  const { displayName, effort } = modelLabel(model);
+  return `${displayName} · ${effort}`;
 }
 
 export function modelIdentity(model: string) {

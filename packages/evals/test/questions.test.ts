@@ -1054,7 +1054,7 @@ test("a case prompt change blocks zero-retirement decisions, backfills and finis
       participants: ["auditor", "checker", "challenger"].map((role) => ({
         role,
         id: role,
-        model: "example/model#high",
+        model: `example/${role}#high`,
         tokens: 1,
         usd: 1,
       })),

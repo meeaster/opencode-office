@@ -5,7 +5,7 @@ import { test, expect } from "bun:test";
 import { join } from "node:path";
 import { mkdtempSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { auditCommand, readAudits } from "../src/adapters/audits.ts";
+import { currentRoster, auditCommand, readAudits } from "../src/adapters/audits.ts";
 import { createEvalApi } from "../src/core/web-api.ts";
 
 function fixture() {
@@ -27,7 +27,7 @@ function fixture() {
       participants: ["auditor", "checker", "challenger"].map((role) => ({
         role,
         id: role,
-        model: "example/model#high",
+        model: `example/${role}#high`,
         tokens: 5,
         usd: 0.01,
       })),
@@ -162,6 +162,30 @@ test("reverting appends to a failed recheck without erasing its evidence", () =>
     revert,
   ]);
 });
+test("the live roster changes independently and effort cannot disguise a shared challenger", () => {
+  using f = fixture();
+  f.create("trial");
+  const file = join(f.root, "audits/roster.yaml");
+  const set = (model: string) =>
+    writeFileSync(
+      file,
+      `auditors: ["demo/one#high"]\nchecker: "demo/two#low"\nchallenger: "${model}"\n`,
+    );
+  set("demo/one#low");
+  expect(() => currentRoster(f.root)).toThrow("independent");
+  set("demo/three#medium");
+  expect(currentRoster(f.root).at(-1)).toEqual({
+    role: "challenger",
+    model: "demo/three#medium",
+    displayName: "Three",
+    effort: "medium",
+  });
+  const a = readAudits(f.root)[0];
+  expect(a.participants[0].model).toBe("example/auditor#high");
+  a.participants[2].model = "example/auditor#medium";
+  writeFileSync(join(f.root, "audits/trial.json"), JSON.stringify(a));
+  expect(() => readAudits(f.root)).toThrow("independent");
+});
 test("CLI and read-only views agree on the ledger and its change log", async () => {
   using f = fixture();
   f.create("trial");
@@ -181,15 +205,22 @@ test("CLI and read-only views agree on the ledger and its change log", async () 
     api(new Request("http://localhost/api/" + path, { method }));
   expect(await (await get("audits")).json()).toEqual({
     warning: "",
+    roster: [],
     audits: JSON.parse(auditCommand(f.root, "list", undefined, undefined, "json")),
   });
   expect(await (await get("audits/trial")).json()).toMatchObject({
     applied: 1,
     usd: 0.03,
-    groups: [{ title: "Applied", rows: [{ raised: "Model · high" }] }],
+    impact: { votesKept: 0, questionsNeedingEvidence: 0 },
+    groups: [
+      {
+        title: "Applied",
+        rows: [{ raisedBy: [{ displayName: "Auditor", effort: "high" }], auditorCount: 1 }],
+      },
+    ],
   });
   expect(await (await get("changes")).json()).toMatchObject([
-    { claim: "Reduce errors", result: "Not checked yet" },
+    { awaiting: 1, rows: [{ claim: "Reduce errors", result: "awaiting" }] },
   ]);
   expect((await get("audits/missing")).status).toBe(404);
   expect((await get("audits", "POST")).status).toBe(405);

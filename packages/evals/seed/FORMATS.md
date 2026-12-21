@@ -228,6 +228,13 @@ on the next check. Record reverted rules if the version warning remains.
 
 ## Audit records
 
+`audits/roster.yaml` names the current team for the next investigation.
+Replace the neutral seed values before use. Use a nonempty `auditors` list
+of distinct provider/model identities, one `checker` and one `challenger`,
+all with `#effort`. The challenger cannot be an auditor at any effort.
+A missing file means no current team is configured. Each record keeps its
+own actual participants; changing the file never rewrites history.
+
 `office-eval audit` computes current judge statistics. `office-eval audits list`
 and `office-eval audits show ID` report investigations. Use `--format json`
 for data or `--format md` for the report. Each write takes `--input FILE`
@@ -267,6 +274,9 @@ The manifest is descriptive context only. Counts, status and the change log are 
   recording date in UTC. Only `audits backfill ID` accepts historical
   applied decisions with an additional `change.date` on or before today.
 - `audits finish ID`: `{"outcome":"One paragraph."}` after all decisions.
+  The runner captures `impact` at finish: `votesKept` counts distinct
+  opening votes still eligible, and `questionsNeedingEvidence` counts
+  current insufficient answers. Open audits have null impact.
   This seals the audit, including a no-change audit. Revisit a scheduled
   decision as a new proposal citing the previous audit when triggered.
 - `audits recheck ID`: `{id,recheck:{date,result,evidence}}` with the
@@ -284,10 +294,14 @@ both configuration digests and a preregistered threshold. Backfills
 cannot retire evidence. The future policy allows at most one batch per
 UTC month and at most $3 in regrades.
 
-GET `/api/audits` returns `{warning, audits}` with a public warning string
+GET `/api/audits` returns `{warning, roster, audits}` with a public warning string
 (empty when clear) and an array of summaries, `/api/audits/ID` groups proposals
-by disposition, `/api/changes` lists applied changes newest first, and
-`/api/judge-baseline` shows aggregate counts and costs from the most
+by disposition and includes the recorded roster. `/api/changes` groups
+applied changes by day with totals and latest results (`awaiting`, `held`,
+`didn't hold`, `reverted`).
+`/api/judge-baseline` returns null or judges with costs and invalid counts
+plus control rows in judge order (`n` includes passes, misses, prose-only
+catches and pending observations, each counted once) from the most
 recently dated audit with a selected development run. No private reference
 texts, adjudication keys, manifest IDs, private evidence, data notes
 or recheck notes are served. SSE `audits` refreshes reports.

@@ -169,7 +169,7 @@ function library(single = false) {
       participants: ["auditor", "checker", "challenger"].map((role) => ({
         id: role,
         role,
-        model: "local/model#high",
+        model: `example/${role}#high`,
         tokens: 1,
         usd: 0,
       })),

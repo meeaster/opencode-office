@@ -1,3 +1,4 @@
+import type { AuditRecord } from "../core/audit-record.ts";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { questionVotes } from "../core/audit.ts";
@@ -10,6 +11,25 @@ import { promptVersion } from "../core/blind.ts";
 import { InputError } from "../core/parse.ts";
 import { files, listRuns, loadAuditRuns } from "./store.ts";
 import { evalCases, questionDetails } from "./questions.ts";
+
+const kept = (ids: Array<string>, eligible: ReadonlySet<string>) =>
+  new Set(ids.filter((id) => eligible.has(id))).size;
+export function auditImpact(root: string, manifest: AuditRecord["manifest"]) {
+  const details = questionDetails(root);
+  const { ordinary, pairs } = questionVotes(details);
+  return {
+    votesKept:
+      kept(
+        manifest.questions.flatMap((q) => q.ordinary),
+        ordinary,
+      ) +
+      kept(
+        manifest.questions.flatMap((q) => q.pairs),
+        pairs,
+      ),
+    questionsNeedingEvidence: details.filter((d) => d.status === "insufficient").length,
+  };
+}
 
 function eligibility(root: string) {
   return questionDetails(root).map((detail) => {

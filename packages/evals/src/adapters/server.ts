@@ -1,5 +1,5 @@
 import { evidenceCheck } from "./evidence.ts";
-import { readAudits } from "./audits.ts";
+import { currentRoster, readAudits } from "./audits.ts";
 import { judgeBaseline } from "./reference-report.ts";
 import { reportRun } from "./questions.ts";
 import { evidence } from "./redaction.ts";
@@ -23,10 +23,11 @@ function dependencies(officeDir: string): EvalApiDeps {
   return {
     filterMetadata: evidence,
     evidenceWarning: () => evidenceCheck(root).warning,
+    roster: () => currentRoster(root),
     audits: () => readAudits(root),
     baseline: () => {
       const selected = readAudits(root).find((a) => a.baseline)?.baseline;
-      return selected ? judgeBaseline(root, selected) : [];
+      return selected ? judgeBaseline(root, selected) : null;
     },
     evals: (key) => evalCatalog(root, key),
     room: () => roomReport(root, undefined, usage),

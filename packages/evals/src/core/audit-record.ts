@@ -1,6 +1,6 @@
 import { diagnosticText } from "./redact.ts";
 import { positive, fingerprint, id, InputError, list, object, text, unique } from "./parse.ts";
-import { modelName } from "./model-name.ts";
+import { modelLabel } from "./model-name.ts";
 
 import { unavailable } from "./audit-gate.ts";
 
@@ -71,10 +71,46 @@ function citation(value: unknown) {
 function formatCitation(c: ReturnType<typeof citation>) {
   return c.file ? `${c.file}:${c.line}` : `${c.kind} ${c.id}`;
 }
+function identity(x: unknown) {
+  const model = reviewed(x, "model");
+  check(/^[\w.-]+\/[\w.-]+#[\w-]+$/.test(model), "Expected provider/model#effort");
+  return model;
+}
+type Member = { role: "auditor" | "checker" | "challenger"; model: string | null };
+function validateRoster(members: Array<Member>) {
+  for (const role of ["auditor", "checker", "challenger"]) {
+    check(
+      members.some((m) => m.role === role),
+      `Missing ${role}`,
+    );
+  }
+  const models = (role: string) =>
+    members.flatMap((m) => (m.role === role && m.model ? [m.model.split("#")[0]] : []));
+  const auditors = new Set(models("auditor"));
+  check(
+    !models("challenger").some((m) => auditors.has(m)),
+    "Challenger must be independent of auditors",
+  );
+}
+function publicMember({ role, model }: Member) {
+  return { role, ...modelLabel(model) };
+}
+export function parseRoster(x: unknown) {
+  const r = object(x, "auditors checker challenger");
+  const members: Array<Member> = [
+    ...unique(list(r.auditors, identity), (m) => m.split("#")[0]).map((model) => ({
+      role: "auditor" as const,
+      model,
+    })),
+    { role: "checker", model: identity(r.checker) },
+    { role: "challenger", model: identity(r.challenger) },
+  ];
+  validateRoster(members);
+  return members.map(publicMember);
+}
 function participant(x: unknown) {
   const p = object(x, "id role model tokens usd missing");
-  const model = p.model === null ? null : reviewed(p.model, "model");
-  check(!model || /^[\w.-]+\/[\w.-]+#[\w-]+$/.test(model), "Expected provider/model#effort");
+  const model = p.model === null ? null : identity(p.model);
   const tokens = p.tokens === null ? null : amount(p.tokens, "tokens", true);
   const usd = p.usd === null ? null : amount(p.usd, "participant cost");
   return {
@@ -217,14 +253,11 @@ function proposal(x: unknown) {
   };
 }
 export function parseAudit(x: unknown) {
-  const a = object(x, "id date scope manifest participants proposals outcome baseline");
+  const a = object(x, "id date scope manifest participants proposals outcome impact baseline");
   const participants = unique(list(a.participants, participant), (p) => p.id);
-  for (const role of ["auditor", "checker", "challenger"]) {
-    check(
-      participants.some((p) => p.role === role),
-      `Missing ${role}`,
-    );
-  }
+  validateRoster(participants);
+  const impact = a.impact === null ? null : object(a.impact, "votesKept questionsNeedingEvidence");
+  check(!!impact === (a.outcome !== null), "Only completed audits need impact");
   const proposals = unique(list(a.proposals, proposal), (p) => p.id);
   const outcome = a.outcome === null ? null : reviewed(a.outcome, "outcome");
   const date = day(a.date);
@@ -248,6 +281,16 @@ export function parseAudit(x: unknown) {
     participants,
     proposals,
     outcome,
+    impact: impact
+      ? {
+          votesKept: amount(impact.votesKept, "votes kept", true),
+          questionsNeedingEvidence: amount(
+            impact.questionsNeedingEvidence,
+            "questions needing evidence",
+            true,
+          ),
+        }
+      : null,
     baseline: b
       ? {
           eval: publicId(b.eval),
@@ -282,7 +325,7 @@ export function editAudit(current: AuditRecord | undefined, action: string, inpu
   if (action === "create") {
     check(!current, "Audit already exists");
     const header = object(input, "id date scope manifest participants baseline");
-    return parseAudit({ ...header, proposals: [], outcome: null });
+    return parseAudit({ ...header, proposals: [], outcome: null, impact: null });
   }
   check(current, "Audit not found");
   check(
@@ -290,7 +333,7 @@ export function editAudit(current: AuditRecord | undefined, action: string, inpu
     "Completed audit is immutable except for rechecks",
   );
   if (action === "finish") {
-    return parseAudit({ ...current, outcome: text(object(input, "outcome").outcome, "outcome") });
+    return parseAudit({ ...current, ...object(input, "outcome impact") });
   }
   const key = id(object(input).id);
   current = structuredClone(current);
@@ -326,54 +369,87 @@ export function editAudit(current: AuditRecord | undefined, action: string, inpu
   return parseAudit(current);
 }
 
+function displayDate(date: string) {
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(date));
+}
+export function changeDays(records: Array<AuditRecord>) {
+  const days = Object.groupBy(changes(records), (c) => c.date);
+  return Object.entries(days).map(([date, items]) => {
+    const rows = (items ?? []).map(({ audit, id, title, claim, retirement, rechecks }) => {
+      const result = rechecks.at(-1)?.result ?? "awaiting";
+      return {
+        audit,
+        id,
+        title,
+        claim,
+        retirement,
+        result,
+        label: result === "awaiting" ? "Awaiting check" : capitalize(result),
+      };
+    });
+    return {
+      date,
+      displayDate: displayDate(date),
+      awaiting: rows.filter((c) => c.result === "awaiting").length,
+      votes: rows.reduce((n, c) => n + c.retirement.votes, 0),
+      reviews: rows.reduce((n, c) => n + c.retirement.reviews, 0),
+      usd: rows.reduce((n, c) => n + c.retirement.usd, 0),
+      rows,
+    };
+  });
+}
+const capitalize = (s: string) => s[0].toUpperCase() + s.slice(1);
 export function auditSummary(a: AuditRecord) {
   const costs = a.participants.flatMap((p) => (p.usd === null ? [] : [p.usd]));
   const usd = costs.length ? costs.reduce((v, n) => v + n, 0) : null;
   const partial = costs.length < a.participants.length;
   const count = (key: string) => a.proposals.filter((p) => p.disposition?.status === key).length;
-  const applied = count("applied"),
-    scheduled = count("scheduled"),
-    rejected = count("rejected");
-  const counts = `${applied} applied · ${scheduled} scheduled · ${rejected} rejected`;
   return {
     id: a.id,
     date: a.date,
+    displayDate: displayDate(a.date),
     status: a.outcome ? "complete" : "open",
-    applied,
-    scheduled,
-    rejected,
+    impact: a.impact,
+    applied: count("applied"),
+    scheduled: count("scheduled"),
+    rejected: count("rejected"),
     usd,
     partial,
-    counts,
     cost: usd === null ? "Cost unknown" : `$${usd.toFixed(2)}${partial ? "*" : ""}`,
   };
 }
 export function auditReport(a: AuditRecord) {
-  const names = new Map(a.participants.map((p) => [p.id, p.model ? modelName(p.model) : p.id]));
+  const auditors = a.participants.filter((p) => p.role === "auditor");
   const groups = ["applied", "scheduled", "rejected", "pending"].flatMap((status) => {
     const rows = a.proposals
       .filter((p) => (p.disposition?.status ?? "pending") === status)
       .map((p) => ({
         id: p.id,
         title: p.title,
-        citations: p.citations,
-        check: p.check,
-        category: (p.kind === "fix" ? "Fix" : "Improvement") + " · " + p.area,
-        subtitle: p.disposition?.trigger ?? "",
-        details: [
-          p.summary,
-          "Why · " + (p.disposition?.reason ?? "Under review"),
-          "Challenge · " + p.challenger,
-          "Evidence (" + p.check + ") · " + p.citations.map(formatCitation).join("; "),
-          "Raised by " + p.raisedBy.map((k) => names.get(k)).join(", "),
-          ...(p.retirement.votes || p.retirement.reviews
-            ? [`Would retire ${p.retirement.reviews} reviews and ${p.retirement.votes} votes`]
-            : []),
-        ],
-        raised: p.raisedBy.map((k) => names.get(k)).join(", "),
+        kind: capitalize(p.kind),
+        area: capitalize(p.area),
+        summary: p.summary,
+        trigger: p.disposition?.trigger ?? null,
         why: p.disposition?.reason ?? "Under review",
+        challenge: p.challenger,
+        citations: p.citations.map(formatCitation),
+        check: p.check,
+        retirement: p.retirement,
+        raisedBy: auditors.filter((v) => p.raisedBy.includes(v.id)).map(publicMember),
+        auditorCount: auditors.length,
       }));
-    return rows.length ? [{ title: status[0].toUpperCase() + status.slice(1), rows }] : [];
+    return rows.length ? [{ status, title: capitalize(status), rows }] : [];
   });
-  return { ...auditSummary(a), outcome: a.outcome ?? "Audit in progress", groups };
+  return {
+    ...auditSummary(a),
+    outcome: a.outcome ?? "Audit in progress",
+    roster: a.participants.map(publicMember),
+    rosterTitle: capitalize(a.id.replaceAll("-", " ")) + " auditors",
+    groups,
+  };
 }
