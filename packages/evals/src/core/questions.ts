@@ -402,28 +402,69 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
     : missing;
 }
 
-function sufficient(q: Question, rule: Criterion, groups: Map<Id, Array<Row>>, keys: Set<Id>) {
-  const required = compared(rule, keys);
-
-  const byArm = required.map((key) => groups.get(key) ?? []);
+function matchedRepetitions(rule: Criterion, groups: Map<Id, Array<Row>>, keys: Set<Id>) {
+  const byArm = compared(rule, keys).map((key) => groups.get(key) ?? []);
   const byModel = rule.kind === "compare" && rule.scope === "any_model";
   const models = byModel ? [...new Set(byArm.flat().map((r) => r.model))] : [undefined];
-  return (
-    models.length > 0 &&
-    models.every((model) => {
-      const counts = byArm.map((rows) =>
-        Map.groupBy(
-          rows.filter((r) => !model || model === r.model),
-          (r) => r.task.id,
-        ),
-      );
-      return (
-        [...counts[0].keys()].filter((k) =>
-          counts.every((group) => (group.get(k)?.length ?? 0) >= q.settle.minReps),
-        ).length >= q.settle.minCases
-      );
-    })
-  );
+  return models.map((model) => {
+    const counts = byArm.map((rows) =>
+      Map.groupBy(
+        rows.filter((r) => !model || model === r.model),
+        (r) => r.task.id,
+      ),
+    );
+    const reps = [...counts[0].keys()].map((id) =>
+      Math.min(...counts.map((group) => group.get(id)?.length ?? 0)),
+    );
+    return { model, reps };
+  });
+}
+
+function count(n: number, unit: string) {
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+function ruleProgress(
+  q: Question,
+  rule: Criterion,
+  matched: ReturnType<typeof matchedRepetitions>,
+) {
+  const { minCases, minReps, criteria } = q.settle;
+  const pair = "against" in rule;
+  const unit = pair ? "matched repetition" : "graded review";
+  const required = minCases * minReps;
+  const groups = matched.length ? matched : [{ model: undefined, reps: [] }];
+  return groups.map(({ model, reps }) => {
+    // Extra repetitions of one case cannot fill a different case's quota.
+    const best = reps.toSorted((a, b) => b - a).slice(0, minCases);
+    const done = best.reduce((sum, n) => sum + Math.min(n, minReps), 0);
+    const label = [
+      criteria.length > 1 ? (pair ? `${rule.arm} vs ${rule.against}` : rule.arm) : null,
+      matched.length > 1 && model ? modelName(model) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return `${label ? `${label}: ` : ""}${count(best.filter((n) => n > 0).length, "case")} represented · ${best.filter((n) => n >= minReps).length} complete\n${done}/${count(required, unit)} · ${required - done} remaining`;
+  });
+}
+
+function coverageText(q: Question, progress: Array<string>) {
+  const { variants } = q.selector;
+  const scope = Array.isArray(variants)
+    ? variants.length === 1
+      ? `Setup: ${variants[0]} only`
+      : `Setups: ${variants.join(", ")}`
+    : `Setups: ${
+        Object.entries(variants.axes)
+          .map(([k, v]) => `${k} = ${v}`)
+          .join(", ") || "all"
+      }`;
+  const { minCases, minReps } = q.settle;
+  return [
+    scope,
+    `Minimum: ${count(minCases, "distinct case")} × ${count(minReps, "repetition")}`,
+    ...new Set(progress),
+  ].join("\n");
 }
 function reviewerCoverage(
   rule: Extract<Criterion, { kind: "reviewer_effort" }>,
@@ -661,7 +702,10 @@ export function evaluateQuestion(
     const totalArms = Math.max(keys.size, minArms);
     const missingCases = Math.max(0, minCases - cases.size);
     if (missingCases) {
-      gap(`Add ${missingCases} cases to reach ${minCases}.`, missingCases * totalArms * minReps);
+      gap(
+        `Add ${count(missingCases, "case")} to reach ${minCases}.`,
+        missingCases * totalArms * minReps,
+      );
     }
     if (keys.size < minArms) {
       gap(
@@ -748,7 +792,7 @@ export function evaluateQuestion(
     }
     if (missingVotes) {
       gap(
-        `Missing ${missingVotes} trusted ${needsBugs || needsClean ? "defect/false-alarm " : ""}votes.`,
+        `Missing ${count(missingVotes, needsBugs || needsClean ? "trusted defect/false-alarm vote" : "trusted vote")}.`,
         missingVotes,
         vote,
         judgeCost.billing,
@@ -764,6 +808,7 @@ export function evaluateQuestion(
       const { result, winner } = check(rule, sample);
       return result === "insufficient" ? null : (winner ?? result);
     });
+  const progress: Array<string> = [];
   const completeGroups = calibration || effort.length ? groups : Map.groupBy(ready, (r) => r.key);
   const criteria =
     quality?.criteria ??
@@ -772,7 +817,13 @@ export function evaluateQuestion(
       const named =
         winner && q.compare.by === "model" ? arms.find((a) => a.key === winner) : undefined;
       const detail = named ? raw.replace(named.key, () => named.displayName) : raw;
-      const enough = sufficient(q, rule, completeGroups, keys);
+      const matched = matchedRepetitions(rule, completeGroups, keys);
+      const enough =
+        matched.length > 0 &&
+        matched.every(({ reps }) => reps.filter((n) => n >= minReps).length >= minCases);
+      if (!calibration) {
+        progress.push(...ruleProgress(q, rule, matched));
+      }
       const target =
         rule.kind === "threshold"
           ? threshold(rule, groups.get(rule.arm) ?? [], result, enough)
@@ -780,7 +831,9 @@ export function evaluateQuestion(
       const item = { id, text, result, detail, confidence: ratings[i], target };
       if (!enough) {
         if (!gaps.length) {
-          gap(`Need ${minCases} matched cases × ${minReps} reps for ${rule.id}.`);
+          gap(
+            `Need ${count(minCases, "matched case")} × ${count(minReps, "repetition")} for ${rule.id}.`,
+          );
         }
         if (item.result === "insufficient") {
           return item;
@@ -833,9 +886,9 @@ export function evaluateQuestion(
   const trials = arms.reduce((n, a) => n + a.n, 0);
   const passed = criteria.filter((c) => c.result === "met").length;
   const needs = [
-    missingReviews && `${missingReviews} more reviews`,
-    gradeCount && `${gradeCount} judge votes`,
-    unconfirmed && `${unconfirmed} clean cases to confirm`,
+    missingReviews && count(missingReviews, "review"),
+    gradeCount && count(gradeCount, "judge vote"),
+    unconfirmed && `${count(unconfirmed, "clean case")} to confirm`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -871,15 +924,21 @@ export function evaluateQuestion(
                 : null,
         ),
         headline: calibration
-          ? `${q.referenceStatus === "draft" ? "Draft key · " : ""}${calibration.paired.length ? `${calibration.paired.length} matched grades` : "No paired grades yet"}`
+          ? `${q.referenceStatus === "draft" ? "Draft key · " : ""}${calibration.paired.length ? count(calibration.paired.length, "matched grade") : "No paired grades yet"}`
           : votes
             ? `${criteria.filter((c) => c.result !== "insufficient").length} of ${criteria.length} target${criteria.length === 1 ? "" : "s"} settled · ${votes} grade${votes === 1 ? "" : "s"}`
-            : `${trials} reviews · no eligible grades yet`,
+            : `${count(trials, "review")} · no eligible grades yet`,
         missing: !gaps.length
           ? null
           : calibration
             ? "More matched grades needed."
-            : needs || gaps[0].text,
+            : [
+                needs && `On current cases: ${needs} needed.`,
+                minCases > cases.size &&
+                  `Add ${count(minCases - cases.size, "distinct case")} to reach the minimum.`,
+              ]
+                .filter(Boolean)
+                .join("\n") || gaps[0].text,
       };
   if (quality && incompleteRule && report.verdict.result === "insufficient") {
     report.state = "Too early · no overall lean";
@@ -891,7 +950,12 @@ export function evaluateQuestion(
       quality || calibration
         ? undefined
         : { reviews: missingReviews, judgeVotes: gradeCount, cleanConfirmations: unconfirmed },
-    targets: { passed, grades: votes, total: criteria.length },
+    targets: {
+      passed,
+      grades: votes,
+      total: criteria.length,
+      coverage: calibration || quality ? undefined : coverageText(q, progress),
+    },
     pairedGrades: calibration?.paired.length,
     ...effortData(
       q,

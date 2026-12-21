@@ -536,8 +536,8 @@ pub fn expenses(mut page: El, rows: &[Measure], dark: bool) -> El {
             sample.push_str(" · ");
             sample.push_str(cost_label([mode].into_iter()));
         }
-        if m.value.is_none() {
-            sample.push_str(" · unavailable");
+        if let Some(reason) = &m.unavailable {
+            sample = reason.clone();
         } else if m.partial {
             sample.push_str(" · partial");
         }

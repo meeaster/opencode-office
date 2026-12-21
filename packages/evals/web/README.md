@@ -4,6 +4,17 @@ This mobile Rune client reads the same origin as `office-eval serve`. The bundle
 contains no evaluation data. **Questions** groups reviewer reports by area. Read each answer, confidence
 and summary together. Tap a report for model comparisons and measured prices.
 Open **What counts as a win?** for the current rule and archived rules with their recorded outcomes.
+For ordinary reviewer questions, **Coverage** names the selected setups and shows
+progress toward the minimum distinct cases and repetitions. Only fully graded
+repetitions count toward this minimum. Comparisons use the smaller count across
+both sides of each case. Extra repetitions cannot replace another case.
+Work on current cases and additional cases are listed separately. These are
+evidence gaps; a budgeted preview determines what will run next.
+
+Open **Cases and source runs**, then a case. **Full run** opens the whole batch,
+including setups outside the question. Each **Review** opens the saved output
+for that setup and repetition.
+
 Expand a review pair to read either review. **Case and source runs** opens the case, its ordinary answer key and source runs. Each run lists checks and expandable judge grades. [Reference records and split assignments remain private](../seed/FORMATS.md#evidence-visible-in-the-viewer).
 
 **Experiments** lists the definitions. Open an experiment for its process and cases, then

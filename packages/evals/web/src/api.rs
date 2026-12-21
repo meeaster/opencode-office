@@ -333,7 +333,6 @@ pub struct Answer {
     pub question: Question,
     pub headline: String,
     pub criteria: Vec<Criterion>,
-    pub gap_counts: Option<crate::questions::Gaps>,
     pub targets: crate::questions::Targets,
     pub paired_grades: Option<usize>,
     pub arms: Vec<Arm>,

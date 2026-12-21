@@ -66,15 +66,9 @@ pub struct Verdict {
     pub lean: Option<String>,
 }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Gaps {
-    reviews: usize,
-    judge_votes: usize,
-    clean_confirmations: usize,
-}
-#[derive(Deserialize)]
 pub struct Targets {
     grades: usize,
+    coverage: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct Target {
@@ -285,33 +279,15 @@ fn targets(mut page: El, a: &Answer, dark: bool) -> El {
         }
         page = page.child(rule(dark));
     }
-    let Some(g) = &a.gap_counts else {
-        return page;
-    };
-    if g.reviews + g.judge_votes + g.clean_confirmations > 0 {
-        let mut counts = line().flex_wrap().gap(6.).py(12.);
-        for (n, name) in [
-            (g.reviews, "review"),
-            (g.judge_votes, "judge vote"),
-            (g.clean_confirmations, "clean case"),
-        ] {
-            if n > 0 {
-                counts = counts.child(label(
-                    format!("{n} {name}{}", if n == 1 { "" } else { "s" }),
-                    14.,
-                    540.,
-                    c.text_strong,
-                ));
-            }
-        }
+    if let Some(coverage) = &t.coverage {
         page = page
-            .child(heading("Still needed", dark))
-            .child(counts)
-            .child(rule(dark));
-    } else if let Some(m) = &a.missing {
-        page = page.child(prose(m, dark));
+            .child(heading("Coverage", dark))
+            .child(prose(coverage, dark));
     }
-    page
+    if let Some(missing) = &a.missing {
+        page = page.child(prose(missing, dark));
+    }
+    page.child(rule(dark))
 }
 pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
     let c = &oc::kit(dark).c;
@@ -444,6 +420,9 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
         if let Some(q) = &a.quality {
             page = q.requirements(page, dark);
         }
+        if let Some(coverage) = &a.targets.coverage {
+            page = page.child(prose(coverage, dark));
+        }
         if let Some(m) = &a.missing {
             page = page.child(prose(m, dark));
         }
@@ -541,15 +520,27 @@ pub fn evidence(
         if let Some((_, trials)) = cases.iter().find(|(k, _)| k.as_str() == id) {
             let mut entries: Vec<_> = trials.values().collect();
             entries.sort_by_key(|(e, _)| std::cmp::Reverse(&e.run_id));
+            let mut current_run = None;
             for (e, votes) in entries {
-                let date = crate::run_date(&e.run_id).unwrap_or_else(|| e.run_id.clone());
+                if current_run != Some(&e.run_id) {
+                    current_run = Some(&e.run_id);
+                    let date = crate::run_date(&e.run_id).unwrap_or_else(|| e.run_id.clone());
+                    page = page.child(crate::evals::entry(
+                        &format!("Full run · {date}"),
+                        target(format!("run/{}", e.run_id)),
+                        "Checks, tools and grades",
+                        "",
+                        dark,
+                    ));
+                }
                 let key: String = e.version.chars().take(7).collect();
-                let setup = e.trial.split("__").nth(1).unwrap_or(&e.trial);
-                let caption = definition.setup(setup);
+                let mut parts = e.trial.split("__").skip(1);
+                let setup = parts.next().unwrap_or(&e.trial);
+                let rep = parts.next().unwrap_or_default().replace('-', " ");
                 page = page.child(crate::evals::entry(
-                    &caption,
-                    target(format!("run/{}", e.run_id)),
-                    &format!("{date} · {key}"),
+                    &format!("Review · {setup} · {rep}"),
+                    format!("review/{}/{}", e.run_id, e.trial),
+                    &format!("{} · {key}", definition.setup(setup)),
                     &format!(
                         "{} vote{}",
                         votes.len(),

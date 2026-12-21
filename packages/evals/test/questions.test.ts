@@ -536,6 +536,44 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
   }
 });
 
+test("coverage separates the current case from the minimum and counts only graded repetitions", () => {
+  const q = parseQuestion(
+    documentFor([threshold], {
+      selector: { eval: "demo", cases: "all", variants: ["a"], panel: "p" },
+    }),
+  );
+  const question = { ...q, settle: { ...q.settle, minCases: 8, minReps: 2 } };
+  const cases = spec.cases.filter((c) => c.id === "clean");
+  const sample = (name: string) => {
+    const data = run(name);
+    return { ...data, trials: data.trials.filter((t) => t.caseId === cases[0].id) };
+  };
+  const first = sample("first");
+  const detail = (runs: Array<RunSnapshot>) =>
+    evaluateQuestion(question, runs, { ...catalog, cases });
+  const d = detail([first]);
+  expect(d.targets.coverage).toBe(
+    [
+      "Setup: a only",
+      "Minimum: 8 distinct cases × 2 repetitions",
+      "1 case represented · 0 complete",
+      "1/16 graded reviews · 15 remaining",
+    ].join("\n"),
+  );
+  expect(d.missing).toBe(
+    "On current cases: 1 review needed.\nAdd 7 distinct cases to reach the minimum.",
+  );
+  const ungraded = detail([{ ...first, grades: [] }]);
+  expect(ungraded.targets.coverage).toContain("0/16 graded reviews");
+  expect(ungraded.missing).toContain("1 review · 1 judge vote needed.");
+  const repeated = detail([first, sample("second"), sample("third")]);
+  expect(repeated.targets.coverage).toContain(
+    "1 case represented · 1 complete\n2/16 graded reviews",
+  );
+  expect(repeated.status).toBe("insufficient");
+  expect(repeated.missing).toBe("Add 7 distinct cases to reach the minimum.");
+});
+
 test("criteria require paired case and rep minima before reporting a verdict", () => {
   const q = parseQuestion(raw);
   const two = { ...q, settle: { ...q.settle, minReps: 2 } };
@@ -549,9 +587,10 @@ test("criteria require paired case and rep minima before reporting a verdict", (
     ...second,
     trials: second.trials.filter((t) => t.caseId === "bug" || t.variantId === "a"),
   };
-  expect(evaluateQuestion(two, [first, unbalanced], catalog).criteria[1].result).toBe(
-    "insufficient",
-  );
+  const uneven = evaluateQuestion(two, [first, unbalanced], catalog);
+  expect(uneven.criteria[1].result).toBe("insufficient");
+  expect(uneven.targets.coverage).toContain("Setups: a, b");
+  expect(uneven.targets.coverage).toContain("3/4 matched repetitions · 1 remaining");
   expect(evaluateQuestion(two, [first, second], catalog).criteria[1].result).toBe("met");
   const more = { ...q, settle: { ...q.settle, minCases: 3 } };
   expect(evaluateQuestion(more, [second], catalog).criteria[0]).toMatchObject({

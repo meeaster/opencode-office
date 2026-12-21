@@ -906,6 +906,9 @@ test("dev and holdout question and model GETs expose only calibration aggregates
       expect(body).not.toMatch(
         /"(references|referenceSetId|trial|version|acceptable|falseAlarm|split)":/,
       );
+      if (path === "questions/effort") {
+        expect(JSON.parse(body).targets).not.toHaveProperty("coverage");
+      }
       expect(body).not.toContain(ref.trial);
       expect(body).not.toContain(ref.version);
       if (path !== "questions") {
