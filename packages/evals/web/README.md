@@ -7,7 +7,9 @@ Open **What counts as a win?** for the current rule and archived rules with thei
 For ordinary reviewer questions, read the setup columns across **Per review**.
 Review and judging time and prices are separate. Tap a column header for its
 full name or open **The numbers → Definitions and sample sizes** for the basis
-of each value. A dash means unavailable, including when a price is unknown.
+of each value. Each target shows its own sample. A grade total already
+shown in the last sample appears only once. A dash means unavailable,
+including when a price is unknown.
 
 Tap **Coverage** for the minimum, completed cases and remaining work. A
 matched rep counts one fully graded repetition on each side of the same case.
@@ -28,7 +30,10 @@ completed repetitions per case and setup (model, effort and skill). Tap a
 setup header for its full name. **Questions** links to reports using this experiment. **History** lists runs, newest first.
 
 History counts cells (distinct case and setup combinations) separately
-from trials. A run shows setups, planned trials and completed trials.
+from trials. History and run headers show completed trials over planned
+trials. Failed and unfinished trials count only toward the planned total.
+Screen readers identify each **Read review** link in a run by case, model,
+setup and repetition.
 Each run is a batch of trials. A trial covers one case, setup and repetition.
 A grade assesses the trial’s output. A question applies its decision rule to
 eligible evidence across runs of one experiment.
@@ -78,7 +83,10 @@ Use the OpenCode theme in both appearances. Pair colour with a shape or
 label. Model pills use a family mark, name and compact effort (L low, M medium,
 H high, XH extra high, Max maximum, ? unspecified). Other effort names
 stay as supplied. Teal identifies GPT, terracotta Claude. Unknown families
-use a neutral pill. The Models grid shares efforts across columns.
+and ambiguous codenames without a model ID use a neutral pill.
+In Models, tap a compact column heading such as **M**
+or **H** to read the full effort name. Question headlines retain the
+original text when the server supplies a model name only in prose.
 
 Provider marks come from the pinned Rune OpenCode theme’s
 `provider_icons` catalog (derived from `@opencode/ui` provider artwork).
@@ -124,6 +132,7 @@ Tap the vote bar to open a matchup, then **How each judge voted** or
 full reasons. Judge pills include effort. Compare efforts under **Models → Judges**.
 For ordinary grades, use **How each judge scored** and **The numbers**.
 Tap a review pair and then the vote beside a judge to open **What’s different** and **Full reason**.
+Each **Vote** button names the judge and preferred side or tie for screen readers.
 The agreement disclosure explains the comparison against other judges.
 In **The numbers**, each column is a setup. Open **Definitions and sample sizes**
 for the denominator behind each average. A dash means unavailable; zero
@@ -180,8 +189,9 @@ Daily adds an allowance at each reset-relative day boundary. Flat uses a fixed
 ceiling; none uses provider quota.
 Reading, next step and reset times use local month/day and time. A missing reading is shown separately.
 
-Tap the ring and score for **How confidence works**. Confidence is an
-index out of 100. Each criterion takes the lower of coverage and stability
+On Questions, tap a title to open the report. Tap the ring and score for
+**How confidence works**. Confidence is an index out of 100.
+Each criterion takes the lower of coverage and stability
 under resampling. The lowest criterion sets the overall score. A score
 of 80 does not mean an 80% chance of being right. Open **What counts as
 a win?** for thresholds.

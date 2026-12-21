@@ -169,12 +169,22 @@ pub fn counts(items: &[String], dark: bool) -> El {
             r.child(label(t, 13., 520., c.text_base))
         })
 }
+fn trial_progress(completed: usize, planned: usize) -> String {
+    format!("{completed}/{}", count(planned, "trial"))
+}
+
+#[test]
+fn trial_progress_keeps_the_planned_denominator() {
+    assert_eq!(trial_progress(0, 1), "0/1 trial");
+    assert_eq!(trial_progress(2, 12), "2/12 trials");
+    assert_eq!(trial_progress(12, 12), "12/12 trials");
+}
+
 pub fn run_counts(r: &crate::api::Run, dark: bool) -> El {
     counts(
         &[
             count(r.variants.len(), "setup"),
-            format!("{} planned", r.total_trials),
-            count(r.completed_trials, "trial"),
+            trial_progress(r.completed_trials, r.total_trials),
         ],
         dark,
     )
@@ -356,7 +366,7 @@ impl Definition {
             };
             let date = run_date(&r.run_id).unwrap_or_else(|| r.run_id.clone());
             let cells = format!("{}/{}", r.covered_cells, count(r.total_cells, "cell"));
-            let trials = format!("{}/{}", r.completed_trials, count(r.total_trials, "trial"));
+            let trials = trial_progress(r.completed_trials, r.total_trials);
             let cost = r.cost.text();
             let mut item = link(
                 &format!("{date}, {caption}, {cells}, {trials}, {cost}"),

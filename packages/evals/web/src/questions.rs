@@ -102,9 +102,6 @@ pub(super) fn note(text: impl Into<String>, dark: bool) -> El {
     label(text, 12.5, 510., oc::kit(dark).c.text_base)
 }
 pub(super) fn confidence(value: f64, dark: bool) -> El {
-    gauge(value, false, dark)
-}
-fn gauge(value: f64, named: bool, dark: bool) -> El {
     use rune::{LineCap, Path, Shape, canvas};
     let c = &oc::kit(dark).c;
     let start = -std::f32::consts::FRAC_PI_2;
@@ -134,10 +131,6 @@ fn gauge(value: f64, named: bool, dark: bool) -> El {
     let help = format!(
         "{title} · Evidence strength on a 0–100 scale, not a probability. Each criterion takes the lower of coverage and stability under resampling. The lowest criterion sets overall confidence. Cases may not represent other work."
     );
-    let mut caption = col();
-    if named {
-        caption = caption.child(label("Confidence", 12., 500., c.text_base));
-    }
     row()
         .gap(5.)
         .center_y()
@@ -147,7 +140,7 @@ fn gauge(value: f64, named: bool, dark: bool) -> El {
         .label(format!("{title}. How confidence works"))
         .on_press(move |s: &mut State| s.show_detail(&help))
         .child(canvas(meter).w(20.).h(20.))
-        .child(caption.child(label(format!("{value:.0}/100"), 13., 620., c.text_strong)))
+        .child(label(format!("{value:.0}/100"), 13., 620., c.text_strong))
 }
 fn symbol(result: &str) -> &'static str {
     match result {
@@ -175,7 +168,7 @@ pub(super) fn score(v: &Verdict, value: f64, dark: bool) -> El {
             .wrap(),
         );
     }
-    out.child(gauge(value, true, dark))
+    out.child(confidence(value, dark))
 }
 pub fn entry(page: El, q: &Summary, dark: bool) -> El {
     let c = &oc::kit(dark).c;
@@ -294,6 +287,23 @@ pub(super) fn toggle(text: &str, open: bool, dark: bool) -> El {
             .child(chevron(open, dark)),
     )
 }
+fn show_total(criteria: usize, last_sample: Option<&str>, total: &str) -> bool {
+    match last_sample {
+        None => true,
+        Some(sample) => criteria != 1 && !sample.ends_with(&format!(" · {total}")),
+    }
+}
+
+#[test]
+fn grade_total_only_collapses_when_already_visible() {
+    let sample = Some("1 review · 2 grades");
+    assert!(!show_total(2, sample, "2 grades"));
+    assert!(show_total(2, sample, "12 grades"));
+    assert!(show_total(2, Some("1 review · 12 grades"), "2 grades"));
+    assert!(show_total(2, Some("1 review · 2 defect calls"), "2 grades"));
+    assert!(show_total(2, None, "2 grades"));
+}
+
 fn targets(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
     let c = &oc::kit(dark).c;
     let t = &a.targets;
@@ -334,7 +344,12 @@ fn targets(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
                     .child(prose(item.detail.as_deref().unwrap_or("Unscored"), dark));
             }
         }
-        if a.criteria.len() != 1 || a.criteria[0].target.is_none() {
+        let last_target = a.criteria.last().and_then(|item| item.target.as_ref());
+        if show_total(
+            a.criteria.len(),
+            last_target.map(|target| target.sample.as_str()),
+            &t.sample,
+        ) {
             page = page.child(note(&t.sample, dark));
         }
     }

@@ -73,18 +73,25 @@ pub fn trials(mut page: El, run: &crate::api::Run, rows: &[Trial], s: &State, da
     let c = &oc::kit(dark).c;
     let mut index = 0;
     for t in rows {
-        page = page.child(heading(&evals::case_name(&t.who.case_id), dark));
+        let case = evals::case_name(&t.who.case_id);
+        page = page.child(heading(&case, dark));
         let setup = t.who.variant(&run.eval);
         let tag = crate::Tag::display(&t.who.display_name, run.model_id(&t.who.variant_id));
         page = page.child(tag.button(dark));
         if t.status == "completed" {
-            page = page.child(evals::entry(
-                "Read review",
-                format!("review/{}/{}", run.run_id, t.key),
-                &setup,
-                "",
-                dark,
-            ));
+            page = page.child(
+                evals::entry(
+                    "Read review",
+                    format!("review/{}/{}", run.run_id, t.key),
+                    &setup,
+                    "",
+                    dark,
+                )
+                .label(format!(
+                    "Read review · {case} · {} · {setup}",
+                    t.who.display_name
+                )),
+            );
         } else {
             page = page.child(prose(
                 &format!("{setup} · {}", t.status.replace('_', " ")),

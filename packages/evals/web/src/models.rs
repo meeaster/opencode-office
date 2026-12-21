@@ -150,6 +150,14 @@ fn value(a: &Measures, metric: &str, judge: bool) -> String {
 fn rating(v: Option<f64>, dark: bool) -> El {
     v.map_or_else(el, |x| crate::questions::confidence(x, dark))
 }
+fn effort_header(e: &str) -> Header {
+    let name = match e {
+        "xhigh" => "Extra high".to_owned(),
+        "max" => "Maximum".to_owned(),
+        _ => title(e),
+    };
+    Header::new(crate::identity::level(e), format!("{name} effort"))
+}
 fn effort_order(e: &str) -> usize {
     ["minimal", "low", "medium", "high", "xhigh", "max"]
         .iter()
@@ -342,10 +350,7 @@ pub fn grid(
             w,
             104.,
             "Model",
-            efforts
-                .iter()
-                .map(|e| Header::new(title(e), format!("{} effort", title(e))))
-                .collect(),
+            efforts.iter().map(|e| effort_header(e)).collect(),
             dark,
         );
         for r in rows {
@@ -490,10 +495,7 @@ fn measures_table(
 ) -> El {
     let c = &oc::kit(dark).c;
     let arms: Vec<_> = columns.iter().map(|(_, a)| *a).collect();
-    let headers = columns
-        .iter()
-        .map(|(e, _)| Header::new(title(e), format!("{} effort", title(e))))
-        .collect();
+    let headers = columns.iter().map(|(e, _)| effort_header(e)).collect();
     let mut table = Table::new(s, w, 155., kind, headers, dark);
     table.line(
         if judge { "Votes" } else { "Reviews" },

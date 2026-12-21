@@ -916,10 +916,23 @@ pub fn ordinary(mut page: El, a: &Answer, section: &str, s: &State, w: f32, dark
     ))
 }
 
-fn vote(mut page: El, g: &Matchup, p: &Pair, v: &Vote, caption: &str, s: &State, dark: bool) -> El {
+fn vote(
+    mut page: El,
+    g: &Matchup,
+    p: &Pair,
+    v: &Vote,
+    judge: &Ballot,
+    caption: &str,
+    s: &State,
+    dark: bool,
+) -> El {
     let id = v.vote_id.clone();
     let open = s.disclosure.vote.as_ref() == Some(&id);
-    let pick = format!("{caption} → {}", g.name(&v.preferred));
+    let pick = format!(
+        "{caption} · {} → {}",
+        judge.identity.tag().full(),
+        g.name(&v.preferred)
+    );
     let mut body = row()
         .w_full()
         .center_y()
@@ -1136,7 +1149,16 @@ pub fn evidence(mut page: El, a: &Answer, path: &str, s: &State, w: f32, dark: b
         page = page.child(j.identity.tag().button(dark));
         for p in &g.pairs {
             for v in p.votes.iter().filter(|v| j.vote_ids.contains(&v.vote_id)) {
-                page = vote(page, g, p, v, &crate::evals::case_name(&p.case_id), s, dark);
+                page = vote(
+                    page,
+                    g,
+                    p,
+                    v,
+                    j,
+                    &crate::evals::case_name(&p.case_id),
+                    s,
+                    dark,
+                );
             }
         }
         return page;
@@ -1241,7 +1263,7 @@ pub fn evidence(mut page: El, a: &Answer, path: &str, s: &State, w: f32, dark: b
             for v in &p.votes {
                 if let Some(j) = g.by_judge.iter().find(|j| j.vote_ids.contains(&v.vote_id)) {
                     page = page.child(j.identity.tag().button(dark));
-                    page = vote(page, g, p, v, "Vote", s, dark);
+                    page = vote(page, g, p, v, j, "Vote", s, dark);
                 }
             }
             page = page.child(crate::evals::entry(

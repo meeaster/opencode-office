@@ -26,7 +26,7 @@ pub struct Tag {
     effort: String,
     id: String,
 }
-fn level(e: &str) -> &str {
+pub(super) fn level(e: &str) -> &str {
     match e {
         "low" => "L",
         "medium" => "M",
@@ -50,8 +50,6 @@ fn brand(id: &str, name: &str) -> Option<(&'static str, f32)> {
         "minimax" => Some(("minimax", 358.)),
         "mistral" => Some(("mistral", 45.)),
         "grok" => Some(("xai", 280.)),
-        "astra" | "sol" | "terra" if id.is_empty() => Some(("openai", 177.)),
-        "helium" if id.is_empty() => Some(("google", 264.)),
         _ => None,
     }
 }
@@ -148,7 +146,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(unknown.tag().full(), "Unknown · unspecified");
-        assert!(brand("", "Unknown").is_none());
+        for name in ["Unknown", "Astra 6.3", "Sol 6.2", "Terra 6.1", "Helium"] {
+            assert!(brand("", name).is_none());
+        }
+        assert_eq!(
+            brand("google-ai-plan/gemini-helium#high", "Helium")
+                .unwrap()
+                .0,
+            "google"
+        );
     }
 
     #[test]

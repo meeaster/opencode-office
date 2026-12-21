@@ -72,6 +72,7 @@ Model marks use a separate
 identity palette in [identity.rs](web/src/identity.rs): teal for GPT,
 terracotta for Claude, blue for GLM, and neutral ink for unknown families.
 Keep status independent of family. Use the pinned Rune provider marks.
+Leave ambiguous codenames neutral when the model ID is missing.
 
 | Meaning | Visual treatment |
 | --- | --- |
@@ -101,7 +102,9 @@ to 1.35 times the type size. Code blocks use an explicit 19 px line height.
 - Keep **model · effort** together. Show compact effort next to the name:
   L, M, H, XH, Max or ? for unspecified. Preserve other effort names.
   Tap for the full label and ID when supplied. Include the setup when the
-  same model and effort appear on both sides.
+  same model and effort appear on both sides. Use the same effort abbreviations
+  in Models column headers, with full names on tap and for assistive technology.
+  Preserve server-written headlines when the model is supplied only in prose.
 - Preserve repository-relative citations, code punctuation and paragraph
   breaks. A reviewer should be able to find the cited line from the report.
 
@@ -165,6 +168,9 @@ a comparison. The [vote bar](web/src/quality.rs) is 9 px high. Its individual
 Show counts with the bar. For individual judges and small samples, show one
 mark per observation. A tie is a recorded vote. Report invalid attempts
 separately and never draw a missing vote as a tie.
+Give each vote control an accessible name with the judge's full identity
+and choice. Include the case, setup and repetition in the accessible name
+of each run's review link.
 
 ### Coverage, cost and uncertainty
 
@@ -178,10 +184,11 @@ separately and never draw a missing vote as a tie.
   drill-down away.
 - Distinguish the next increment from everything still needed to settle.
   Show a target's own sample when other targets use different evidence.
+  Omit a repeated grade total directly below an identical grade count.
 - Separate workflow and judging cost and time. Label estimates, partial
   prices and their denominators. Explain symbols locally: `—` unavailable,
   `0` measured zero. A scripted run can incur no charge and have no known price.
-- Show confidence as a blue arc and a score out of 100. Give the control
+- Show only the blue arc and score out of 100 for confidence. Give the control
   an accessible name including “Confidence” and its score. Tapping it
   explains the index in the shared detail strip. Keep this action separate
   from opening a question, comparison or model.
