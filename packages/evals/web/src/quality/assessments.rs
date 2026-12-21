@@ -82,6 +82,7 @@ fn reason(status: &str) -> String {
         "incomplete" => "Incomplete trio".into(),
         "corrupt" => "Unreadable record".into(),
         "missing" => "Missing".into(),
+        "process_mismatch" => "Not comparable".into(),
         _ => crate::id_name(status),
     }
 }
@@ -125,7 +126,14 @@ impl Counts {
                 let gaps = c
                     .unavailable
                     .iter()
-                    .map(|(key, n)| format!("{}: {n}", reason(key)))
+                    .map(|(key, n)| {
+                        let unit = if *n == 1 {
+                            "pair comparison"
+                        } else {
+                            "pair comparisons"
+                        };
+                        format!("{}: {n} {unit}", reason(key))
+                    })
                     .collect::<Vec<_>>()
                     .join(" · ");
                 page = page.child(note(gaps, dark).w_full().wrap().pb(5.));
@@ -210,6 +218,12 @@ impl Assessments {
                         page = vote(page, g, p, v, j, "Pair vote", s, dark);
                     }
                     page = page.child(section_row("Scores", &r.score.detail(), dark));
+                    if r.score.status == "process_mismatch" {
+                        page = page.child(prose(
+                            "The scores and pair vote used different process references.",
+                            dark,
+                        ));
+                    }
                     for (side, index, key) in [
                         (&g.arm, r.score.arm, &p.left),
                         (&g.against, r.score.against, &p.right),

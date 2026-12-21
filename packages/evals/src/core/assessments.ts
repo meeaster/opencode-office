@@ -1,4 +1,5 @@
 import type { RunSnapshot } from "./audit.ts";
+import { sha256 } from "./identity.ts";
 import { listwiseMatches } from "./listwise.ts";
 import type { ListwiseHistory, ListwiseRecord } from "./listwise.ts";
 import { modelLabel } from "./model-name.ts";
@@ -64,6 +65,7 @@ export function supportingAssessments(
     return undefined;
   }
   const { matches, supported } = listwiseMatches(q, rows, catalog, runs);
+  const pairReference = sha256((q.quality && catalog.references?.get(q.quality.panel)) ?? "");
   const reviews = new Map(rows.map((row) => [link(row), row]));
   const history = new Map(runs.map((run) => [run.runId, run]));
   const positions = new Map<string, Position>();
@@ -113,6 +115,9 @@ export function supportingAssessments(
     ) {
       return { status: "invalid" };
     }
+    if (row.votes.some(({ grade }) => same(grade) && grade.processRef !== pairReference)) {
+      return { status: "process_mismatch" };
+    }
     return { status: prior.length ? "stale" : "missing" };
   }
 
@@ -130,7 +135,9 @@ export function supportingAssessments(
         return { ...indexes, ...compare(left.value, right.value, v.preferred) };
       }
       const reasons = new Set([left.status, right.status]);
-      const status = ["invalid", "ineligible", "stale"].find((r) => reasons.has(r)) ?? "missing";
+      const status =
+        ["invalid", "ineligible", "stale", "process_mismatch"].find((r) => reasons.has(r)) ??
+        "missing";
       return { ...indexes, status };
     }
     function rankingComparison() {

@@ -161,7 +161,10 @@ rule decides the answer. These checks add no cases or confidence.
 - **Matched** counts comparable results over eligible pair votes, keeping
   judge, effort and draw fixed. **Agree** counts identical choices over
   matched results. Two ties agree. **Ties** counts ties from that supporting
-  method. A dash means unavailable. The counts below a method explain gaps.
+  method. A dash means unavailable. Gap counts are pair comparisons: one
+  ranking blocked by quota can leave three comparisons unavailable.
+  **Not comparable** means a current score used a different process reference
+  from the pair vote. **Stale** means the saved evidence is out of date.
 - Under each judge, compare the marks beside **Vote**, **Scores** and
   **Ranking** with the two sides. Tap the comparison for the original
   **Pair vote**, scores out of ten and the judge's reasons. Tap a score or

@@ -633,6 +633,34 @@ function pairedSample() {
   );
   return { r, records };
 }
+test("current scores under another process reference are incomparable until superseded", () => {
+  const { r, records } = pairedSample();
+  const ordinary = { ...panel, id: id("scores") };
+  const question = doc({ ...base, selector: { ...base.selector, panel: ordinary.id } });
+  const reference = "Separate scoring instructions";
+  const definitions = {
+    ...catalog,
+    panels: [panel, ordinary],
+    references: new Map([[ordinary.id, reference]]),
+  };
+  const grades = r.grades.map((g, i) => {
+    const unblind = Object.fromEntries(g.scores.map((s, j) => [String(j), s.trialKey]));
+    const grade = { ...g, unblind, panel: ordinary.id, processRef: sha256(reference) };
+    return { ...grade, packetDigest: packetDigest(spec.cases[i], unblind, new Map(), grade) };
+  });
+  const report = () =>
+    evaluateQuestion(question, [{ ...r, grades, pairs: records }], definitions).assessments;
+  expect(report()?.score).toEqual({
+    matched: 0,
+    agreed: 0,
+    ties: 0,
+    unavailable: { process_mismatch: records.length },
+  });
+  for (const grade of grades) {
+    grade.promptVersion = "retired";
+  }
+  expect(report()?.score.unavailable).toEqual({ stale: records.length });
+});
 test("cold pair preview reprices peak same-provider and effort usage without authorizing dispatch", () => {
   const { r, records } = pairedSample();
   const pairs = records.slice(0, 4).map((p, i) => ({
