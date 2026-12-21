@@ -4,7 +4,7 @@ import { link } from "./pairs.ts";
 import { caughtDefects } from "./effort.ts";
 import type { Judge } from "./types.ts";
 import { subjectCosts } from "./costs.ts";
-import { modelName } from "./model-name.ts";
+import { modelName, modelLabel } from "./model-name.ts";
 import type { Row } from "./questions.ts";
 import type { Question } from "./question-schema.ts";
 import type { qualityEvidence } from "./quality.ts";
@@ -23,6 +23,101 @@ export function answer({ result, leaning }: Rating, yes = "yes", no = "no") {
   }
   const direction = leaning === "toward_met" ? yes : leaning === "toward_not_met" ? no : null;
   return `Too early · ${direction ? `leaning ${direction}` : "no lean"}`;
+}
+
+export function verdict(
+  result: "met" | "not_met" | "mixed" | "insufficient",
+  state: string,
+  direction: string | null = null,
+) {
+  return result === "insufficient"
+    ? { result, status: "Too early", lean: direction ?? "No lean" }
+    : { result, status: state, lean: null };
+}
+
+function measureRow(
+  label: string,
+  unit: string,
+  definition: string,
+  value: number | null,
+  n: number,
+  denominator: string,
+  reason: string,
+) {
+  return {
+    label,
+    unit,
+    definition,
+    value,
+    n,
+    denominator,
+    unavailable: value === null ? reason : null,
+  };
+}
+
+export function measureRows(
+  m: ReturnType<typeof measures>,
+  alarms: number | null,
+  count: number,
+  paired: boolean,
+) {
+  return [
+    measureRow(
+      "Bugs caught",
+      "percent",
+      "Mean share of known bugs caught by judge majority per scored defect review.",
+      m.defectRecall,
+      m.defectReviews,
+      "defect reviews",
+      "No scored defect reviews",
+    ),
+    paired
+      ? measureRow(
+          "False alarms",
+          "count",
+          "Meaningful or critical false alarms unique to this side, averaged across judges then pairs.",
+          alarms,
+          count,
+          "judged pairs",
+          "No judged pairs",
+        )
+      : measureRow(
+          "False alarms",
+          "count",
+          "Important false alarms per clean review and judge, averaging repeat draws first.",
+          alarms,
+          count,
+          "clean review grades",
+          "No clean reviews with alarm grades",
+        ),
+    measureRow(
+      "Length",
+      "characters",
+      "Mean review length in Unicode characters.",
+      m.characters,
+      m.lengths,
+      "reviews",
+      "No captured reviews",
+    ),
+    measureRow(
+      "Time",
+      "ms",
+      "Mean elapsed time per review.",
+      m.wallMs,
+      m.n,
+      "reviews",
+      "No timed reviews",
+    ),
+    measureRow(
+      "Cost",
+      "USD",
+      "Mean reviewer cost. Judging is separate.",
+      m.cost,
+      m.n,
+      "reviews",
+      "No recorded price",
+    ),
+  ];
 }
 
 function average(values: Array<number>) {
@@ -69,6 +164,7 @@ export function scoresByJudge(rows: Array<Row>, slots: Array<Judge>, reviews: Ar
     return {
       id: sha256(judgeKey(judge)),
       displayName: modelName(judge.model),
+      identity: modelLabel(judge.model),
       score: average(grades.map((g) => g.score)),
       grades: grades.map(({ caseId, model, score, reasons }) => ({
         caseId,
@@ -100,6 +196,8 @@ export function votesByJudge(pairs: Pairs) {
     return {
       id: sha256(group[0].key),
       displayName: modelName(group[0].vote.judge.model),
+      identity: modelLabel(group[0].vote.judge.model),
+      choices: group.map((b) => b.vote.preferred),
       arm: count("arm"),
       against: count("against"),
       ties: count("none"),
@@ -115,6 +213,7 @@ export function preferenceReport(
   quality: Quality,
   rows: Array<Row>,
   display: (key: string) => string,
+  modelFor: (key: string) => string | null,
 ) {
   const best = q.compare.by === "model";
   const skill = q.compare.by === "skill";
@@ -150,7 +249,17 @@ export function preferenceReport(
         : best
           ? name
           : (name.split(" · ")[1] ?? name);
-      return { label, ...measures(items), alarms: average(alarms), judgedPairs: alarms.length };
+      const identity = modelLabel(items[0]?.model ?? (skill ? g.model : null) ?? modelFor(key));
+      const metrics = measures(items);
+      const mean = average(alarms);
+      return {
+        label,
+        identity,
+        ...metrics,
+        alarms: mean,
+        judgedPairs: alarms.length,
+        measureRows: measureRows(metrics, mean, alarms.length, true),
+      };
     };
     const arm = side(g.armKey, "left");
     const against = side(g.againstKey, "right");
@@ -175,6 +284,7 @@ export function preferenceReport(
       ...g,
       title,
       state,
+      verdict: verdict(g.rating.result, state, lean && `Leaning ${lean}`),
       partialPairs: g.pairs.some((p) => !p.complete),
       byJudge: votesByJudge(g.pairs),
       arm: { ...g.arm, ...arm },
@@ -183,7 +293,7 @@ export function preferenceReport(
   });
   const early = groups.filter((g) => g.rating.result === "insufficient").length;
   const required = q.settle.minCases * q.settle.minReps;
-  const counts = groups.map((g) => Math.round((g.confidence.coverage * required) / 100));
+  const counts = groups.map((g) => g.progress.completed);
   const range =
     Math.min(...counts) === Math.max(...counts)
       ? `${counts[0]}`
@@ -202,7 +312,14 @@ export function preferenceReport(
       : groups.some((g) => g.total)
         ? "No model clears the bar against every rival"
         : "No judge votes yet";
-    return { quality: qualityReport, state, headline, missing };
+    const result = quality.winner ? "met" : early ? "insufficient" : "not_met";
+    return {
+      quality: qualityReport,
+      state,
+      headline,
+      missing,
+      verdict: verdict(result, state, leader && `Leaning ${display(leader)}`),
+    };
   }
   const yes = groups.filter((g) => g.rating.result === "met").length;
   const no = groups.length - yes - early;
@@ -211,7 +328,8 @@ export function preferenceReport(
     [no, failedBar],
     [early, "Too early"],
   ].filter(([n]) => n);
-  const state = groups.every((g) => g.state === groups[0].state)
+  const unanimous = groups.every((g) => g.state === groups[0].state);
+  const state = unanimous
     ? groups[0].state
     : early === groups.length
       ? "Too early · varies by model"
@@ -232,5 +350,10 @@ export function preferenceReport(
   const headline = strongest.total
     ? `${model} · ${side.label}: ${side.wins} of ${strongest.total} votes${strongest.rating.result === "not_met" && side.seriousFalseAlarms ? " · vetoed by meaningful or critical false alarms" : ""}`
     : "No judge votes yet";
-  return { state, headline, missing, quality: qualityReport };
+  const overall = unanimous
+    ? groups[0].verdict
+    : early === groups.length
+      ? verdict("insufficient", state, "Varies by model")
+      : verdict("mixed", state);
+  return { state, headline, missing, quality: qualityReport, verdict: overall };
 }

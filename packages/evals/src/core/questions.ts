@@ -1,4 +1,11 @@
-import { answer, measures, preferenceReport, scoresByJudge } from "./question-report.ts";
+import {
+  answer,
+  measures,
+  measureRows,
+  preferenceReport,
+  scoresByJudge,
+  verdict,
+} from "./question-report.ts";
 import { caseRevision, packetDigest, sha256 } from "./identity.ts";
 import { qualityEvidence } from "./quality.ts";
 import { comparisonWork } from "./comparison-work.ts";
@@ -181,18 +188,19 @@ export function recorded({ task }: Row, score: Score) {
     defects.every((d) => score.defects?.some((t) => t.id === d.id))
   );
 }
-function alarms(rows: Array<Row>, important = false) {
-  return mean(
-    rows.flatMap((r) =>
-      r.task.expect?.kind === "clean"
-        ? findingsByJudge(r.votes, (score) =>
-            recorded(r, score) && score.falseAlarms
-              ? [score.falseAlarms.filter((a) => !important || a.severity === "important").length]
-              : [],
-          )
-        : [],
-    ),
+function alarmGrades(rows: Array<Row>, important = false) {
+  return rows.flatMap((r) =>
+    r.task.expect?.kind === "clean"
+      ? findingsByJudge(r.votes, (score) =>
+          recorded(r, score) && score.falseAlarms
+            ? [score.falseAlarms.filter((a) => !important || a.severity === "important").length]
+            : [],
+        )
+      : [],
   );
+}
+function alarms(rows: Array<Row>, important = false) {
+  return mean(alarmGrades(rows, important));
 }
 function summarize(key: Id, rows: Array<Row>) {
   const counts = [...Map.groupBy(rows, (r) => r.task.id).values()].map((items) => items.length);
@@ -261,6 +269,27 @@ function measure(rows: Array<Row>, name: Question["measures"][number]) {
       return null;
   }
 }
+function threshold(rule: Extract<Criterion, { kind: "threshold" }>, rows: Array<Row>) {
+  const recall = rule.measure === "defect_recall";
+  const label = recall
+    ? "Bugs caught"
+    : rule.measure === "important_false_alarms"
+      ? "Important false alarms"
+      : rule.measure === "false_alarms"
+        ? "False alarms"
+        : "Score";
+  const format = (v: number) =>
+    recall
+      ? `${Number((100 * v).toFixed(2))}%`
+      : `${Number(v.toFixed(4))}${rule.measure.endsWith("alarms") ? " per clean case" : ""}`;
+  const value = measure(rows, rule.measure);
+  return {
+    label,
+    goal: `${rule.op === "gte" ? "at least" : "at most"} ${format(rule.value)}`,
+    observed: value === null ? "Unscored" : format(value),
+  };
+}
+
 function check(c: Criterion, groups: Map<Id, Array<Row>>) {
   function result(pass: boolean | null, detail: string, winner?: Id) {
     const outcome: Result = pass === null ? "insufficient" : pass ? "met" : "not_met";
@@ -466,8 +495,17 @@ export function evaluateQuestion(
         arm.score = mean(items.map((r) => byJudge(r.votes)[0].score));
         arm.judgeCostPerTrial = metrics.costPerVote;
       }
+      const observed = calibration || q.quality ? undefined : measures(items);
       return {
-        measures: calibration || q.quality ? undefined : measures(items),
+        measures: observed,
+        measureRows:
+          observed &&
+          measureRows(
+            observed,
+            arm.importantFalseAlarmsPerClean,
+            alarmGrades(items, true).length,
+            false,
+          ),
         judgeMetrics: metrics,
         ...arm,
         displayName:
@@ -693,7 +731,9 @@ export function evaluateQuestion(
       const named =
         winner && q.compare.by === "model" ? arms.find((a) => a.key === winner) : undefined;
       const detail = named ? raw.replace(named.key, () => named.displayName) : raw;
-      const item = { id, text, result, detail, confidence: ratings[i] };
+      const target =
+        rule.kind === "threshold" ? threshold(rule, groups.get(rule.arm) ?? []) : undefined;
+      const item = { id, text, result, detail, confidence: ratings[i], target };
       if (!sufficient(q, rule, completeGroups, keys)) {
         if (!gaps.length) {
           gap(`Need ${minCases} matched cases × ${minReps} reps for ${rule.id}.`);
@@ -738,14 +778,33 @@ export function evaluateQuestion(
   ]
     .filter(Boolean)
     .join(" · ");
+  const ordinaryState =
+    status === "mixed" && calibration
+      ? "Varies by judge"
+      : answer({ result: status === "mixed" ? "not_met" : status, leaning });
   const report = quality
-    ? preferenceReport(q, quality, reviews, display)
+    ? preferenceReport(
+        q,
+        quality,
+        reviews,
+        display,
+        (key) =>
+          catalog.variants.find(
+            (v) => matches(q, v) && (v.id === key || axis(v, q.compare.by) === key),
+          )?.model ?? null,
+      )
     : {
         quality: null,
-        state:
-          status === "mixed" && calibration
-            ? "Varies by judge"
-            : answer({ result: status === "mixed" ? "not_met" : status, leaning }),
+        state: ordinaryState,
+        verdict: verdict(
+          status,
+          ordinaryState,
+          leaning === "toward_met"
+            ? "Leaning yes"
+            : leaning === "toward_not_met"
+              ? "Leaning no"
+              : null,
+        ),
         headline: calibration
           ? `${q.referenceStatus === "draft" ? "Draft key · " : ""}${calibration.paired.length ? `${calibration.paired.length} matched grades` : "No paired grades yet"}`
           : votes
@@ -759,6 +818,9 @@ export function evaluateQuestion(
       };
   return {
     ...report,
+    gapCounts: { reviews: missingReviews, judgeVotes: gradeCount, cleanConfirmations: unconfirmed },
+    targets: { passed, grades: votes, total: criteria.length },
+    pairedGrades: calibration?.paired.length,
     ...effortData(
       q,
       catalog,
@@ -808,6 +870,7 @@ export function summary(d: QuestionDetail) {
     confidence: d.confidence,
     role: d.role,
     state: d.state,
+    verdict: d.verdict,
     leaning: d.leaning,
     status: d.status,
     headline: d.headline,

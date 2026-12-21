@@ -984,6 +984,21 @@ test("routine review quality survives partial and expensive pricing", () => {
   const d = evaluateQuestion(q, [r], catalog);
   expect(d.status).toBe("met");
   expect(d.arms[0]).toMatchObject({ partial: true, costPerTrial: 10, usageWindowShare: null });
+  expect(d.criteria[1]).toMatchObject({
+    target: { label: "Bugs caught", goal: "at least 50%", observed: "50%" },
+  });
+  const early = evaluateQuestion(q, [{ ...r, grades: [] }], catalog);
+  expect(early.gapCounts).toEqual({ reviews: 0, judgeVotes: 2, cleanConfirmations: 0 });
+  expect(summary(early).verdict).toEqual({
+    result: "insufficient",
+    status: "Too early",
+    lean: "No lean",
+  });
+  expect(early.arms[0].measureRows?.[0]).toMatchObject({
+    value: null,
+    n: 0,
+    unavailable: "No scored defect reviews",
+  });
 });
 
 test("all-judge questions ignore empty rows, stale revisions and duplicate draws", () => {

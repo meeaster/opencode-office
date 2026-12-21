@@ -687,7 +687,22 @@ test("blind preference, not cost or score, settles each model with paired confid
   records[0].answerKeyVersion = "stale";
   const partial = evaluateQuestion(q, [{ ...r, pairs: records }], catalog);
   expect(partial.criteria[0].result).toBe("insufficient");
-  expect(partial.quality?.groups[0]).toMatchObject({ state: "Too early · leaning high", total: 5 });
+  expect(partial.quality?.groups[0]).toMatchObject({
+    state: "Too early · leaning high",
+    total: 5,
+    verdict: { status: "Too early", lean: "Leaning high" },
+    progress: { completed: 5, required: 6, minCases: 3, minReps: 2, completedCases: 2 },
+    arm: {
+      identity: { effort: "high" },
+      measureRows: [
+        { label: "Bugs caught" },
+        { label: "False alarms", n: 5 },
+        { unit: "characters" },
+        { unit: "ms" },
+        { unit: "USD" },
+      ],
+    },
+  });
   expect(partial.confidence.value).toBe(83);
   expect(partial.gaps).toMatchObject([
     { kind: "pairVotes", count: 1, estUsd: expect.closeTo(0.1, 8) },

@@ -135,7 +135,9 @@ function estimate(items: Array<Evidence>, q: Question, bar: number) {
     .map((rows) => Math.min(minReps, rows.filter((r) => r.complete).length))
     .sort((a, b) => b - a)
     .slice(0, minCases);
-  const coverage = (100 * reps.reduce((n, x) => n + x, 0)) / (minCases * minReps);
+  const completed = reps.reduce((n, x) => n + x, 0);
+  const required = minCases * minReps;
+  const coverage = (100 * completed) / required;
   const votes = items.flatMap((p) => p.votes);
   const result = tally(votes, bar);
   const draw = sampler();
@@ -167,6 +169,14 @@ function estimate(items: Array<Evidence>, q: Question, bar: number) {
   const stability = matches / 10;
   return {
     ...result,
+    progress: {
+      completed,
+      required,
+      minCases,
+      minReps,
+      distinctCases: reps.filter((n) => n > 0).length,
+      completedCases: reps.filter((n) => n === minReps).length,
+    },
     arm: { ...result.arm, interval95: interval(shares) },
     against: { ...result.against, interval95: interval(other) },
     confidence: {

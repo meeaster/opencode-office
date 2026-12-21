@@ -483,7 +483,21 @@ fully priced pair requests (`pair-request`). This is an estimate of a new prompt
 ### Reading the report
 
 The viewer is read-only. `GET /api/questions` and `GET /api/questions/:id`
-return the same `state`, `headline` and confidence. **Too early** means the
+return the same `state`, `headline`, `verdict` and confidence.
+`verdict` separates the result code from the status label and nullable
+lean. Each preference group has its own verdict and `progress`: completed
+pairs count only up to `minReps` in each of the best-covered `minCases`.
+`distinctCases` and `completedCases` track represented and fully covered
+cases within that requirement. `required` is the product of the two minima.
+Side and judge `identity` includes display name and effort. Judge `choices`
+follow `voteIds` in order.
+
+Ordinary reports include `targets` (passed, total and grades), threshold
+`target` labels, goals and observations, and `gapCounts` for reviews,
+judge votes and clean confirmations. `measureRows` on ordinary reviewer arms
+and paired sides gives the value, label, unit, definition, sample count `n`,
+denominator and unavailable reason. Percent values are fractions, times
+are milliseconds, and costs are USD.  **Too early** means the
 evidence requirement is unmet. A blind comparison leans toward a side if
 it currently clears both the preference and false-alarm bars. A narrow
 vote lead can still be **no lean**. A final **No** means the challenger
