@@ -174,6 +174,10 @@ of each run's review link.
 
 ### Coverage, cost and uncertainty
 
+- In **All-run audit**, keep response validity, development checks and peer
+  agreement separate. Pair each check with its draw count and make repeat
+  sampling explicit. Distinguish a confirmed catch in prose, an unresolved
+  draw and a miss. Show unavailable checks in the collapsed row.
 - Name the selected setups and give distinct cases and repetitions separately.
   Extra repetitions on one case cannot replace another case.
 - Pair a coverage bar with a counted unit and the actual case count. Cap

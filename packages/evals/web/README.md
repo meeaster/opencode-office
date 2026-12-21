@@ -58,6 +58,15 @@ then choose a measure. Tap a model × effort cell for its profile and the
 questions and runs behind it. The all-run calibration table is under
 **Models → Judges → All-run audit**. An invalid-rate chip marks judge efforts with invalid
 requests across all runs. Tap the effort for the counts.
+In **All-run audit**, tap a judge's response counts for development checks
+and agreement with peers. Valid and invalid count answered requests across
+scores and pair votes. Requests that failed without an answer are excluded.
+Each check shows its own draws, which may repeat the same control. The
+number of distinct controls is unavailable. Passes use structured answers.
+Prose-only catches and pending reviews stay separate from misses.
+Agreement counts matching choices, including ties, over comparable pair
+votes. Judges can agree and still be wrong.
+
 Tap a model pill for the full name, effort and model ID where supplied.
 Model cells and linked judge rows open their profiles or votes; the pill
 on that page has the full identity.

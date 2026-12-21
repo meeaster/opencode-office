@@ -123,6 +123,9 @@ pub struct Audit {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Calibration {
+    pub valid: usize,
+    pub development: crate::audits::Development,
+    pub tendencies: crate::audits::Tendencies,
     pub model: String,
     pub invalid_rate: Option<f64>,
     pub invalid: usize,

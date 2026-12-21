@@ -732,3 +732,160 @@ pub fn baseline(mut page: El, data: &Option<Baseline>, s: &State, w: f32, dark: 
     }
     page.child(legend(data.judges.iter().map(|j| &j.model), dark).pt(10.))
 }
+
+#[derive(Deserialize)]
+pub struct Development {
+    draws: Option<usize>,
+    limitation: String,
+    checks: Vec<Check>,
+}
+#[derive(Deserialize)]
+struct Check {
+    label: String,
+    #[serde(flatten)]
+    counts: Observation,
+}
+#[derive(Deserialize)]
+pub struct Tendencies {
+    agreement: Vec<Agreement>,
+}
+#[derive(Deserialize)]
+struct Agreement {
+    model: String,
+    yes: usize,
+    n: usize,
+}
+
+impl Observation {
+    fn outcomes(&self) -> String {
+        [
+            (self.passes, "passed"),
+            (self.misses, "missed"),
+            (self.prose_only, "in prose only"),
+            (self.pending, "pending"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, text)| format!("{n} {text}"))
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+}
+
+fn responses(j: &crate::api::Calibration) -> String {
+    if j.requests == 0 {
+        return "No responses".into();
+    }
+    format!(
+        "{} valid · {} invalid of {}",
+        j.valid, j.invalid, j.requests
+    )
+}
+
+pub fn reliability(mut page: El, audit: &crate::api::Audit, s: &State, dark: bool) -> El {
+    use crate::{
+        Tag,
+        questions::{chevron, heading, note},
+    };
+    let c = &oc::kit(dark).c;
+    page = page.child(heading("Judge responses", dark));
+    for (key, j) in audit.judges.iter().enumerate() {
+        let tag = Tag::display(&j.display_name, &j.model);
+        let d = &j.development;
+        let sample = match d.draws {
+            None => "Checks unavailable".into(),
+            Some(1) => "1 check draw".into(),
+            Some(n) => format!("{n} check draws"),
+        };
+        let counts = responses(j);
+        let open = s.group == Some(key);
+        page = page
+            .child(
+                line()
+                    .gap(8.)
+                    .child(tag.button(dark))
+                    .child(note(sample.clone(), dark)),
+            )
+            .child(
+                crate::button(&format!("Judge checks: {}, {counts}, {sample}", tag.full()))
+                    .expanded(open)
+                    .w_full()
+                    .on_press(move |s: &mut State| s.group = (!open).then_some(key))
+                    .child(
+                        line()
+                            .child(label(counts, 14., 560., c.text_strong))
+                            .child(chevron(open, dark)),
+                    ),
+            );
+        if open {
+            page = page
+                .child(label("Development checks", 15., 620., c.text_strong))
+                .child(prose(&d.limitation, dark));
+            for check in &d.checks {
+                let o = &check.counts;
+                let unit = if o.n == 1 { "draw" } else { "draws" };
+                page = page
+                    .child(
+                        line()
+                            .pt(7.)
+                            .child(label(&check.label, 14., 560., c.text_strong))
+                            .child(note(format!("{} {unit}", o.n), dark)),
+                    )
+                    .child(note(o.outcomes(), dark).w_full().wrap());
+            }
+            if d.checks
+                .iter()
+                .any(|r| r.counts.prose_only != 0 || r.counts.pending != 0)
+            {
+                page = page.child(prose(
+                    "Prose only: confirmed in the reasoning. Pending: awaiting review.",
+                    dark,
+                ));
+            }
+            page = page.child(label("Pair vote agreement", 15., 620., c.text_strong).pt(14.));
+            let mut measured = false;
+            for peer in &j.tendencies.agreement {
+                if peer.n > 0 {
+                    measured = true;
+                    page = page.child(
+                        line()
+                            .gap(8.)
+                            .child(Tag::raw(&peer.model).button(dark))
+                            .child(note(format!("{} / {}", peer.yes, peer.n), dark)),
+                    );
+                }
+            }
+            page = page.child(prose(
+                if measured {
+                    "Matching votes include ties. Agreement alone cannot establish correctness."
+                } else {
+                    "Unavailable · no matched votes"
+                },
+                dark,
+            ));
+        }
+        page = page.child(rule(dark).mb(7.));
+    }
+    page
+}
+
+#[test]
+fn audit_distinguishes_unavailable_checks_from_unresolved_draws() {
+    let audit: crate::api::Audit = serde_json::from_str(r#"{"judges":[
+        {"model":"demo/a#high","displayName":"A · high","requests":3,"valid":2,"invalid":1,
+         "development":{"draws":2,"distinctControls":null,"limitation":"Repeat draws",
+           "checks":[{"label":"False claim","passes":0,"misses":0,"proseOnly":1,"pending":1,"n":2}]},
+         "tendencies":{"agreement":[{"model":"demo/b#high","yes":0,"n":2}]}},
+        {"model":"demo/b#high","displayName":"B · high","requests":0,"valid":0,"invalid":0,
+         "development":{"draws":null,"distinctControls":null,"limitation":"Unavailable","checks":[]},
+         "tendencies":{"agreement":[]}}
+    ]}"#).unwrap();
+    let a = &audit.judges[0];
+    assert_eq!(responses(a), "2 valid · 1 invalid of 3");
+    assert_eq!(
+        a.development.checks[0].counts.outcomes(),
+        "1 in prose only · 1 pending"
+    );
+    assert_eq!(responses(&audit.judges[1]), "No responses");
+    assert_eq!(audit.judges[1].development.draws, None);
+}

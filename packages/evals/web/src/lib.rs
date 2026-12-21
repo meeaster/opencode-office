@@ -368,7 +368,7 @@ fn scores(mut page: El, run: &Run, results: &Results, s: &State, w: f32, dark: b
 fn judges(s: &State, page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     if audit.judges.is_empty() {
-        return page.child(label("No votes yet", 14., 450., c.text_base));
+        return page.child(label("No judge responses yet", 14., 450., c.text_base));
     }
     let mut grid = Table::new(
         s,
@@ -419,7 +419,7 @@ fn judges(s: &State, page: El, audit: &api::Audit, w: f32, dark: bool) -> El {
             }
         }
     }
-    page
+    audits::reliability(page, audit, s, dark)
 }
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
