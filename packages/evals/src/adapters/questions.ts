@@ -93,10 +93,10 @@ export function questionInputs(root: string, ids: Array<Id>, evalId?: Id, pairPa
         Array.isArray(filter) &&
         filter.some((key) => !catalog.variants.some((v) => v.id === key))
       ) {
-        throw new InputError(`Missing variant for ${q.id}`);
+        throw new InputError(`Missing setup for ${q.id}`);
       }
       if (!catalog.variants.some((v) => matches(q, v))) {
-        throw new InputError(`No variants for ${q.id}`);
+        throw new InputError(`No setups for ${q.id}`);
       }
       if ([q.selector.panel].flat().some((key) => !catalog.panels.some((p) => p.id === key))) {
         throw new InputError(`Unknown panel for ${q.id}`);

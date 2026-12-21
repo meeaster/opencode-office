@@ -1,12 +1,22 @@
-# Office evaluations
+# Office Evals
 
 Run `office-eval --help` from your office. Keep curated inputs here and review
 them before running: agents and check commands execute with your user privileges.
 
+An **experiment** defines the tasks, process and grading. A **run** is a batch
+of **trials** for one experiment. Each trial covers one case, one setup and
+one repetition. A **setup** specifies the model, effort and environment,
+including skills. A **variant** names a setup in the library. Define it in
+`variants/` and select its ID with `--variants`.
+
+A **grade** assesses an output. A **question** selects evidence from one
+experiment (`selector.eval`) and applies a decision rule across runs.
+Several questions can use the same run and reach different conclusions.
+
 ## First comparison
 
-Use [the input examples](FORMATS.md) to create the `answers` eval, two
-variants and the `default` panel. Register `questions/better.md` from
+Use [the input examples](FORMATS.md) to create the `answers` experiment, two
+setups and the `default` panel. Register `questions/better.md` from
 [Questions across runs](#questions-across-runs) before inspecting results.
 The example needs two cases to settle; one is enough to preview the workflow.
 
@@ -53,8 +63,8 @@ without explicit owner approval.
 
 The planner applies `--case`, `--variants`, `--judges`, `--question` and
 `--budget` together. With no question ID it considers all questions in
-scope (optionally restricted by eval). An explicit variant list defaults
-to one new repetition per selected case and variant. Use `--reps` to
+scope (optionally restricted by experiment). An explicit setup list defaults
+to one new repetition per selected case and setup. Use `--reps` to
 raise that limit within the question's remaining needs. Question runs
 include grading. Without registered questions, a standalone
 matrix needs a separate grading plan. Both commands accept the same guarded bootstrap option.
@@ -62,19 +72,19 @@ matrix needs a separate grading plan. Both commands accept the same guarded boot
 Judges use exact model IDs including effort. On a question or named panel,
 `--judges` filters dispatch. A question cannot start new work if a required judge is unavailable or omitted. Without a panel, grade uses the listed models
 with default agents. Resume retries interrupted reviews and quota stops. Replaced interruptions retain usage in `runs/RUN_ID/review-attempts/`. Other failures and timeouts are skipped.
-Plans exclude providers on quota hold across all evals. Completed votes remain evidence.
+Plans exclude providers on quota hold across all experiments. Completed votes remain evidence.
 Only the owner can confirm `release-quota PROVIDER` in an interactive terminal.
 Exit 3 means quota exhausted, including a hold detected during planning. Stop and ask the
 owner. Never automatically retry, substitute another model or fall back
 to a paid API. Selecting a model explicitly cannot clear a hold. A judge request can cover several votes.
 Queued requests recheck provider holds and completed work at dispatch.
 Only one writer can own a run, even across different approved plans or caps.
-New runs also claim their planned evaluation and cell set before creation.
+New runs also claim their planned experiment and cell set before creation.
 A concurrent writer exits 6 and identifies the active plan. The next writer
 automatically reclaims a lock when its owning PID and start time no longer
 match a live process.
 
-Start a new run after changing inputs. Case and variant definitions and resolved commits
+Start a new run after changing inputs. Case and setup definitions and resolved commits
 are saved; keep packet files, checks, instructions and skills unchanged between
 attempts. `grade --dry-run` lists pending judges without model calls. Grading skips matching votes across panels. Use a new seed for another round. The process reference must resolve inside `evals/process-references/`. Panel paths are relative to `evals/`;
 `--process-ref` overrides it with a path relative to the current directory under the same restriction.
@@ -98,7 +108,7 @@ one panel in Markdown or JSON. In JSON, `scoresByPanel` includes panel and judge
 
 `office-eval audit` reads recorded attempts across all runs without launching
 models or writing reports. Combine `--eval NAME` and `--runs ID,ID` to narrow
-the sample. Use `--format json` for per-eval evidence, role-specific confidence
+the sample. Use `--format json` for per-experiment evidence, role-specific confidence
 and run citations for [audit notes](models/README.md).
 
 Current statistics use the union of question votes by vote ID, intersected
@@ -113,8 +123,8 @@ Claude Agent with Anthropic. A same-minus-cross score gap needs three votes
 on each side and can reflect different task difficulty.
 
 Case flags use scored reps within each run. A range of at most 0.5 across two
-or more variant means suggests saturation; a spread of at least 2 within a
-variant suggests flakiness. Alignment compares trials with checks and scores:
+or more setup means suggests saturation; a spread of at least 2 within a
+setup suggests flakiness. Alignment compares trials with checks and scores:
 all checks passing below 6 suggests a missing check; any failure at 8 or above
 suggests a brittle check. Missing measures display as `—`. Partial cost includes
 attempts without completed usage records.
@@ -205,8 +215,8 @@ false-alarm rates. A missing kind can be filled from the same case ID and
 prompt. Unknown kinds are excluded from a filtered question.
 Set case `size` to additions plus deletions. Optional `selector.size: {min: 1,
 max: 200}` includes both endpoints and excludes cases without sizes.
-Use a case list or `all`, one panel ID or a list, and variant IDs or
-`variants: {axes: {skill: new}}`. A variant can declare `axes: {skill: new,
+Use a case list or `all`, one panel ID or a list, and setup IDs or
+`variants: {axes: {skill: new}}`. A setup can declare `axes: {skill: new,
 model: small}`; grouping falls back to its ID. Each arm needs the requested
 reps per case across runs. Selectors use snapshot axes, size and change kind.
 
@@ -241,7 +251,7 @@ preview paired cases with their subject and panel estimates. After checking the 
 2. `case-effort`: multiply the nearest effort on this case by the matched effort uplift.
 3. `case-model`: scale other models on this case by the target-to-peer cost ratios on shared case and skill combinations. Average the predictions equally across peers. `ratios` lists the factors.
 4. `case-size`: estimate cost from changed lines, allowing fixed overhead.
-5. `global`: average comparable observations within the eval when size is unavailable.
+5. `global`: average comparable observations within the experiment when size is unavailable.
 
 When an effort has no observations and no measured uplift, use the conservative effort fallback below. Without model history, reprice comparable single-session tokens at base rates before scaling or averaging. Unknown prices block budgeted work.
 
@@ -256,7 +266,7 @@ guarded estimate for each request. Each quote includes its own `factor` and `res
 Plan admission adds the largest concurrent reservation margins to total estimates, respecting provider and stage limits. Dispatch reserves each full amount against actual spend. A partial failure retains at least that reservation. Each live run,
 resume or grade requires an explicit `--budget USD`. Incomplete cost
 capture and overspend stop execution. A single request can exceed the
-budget. New runs reserve repetition numbers across the eval.
+budget. New runs reserve repetition numbers across the experiment.
 
 ### Confidence
 
@@ -279,14 +289,14 @@ criteria report. Agreement gives `toward_met` or `toward_not_met`, disagreement
 gives `mixed`, and no directions gives `null`.
 
 Audit flags `saturated_defect_recall` when every vote for at least two
-variants found all defects on the saved key. This is independent of score
+setups found all defects on the saved key. This is independent of score
 spread. Questions using defect evidence skip further repetition requests
 for these cases. Their evidence minimums still apply.
 
 The planner favors missing distinct cases before repetitions among affordable
 options, then considers limiting criteria, incomplete comparisons, balanced
 effort coverage, confirmed controls and shared work. The preview records
-`caseOrder` per eval: SHA-256 order of `eval/case` IDs, independent of prices,
+`caseOrder` per experiment: SHA-256 order of `eval/case` IDs, independent of prices,
 outcomes and file order. This breaks ties before cost. A completed matching trial
 counts as seen even without a grade. Planning a round also marks the case
 seen for subsequent rounds in the same increment. Alarm criteria
@@ -360,7 +370,7 @@ office-eval grade --pairwise --question effort,skill,model --judges 'provider/a#
 ```
 
 Live pair grading needs a budget and matching preview ID. `--case` and `--variants` narrow the
-eligible pairs; both variants must be selected. `--seed` selects the draw.
+eligible pairs; both setups must be selected. `--seed` selects the draw.
 Identical requests are skipped across questions. `none` counts in the
 denominator. An arm wins only at the registered share with zero unique
 meaningful or critical false alarms attributed to that arm. Pair prompt v2 asks for exactly
@@ -384,14 +394,14 @@ have null share and an explicit reason.
 ### Reviewer effort
 
 Use `compare: {by: variant}` with one `reviewer_effort` criterion per model:
-`arm` and `against` name high and medium variants of the same model and skill.
+`arm` and `against` name high and medium setups of the same model and skill.
 Apply the quality rule above to high. Count a defect when a strict majority
 credits it. `wall_ms_per_trial` is elapsed time per review. The budget planner can buy one model pair at
 a time. It reuses current reviews even without ordinary scores, charges only missing reviews and
 their votes, and prefers one-review completions. Among equally sized effort
 options it favors the model with fewer completed or planned pairs. Dry runs mark prices for unseen efforts `unobserved`. The `uplift` field
 shows the nearest observed effort, multiplier, source and contributing models.
-Within the eval and role, use the median cost ratio across models for the
+Within the experiment and role, use the median cost ratio across models for the
 same effort change, matching reviews by case and skill or votes by candidate
 and grading instructions. Without matches, double per step up (minimal, low,
 medium, high, max) and assume no savings going down. With no effort history
@@ -468,7 +478,7 @@ The vote key also includes the resulting label map and prompt/key versions.
 Pair records live in the first arm's run under `pairs/`, separate from scores.
 For a pairwise dry run with no judge price history or ordinary proxy,
 `pair-uncached-peak` reprices the most expensive complete, single-session
-pair workload from the same eval, provider and effort at the target
+pair workload from the same experiment, provider and effort at the target
 catalog rates, assuming uncached input. Live use requires explicit
 `--allow-peak-price` together with `--only-keys`, `--judges` and `--budget`.
 The normal request guard and quota stops still apply. Use `grade --pairwise
@@ -485,7 +495,7 @@ The viewer is read-only. `GET /api/questions` and `GET /api/questions/:id`
 return the same `state`, `headline`, `verdict` and confidence.
 The HTTP detail projects public question fields. Dev and holdout bindings,
 labels, reference fingerprints and links to individual calibration trials
-stay private in both question and model responses. Eval details include ordinary
+stay private in both question and model responses. Experiment details include ordinary
 answer keys for every case. Run details include checks and ordinary
 grades. Open a completed trial to read its [review](FORMATS.md#evidence-visible-in-the-viewer).
 `verdict` separates the result code from the status label and nullable
@@ -585,7 +595,7 @@ show window estimates.
 With `rule: "daily"`, a weekly window has 7 days and a monthly window
 has 30. Count 24-hour days from `resetsAt` minus the window length.
 Day k grants `ceilingPercent = 100 × k / days`, starting at day 1.
-Unused shares roll forward. Owner and eval usage both reduce
+Unused shares roll forward. Owner and experiment usage both reduce
 `availablePercent = max(0, ceilingPercent − usedPercent)`. Five-hour
 windows and unknown resets use `rule: "flat"` (default 70).
 
@@ -596,13 +606,13 @@ estimated unit. Now means it fits, null means no forecast. Flat and quota
 windows may give their reset. Plans and job `lastEvent` identify daily,
 flat or quota stops.
 
-### Eval definitions
+### Experiment definitions
 
-An eval lives in `definitions/<id>/` with `cases/`, `checks/`, optional
+An experiment lives in `definitions/<id>/` with `cases/`, `checks/`, optional
 `packets/` and optional `eval.yaml` (`title`, `process` list of steps,
 `defaultJudgePanel` panel ID). GET /api/evals lists definitions; append
 /<id> for cases, process, tested setups, coverage, linked questions and
-run history. Questions select an eval with `selector.eval`.
+run history. Questions select an experiment with `selector.eval`.
 
 Interrupted trials and quota grades retain partial usage. Failed and invalid judge attempts live in runs/<id>/attempts/ and do not count as votes.
 

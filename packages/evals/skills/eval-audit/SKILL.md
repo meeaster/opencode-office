@@ -34,7 +34,7 @@ regrades. Follow `eval-run` for each authorized increment.
    families the same pack and thresholds. Keep their findings separate until
    submitted. Cover judge models, panels and sessions (tools, errors, bias,
    disagreement), reviewer sessions and runs (efficiency, missed and unsupported
-   recommendations), evals, cases and keys, questions and bars, the UI against
+   recommendations), experiments, cases and keys, questions and bars, the UI against
    current data, and the audit itself. Check claims against pinned source.
    Ask for only the strongest proposals in two lists:
    - **Fixes:** cite an independently verifiable wrong outcome, settlement

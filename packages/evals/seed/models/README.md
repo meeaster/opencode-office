@@ -11,7 +11,7 @@ for the evidence. Copy the template below and replace each prompt.
 
 ### As Subject
 
-For each eval: tasks, environments, trials, check pass rate, mean judge score,
+For each experiment: tasks, environments, trials, check pass rate, mean judge score,
 mean wall time, tokens including cache, and limitations. Cite runs beside claims.
 
 ### As Judge

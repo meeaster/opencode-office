@@ -268,7 +268,9 @@ fi
   );
   chmodSync(bin, 0o700);
   write(join(office, "serve.ts"), serveFixture.replace("process.argv[1]", JSON.stringify(bin)));
-  expect(cli("validate", "demo", "--variants", "plain", "--panel", "jury")).toContain("Valid");
+  expect(cli("validate", "demo", "--variants", "plain", "--panel", "jury")).toContain(
+    "Valid: 1 case, 1 setup",
+  );
   expect(
     JSON.parse(cli("run", "demo", "--variants", "plain", "--dry-run", "--reps", "2")),
   ).toHaveLength(2);

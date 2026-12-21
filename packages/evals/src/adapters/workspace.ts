@@ -24,7 +24,7 @@ function git(cwd: string, ...args: Array<string>) {
 function packet(root: string, from: string) {
   const file = realpathSync(join(root, from));
   if (!file.startsWith(realpathSync(root) + sep)) {
-    throw Error(`Packet outside eval: ${from}`);
+    throw Error(`Packet outside experiment: ${from}`);
   }
   return file;
 }

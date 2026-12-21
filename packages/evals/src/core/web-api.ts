@@ -188,7 +188,7 @@ function routes(
   if (path.startsWith("/api/evals/")) {
     const key = id(decodeURIComponent(path.slice("/api/evals/".length)));
     const entry = deps.evals?.(key)[0];
-    return entry ? json(entry.detail) : error("Eval not found", 404);
+    return entry ? json(entry.detail) : error("Experiment not found", 404);
   }
   if (path === "/api/runs") {
     const runs = deps.listRuns().flatMap((runId) => {

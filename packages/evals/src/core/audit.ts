@@ -106,7 +106,7 @@ function cells({ characters, runId, spec, trials, checks, grades }: RunSnapshot)
     const key = trialKey(trial);
     const model = variants.get(trial.variantId);
     if (!model) {
-      throw Error(`Unknown variant for ${runId}/${key}`);
+      throw Error(`Unknown setup for ${runId}/${key}`);
     }
     const task = spec.cases.find((c) => c.id === trial.caseId);
     const judges = byJudge(trial.outcome.status === "completed" ? (votes.get(key) ?? []) : []).map(

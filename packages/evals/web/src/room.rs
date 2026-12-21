@@ -86,7 +86,7 @@ pub fn view(mut page: El, room: &Room, machine: bool, w: f32, dark: bool) -> El 
     }
     page = page
         .child(
-            label("Room for evals", 23., 650., c.text_strong)
+            label("Room for experiments", 23., 650., c.text_strong)
                 .pt(18.)
                 .pb(12.),
         )

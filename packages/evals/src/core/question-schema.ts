@@ -254,7 +254,7 @@ export function parseQuestion(raw: string) {
     const effort = criteria.filter((v) => v.kind === "reviewer_effort");
     if (effort.length) {
       if (effort.length !== criteria.length || c.by !== "variant") {
-        throw new InputError("Reviewer effort requires variant pairs");
+        throw new InputError("Reviewer effort requires setup pairs (by: variant)");
       }
       unique(
         effort.flatMap((rule) => [rule.arm, rule.against]),

@@ -8,7 +8,7 @@ export type Footprint = { peakRssBytes: number; cpuSeconds: number; diskBytes: n
 function setting(key: string, fallback: number) {
   const n = Number(process.env["OFFICE_EVALS_" + key] ?? fallback);
   if (!Number.isSafeInteger(n) || n < 1) {
-    throw Error("Invalid evals " + key);
+    throw Error("Invalid OFFICE_EVALS_" + key);
   }
   return n;
 }

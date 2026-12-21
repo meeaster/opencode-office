@@ -151,10 +151,13 @@ fn coverage(d: &Summary, w: f32, dark: bool) -> El {
             ),
         )
 }
+fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
 pub fn list(mut page: El, items: &[Summary], w: f32, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     if items.is_empty() {
-        return page.child(label("No evals yet", 16., 500., c.text_base).pt(22.));
+        return page.child(label("No experiments yet", 16., 500., c.text_base).pt(22.));
     }
     for s in items {
         let date = s
@@ -184,15 +187,17 @@ pub fn list(mut page: El, items: &[Summary], w: f32, dark: bool) -> El {
                     )
                     .child(line(
                         &format!(
-                            "{} cases · {} defect · {} clean",
-                            s.case_count, s.defect_count, s.clean_count
+                            "{} · {} defect · {} clean",
+                            count(s.case_count, "case"),
+                            s.defect_count,
+                            s.clean_count
                         ),
-                        &format!("{} setups", s.setup_count),
+                        &count(s.setup_count, "setup"),
                         dark,
                     ))
                     .child(coverage(s, w - 30., dark))
                     .child(line(
-                        &format!("{} questions", s.question_count),
+                        &count(s.question_count, "question"),
                         &format!("Spend  {}", s.cost.text()),
                         dark,
                     ))
@@ -307,14 +312,7 @@ impl Definition {
             .iter()
             .filter(|r| case.is_none_or(|k| r.cases.contains(&k.id)))
             .collect();
-        page = page.child(heading(
-            &format!(
-                "{} run{}",
-                runs.len(),
-                if runs.len() == 1 { "" } else { "s" }
-            ),
-            dark,
-        ));
+        page = page.child(heading(&count(runs.len(), "run"), dark));
         for r in runs {
             let caption = if case.is_some() {
                 match r.variants.as_slice() {
@@ -541,9 +539,10 @@ impl Definition {
             .child(
                 label(
                     format!(
-                        "{} cases · {} setups · {reps} reviews",
-                        self.cases.len(),
-                        self.setups.len()
+                        "{} · {} · {}",
+                        count(self.cases.len(), "case"),
+                        count(self.setups.len(), "setup"),
+                        count(reps, "completed trial")
                     ),
                     13.,
                     450.,
@@ -552,7 +551,7 @@ impl Definition {
                 .pt(5.)
                 .pb(8.),
             );
-        let mut tabs = row().role("tablist").label("Eval sections").w_full();
+        let mut tabs = row().role("tablist").label("Experiment sections").w_full();
         for (section, name, portion) in [
             ("cases", "Cases", 0.20),
             ("coverage", "Coverage", 0.28),

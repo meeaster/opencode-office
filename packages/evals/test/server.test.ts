@@ -516,7 +516,7 @@ test("a crashed job is marked lost only after the grace period; reading doesn't 
   }
 });
 
-test("eval details link default panel, answer key, setup coverage and history", async () => {
+test("experiment details link default panel, answer key, setup coverage and history", async () => {
   const officeDir = fixture(),
     base = join(officeDir, "evals");
   seed(officeDir, "first", "demo");
@@ -559,7 +559,9 @@ test("eval details link default panel, answer key, setup coverage and history", 
       coverage: [{ caseId: "one", variantId: "sample", completed: 1 }],
       runs: [{ eval: "demo", runId: "first" }],
     });
-    expect((await get("/unknown")).status).toBe(404);
+    const missing = await get("/unknown");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: "Experiment not found" });
     atomic(
       join(base, "definitions/demo/cases/one.yaml"),
       "id: one\nprompt: changed\nworkspace: [{repo: missing, ref: HEAD}]",

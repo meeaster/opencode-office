@@ -226,7 +226,7 @@ pub(super) async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
     request(url).await?.ok_or_else(|| "Not found.".to_owned())
 }
 async fn request<T: DeserializeOwned>(url: &str) -> Result<Option<T>, String> {
-    let network = || "Cannot reach the eval server.".to_owned();
+    let network = || "Cannot reach the Office Evals server.".to_owned();
     let request = web_sys::window().ok_or_else(network)?.fetch_with_str(url);
     let response = JsFuture::from(request)
         .await

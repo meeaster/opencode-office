@@ -63,21 +63,23 @@ function print(line: string) {
 const limits = providerLimits();
 let job: JobWriter | undefined;
 let lifetime: ReturnType<typeof jobLifetime> | undefined;
-const help = `office-eval validate <eval> [--variants v1,v2] [--panel name]
-office-eval run [eval] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--concurrency N] [--timeout S] [--dry-run | --plan ID]
+const help = `office-eval validate <experiment> [--variants v1,v2] [--panel name]
+office-eval run [experiment] [--question id,...] [--case id] [--variants id,...] [--judges provider/model#effort,...] [--budget USD] [--reps N] [--concurrency N] [--timeout S] [--dry-run | --plan ID]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--concurrency N] [--timeout S] [--budget USD] [--dry-run | --plan ID]
 office-eval grade --pairwise --question id,... [--panel name] [--case id] [--variants id,...] [--seed N] [--allow-peak-price] [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run | --plan ID]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
-office-eval audit [--eval <eval>] [--runs <id1,id2,...>] [--format md|json]
+office-eval audit [--eval <experiment>] [--runs <id1,id2,...>] [--format md|json]
 office-eval audits list | show ID [--format md|json]
 office-eval audits create|propose|decide|backfill|finish|recheck ID --input FILE [--format md|json]
-office-eval reference <eval> [--pass ID] [--split dev|holdout|all] --panel name [--budget USD] (--dry-run | --plan ID)\noffice-eval reference-report <eval> [--split dev|holdout|all] --result RUN
+office-eval reference <experiment> [--pass ID] [--split dev|holdout|all] --panel name [--budget USD] (--dry-run | --plan ID)\noffice-eval reference-report <experiment> [--split dev|holdout|all] --result RUN
 office-eval questions [id] [--format md|json]
 office-eval room
 office-eval evidence-check [--record-rules | --acknowledge-legacy] [--format json|md]
 office-eval release-quota <provider> (owner only)
 office-eval serve [--host 127.0.0.1] [--port 8789] [--base-path /evals] [--web-dir <path>]
+A run is a batch of trials for one experiment. Each trial uses one case, setup and repetition.
+--variants selects setup IDs. A grade assesses output; a question applies its decision rule across runs.
 Live run, grade and reference require --budget USD and --plan ID. Preview with --dry-run.\nExit 6: absent or changed plan. Stop and compare a fresh preview with the authorized work.
 First comparison: --bootstrap-usd USD per unpriced review or ordinary judge request
 requires --budget, --case and one repetition. Estimates are unobserved.
@@ -594,12 +596,12 @@ function questionBatches(
     const definition = evals.find((s) => s.questions[0].selector.eval === group.eval);
     const c = definition?.catalog.cases.find((c) => c.id === group.caseId);
     if (!definition || !c) {
-      throw Error("Unknown planned eval or case");
+      throw Error("Unknown planned experiment or case");
     }
     const variants = group.cells.map((cell) => {
       const v = definition.catalog.variants.find((v) => v.id === cell.variantId);
       if (!v) {
-        throw Error("Missing planned variant");
+        throw Error("Missing planned setup");
       }
       return v;
     });
@@ -788,7 +790,7 @@ async function main() {
       webDir: o["web-dir"] ?? process.env.OFFICE_EVALS_WEB_DIR,
       officeDir: office,
     });
-    print(`Serving office evaluations at ${new URL(o["base-path"] || "/", server.url).href}`);
+    print(`Serving Office Evals at ${new URL(o["base-path"] || "/", server.url).href}`);
     return;
   }
   const format = o.format ?? "md";
@@ -1265,7 +1267,9 @@ async function main() {
     if (o.panel !== undefined) {
       panel(o.panel);
     }
-    print(`Valid: ${spec.cases.length} cases, ${spec.variants.length} variants`);
+    print(
+      `Valid: ${spec.cases.length} case${spec.cases.length === 1 ? "" : "s"}, ${spec.variants.length} setup${spec.variants.length === 1 ? "" : "s"}`,
+    );
     return;
   }
   if (!spec.variants.length) {

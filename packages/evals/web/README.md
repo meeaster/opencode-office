@@ -1,4 +1,4 @@
-# Office evaluations viewer
+# Office Evals viewer
 
 This mobile Rune client reads the same origin as `office-eval serve`. The bundle
 contains no evaluation data. **Questions** groups reviewer reports by area. Read each answer, confidence
@@ -6,12 +6,16 @@ and summary together. Tap a report for model comparisons and measured prices.
 Open **What counts as a win?** for the current rule and archived rules with their recorded outcomes.
 Expand a review pair to read either review. **Case and source runs** opens the case, its ordinary answer key and source runs. Each run lists checks and expandable judge grades. [Reference records and split assignments remain private](../seed/FORMATS.md#evidence-visible-in-the-viewer).
 
-**Evals** lists the definitions. Open an eval for its process and cases, then
+**Experiments** lists the definitions. Open an experiment for its process and cases, then
 tap a step or case to inspect the task, checks and grading. **Coverage** shows
 completed repetitions per case and setup (model, effort and skill). Tap a
-setup header for its full name. **Questions** links to reports using this eval. **History** lists runs, newest first.
+setup header for its full name. **Questions** links to reports using this experiment. **History** lists runs, newest first.
 
-A run opened from History uses the eval's default judge panel. The **Judges**
+Each run is a batch of trials. A trial covers one case, setup and repetition.
+A grade assesses the trial’s output. A question applies its decision rule to
+eligible evidence across runs of one experiment.
+
+A run opened from History uses the experiment's default judge panel. The **Judges**
 selector also offers **All judges**. If the requested panel is unavailable,
 the viewer indicates that it is showing all judges.
 
@@ -102,7 +106,7 @@ Routine review shows each target with its observed result. Clean cases under
 **Running** appears across the viewer while evaluations are active.
 Tap a job for progress, elapsed times, spend against budget and the latest
 event. The same view shows the outcome and links to questions and runs.
-**Evals → Recent jobs** reopens finished jobs while the server lists them.
+**Experiments → Recent jobs** reopens finished jobs while the server lists them.
 The detail includes the reason for stopping and the plan ID when recorded. A lost worker appears as failed.
 
 Reference jobs show anonymous requests with model, effort, token counts,
@@ -142,7 +146,7 @@ Judge counts show provider capacity even without samples. The server marks
 confidence low for fewer than five samples.
 
 **Models → Room → Subscriptions** shows provider usage and reserve ceilings for each window.
-The tick marks the ceiling. The remaining allowance for evals is shaded.
+The tick marks the ceiling. The remaining allowance for experiments is shaded.
 Daily adds an allowance at each reset-relative day boundary. Flat uses a fixed
 ceiling; none uses provider quota.
 Reading, next step and reset times use local month/day and time. A missing reading is shown separately.
@@ -238,7 +242,7 @@ arrives on connection and after publication. **Update available** offers
 **Reload** without interrupting the current view. Returning to a visible tab
 also checks `./api/version` once. Both endpoints bypass caches. The server
 sends a heartbeat comment every 25 seconds. Run changes (including judge attempts),
-eval changes and question changes refresh the visible page. An `audits` event refreshes the ledger and changes. A `jobs` event
+experiment changes and question changes refresh the visible page. An `audits` event refreshes the ledger and changes. A `jobs` event
 refreshes `./api/jobs` and any open session. Job detail and Machine refresh
 `./api/machine` independently of provider usage. A `room` event refreshes
 open subscription readings. Elapsed times advance locally while a job runs.
@@ -254,7 +258,7 @@ shared watchers and timer.
   `./api/evals`, `./api/evals/<id>`, `./api/machine`, `./api/runs/<id>` and `./api/audit` return JSON on their screens.
 - Change panels and compare scores with the selected run report. Each case
   averages repeated scores for each judge and trial before combining them. A check mark and green text identify the highest means,
-  including ties. In a six-variant run, drag across the values at 375px.
+  including ties. In a run with six setups, drag across the values at 375px.
   Check that the scores move with their headers and the labels stay fixed.
   Missing values appear as dashes. The judge table uses
   `meanScore`, `leniencyDelta` and `meanPeerMae` across all runs.

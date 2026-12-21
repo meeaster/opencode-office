@@ -169,7 +169,7 @@ export function formatMarkdownReport(r: Report) {
     ...r.panels.flatMap((panel, i) => [
       `## Panel: ${panel}`,
       "",
-      "Variant | Score mean (range; n) | Judge means",
+      "Setup | Score mean (range; n) | Judge means",
       "---|---|---",
       ...r.variants.map((v) => {
         const { score, judges } = v.scoresByPanel[i];
@@ -185,7 +185,7 @@ export function formatMarkdownReport(r: Report) {
     "",
     "## Trials",
     "",
-    "Variant | Completed / attempts | Failed | Timeout | Quota exhausted | Mean ms | Checks passed",
+    "Setup | Completed / attempts | Failed | Timeout | Quota exhausted | Mean ms | Checks passed",
     "---|---|---|---|---|---|---",
     ...r.variants.map((v) =>
       [
@@ -199,7 +199,7 @@ export function formatMarkdownReport(r: Report) {
       ].join(" | "),
     ),
     "",
-    "Variant | Tokens (including cache) | Tool calls | Subagents | Errors",
+    "Setup | Tokens (including cache) | Tool calls | Subagents | Errors",
     "---|---|---|---|---",
     ...r.variants.map((v) => [v.variant, v.tokens, v.toolCalls, v.subagents, v.errors].join(" | ")),
     "",

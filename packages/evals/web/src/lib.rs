@@ -450,6 +450,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             | "session"
             | "room"
     );
+    let show_preview = s.preview && (w >= 367. || detail_page);
     if detail_page {
         let target = if matches!(section, "audit-report" | "changes") {
             "audits"
@@ -482,23 +483,24 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         );
     } else {
         let mut tabs = row().role("tablist").label("Sections");
-        for (name, path, width) in [
-            ("Questions", "questions", 85.),
-            ("Evals", "evals", 54.),
-            ("Models", "models", 66.),
-            ("Audits", "audits", 60.),
+        let compact = w < 339. + if show_preview { 58. } else { 0. };
+        for (name, path, width, narrow) in [
+            ("Questions", "questions", 82., 70.),
+            ("Experiments", "evals", 100., 87.),
+            ("Models", "models", 60., 52.),
+            ("Audits", "audits", 53., 47.),
         ] {
             let active = section == path || (section.is_empty() && path == "questions");
             tabs = tabs.child(
                 col()
-                    .w(width)
+                    .w(if compact { narrow } else { width })
                     .child(
                         tab(name, active)
                             .w_full()
                             .on_press(move |_: &mut State| navigate(path, false))
                             .child(label(
                                 name,
-                                15.,
+                                if compact { 13. } else { 15. },
                                 if active { 650. } else { 480. },
                                 if active { c.text_strong } else { c.text_base },
                             )),
@@ -513,7 +515,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         bar = bar.child(tabs);
     }
     bar = bar.child(el().grow(1.));
-    if s.preview && (w >= 367. || detail_page) {
+    if show_preview {
         bar = bar.child(
             s.detail_button("Unadmitted local preview".into())
                 .w(58.)
@@ -741,7 +743,7 @@ pub fn start() {
         }),
         fonts: oc::FONTS,
         families: oc::FAMILIES,
-        ..AppSpec::new("Office evaluations", (390., 800.), || unreachable!(), view)
+        ..AppSpec::new("Office Evals", (390., 800.), || unreachable!(), view)
     });
     let handle = app.handle();
     let initial = handle.clone();

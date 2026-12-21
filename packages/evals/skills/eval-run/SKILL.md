@@ -9,7 +9,7 @@ description: Pre-register evaluation questions, compare models, efforts, skills 
    trusted panel, minimum evidence, settle criteria and budget. Keep the bar
    fixed. Vary one factor; pin inputs, review commands and packet provenance,
    and check host access. Use independent cases, repetitions and hidden checks.
-2. `office-eval validate EVAL --variants A,B --panel PANEL` checks inputs.
+2. `office-eval validate EXPERIMENT --variants A,B --panel PANEL` checks inputs.
    Inspect `office-eval questions ID` for gaps. Preview a small increment:
    `office-eval run --question ID --budget USD --dry-run`. It selects missing
    comparisons and includes grading. Check paired arms, effort, coverage,

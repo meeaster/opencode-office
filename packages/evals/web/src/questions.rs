@@ -567,7 +567,7 @@ pub fn evidence(
             &name,
             target(format!("eval/{eval}")),
             "",
-            "Eval",
+            "Experiment",
             dark,
         ));
     for (id, trials) in &cases {

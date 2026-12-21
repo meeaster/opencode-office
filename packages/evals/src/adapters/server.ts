@@ -166,7 +166,7 @@ async function staticResponse(
     headers.set("Content-Type", "text/html; charset=utf-8");
     return revalidate(
       new TextEncoder().encode(
-        `<!doctype html><html lang="en"><meta charset="utf-8"><title>Office evaluations</title><h1>Office evaluations</h1><p>The API is running. <a href="./api/health">Health</a> · <a href="./api/runs">Runs</a></p></html>`,
+        `<!doctype html><html lang="en"><meta charset="utf-8"><title>Office Evals</title><h1>Office Evals</h1><p>The API is running. <a href="./api/health">Health</a> · <a href="./api/runs">Runs</a></p></html>`,
       ),
     );
   }
@@ -269,7 +269,7 @@ export function startEvalServer({
     fetch(request) {
       return handler(request, (path) =>
         webDir !== undefined && !root
-          ? new Response("Build the viewer and restart the evals service.", {
+          ? new Response("Build the viewer and restart the Office Evals service.", {
               status: 503,
               headers: { "Cache-Control": "no-store" },
             })

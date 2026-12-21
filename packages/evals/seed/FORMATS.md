@@ -1,9 +1,9 @@
-# Eval inputs
+# Experiment inputs
 
 Paths below are relative to `evals/`. See [First comparison](README.md#first-comparison)
 for validation and a budgeted preview.
 
-## Cases, variants and judges
+## Cases, setups and judges
 
 Create `definitions/answers/cases/units.yaml`:
 
@@ -17,7 +17,7 @@ rubric:
   notes: Keep the explanation accessible.
 ```
 
-Create `variants/baseline.yaml` and a second copy named `alternative.yaml`.
+Define two setups as variants. Create `variants/baseline.yaml` and a second copy named `alternative.yaml`.
 Match each `id` to its filename. Choose installed model references and vary one
 factor at a time. The optional `agent` must be available in that environment.
 
@@ -53,8 +53,8 @@ checks:
 Each `repo` names a local `repos/` checkout. One repository becomes the working
 directory; multiple repositories occupy named subdirectories. The runner fetches
 only the pinned snapshot into each detached checkout. Supply packet files under
-`definitions/<eval>/packets/` and use fresh destinations relative to the trial root.
-Checks run after capture with the trial as their working directory, the eval's
+`definitions/<experiment>/packets/` and use fresh destinations relative to the trial root.
+Checks run after capture with the trial as their working directory, the experiment's
 `checks/` directory in `EVAL_CHECKS` and the answer file in `EVAL_OUTPUT`.
 Checks default to 60 seconds. Diffs include nonignored new files inside repos.
 
@@ -74,7 +74,7 @@ and are read verbatim. The API preserves captured checks and judge verdicts even
 evidence contains stdout only; stderr is diagnostic. Keep secrets out of
 IDs, models and commands: these fields must retain their exact meaning.
 
-Run and eval costs include interrupted reviews retained after resume and
+Run and experiment costs include interrupted reviews retained after resume and
 judge attempts, without counting them as evidence. Cross-run pair costs
 belong to the run storing the request. Unreadable runs are omitted from
 indexes. A missing process reference makes current votes unavailable for
@@ -84,7 +84,7 @@ that panel; an empty file is a valid reference.
 
 Each preview prints a SHA-256 plan ID on stderr. The digest binds the
 resolved requests, pinned inputs, judges, process references, reservations,
-concurrency, bootstrap estimate and cap. For minimal variants the runner
+concurrency, bootstrap estimate and cap. For minimal setups the runner
 resolves instruction contents, selected skills (including supporting files
 for named skills), MCP entries and selected model settings before approval
 and uses those in-memory values for every launch. Judges use the same
@@ -98,10 +98,10 @@ means no plan was recorded (including jobs predating plan approval).
 
 ## Private judge reference pilot
 
-`office-eval reference EVAL --panel PANEL --split dev --budget USD --dry-run`
+`office-eval reference EXPERIMENT --panel PANEL --split dev --budget USD --dry-run`
 previews one configuration, two draws. The default is `dev`. Only an
 explicit `--split holdout` or `--split all` includes holdout. Either logs a
-consultation under `references/EVAL/consultations/` before reading, including
+consultation under `references/EXPERIMENT/consultations/` before reading, including
 previews, reports and failed reads. Dev never loads the holdout directories.
 
 Check the requested and admitted counts before approving. Each draw grades
@@ -115,14 +115,14 @@ Only with owner authorization, replace `--dry-run` with `--plan ID` using
 the same budget, split and panel. A mismatch exits 6. The usual run lock,
 quota and room checks, budget stops and tool-denied judge servers apply.
 `/api/jobs` shows reference progress with anonymous session summaries. Grades, pairs and
-attempts stay in `references/EVAL/results/SPLIT/runs/RUN/`. Only provider
+attempts stay in `references/EXPERIMENT/results/SPLIT/runs/RUN/`. Only provider
 and hold timestamps are shared for quota enforcement. A pass ID (`--pass`, default `baseline`) is bound to the plan. An exclusive
 claim in the selected result directory consumes it before dispatch, even
 if interrupted. A repeat requires fresh authorization, a new pass ID and a
 new preview. Partial passes are retained. A fresh matrix run also requires
 a new preview after run history changes; use `run --resume` for pending cells.
 
-`office-eval reference-report EVAL --split dev --result RUN` reads one pass
+`office-eval reference-report EXPERIMENT --split dev --result RUN` reads one pass
 with its original split selection and verifies its fingerprint. For `all`,
 results are separate by split. Each judge has error counts and denominators:
 keyed misses per present defect, invented credits per absent defect,
@@ -145,7 +145,7 @@ resolved n and pending separately.
 
 **Import once, privately.** From the office root, back up `evals/questions`
 to a new timestamped directory under `~/.local/state/office-evals-backups/`.
-With umask 077 copy the verified set to a fresh `evals/references/EVAL/`
+With umask 077 copy the verified set to a fresh `evals/references/EXPERIMENT/`
 outside served files. Ignore the directory in version control. Preserve
 `dev/` and `holdout/` with their `source-labels.jsonl`, `decoys.jsonl` and
 `reviews/` outputs and edit patches. Add `families.json` mapping each case

@@ -350,7 +350,7 @@ export function parseSpec(value: unknown): RunSpec {
       const caseId = id(cell.caseId),
         variantId = id(cell.variantId);
       if (!cases.some((c) => c.id === caseId) || !variants.some((v) => v.id === variantId)) {
-        fail("Unknown planned case or variant");
+        fail("Unknown planned case or setup");
       }
       return { caseId, variantId, rep: positive(cell.rep, "rep") };
     }),
