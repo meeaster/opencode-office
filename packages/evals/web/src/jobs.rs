@@ -65,7 +65,6 @@ struct Job {
     limits: Option<Limits>,
     started_at: u64,
     ended_at: Option<u64>,
-    heartbeat_at: u64,
     eval: Option<String>,
     panel: Option<String>,
     questions: Vec<String>,
@@ -272,6 +271,14 @@ impl Job {
         .mix(c.text_strong, 0.22)
     }
 
+    fn duration(&self) -> String {
+        self.ended_at
+            .filter(|end| *end >= self.started_at)
+            .map_or_else(
+                || "Duration unknown".into(),
+                |end| elapsed(self.started_at, end),
+            )
+    }
     fn strip(&self, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         let caption = self.caption();
@@ -283,6 +290,45 @@ impl Job {
             format!("{}/{}", p.done, p.planned)
         };
         let cost = self.amount();
+        if !self.active() {
+            let actual = self.duration();
+            return link(
+                &format!("{caption} {target} {count} {cost} {actual}"),
+                format!("job/{}", self.job_id),
+            )
+            .py(11.)
+            .gap(4.)
+            .child(
+                crate::questions::line()
+                    .gap(7.)
+                    .child(label(caption, 14., 620., self.tone(dark)))
+                    .child(
+                        label(target, 13., 500., c.text_strong)
+                            .grow(1.)
+                            .shrink()
+                            .wrap_anywhere(),
+                    )
+                    .child(label(actual, 14., 580., c.text_strong))
+                    .child(crate::questions::arrow(dark)),
+            )
+            .child(
+                crate::questions::line()
+                    .child(label(
+                        format!(
+                            "{count} {}",
+                            if self.phase == Phase::Grading {
+                                "votes"
+                            } else {
+                                "reviews"
+                            }
+                        ),
+                        13.,
+                        510.,
+                        c.text_base,
+                    ))
+                    .child(label(cost, 13., 500., c.text_base)),
+            );
+        }
         let range = self.finish.as_ref().map_or_else(String::new, |f| {
             format!(
                 "{} {} to {}",
@@ -315,11 +361,7 @@ impl Job {
                 .child(label(count, 13., 600., c.text_strong))
                 .child(label(cost, 13., 450., c.text_base)),
         );
-        if self.active() || self.finish.is_some() || self.overrun {
-            item.child(self.timer(w, dark))
-        } else {
-            item
-        }
+        item.child(self.timer(w, dark))
     }
 
     fn view(
@@ -327,6 +369,7 @@ impl Job {
         mut page: El,
         machine: Option<&crate::machine::Machine>,
         open: bool,
+        limits_open: bool,
         w: f32,
         dark: bool,
     ) -> El {
@@ -334,7 +377,7 @@ impl Job {
         let end = if self.active() {
             js_sys::Date::now() as u64
         } else {
-            self.ended_at.unwrap_or(self.heartbeat_at)
+            self.ended_at.unwrap_or(self.started_at)
         };
         let context = [
             self.eval.as_deref(),
@@ -359,7 +402,16 @@ impl Job {
                         .shrink()
                         .wrap(),
                 )
-                .child(label(elapsed(self.started_at, end), 16., 550., c.text_base)),
+                .child(label(
+                    if self.active() {
+                        elapsed(self.started_at, end)
+                    } else {
+                        self.duration()
+                    },
+                    16.,
+                    550.,
+                    c.text_base,
+                )),
         );
         if !self.reason.is_empty()
             && !self
@@ -386,7 +438,7 @@ impl Job {
                     .pt(4.),
             );
         }
-        if self.finish.is_some() || self.active() || self.overrun {
+        if self.active() {
             page = page.child(self.timer(w, dark));
             if !self.basis.is_empty() {
                 page = page.child(
@@ -397,50 +449,6 @@ impl Job {
                 );
             }
         }
-        let live = machine.filter(|_| self.active());
-        if let Some(limits) = &self.limits {
-            page = page.child(crate::questions::heading(
-                "Running / current · configured",
-                dark,
-            ));
-            let kinds = [
-                ("Review", &limits.by_kind.review),
-                ("Judge", &limits.by_kind.judge),
-            ];
-            for (key, lane) in kinds.into_iter().chain(
-                limits
-                    .by_provider
-                    .values()
-                    .map(|p| (p.display_name.as_str(), &p.lane)),
-            ) {
-                page = page.child(rule(dark)).child(
-                    row()
-                        .w_full()
-                        .py(6.)
-                        .child(
-                            label(key, 14., 500., c.text_base)
-                                .grow(1.)
-                                .shrink()
-                                .wrap_anywhere(),
-                        )
-                        .child(label(
-                            format!("{} / {} · {}", lane.running, lane.current, lane.configured),
-                            14.,
-                            600.,
-                            c.text_strong,
-                        )),
-                );
-            }
-        }
-        page = crate::machine::job(
-            page,
-            live,
-            self.machine_peaks.as_ref(),
-            &self.backoffs,
-            self.started_at,
-            w,
-            dark,
-        );
         for (metric, p) in [("Reviews", &self.cells), ("Votes", &self.votes)] {
             if p.planned == 0 && p.done == 0 && (p.running.is_empty() || !self.sessions.is_empty())
             {
@@ -516,6 +524,60 @@ impl Job {
                 .center_y()
                 .child(label("Spent / budget", 14., 450., c.text_base).grow(1.))
                 .child(label(self.amount(), 16., 600., c.text_strong)),
+        );
+        let live = machine.filter(|_| self.active());
+        if self.limits.is_some() && !self.active() {
+            page = page.child(rule(dark)).child(
+                crate::questions::toggle("Concurrency limits", limits_open, dark)
+                    .on_press(|s: &mut State| s.info = !s.info),
+            );
+        }
+        if let Some(limits) = self
+            .limits
+            .as_ref()
+            .filter(|_| self.active() || limits_open)
+        {
+            page = page.child(crate::questions::heading(
+                "Running / current · configured",
+                dark,
+            ));
+            let kinds = [
+                ("Review", &limits.by_kind.review),
+                ("Judge", &limits.by_kind.judge),
+            ];
+            for (key, lane) in kinds.into_iter().chain(
+                limits
+                    .by_provider
+                    .values()
+                    .map(|p| (p.display_name.as_str(), &p.lane)),
+            ) {
+                page = page.child(rule(dark)).child(
+                    row()
+                        .w_full()
+                        .py(6.)
+                        .child(
+                            label(key, 14., 500., c.text_base)
+                                .grow(1.)
+                                .shrink()
+                                .wrap_anywhere(),
+                        )
+                        .child(label(
+                            format!("{} / {} · {}", lane.running, lane.current, lane.configured),
+                            14.,
+                            600.,
+                            c.text_strong,
+                        )),
+                );
+            }
+        }
+        page = crate::machine::job(
+            page,
+            live,
+            self.machine_peaks.as_ref(),
+            &self.backoffs,
+            self.started_at,
+            w,
+            dark,
         );
         if !self.sessions.is_empty() {
             page = crate::session::groups(page, &self.job_id, &self.sessions, open, w, dark);
@@ -625,6 +687,7 @@ impl Jobs {
         id: &str,
         machine: Option<&crate::machine::Machine>,
         open: bool,
+        limits_open: bool,
         w: f32,
         dark: bool,
     ) -> El {
@@ -634,7 +697,7 @@ impl Jobs {
             .chain(&self.recent)
             .find(|j| j.job_id == id)
         {
-            Some(job) => job.view(page, machine, open, w, dark),
+            Some(job) => job.view(page, machine, open, limits_open, w, dark),
             None => page
                 .child(label("Job no longer listed", 16., 500., oc::kit(dark).c.text_base).pt(22.)),
         }

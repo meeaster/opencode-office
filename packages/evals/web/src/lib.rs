@@ -575,6 +575,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     _ => None,
                 },
                 s.expanded_job.as_deref() == Some(id),
+                s.info,
                 w,
                 dark,
             );

@@ -146,7 +146,17 @@ impl Machine {
             let mut right = col()
                 .gap(3.)
                 .child(label(n, 15., 610., c.text_strong).align(rune::Align::End));
-            if estimate.is_some() {
+            if estimate.is_some() && matches!(f.confidence, Confidence::Low) {
+                let mut marks = row().center_y().gap(3.);
+                for _ in 0..f.samples {
+                    marks = marks.child(el().w(6.).h(6.).radius(3.).fill(c.text_base));
+                }
+                right = right.child(marks.child(crate::audits::badge(
+                    "awaiting",
+                    &format!("Low · n={}", f.samples),
+                    dark,
+                )));
+            } else if estimate.is_some() {
                 right = right.child(label(
                     format!(
                         "{} sample{} · {}",

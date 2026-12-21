@@ -101,7 +101,10 @@ averages CPU seconds across measured process trees, counting each shared
 judge server once. The group starts closed
 even on finished jobs, and keeps its state while the job refreshes.
 
-When a forecast is available, the solid bar tracks elapsed time. The shaded
+Finished jobs show the outcome and elapsed time from their recorded start
+and end, or an unknown duration when the end is missing. Tap **Concurrency limits**
+for their last recorded limits. While a job runs and a forecast is available,
+the solid bar tracks elapsed time. The shaded
 band marks the likely total duration (p10–p90), with a tick at p50. Overrun
 means the job crossed a p90 estimate. Without a forecast the bar tracks
 completed requests. Tap a session for token counts, ordered tool calls and

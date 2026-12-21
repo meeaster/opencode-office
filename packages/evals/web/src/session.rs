@@ -306,7 +306,7 @@ impl Session {
                 .map_or_else(|| "—".into(), |n| n.to_string()),
             self.subagents.total
         );
-        link(
+        let summary = link(
             &format!("{} · {name} · {}", self.role.name(), self.case),
             format!("session/{job}/{}", self.session_id),
         )
@@ -358,8 +358,15 @@ impl Session {
             &format!("↑ {}  ↓ {}", short(t.input), short(t.output)),
             dark,
         ))
-        .child(bar)
-        .child(line(&tools, &agents, dark))
+        .child(bar);
+        if self.group() == Group::Completed
+            && self.metrics.tool_calls == 0
+            && self.subagents.total == 0
+        {
+            summary
+        } else {
+            summary.child(line(&tools, &agents, dark))
+        }
     }
 }
 #[derive(Deserialize)]
