@@ -5,7 +5,6 @@ import type { Id } from "../core/types.ts";
 import { reportCases, questions } from "./questions.ts";
 import { loadRuns, listRuns, definitions } from "./store.ts";
 import { publicCase } from "../core/web-evidence.ts";
-import { referenceFamilies } from "./references.ts";
 import { runSummary } from "../core/web-api.ts";
 import { modelIdentity } from "../core/model-name.ts";
 
@@ -43,24 +42,6 @@ export function evalCatalog(root: string, target?: Id) {
         ? ["Prepare pinned workspace", "Run OpenCode", "Check output", "Judge blind candidates"]
         : list(config.process, (v) => text(v, "step"));
     const runs = history.filter((r) => r.spec.eval === key);
-    const folder = join(root, "references", key);
-    const split =
-      existsSync(join(folder, "families.json")) || existsSync(join(folder, "splits.json"))
-        ? referenceFamilies(folder)
-        : undefined;
-    function caseSplit(caseId: Id) {
-      const family = split?.groups[caseId];
-      if (typeof family === "string" && split?.assignments[family] === "holdout") {
-        return "holdout";
-      }
-      return registered.some(
-        (q) =>
-          q.selector.eval === key &&
-          q.references?.some((r) => r.split === "holdout" && r.trial.startsWith(caseId + "__")),
-      )
-        ? "holdout"
-        : undefined;
-    }
     const tasks = reportCases(
       root,
       key,
@@ -72,7 +53,7 @@ export function evalCatalog(root: string, target?: Id) {
       size: c.size ?? null,
       prompt: c.prompt,
       refs: c.workspace.map((w) => w.ref),
-      ...publicCase(c, caseSplit(c.id)),
+      ...publicCase(c),
       rubric: c.rubric ? { criteria: c.rubric.criteria, notes: c.rubric.notes } : null,
       checks: c.checks.map((x) => x.id),
     }));

@@ -39,7 +39,12 @@ export function diagnosticText(value: string, known: Iterable<string> = []) {
     .replaceAll(/(\b(?:set-cookie|cookie|authorization)\s*:\s*)[^\r\n]+/gi, "$1" + hidden)
     .replaceAll(
       /((?:authorization|cookie|api[_-]?key|password|passwd|secret|token|["'](?:access|refresh)["'])["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^\s,}]+)/gi,
-      "$1" + hidden,
+      // A quoted CLI command names how to fetch a credential. Its output
+      // is still sensitive, and filterText has already removed known values.
+      (match, key: string, at: number, input: string) =>
+        /^token:\s+$/i.test(key) && input.startsWith("gh auth token`", at + key.length)
+          ? match
+          : key + hidden,
     );
 }
 export function filteredJson(value: unknown, known: Iterable<string> = [], space?: number) {

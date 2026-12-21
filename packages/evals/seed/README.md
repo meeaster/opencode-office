@@ -486,7 +486,7 @@ return the same `state`, `headline`, `verdict` and confidence.
 The HTTP detail projects public question fields. Dev and holdout bindings,
 labels, reference fingerprints and links to individual calibration trials
 stay private in both question and model responses. Eval details include ordinary
-answer keys except for holdout cases. Run details include checks and ordinary
+answer keys for every case. Run details include checks and ordinary
 grades. Open a completed trial to read its [review](FORMATS.md#evidence-visible-in-the-viewer).
 `verdict` separates the result code from the status label and nullable
 lean. Each preference group has its own verdict and `progress`: completed

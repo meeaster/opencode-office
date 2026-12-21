@@ -308,16 +308,21 @@ or recheck notes are served. SSE `audits` refreshes reports.
 
 ### Evidence visible in the viewer
 
-The HTTP projection in `src/core/web-evidence.ts` decides visibility by record kind.
-An ordinary review remains readable even if someone also uses it for calibration.
-The reference record stays private: only existing calibration aggregates may
-appear. Never expose reference labels, controls, bindings, fingerprints or
-individual reference results. Filter credentials and filesystem paths, including
-session reports, from evidence text. Stored records are never served directly.
+The HTTP projection in `src/core/web-evidence.ts` decides visibility by
+record kind. Every case has the same public evidence, even when a family
+belongs to the holdout. Ordinary answer keys, original reviews, ordinary
+grades and pair votes are readable. No response varies by a review, case
+or family's split assignment.
 
-- `GET /api/evals/:id` includes each ordinary case's `expect` (defects or clean,
-  provisional status and acceptable findings). For a reference holdout case,
-  `kind`, `expect` and `answerKeyVersion` are null.
+Only existing calibration aggregates are public. Keep source labels,
+decoy and control texts and definitions, reference bindings, split
+assignments, per-item results, fingerprints and reference runs private.
+Filter credentials, host paths and session or subagent report paths.
+Preserve repository-relative citations, stripping the evaluated checkout
+prefix when present. Stored records are never served directly.
+
+- `GET /api/evals/:id` includes each case's `expect` (defects or clean,
+  provisional status and acceptable findings) and answer-key version.
 - `GET /api/runs/:id` includes `trials[]` with checks and ordinary grades for
   the selected panel. Each grade identifies the judge and effort, draw, score,
   reason, defect calls and false alarms. `counted` distinguishes grades used in

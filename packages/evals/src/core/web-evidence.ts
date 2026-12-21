@@ -10,24 +10,40 @@ import { answerKeyVersion } from "./blind.ts";
 // Decide by the record being projected, never by a list of private trial IDs.
 type Evidence =
   | { kind: "question"; role: string }
-  | { kind: "case"; split: "dev" | "holdout" | undefined }
   | { kind: "run"; id: Id; ordinaryRuns: ReadonlyArray<Id> };
-export function visibility(source: Evidence) {
+function visibility(source: Evidence) {
   switch (source.kind) {
     case "run":
       return source.ordinaryRuns.includes(source.id) ? "ordinary" : "private";
     case "question":
       return source.role === "judge" ? "aggregate" : "ordinary";
-    case "case":
-      return source.split === "holdout" ? "withhold-key" : "ordinary";
   }
 }
 
-export function publicCase(task: Case, split: "dev" | "holdout" | undefined) {
-  const key = task.expect;
-  if (visibility({ kind: "case", split }) === "withhold-key") {
-    return { kind: null, expect: null, answerKeyVersion: null };
+// Only the ordinary run library can supply either grade records or review text.
+// A case, trial or family assignment is never an input to the public projection.
+export function publicRun(
+  id: Id,
+  library: {
+    listRuns(): ReadonlyArray<Id>;
+    loadRun(id: Id): RunSnapshot;
+    review?: (run: Id, trial: Trial) => string | null;
+  },
+) {
+  if (visibility({ kind: "run", id, ordinaryRuns: library.listRuns() }) !== "ordinary") {
+    return null;
   }
+  const run = library.loadRun(id);
+  return {
+    run,
+    review: (key: string) => reviewDetail(run, key, library.review),
+    trials: (grades: ReadonlyArray<GradeRecord>, counted: ReadonlySet<string>) =>
+      publicTrials(run, grades, counted),
+  };
+}
+
+export function publicCase(task: Case) {
+  const key = task.expect;
   return {
     kind: key?.kind ?? null,
     answerKeyVersion: answerKeyVersion(key),
@@ -45,17 +61,18 @@ export function publicCase(task: Case, split: "dev" | "holdout" | undefined) {
   };
 }
 
-export function publicText(key: string, value: string, filter: (v: string) => string) {
-  // Only redact path tokens, preserving model IDs, run/trial links and ratios.
-  const safe = filter(value).replaceAll(
-    /(?<![\w/])(?:file:\/\/|[A-Za-z]:[\\/]|\\\\|~?\/|\.\.?\/|(?:[\w.-]+\/)*(?:subagent-reports|session-reports)\/)[^\s"'<>`]+/g,
-    "[path]",
-  );
-  // Audit citations are validated repository locations. Only free prose can
-  // contain arbitrary relative filenames in addition to private host paths.
-  return /^(reason|description|output|text|prompt|whatsDifferent|missingReason)$/.test(key)
-    ? safe.replaceAll(/(?:[\w.-]+\/)+[\w.-]+\.[a-zA-Z][\w.-]*/g, "[path]")
-    : safe;
+// workspace() uses eval-workspace-<random>/<run>-<trial> as the checkout.
+// The capture adapter may already have substituted [workspace] for that root.
+const hostPath =
+  /(?<![\w./\\])(?:file:\/\/|[a-z]:[\\/]|\\\\|~?\/|\[workspace\][\\/]|(?:[\w.-]+[\\/])*(?:subagent-reports|session-reports)[\\/])[^\s"'<>`]+/gi;
+const checkout = /^(?:\[workspace\]|.*[\\/]eval-workspace-[\w-]+[\\/][^\\/]+)[\\/](.+)$/;
+export function publicText(value: string, filter: (v: string) => string) {
+  return filter(value).replaceAll(hostPath, (path) => {
+    if (/(?:^|[\\/])(?:session-reports|subagent-reports|\.\.)(?:[\\/]|$)/i.test(path)) {
+      return "[path]";
+    }
+    return checkout.exec(path)?.[1] ?? "[path]";
+  });
 }
 
 function identity(run: RunSnapshot, t: Trial) {
@@ -69,7 +86,7 @@ function identity(run: RunSnapshot, t: Trial) {
   };
 }
 
-export function reviewDetail(
+function reviewDetail(
   run: RunSnapshot,
   key: string,
   read?: (run: Id, trial: Trial) => string | null,
@@ -82,7 +99,7 @@ export function reviewDetail(
   return text ? { ...identity(run, t), eval: run.spec.eval, text } : null;
 }
 
-export function publicTrials(
+function publicTrials(
   run: RunSnapshot,
   grades: ReadonlyArray<GradeRecord>,
   counted: ReadonlySet<string>,

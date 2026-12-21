@@ -901,40 +901,48 @@ test("viewer rejects overlapping private roots and rechecks resolved assets", as
   }
 });
 
-test("ordinary defect descriptions and provisional clean keys exclude provenance and holdout families", async () => {
+test("ordinary keys, grades and reviews are identical with no split, dev or holdout", async () => {
   const officeDir = fixture(),
     root = join(officeDir, "evals");
+  const citation =
+    "`packages/github/skills/github/SKILL.md:23` says offline. See src/core/x.ts:59–69 and README.md:204.";
+  seed(officeDir, "work", "demo", citation);
   const folder = join(root, "definitions/demo/cases");
-  for (const name of ["one", "two"]) {
-    atomic(
-      join(folder, name + ".yaml"),
-      JSON.stringify({
-        id: name,
-        prompt: "review",
-        expect: {
-          kind: "defects",
-          defects: [{ id: "bug", description: name + " finding", evidence: "private-provenance" }],
-        },
-      }),
-    );
-  }
+  atomic(
+    join(folder, "one.yaml"),
+    JSON.stringify({
+      id: "one",
+      prompt: "hello",
+      expect: {
+        kind: "defects",
+        defects: [{ id: "bug", description: citation, evidence: "private-provenance" }],
+      },
+    }),
+  );
   atomic(
     join(folder, "three.yaml"),
     "id: three\nprompt: review\nexpect: {kind: clean, provisional: true}",
   );
-  const families = JSON.stringify({ one: "a", two: "b" });
-  atomic(join(root, "references/demo/families.json"), families);
-  atomic(
-    join(root, "references/demo/splits.json"),
-    JSON.stringify({ familiesSha256: sha256(families), assignments: { a: "dev", b: "holdout" } }),
-  );
-  const server = startEvalServer({ officeDir, port: 0 });
-  try {
-    const res = await fetch(new URL("/api/evals/demo", server.url));
+  const webDir = join(officeDir, "site");
+  atomic(join(webDir, "build.json"), JSON.stringify({ buildId: "example" }));
+  const server = startEvalServer({ officeDir, webDir, port: 0 });
+  const request = (path: string) =>
+    fetch(new URL("/api/" + path, server.url), { signal: AbortSignal.timeout(3000) });
+  const get = async (path: string) => {
+    const res = await request(path);
     expect(res.status).toBe(200);
-    const body = await res.text();
-    expect(body).not.toMatch(/two finding|private-provenance|holdout|familiesSha256/);
-    expect(JSON.parse(body).cases).toEqual(
+    const text = await res.text();
+    expect(text).not.toMatch(
+      /private-provenance|holdout|familiesSha256|private-canary|referenceSetId/,
+    );
+    expect(text).toContain(citation);
+    return text;
+  };
+  const snapshot = () =>
+    Promise.all(["evals/demo", "runs/work", "runs/work/trials/one__sample__rep-1"].map(get));
+  try {
+    const original = await snapshot();
+    expect(JSON.parse(original[0]).cases).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           id: "one",
@@ -942,16 +950,103 @@ test("ordinary defect descriptions and provisional clean keys exclude provenance
             kind: "defects",
             provisional: false,
             acceptable: [],
-            defects: [{ id: "bug", description: "one finding" }],
+            defects: [{ id: "bug", description: citation }],
           },
         }),
-        expect.objectContaining({ id: "two", expect: null, answerKeyVersion: null }),
         expect.objectContaining({
           id: "three",
           expect: expect.objectContaining({ kind: "clean", provisional: true }),
         }),
       ]),
     );
+    expect(JSON.parse(original[1]).trials[0].grades[0].reason).toBe(citation);
+    for (const split of ["dev", "holdout"]) {
+      const refs = join(root, "references/demo");
+      const families = JSON.stringify({ one: "private-canary" });
+      atomic(join(refs, "families.json"), families);
+      atomic(
+        join(refs, "splits.json"),
+        JSON.stringify({
+          familiesSha256: sha256(families),
+          assignments: { "private-canary": split },
+        }),
+      );
+      for (const file of ["source-labels.jsonl", "decoys.jsonl", "controls.jsonl"]) {
+        atomic(join(refs, split, file), "private-canary");
+      }
+      expect(await snapshot()).toEqual(original);
+      for (const name of ["private-pass", "private-control"]) {
+        atomic(join(refs, "results/runs", name, "run.json"), "private-canary");
+        for (const path of [
+          "runs/" + name,
+          "runs/" + name + "/trials/one__sample__rep-1",
+          "runs/work/trials/" + name,
+          "audit?runs=" + name,
+        ]) {
+          expect((await request(path)).status).toBe(404);
+        }
+      }
+      for (const path of [
+        "health",
+        "version",
+        "runs",
+        "evals",
+        "questions",
+        "models",
+        "audit",
+        "audits",
+        "changes",
+        "judge-baseline",
+        "jobs",
+      ]) {
+        const res = await request(path);
+        expect(res.status).toBe(200);
+        expect(await res.text()).not.toMatch(
+          /private-canary|private-pass|private-control|familiesSha256|referenceSetId|"(split|references)":/,
+        );
+      }
+      const reader = (await request("events")).body!.getReader();
+      try {
+        const next = async () => new TextDecoder().decode((await reader.read()).value);
+        expect(await next()).toBe('event: version\ndata: {"buildId":"example"}\n\n');
+        atomic(join(refs, split, "controls.jsonl"), "private-canary");
+        atomic(join(root, "definitions/demo/eval.yaml"), "title: demo");
+        expect(await next()).toBe("event: evals\ndata: {}\n\n");
+      } finally {
+        await reader.cancel();
+      }
+    }
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("review text removes host and report paths but preserves checkout-relative locations", async () => {
+  const officeDir = fixture();
+  const paths = [
+    "/home/example/project/file.md",
+    "~/private/key",
+    "file:///private/source.ts",
+    String.raw`C:\Users\example\file.md`,
+    String.raw`\\host\private\file`,
+    ".office/subagent-reports/session/report.md",
+    "session-reports/result.md",
+    "/tmp/opencode/eval-home-abcdef/.secret",
+    "/tmp/opencode/eval-workspace-abc123/work-one__sample__rep-1/skills/github/SKILL.md:23",
+    "[workspace]/src/core/x.ts:59–69",
+    "./README.md:204",
+    "`GH_TOKEN: gh auth token`",
+  ];
+  seed(officeDir, "work", "demo", paths.join(" "));
+  const server = startEvalServer({ officeDir, port: 0 });
+  try {
+    const res = await fetch(new URL("/api/runs/work/trials/one__sample__rep-1", server.url));
+    expect(await res.json()).toMatchObject({
+      text:
+        "Review text: " +
+        "[path] ".repeat(8) +
+        "skills/github/SKILL.md:23 src/core/x.ts:59–69 ./README.md:204 `GH_TOKEN: gh auth token`",
+    });
   } finally {
     await server.stop(true);
   }

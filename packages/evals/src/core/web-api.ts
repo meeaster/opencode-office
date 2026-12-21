@@ -3,13 +3,7 @@ import type { AuditRecord, parseRoster } from "./audit-record.ts";
 import { filterText } from "./redact.ts";
 import { effective } from "./dispatch.ts";
 import type { Room } from "./room.ts";
-import {
-  visibility,
-  publicQuestion,
-  publicTrials,
-  reviewDetail,
-  publicText,
-} from "./web-evidence.ts";
+import { publicRun, publicQuestion, publicText } from "./web-evidence.ts";
 import { modelGrid } from "./profiles.ts";
 import { providerName, modelIdentity } from "./model-name.ts";
 import type { JobSession, jobHistory } from "./jobs.ts";
@@ -191,12 +185,13 @@ function routes(
     const runId = id(decodeURIComponent(match[1]));
     const panel = filter(params, "panel");
     const selectedPanel = panel === undefined ? undefined : id(panel);
-    if (visibility({ kind: "run", id: runId, ordinaryRuns: deps.listRuns() }) !== "ordinary") {
+    const evidence = publicRun(runId, deps);
+    if (!evidence) {
       return error("Run not found", 404);
     }
-    const run = deps.loadRun(runId);
+    const { run } = evidence;
     if (match[2]) {
-      const review = reviewDetail(run, decodeURIComponent(match[2]), deps.review);
+      const review = evidence.review(decodeURIComponent(match[2]));
       return review ? json(review) : error("Review unavailable", 404);
     }
     const availablePanels = panels(run);
@@ -210,7 +205,7 @@ function routes(
       summary: runSummary(run),
       availablePanels,
       selectedPanel: selectedPanel ?? null,
-      trials: publicTrials(run, report.grades, counted),
+      trials: evidence.trials(report.grades, counted),
       cases: report.cases,
       quotaExhausted: report.quotaExhausted,
       quotaExhaustedGrades: report.quotaExhaustedGrades,
@@ -307,8 +302,8 @@ export function createEvalApi(deps: EvalApiDeps, basePath = "", serveHost?: stri
   const prefix = normalizeBasePath(basePath);
   const filterMetadata = deps.filterMetadata ?? filterText;
   const json = response((body) =>
-    JSON.stringify(body, (key, value: unknown) =>
-      typeof value === "string" ? publicText(key, value, filterMetadata) : value,
+    JSON.stringify(body, (_, value: unknown) =>
+      typeof value === "string" ? publicText(value, filterMetadata) : value,
     ),
   );
   return (request: Request, serveAsset?: (path: string) => Response | Promise<Response>) => {

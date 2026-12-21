@@ -34,19 +34,6 @@ export function referenceSplit(value = "dev") {
   return value;
 }
 export type Split = ReturnType<typeof referenceSplit>;
-export function referenceFamilies(folder: string) {
-  const families = readFileSync(join(folder, "families.json"), "utf8");
-  const groups = object(JSON.parse(families));
-  const manifest = readFileSync(join(folder, "splits.json"), "utf8");
-  const frozenSplit = object(JSON.parse(manifest), "familiesSha256 assignments");
-  check(frozenSplit.familiesSha256 === sha256(families));
-  const assignments = object(frozenSplit.assignments);
-  for (const family of Object.values(groups)) {
-    const side = assignments[id(family)];
-    check(side === "dev" || side === "holdout");
-  }
-  return { families, groups, manifest, assignments };
-}
 export function loadReferences(root: string, evalId: Id, selection: Split, purpose: string) {
   const folder = join(root, "references", evalId);
   if (selection !== "dev") {
@@ -60,7 +47,16 @@ export function loadReferences(root: string, evalId: Id, selection: Split, purpo
   const hashes: Array<string> = [];
   const originals = new Map<string, ReferenceReview>();
   const controls = new Map<Id, ReferenceReview>();
-  const { families, groups, manifest, assignments } = referenceFamilies(folder);
+  const families = readFileSync(join(folder, "families.json"), "utf8");
+  const groups = object(JSON.parse(families));
+  const manifest = readFileSync(join(folder, "splits.json"), "utf8");
+  const frozenSplit = object(JSON.parse(manifest), "familiesSha256 assignments");
+  check(frozenSplit.familiesSha256 === sha256(families));
+  const assignments = object(frozenSplit.assignments);
+  for (const family of Object.values(groups)) {
+    const side = assignments[id(family)];
+    check(side === "dev" || side === "holdout");
+  }
   hashes.push(sha256(manifest));
   function artifact(path: unknown, hash: unknown) {
     const match = /^evals\/runs\/([\w.-]+)\/artifacts\/([\w.-]+)\.output$/.exec(
