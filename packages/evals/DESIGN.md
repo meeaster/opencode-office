@@ -46,9 +46,19 @@ be able to see what we know, how confident we are and what's missing. Someone
 investigating a surprising result should be able to follow it to the actual
 work and the judge's reasoning.
 
-Keep the first view quiet. Use position, marks and short labels to make
-comparisons easy. Spend words where a number could be misunderstood. For
-example, “2 grades on 1 review” explains more than “2 observations.”
+**Visual first.** Use alignment, type weight, colour, icons and familiar
+components to show relationships and status. Keep only the words needed to
+interpret them. For example, “2 grades on 1 review” explains more than
+“2 observations.”
+
+**Use whitespace to group.** Keep related labels and values close. Leave
+more space between groups. Try spacing before adding a heading, divider or
+card. Empty space can make the next comparison easier to scan.
+
+**Reveal detail progressively.** Show the answer and its main limitation at
+a glance. A coverage row might read “1 of 16 graded · 1 case”. Expand it
+to see the minimum cases, repetitions and remaining work. Give each detail
+one home so opening it adds information instead of repeating the summary.
 
 Use [Domain](DOMAIN.md) for terminology, [Architecture](ARCHITECTURE.md) for
 where results come from and the [viewer guide](web/README.md) for screen
