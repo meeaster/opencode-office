@@ -135,7 +135,7 @@ fn tone(key: &str, dark: bool) -> Color {
         "overstated" | "awaiting" | "pending" => c
             .warning
             .fg
-            .mix(c.text_strong, if dark { 0. } else { 0.42 }),
+            .mix(c.text_strong, if dark { 0. } else { 0.58 }),
         _ => c.text_base,
     }
     .mix(c.text_strong, 0.22)
@@ -346,9 +346,19 @@ pub fn list(mut page: El, index: &Index, dark: bool) -> El {
         page = page.child(prose("No audits yet", dark))
     }
     for a in &index.audits {
+        let mut description = format!(
+            "{}, {}, {} applied, {} scheduled, {} rejected",
+            a.display_date, a.cost, a.applied, a.scheduled, a.rejected
+        );
+        if let Some(i) = &a.impact {
+            description.push_str(&format!(
+                ", {} votes kept, {} questions need evidence",
+                i.votes_kept, i.questions_needing_evidence
+            ));
+        }
         page = page
             .child(
-                crate::link(&a.display_date, format!("audit-report/{}", a.id))
+                crate::link(&description, format!("audit-report/{}", a.id))
                     .child(summary(a, true, dark)),
             )
             .child(rule(dark))
@@ -601,10 +611,10 @@ fn symbol(kind: &str, dark: bool) -> El {
         _ => mark("pending", dark),
     }
 }
-fn marks(o: &Observation, width: f32, dark: bool) -> El {
+fn marks(o: &Observation, width: f32, dark: bool, control: &str, judge: &str) -> El {
     let c = &oc::kit(dark).c;
     let mut cell = row().center().w(width).role("cell").label(format!(
-        "{} pass, {} miss, {} in prose only, {} pending",
+        "{control}, {judge}: {} pass, {} miss, {} in prose only, {} pending",
         o.passes, o.misses, o.prose_only, o.pending
     ));
     if o.n == 0 {
@@ -695,8 +705,8 @@ pub fn baseline(mut page: El, data: &Option<Baseline>, s: &State, w: f32, dark: 
             .child(label(name, 13., 470., c.text_strong))
     };
     for control in &data.controls {
-        grid.custom(left(&control.label), 47., |i, width, _| {
-            marks(&control.observations[i], width, dark)
+        grid.custom(left(&control.label), 47., |i, width, judge| {
+            marks(&control.observations[i], width, dark, &control.label, judge)
         })
     }
     grid.custom(left("Invalid answers"), 47., |i, width, _| {
