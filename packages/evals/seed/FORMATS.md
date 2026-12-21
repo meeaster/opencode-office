@@ -105,11 +105,15 @@ Count the request's measured costs once, even when several questions use it.
 Listwise costs are separate from ordinary and pairwise totals. Partial
 usage leaves cost uncertain. Job totals include the observed spend.
 
-The reason must contain visible text. On write and read, completed rankings
-must reproduce the anonymous prompt from the pinned case, original grading
-inputs and labeled reviews. Changing a file checksum alone cannot restore
-a mismatched packet. A corrupt ranking stays out of comparisons and blocks
-new listwise grading until inspected.
+The reason must contain visible text. On write and read, each attempt must
+reproduce the anonymous prompt from the pinned case, original grading inputs
+and labeled reviews. The stored method and instruction (everything before the
+final line of compact JSON) must match the stored prompt version for that
+rubric. A superseded method or instruction leaves the attempt readable but
+stale. A fresh dry run can plan a new ranking without deleting history.
+Changing a file checksum alone cannot restore a mismatched packet.
+A corrupt ranking stays out of comparisons and blocks new listwise grading
+until inspected.
 
 Across saved usage records, costs must be finite and nonnegative and counts
 must be nonnegative integers, including per-model values. A malformed
@@ -364,6 +368,8 @@ filter. Preserve shell examples, URLs, API paths, generic tilde paths and
 repository citations. Substitute the server's actual office, home and temp
 roots, strip evaluation checkout and temporary home prefixes, and redact
 file URLs, drive paths, UNC and session or subagent report paths. Stored records are never served directly.
+Viewer free text can still contain paths from earlier offices or other
+machines. Check it before sharing.
 
 - `GET /api/questions/:id` can include `explanation` and `assessments` for
   ordinary pairwise questions. All indexes start at zero and apply only to
