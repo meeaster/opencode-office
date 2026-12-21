@@ -1,11 +1,10 @@
 use crate::{
-    State,
-    evals::entry,
-    label,
-    questions::{heading, prose},
+    State, label,
+    questions::prose,
     rule,
+    table::{Header, Table, compact},
 };
-use rune::{El, col, row};
+use rune::{Color, El, Icon, col, el, icon, row};
 use rune_theme_opencode as oc;
 use serde::Deserialize;
 
@@ -13,177 +12,727 @@ use serde::Deserialize;
 pub struct Index {
     warning: String,
     audits: Vec<Summary>,
+    roster: Vec<Member>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Summary {
     id: String,
-    date: String,
-    counts: String,
+    display_date: String,
     cost: String,
+    applied: usize,
+    scheduled: usize,
+    rejected: usize,
+    impact: Option<Impact>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Impact {
+    votes_kept: usize,
+    questions_needing_evidence: usize,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Model {
+    display_name: String,
+    effort: String,
+}
+#[derive(Deserialize)]
+struct Member {
+    role: String,
+    #[serde(flatten)]
+    model: Model,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Report {
-    date: String,
-    outcome: String,
+    #[serde(flatten)]
+    summary: Summary,
+    roster: Vec<Member>,
+    roster_title: String,
     groups: Vec<Group>,
+    outcome: String,
 }
 #[derive(Deserialize)]
 struct Group {
     title: String,
+    status: String,
     rows: Vec<Proposal>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Proposal {
     title: String,
-    subtitle: String,
-    category: String,
-    details: Vec<String>,
+    kind: String,
+    area: String,
+    trigger: Option<String>,
+    summary: String,
+    why: String,
+    challenge: String,
+    check: String,
+    citations: Vec<String>,
+    raised_by: Vec<Member>,
+    auditor_count: usize,
+    retirement: Retirement,
 }
 #[derive(Deserialize)]
-pub struct Change {
-    date: String,
+struct Retirement {
+    votes: usize,
+    reviews: usize,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Day {
+    display_date: String,
+    awaiting: usize,
+    votes: usize,
+    reviews: usize,
+    usd: f64,
+    rows: Vec<Change>,
+}
+#[derive(Deserialize)]
+struct Change {
     title: String,
     claim: String,
     result: String,
-}
-#[derive(Deserialize)]
-pub struct Judge {
-    title: String,
-    cost: String,
-    metrics: Vec<Metric>,
-}
-#[derive(Deserialize)]
-struct Metric {
     label: String,
-    value: String,
+    retirement: Cost,
 }
-fn line(title: &str, value: &str, dark: bool) -> El {
+#[derive(Deserialize)]
+struct Cost {
+    votes: usize,
+    reviews: usize,
+    usd: f64,
+}
+
+static CLOCK: Icon = Icon {
+    name: "schedule-clock",
+    view: 16.,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 3.5V8L11 10"/></g>"#,
+};
+static WAIT: Icon = Icon {
+    name: "recheck-wait",
+    view: 16.,
+    body: r#"<path d="M2 2H14M2 14H14M4 2V4L12 12V14M12 2V4L4 12V14" stroke="currentColor" stroke-width="1.3" fill="none"/>"#,
+};
+static UP: Icon = Icon {
+    name: "collapse-row",
+    view: 16.,
+    body: r#"<path d="M4 10L8 6L12 10" stroke="currentColor" fill="none"/>"#,
+};
+static RING: Icon = Icon {
+    name: "prose-only",
+    view: 16.,
+    body: r#"<circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="2" fill="none"/>"#,
+};
+
+fn tone(key: &str, dark: bool) -> Color {
+    let c = &oc::kit(dark).c;
+    match key {
+        "verified" | "held" | "applied" => c.success.fg,
+        "scheduled" => c.info.fg,
+        "wrong" | "rejected" | "didn't hold" => c.danger.fg,
+        "overstated" | "awaiting" | "pending" => c
+            .warning
+            .fg
+            .mix(c.text_strong, if dark { 0. } else { 0.42 }),
+        _ => c.text_base,
+    }
+    .mix(c.text_strong, 0.22)
+}
+fn mark(key: &str, dark: bool) -> El {
+    let glyph = match key {
+        "verified" | "held" | "applied" => &oc::icons::CHECK,
+        "scheduled" => &CLOCK,
+        "wrong" | "rejected" | "didn't hold" => &oc::icons::CLOSE,
+        "overstated" => &oc::icons::WARNING,
+        "awaiting" | "pending" => &WAIT,
+        "reverted" => &oc::icons::ARROW_LEFT,
+        _ => &RING,
+    };
+    icon(
+        glyph,
+        if matches!(key, "scheduled" | "awaiting") {
+            16.
+        } else {
+            21.
+        },
+    )
+    .color(tone(key, dark))
+}
+fn line() -> El {
+    row().w_full().center_y().justify_between()
+}
+fn title(name: &str, dark: bool) -> El {
+    label(name, 23., 690., oc::kit(dark).c.text_strong)
+}
+fn chip(text: &str, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     row()
-        .w_full()
-        .gap(8.)
-        .center_y()
-        .child(
-            label(title, 15., 570., c.text_strong)
-                .grow(1.)
-                .shrink()
-                .wrap(),
+        .radius(5.)
+        .fill(
+            c.bg_base
+                .mix(c.text_strong, if dark { 0.08 } else { 0.055 }),
         )
-        .child(label(value, 13., 500., c.text_base))
+        .px(6.)
+        .py(3.)
+        .child(
+            label(text, 13., 550., c.text_strong)
+                .shrink()
+                .wrap_anywhere(),
+        )
+}
+fn badge(key: &str, text: &str, dark: bool) -> El {
+    let ink = tone(key, dark);
+    row()
+        .center_y()
+        .gap(3.)
+        .radius(5.)
+        .px(5.)
+        .py(2.)
+        .fill(oc::kit(dark).c.bg_base.mix(ink, 0.09))
+        .child(mark(key, dark))
+        .child(label(text, 12., 550., ink).shrink().wrap_anywhere())
+}
+fn model_chip(m: &Model, dark: bool) -> El {
+    chip(
+        &compact(&format!("{} · {}", m.display_name, m.effort)),
+        dark,
+    )
+}
+fn members<'a>(people: impl Iterator<Item = &'a Member>, dark: bool) -> El {
+    people.fold(row().gap(6.).flex_wrap(), |r, m| {
+        r.child(model_chip(&m.model, dark))
+    })
+}
+fn legend<'a>(models: impl Iterator<Item = &'a Model>, dark: bool) -> El {
+    let levels = models.map(|m| m.effort.as_str()).collect::<Vec<_>>();
+    let keys = [
+        ("high", "H high"),
+        ("medium", "M medium"),
+        ("low", "L low"),
+        ("unspecified", "? unspecified"),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| levels.contains(&k).then_some(v))
+    .collect::<Vec<_>>();
+    if keys.is_empty() {
+        return el();
+    }
+    label(
+        format!("Effort: {}", keys.join(" · ")),
+        12.,
+        480.,
+        oc::kit(dark).c.text_base,
+    )
+    .w_full()
+    .wrap()
+}
+fn roster(mut page: El, name: &str, team: &[Member], dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    page = page.child(
+        label(name, 16., 620., c.text_strong)
+            .pt(15.)
+            .pb(9.)
+            .w_full()
+            .wrap_anywhere(),
+    );
+    if team.is_empty() {
+        return page.child(prose("No auditors configured", dark));
+    }
+    page = page.child(
+        members(team.iter().filter(|m| m.role == "auditor"), dark)
+            .w_full()
+            .pb(4.),
+    );
+    for m in team.iter().filter(|m| m.role != "auditor") {
+        page = page.child(
+            row()
+                .w_full()
+                .center_y()
+                .pt(6.)
+                .child(
+                    label(
+                        if m.role == "checker" {
+                            "Citation check"
+                        } else {
+                            "Challenger"
+                        },
+                        13.,
+                        460.,
+                        c.text_base,
+                    )
+                    .w(105.),
+                )
+                .child(model_chip(&m.model, dark).shrink()),
+        )
+    }
+    page.child(legend(team.iter().map(|m| &m.model), dark).pt(10.).pb(14.))
+        .child(rule(dark))
+}
+fn summary(a: &Summary, linked: bool, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    let mut top = row()
+        .w_full()
+        .center_y()
+        .gap(6.)
+        .child(if linked {
+            label(&a.display_date, 18., 650., c.text_strong)
+        } else {
+            title(&a.display_date, dark)
+        })
+        .child(el().grow(1.))
+        .child(label(&a.cost, 15., 600., c.text_strong));
+    if linked {
+        top = top.child(crate::evals::arrow(dark))
+    }
+    let mut block = col().w_full().pt(18.).pb(16.).child(top);
+    let mut strip = row().w_full().gap(3.).pt(13.);
+    let mut keys = line().pt(9.).flex_wrap();
+    for (key, n, name) in [
+        ("applied", a.applied, "Applied"),
+        ("scheduled", a.scheduled, "Scheduled"),
+        ("rejected", a.rejected, "Rejected"),
+    ] {
+        let ink = tone(key, dark);
+        if n > 0 {
+            strip = strip.child(el().grow(n as f32).h(8.).radius(2.).fill(ink))
+        }
+        keys = keys.child(row().center_y().gap(2.).child(mark(key, dark)).child(label(
+            format!("{n} {name}"),
+            13.,
+            560.,
+            ink,
+        )))
+    }
+    block = block.child(strip).child(keys);
+    if let Some(i) = &a.impact {
+        let metric = |n: usize, t: &str| {
+            row()
+                .center_y()
+                .gap(4.)
+                .child(label(n.to_string(), 13., 660., c.text_strong))
+                .child(label(t, 13., 450., c.text_base))
+        };
+        block = block.child(
+            line()
+                .pt(12.)
+                .flex_wrap()
+                .child(metric(i.votes_kept, "votes kept"))
+                .child(metric(
+                    i.questions_needing_evidence,
+                    if i.questions_needing_evidence == 1 {
+                        "question needs evidence"
+                    } else {
+                        "questions need evidence"
+                    },
+                )),
+        );
+    } else {
+        block = block.child(prose("Audit in progress", dark))
+    }
+    block
 }
 pub fn list(mut page: El, index: &Index, dark: bool) -> El {
-    page = page.child(heading("Audits", dark));
+    let link = crate::button("Changes")
+        .on_press(|_: &mut State| crate::navigate("changes", false))
+        .child(label("Changes", 14., 560., tone("scheduled", dark)))
+        .child(crate::evals::arrow(dark));
+    page = page.child(line().pt(9.).child(title("Audits", dark)).child(link));
     if !index.warning.is_empty() {
-        page = page.child(prose(&index.warning, dark));
+        page = page.child(prose(&index.warning, dark))
     }
-    let audits = &index.audits;
-    if audits.is_empty() {
-        page = page.child(prose("No audits yet", dark));
+    if index.audits.is_empty() {
+        page = page.child(prose("No audits yet", dark))
     }
-    for a in audits {
-        page = page.child(
-            crate::link(&a.date, format!("audit-report/{}", a.id))
-                .py(12.)
-                .gap(4.)
-                .child(line(&a.date, &a.cost, dark).child(crate::evals::arrow(dark)))
-                .child(prose(&a.counts, dark))
-                .child(rule(dark).mt(8.)),
-        );
-    }
-    page.child(entry("Changes", "changes".into(), "", "", dark))
-}
-pub fn report(mut page: El, report: &Report, s: &State, dark: bool) -> El {
-    let c = &oc::kit(dark).c;
-    page = page
-        .child(heading(&report.date, dark))
-        .child(prose(&report.outcome, dark));
-    let mut idx = 0;
-    for g in &report.groups {
-        page = page.child(heading(&g.title, dark));
-        for p in &g.rows {
-            let key = idx;
-            idx += 1;
-            let open = s.group == Some(key);
-            let mut button = col()
-                .w_full()
-                .min_h(48.)
-                .py(13.)
-                .gap(5.)
-                .role("button")
-                .focusable(true)
-                .label(p.title.clone())
-                .expanded(open)
-                .on_press(move |s: &mut State| s.group = if open { None } else { Some(key) })
-                .child(line(&p.title, if open { "−" } else { "+" }, dark));
-            if !p.subtitle.is_empty() {
-                button = button.child(prose(&p.subtitle, dark));
-            }
-            page = page.child(button);
-            if open {
-                page = page.child(label(&p.category, 13., 550., c.text_base).pb(7.));
-                for detail in &p.details {
-                    page = page.child(
-                        label(detail, 14., 450., c.text_base)
-                            .w_full()
-                            .wrap_anywhere()
-                            .pb(10.),
-                    );
-                }
-            }
-            page = page.child(rule(dark));
-        }
-    }
-    page
-}
-pub fn changes(mut page: El, changes: &[Change], dark: bool) -> El {
-    page = page.child(heading("Changes", dark));
-    if changes.is_empty() {
-        return page.child(prose("No changes yet", dark));
-    }
-    for c in changes {
+    for a in &index.audits {
         page = page
             .child(
-                col()
-                    .w_full()
-                    .gap(5.)
-                    .py(13.)
-                    .child(line(&c.title, "", dark))
-                    .child(prose(&c.claim, dark))
-                    .child(label(
-                        format!("{} · {}", c.date, c.result),
-                        13.,
-                        500.,
-                        oc::kit(dark).c.text_base,
-                    )),
+                crate::link(&a.display_date, format!("audit-report/{}", a.id))
+                    .child(summary(a, true, dark)),
             )
-            .child(rule(dark));
+            .child(rule(dark))
+    }
+    roster(page, "Current auditors", &index.roster, dark)
+}
+fn toggle(key: usize, name: &str, status: &str, open: bool, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    let text = label(name, 14.5, 580., c.text_strong).grow(1.);
+    row()
+        .w_full()
+        .center_y()
+        .gap(6.)
+        .min_h(46.)
+        .py(9.)
+        .role("button")
+        .focusable(true)
+        .label(format!("{status}: {name}"))
+        .expanded(open)
+        .on_press(move |s: &mut State| s.group = if open { None } else { Some(key) })
+        .child(row().center().w(20.).child(mark(status, dark)))
+        .child(if open {
+            text.wrap_anywhere()
+        } else {
+            text.truncate_fade()
+        })
+        .child(icon(if open { &UP } else { &oc::icons::CHEVRON_DOWN }, 18.).color(c.text_base))
+}
+fn details(mut page: El, p: &Proposal, status: &str, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    page = page.child(
+        row()
+            .w_full()
+            .gap(6.)
+            .pl(26.)
+            .flex_wrap()
+            .child(chip(&p.kind, dark))
+            .child(chip(&p.area, dark)),
+    );
+    if let Some(trigger) = &p.trigger {
+        page = page.child(
+            row()
+                .w_full()
+                .pt(6.)
+                .child(badge("scheduled", trigger, dark).shrink()),
+        )
+    }
+    for (name, value) in [
+        (
+            if status == "applied" {
+                "What changed"
+            } else {
+                "Proposal"
+            },
+            &p.summary,
+        ),
+        ("Why", &p.why),
+        ("Challenge", &p.challenge),
+    ] {
+        page = page
+            .child(label(name, 14., 620., c.text_strong).pt(12.))
+            .child(prose(value, dark))
+    }
+    if p.retirement.votes + p.retirement.reviews > 0 {
+        page = page.child(prose(
+            &format!(
+                "Would retire {} votes · {} reviews",
+                p.retirement.votes, p.retirement.reviews
+            ),
+            dark,
+        ))
+    }
+    page = page.child(
+        line()
+            .pt(10.)
+            .child(label("Evidence", 14., 620., c.text_strong))
+            .child(badge(&p.check, &p.check, dark)),
+    );
+    for citation in &p.citations {
+        page = page.child(prose(citation, dark))
+    }
+    let count = p.raised_by.len();
+    let mut dots = row().gap(4.).center_y();
+    for i in 0..p.auditor_count {
+        dots = dots.child(if i < count {
+            el().w(7.).h(7.).radius(4.).fill(c.text_strong)
+        } else {
+            icon(&RING, 9.).color(c.text_base)
+        })
+    }
+    page.child(
+        line()
+            .pt(10.)
+            .pb(7.)
+            .flex_wrap()
+            .child(label("Raised by", 14., 620., c.text_strong))
+            .child(dots.child(label(
+                format!("{count} of {}", p.auditor_count),
+                12.,
+                500.,
+                c.text_base,
+            ))),
+    )
+    .child(members(p.raised_by.iter(), dark).w_full().pb(16.))
+}
+pub fn report(page: El, report: &Report, s: &State, dark: bool) -> El {
+    let mut page = roster(
+        page.child(summary(&report.summary, false, dark))
+            .child(rule(dark)),
+        &report.roster_title,
+        &report.roster,
+        dark,
+    );
+    if report.groups.is_empty() {
+        return page.child(prose(&report.outcome, dark));
+    }
+    let mut key = 0;
+    for g in &report.groups {
+        page = page.child(
+            label(&g.title, 13., 600., tone(&g.status, dark))
+                .pt(13.)
+                .pb(2.),
+        );
+        for p in &g.rows {
+            let open = s.group == Some(key);
+            page = page.child(toggle(key, &p.title, &g.status, open, dark));
+            if open {
+                page = details(page, p, &g.status, dark)
+            }
+            page = page.child(rule(dark));
+            key += 1;
+        }
     }
     page
 }
-pub fn baseline(mut page: El, judges: &[Judge], dark: bool) -> El {
+pub fn changes(mut page: El, days: &[Day], s: &State, dark: bool) -> El {
     let c = &oc::kit(dark).c;
-    page = page.child(heading("Reference checks", dark));
-    if judges.is_empty() {
-        return page.child(prose("No reference checks yet", dark));
+    page = page.child(title("Changes", dark).pt(18.));
+    if days.is_empty() {
+        return page.child(prose("No changes yet", dark));
     }
-    for j in judges {
-        page = page.child(line(&j.title, &j.cost, dark).pt(16.).pb(6.));
-        for m in &j.metrics {
-            page = page.child(
-                row()
-                    .w_full()
-                    .py(3.)
-                    .gap(8.)
-                    .child(
-                        label(&m.label, 14., 450., c.text_base)
-                            .grow(1.)
-                            .shrink()
-                            .wrap(),
-                    )
-                    .child(label(&m.value, 14., 550., c.text_strong)),
-            );
+    let mut key = 0;
+    for day in days {
+        let mut head =
+            line()
+                .pt(15.)
+                .flex_wrap()
+                .child(label(&day.display_date, 16., 620., c.text_strong));
+        if day.awaiting > 0 {
+            head = head.child(badge(
+                "awaiting",
+                &format!(
+                    "{} awaiting {}",
+                    day.awaiting,
+                    if day.awaiting == 1 { "check" } else { "checks" }
+                ),
+                dark,
+            ))
         }
-        page = page.child(rule(dark).mt(12.));
+        let mut totals = line().pt(14.).pb(15.).flex_wrap();
+        for (name, n) in [
+            ("Votes retired", day.votes.to_string()),
+            ("Reviews retired", day.reviews.to_string()),
+            ("Regrade cost", format!("${:.2}", day.usd)),
+        ] {
+            totals = totals.child(
+                col()
+                    .gap(3.)
+                    .child(label(n, 19., 640., c.text_strong))
+                    .child(label(name, 12., 480., c.text_base)),
+            )
+        }
+        page = page.child(head).child(totals).child(rule(dark));
+        for change in &day.rows {
+            let open = s.group == Some(key);
+            page = page.child(toggle(key, &change.title, &change.result, open, dark));
+            if open {
+                let r = &change.retirement;
+                page = page.child(
+                    col()
+                        .w_full()
+                        .pl(26.)
+                        .pb(14.)
+                        .child(
+                            line()
+                                .flex_wrap()
+                                .child(label("Claim to check", 14., 620., c.text_strong))
+                                .child(badge(&change.result, &change.label, dark)),
+                        )
+                        .child(prose(&change.claim, dark))
+                        .child(
+                            line()
+                                .pt(6.)
+                                .flex_wrap()
+                                .child(label(
+                                    format!("Retired: {} votes · {} reviews", r.votes, r.reviews),
+                                    12.,
+                                    500.,
+                                    c.text_base,
+                                ))
+                                .child(label(format!("${:.2}", r.usd), 13., 550., c.text_base)),
+                        ),
+                )
+            }
+            page = page.child(rule(dark));
+            key += 1;
+        }
     }
     page
+}
+#[derive(Deserialize)]
+pub struct Baseline {
+    title: String,
+    draws: String,
+    judges: Vec<Judge>,
+    controls: Vec<Control>,
+    pending: bool,
+}
+#[derive(Deserialize)]
+struct Judge {
+    #[serde(flatten)]
+    model: Model,
+    cost: String,
+    invalid: Invalid,
+}
+#[derive(Deserialize)]
+struct Invalid {
+    errors: usize,
+    n: usize,
+}
+#[derive(Deserialize)]
+struct Control {
+    label: String,
+    observations: Vec<Observation>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Observation {
+    passes: usize,
+    misses: usize,
+    prose_only: usize,
+    pending: usize,
+    n: usize,
+}
+fn symbol(kind: &str, dark: bool) -> El {
+    match kind {
+        "Pass" => el().w(10.).h(10.).radius(5.).fill(tone("applied", dark)),
+        "Miss" => mark("wrong", dark),
+        "In prose only" => icon(&RING, 15.).color(tone("overstated", dark)),
+        _ => mark("pending", dark),
+    }
+}
+fn marks(o: &Observation, width: f32, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    let mut cell = row().center().w(width).role("cell").label(format!(
+        "{} pass, {} miss, {} in prose only, {} pending",
+        o.passes, o.misses, o.prose_only, o.pending
+    ));
+    if o.n == 0 {
+        return cell.child(label("—", 14., 450., c.text_base));
+    }
+    for (name, n) in [
+        ("Pass", o.passes),
+        ("Miss", o.misses),
+        ("In prose only", o.prose_only),
+        ("Pending", o.pending),
+    ] {
+        if n == 0 {
+            continue;
+        }
+        if o.n > 5 {
+            cell = cell
+                .child(symbol(name, dark))
+                .child(label(n.to_string(), 13., 560., c.text_strong).pr(4.))
+        } else {
+            for _ in 0..n {
+                cell = cell.child(row().w(17.).center().child(symbol(name, dark)))
+            }
+        }
+    }
+    cell
+}
+pub fn baseline(mut page: El, data: &Option<Baseline>, s: &State, w: f32, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    page = page.child(title("Reference checks", dark).pt(18.));
+    let Some(data) = data else {
+        return page.child(prose("No reference checks yet", dark));
+    };
+    page = page.child(
+        line()
+            .pt(13.)
+            .flex_wrap()
+            .child(label(&data.title, 15., 600., c.text_strong))
+            .child(label(&data.draws, 12., 480., c.text_base)),
+    );
+    let mut key = line().py(15.).flex_wrap();
+    for name in ["Pass", "Miss", "In prose only", "Pending"] {
+        if name == "Pending" && !data.pending {
+            continue;
+        }
+        key = key.child(
+            row()
+                .gap(4.)
+                .center_y()
+                .child(symbol(name, dark))
+                .child(label(name, 12., 540., c.text_strong)),
+        )
+    }
+    let max_n = data
+        .controls
+        .iter()
+        .flat_map(|r| r.observations.iter().map(|o| o.n))
+        .max()
+        .unwrap_or(0);
+    let min = if max_n > 5 {
+        230.
+    } else {
+        (max_n as f32 * 17. + 6.).max(52.)
+    };
+    let headers = data
+        .judges
+        .iter()
+        .map(|j| {
+            let m = &j.model;
+            let short = m
+                .display_name
+                .split_whitespace()
+                .rev()
+                .find(|s| s.chars().all(char::is_alphabetic))
+                .unwrap_or(&m.display_name);
+            Header::stacked(
+                short,
+                &m.effort,
+                format!("{} · {}", m.display_name, m.effort),
+                min,
+            )
+        })
+        .collect();
+    let mut grid = Table::new(s, w, 123., "Control", headers, dark);
+    let left = |name: &str| {
+        row()
+            .h(47.)
+            .center_y()
+            .child(label(name, 13., 470., c.text_strong))
+    };
+    for control in &data.controls {
+        grid.custom(left(&control.label), 47., |i, width, _| {
+            marks(&control.observations[i], width, dark)
+        })
+    }
+    grid.custom(left("Invalid answers"), 47., |i, width, _| {
+        let r = &data.judges[i].invalid;
+        row().center().w(width).child(label(
+            format!("{}/{}", r.errors, r.n),
+            13.,
+            560.,
+            if r.errors > 0 {
+                tone("wrong", dark)
+            } else {
+                c.text_base
+            },
+        ))
+    });
+    page = page
+        .child(key)
+        .child(grid.view("reference-grid"))
+        .child(prose("Draws can repeat an example. Too few to rank judges.", dark).mt(12.))
+        .child(
+            line()
+                .pt(17.)
+                .pb(9.)
+                .child(label("Judges", 16., 640., c.text_strong))
+                .child(label("Cost", 12., 500., c.text_base)),
+        )
+        .child(rule(dark));
+    for j in &data.judges {
+        page = page
+            .child(
+                line()
+                    .py(10.)
+                    .child(model_chip(&j.model, dark).shrink())
+                    .child(label(&j.cost, 14., 540., c.text_strong)),
+            )
+            .child(rule(dark))
+    }
+    page.child(legend(data.judges.iter().map(|j| &j.model), dark).pt(10.))
 }

@@ -347,8 +347,8 @@ pub struct Arm {
 pub enum Page {
     Audits(crate::audits::Index),
     AuditReport(crate::audits::Report),
-    Changes(Vec<crate::audits::Change>),
-    Baseline(Vec<crate::audits::Judge>),
+    Changes(Vec<crate::audits::Day>),
+    Baseline(Option<crate::audits::Baseline>),
     Room(crate::room::Room),
     Session(String, crate::session::Detail),
     Home(Vec<Summary>),

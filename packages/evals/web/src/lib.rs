@@ -589,8 +589,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             Some(Page::Machine(_)) => page,
             Some(Page::Audits(a)) => audits::list(page, a, dark),
             Some(Page::AuditReport(a)) => audits::report(page, a, s, dark),
-            Some(Page::Changes(a)) => audits::changes(page, a, dark),
-            Some(Page::Baseline(a)) => audits::baseline(page, a, dark),
+            Some(Page::Changes(a)) => audits::changes(page, a, s, dark),
+            Some(Page::Baseline(a)) => audits::baseline(page, a, s, w, dark),
             Some(Page::JudgeAudit(audit)) => judges(
                 s,
                 page.child(questions::heading("All-run audit", dark)),

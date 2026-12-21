@@ -5,6 +5,8 @@ use rune_theme_opencode as oc;
 pub struct Header {
     short: String,
     full: String,
+    second: Option<String>,
+    minimum: f32,
 }
 
 impl Header {
@@ -12,12 +14,40 @@ impl Header {
         Self {
             short: short.into(),
             full: full.into(),
+            second: None,
+            minimum: 76.,
         }
     }
 
+    pub fn stacked(short: &str, effort: &str, full: String, minimum: f32) -> Self {
+        Self {
+            short: short.to_owned(),
+            second: Some(effort.to_owned()),
+            full,
+            minimum,
+        }
+    }
+    fn width(&self) -> f32 {
+        let n = self.short.chars().count() as f32;
+        if let Some(second) = &self.second {
+            self.minimum
+                .max(6. + n * 7.5)
+                .max(5. + second.chars().count() as f32 * 7.)
+        } else {
+            self.minimum.max(20. + n * 7.4)
+        }
+    }
     fn cell(self, state: &State, width: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         let cell = state.detail_button(self.full).w(width);
+        if let Some(second) = self.second {
+            return cell.child(
+                col()
+                    .center()
+                    .child(label(self.short, 13., 610., c.text_strong))
+                    .child(label(second, 12., 470., c.text_base)),
+            );
+        }
         cell.child(
             label(self.short, 13., 600., c.text_strong)
                 .w(width - 6.)
@@ -50,11 +80,8 @@ impl<'a> Table<'a> {
         dark: bool,
     ) -> Self {
         let viewport = w - pinned;
-        let base = (viewport / headers.len().max(1) as f32).max(76.);
-        let widths: Vec<_> = headers
-            .iter()
-            .map(|h| base.max(20. + h.short.chars().count() as f32 * 7.4))
-            .collect();
+        let base = viewport / headers.len().max(1) as f32;
+        let widths: Vec<_> = headers.iter().map(|h| base.max(h.width())).collect();
         let columns = headers.iter().map(|h| h.full.clone()).collect();
         let content = widths.iter().sum();
         let mut line = row().w(content).h(44.);

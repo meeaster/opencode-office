@@ -23,16 +23,44 @@ requests across all runs. Tap the effort for the counts. In compact labels, L, M
 and high effort.
 
 **Audits** shows unrecorded rule changes and unexplained losses of reviews
-or votes above the investigations and their participant costs. Open a date
-for the outcome. Tap a proposal for structured citations, the challenge and the reason
-for its disposition. **Changes** lists applied changes with the claim to
-check and its latest result. These pages are read-only.
+or votes above the investigations and their participant costs. The list
+shows the current audit team. Open a date for the team that ran that audit.
+The bar divides decided proposals in proportion to the counts below it.
+Votes kept and questions needing evidence are snapshots at completion.
+Tap any proposal for its rationale, trigger, challenge, citations and originators.
+**Changes** groups applications by day. Tap a change for the claim, impact
+and latest check. These pages are read-only.
 
 **Models → Judges → Reference checks** shows the selected development
 pass by model and effort. Counts are observations, including repeat draws
 on the same examples. “In prose” marks a catch confirmed by independent
 review while structured grading remained unresolved. Small samples are
 unsuitable for ranking judges.
+
+### Shared visual vocabulary
+
+Use the OpenCode theme in both appearances. Pair colour with a shape or
+label. Keep model and effort together in a neutral chip; include a visible
+key wherever effort is abbreviated (H high, M medium, L low, ? unspecified).
+Neutral chips also identify kind and area. A chevron opens one row.
+
+| Mark | Meaning |
+| --- | --- |
+| Green check | Applied, verified or claim held |
+| Blue clock | Scheduled; the blue chip gives the trigger |
+| Red cross | Rejected, wrong, failed check or missed control |
+| Amber triangle | Evidence overstated |
+| Neutral ring | Interpretive evidence |
+| Amber hourglass | Awaiting check or pending |
+| Back arrow | Reverted |
+| Filled and hollow dots beside “Raised by” | Auditors who raised the proposal, out of all auditors |
+| Green dot / amber ring in the grid | Pass / caught in prose only |
+
+Grid marks count observations by category, in no particular draw order.
+Invalid answers use a separate fraction of attempts. Tap a column heading
+for the full model and effort. Row labels stay pinned during horizontal drag.
+
+### Reading question results
 
 **Too early** means the
 evidence requirement is unmet. A blind comparison leans toward a side if
