@@ -69,12 +69,55 @@ copying them. This limits visible history and keeps supplied files out of the ch
   local provider credentials temporarily. External login support is specific to
   Claude Agent; custom plugins and credential refresh may not work.
 
-**Both configurations retain host filesystem and network access.** On completion,
+**Both configurations retain host filesystem and network access.** Feature
+builds use [containers](#isolated-feature-builds) instead. On completion,
 the runner captures the response and diff before running [checks](src/adapters/checks.ts)
 in the workspace. Checks run through `sh` with the host environment and paths to the
 saved output and external checks. Keeping checks outside the workspace reduces accidental
 exposure. It provides no access control. Use trusted tasks, repositories and commands.
 
+### Isolated feature builds
+
+A case with a `build` block asks for a patch. [The build adapter](src/adapters/builds.ts)
+reuses the ordinary launch, budget, quota and plan checks, and runs the agent
+in Docker through [the container boundary](src/adapters/container.ts):
+
+1. **Prepare.** Export the pinned tree into a new one-commit repository and
+   verify its tree hash. Unpack the dependencies, which the repository must
+   ignore. Commit this as a temporary image, so each container gets its own copy.
+2. **Build.** Start a container as an ordinary user with no capabilities, no
+   mounts and no Docker socket. Its private network has no route to the host or
+   the internet. The provider's host name resolves to a [gateway](src/adapters/gateway.ts)
+   that forwards TLS to that host and drops everything else.
+3. **Collect.** On any ending, stop every process and cut the network. Then
+   copy the session database and diff the tree against the runner's own copy
+   of the starting commit, whatever the agent did to its repository.
+4. **Check.** Apply the saved patch in a fresh container without network. Add
+   the hidden checks, owned by root, then run each in its own container of
+   the result. A pass needs a zero exit and a JUnit report showing exactly the
+   declared number of tests. Anything unproven is recorded as `did_not_run`.
+
+Containers, networks and images carry the runner's process identity. Each
+invocation removes those whose owner is gone.
+
+[Build records](src/core/builds.ts) hold every attempt separately from its
+checks, so corrected checks can be rerun without another build. One function
+decides whether a build is eligible for comparison.
+
+**Who answered.** OpenCode records the model requested. For Claude the runner
+reads the responding model from Claude Code's transcripts, which OpenCode
+keeps only for the main session and its subagents. For other providers a
+[hook](src/adapters/answered.ts) reads it from each response. A different
+version is a mismatch, several are mixed, and no record is unknown. Side
+requests such as titles are listed apart and never change that status. Claude
+leaves no reliable record of them, so theirs can be null, meaning unrecorded.
+
+**Limits.** The builder can read its own provider sign-in. It receives an
+access token without the refresh token, and a build is refused if that token
+would expire first. Usage, sessions and the answering model come from files
+the builder could alter; the patch, time, ending and check results do not. A
+check that loads patched code into its own process can be deceived by it.
+Prefer checks that run the product as a separate process.
 ### Offline container example
 
 The [code review fixture](fixture/README.md) has a separate entry point and

@@ -104,6 +104,25 @@ recover membership from recorded grades. Costs retain the original billing
 panel and count each actual call once. Use `--panel` to select
 one panel in Markdown or JSON. In JSON, `scoresByPanel` includes panel and judge means.
 
+## Feature builds
+
+Build experiments need local Docker and a [build image](https://github.com/meeaster/opencode-office/blob/main/packages/evals/container/README.md).
+See [the case format](FORMATS.md#feature-builds). Try the checks first; this
+makes no model requests and saves nothing:
+
+```sh
+office-eval check features --case greeting-flag --unmodified   # must fail
+office-eval check features --case greeting-flag --patch known-good.patch
+```
+
+Then preview and run it like any other matrix, with the same approval, budget
+and plan ID. Builds run one at a time unless you pass `--concurrency`.
+`office-eval check RUN_ID` reruns the current checks on saved builds. An
+interrupted build is rebuilt on resume; an interrupted check is not, so rerun it.
+
+The agent can read its own provider sign-in inside the container. Only that
+provider is reachable. Refresh the sign-in beforehand if the preview is refused
+because it would expire. Builds support Claude Agent, ChatGPT and OpenCode Go.
 ## Historical audits
 
 `office-eval audit` reads recorded attempts across all runs without launching
