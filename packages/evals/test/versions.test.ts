@@ -259,8 +259,44 @@ test("a review of unknown version counts unless it predates the newest one", () 
       review(4, by("claude-opus-5-6-20261201")),
     ),
   ).toEqual([[3], [1, 2, 4]]);
-  // A named version is its own request, however the provider spells its answer.
-  expect(split(review(1, undefined, sol), review(2, by("other-name"), sol))).toEqual([[1, 2], []]);
+  // A named version is its own request. Only an answer recorded from another model rules it out.
+  const named = (...models: Array<string>) => answeredBy(sol, models, "provider-response");
+  expect(
+    split(
+      review(1, undefined, sol),
+      review(2, named(), sol),
+      review(3, named("gpt-6.2-sol-2026-12-01"), sol),
+      review(4, named("gpt-else"), sol),
+      review(5, named("gpt-6.2-sol", "gpt-else"), sol),
+    ),
+  ).toEqual([
+    [1, 2, 3],
+    [4, 5],
+  ]);
+});
+
+test("a saved review answered by another model never reaches a question's answer", () => {
+  const saved = run("1-a", 1);
+  const answered = answeredBy(sol, ["gpt-else"], "provider-response");
+  const wrong = {
+    ...saved,
+    trials: saved.trials.map((t): typeof t =>
+      t.variantId === "sol" && t.caseId === "one"
+        ? {
+            ...t,
+            ...parseTrial(JSON.parse(JSON.stringify({ ...t, answered }))),
+            reviewDigest: t.reviewDigest,
+          }
+        : t,
+    ),
+  };
+  expect(answer(saved).arms.map((a) => a.n)).toEqual([2, 2]);
+  const d = answer(wrong);
+  expect(d.arms.map((a) => a.n)).toEqual([2, 1]);
+  expect(d.quality?.groups[0].pairs).toHaveLength(1);
+  expect(d.versionNotes).toContain(
+    "Not counted: 1 review asked of Sol 6.2 but answered by Gpt Else, with 0 scores and 2 pair votes on it.",
+  );
 });
 
 test("a vote by another model or a mix never counts; an unknown one and older records do", () => {

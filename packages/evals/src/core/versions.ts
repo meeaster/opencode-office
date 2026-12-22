@@ -1,4 +1,4 @@
-import { asked, version } from "./builds.ts";
+import { asked, version, wrongModel } from "./builds.ts";
 import { modelLabel } from "./model-name.ts";
 import { InputError, list, object, text } from "./parse.ts";
 import type { RunSnapshot } from "./audit.ts";
@@ -101,6 +101,7 @@ type Review = { model: string; trial: Answers & { createdAt?: number | null } };
  * An alias can move to a new version between reviews. Only the newest one that
  * answered speaks for the model. A review of unknown version still counts, unless
  * it predates the newest version's first review and so may be an earlier one.
+ * An answer recorded from another model never counts.
  */
 export function splitVersions<T extends Review>(rows: ReadonlyArray<T>) {
   const single = (r: T) => {
@@ -120,6 +121,9 @@ export function splitVersions<T extends Review>(rows: ReadonlyArray<T>) {
     }),
   );
   const counts = (r: T) => {
+    if (wrongModel(r.trial.answered)) {
+      return false;
+    }
     if (!isAlias(r.model)) {
       return true;
     }
@@ -144,7 +148,11 @@ export function versionReport<T extends Review & { votes: ReadonlyArray<unknown>
   const reviews = rows.map((r): Item => ({ model: r.model, version: versionOf(r.trial) }));
   const olderVersions = [
     ...Map.groupBy(older, (r) =>
-      JSON.stringify([base(r.model), versionOf(r.trial)?.models ?? []]),
+      JSON.stringify([
+        base(r.model),
+        versionOf(r.trial)?.models ?? [],
+        !!wrongModel(r.trial.answered),
+      ]),
     ).values(),
   ].map((group) => {
     const [first] = group;
@@ -154,6 +162,7 @@ export function versionReport<T extends Review & { votes: ReadonlyArray<unknown>
     return {
       model: base(first.model),
       displayName: models.length ? versionLabel(models) : `${alias}, version not recorded`,
+      wrongModel: !!wrongModel(first.trial.answered),
       reviews: group.length,
       scores: group.reduce((n, r) => n + r.votes.length, 0),
       pairVotes: pairs.filter(
@@ -178,12 +187,16 @@ export function versionReport<T extends Review & { votes: ReadonlyArray<unknown>
     });
   const names = versionNames(reviews);
   return {
-    olderVersions,
+    olderVersions: olderVersions.map(({ wrongModel: _, ...o }) => o),
     versionNotes: [
       ...olderVersions.map((o) => {
         const now = names.label(o.model).displayName;
         const alias = modelLabel(o.model).displayName;
-        return `${now === alias ? "" : `${now} now answers for ${alias}. `}Not counted: ${plural(o.reviews, "review")} by ${o.displayName}, with ${plural(o.scores, "score")} and ${plural(o.pairVotes, "pair vote")} on ${o.reviews === 1 ? "it" : "them"}.`;
+        const kept = `with ${plural(o.scores, "score")} and ${plural(o.pairVotes, "pair vote")} on ${o.reviews === 1 ? "it" : "them"}`;
+        if (o.wrongModel) {
+          return `Not counted: ${plural(o.reviews, "review")} asked of ${alias} but answered by ${o.displayName}, ${kept}.`;
+        }
+        return `${now === alias ? "" : `${now} now answers for ${alias}. `}Not counted: ${plural(o.reviews, "review")} by ${o.displayName}, ${kept}.`;
       }),
       ...statements(reviews, "review"),
       ...statements(votes, "judge vote"),
