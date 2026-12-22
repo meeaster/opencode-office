@@ -711,7 +711,7 @@ export function buildResults(
                   ? ("failed" as const)
                   : ("waiting" as const),
               // A kept reply names builds by the letters of its own session.
-              builds: builds((last ?? plan).unblind, false),
+              builds: builds((last ?? plan).unblind, !!last),
               merge: null,
               failedAttempts: failed.length,
               lastFailure: last ? failureText(last) : null,

@@ -119,6 +119,27 @@ pub fn scores(opinions: &[Opinion], most: f64, differ: bool, dark: bool) -> El {
     .child(tiles)
 }
 
+/// How often each judge would merge this one, in the same places as its scores. One session
+/// is a check or an empty tile.
+pub fn picks(judges: &[Option<(u64, u64)>], dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    let (w, h) = TILE;
+    judges.iter().fold(row().gap(1.), |r, pick| {
+        let tile = row().w(w).h(h).center().radius(3.);
+        r.child(match pick {
+            None => tile.child(label("–", 13., 620., c.text_base)),
+            Some((n, of)) => {
+                let tile = tile.fill(c.bg_base.mix(c.text_strong, if dark { 0.07 } else { 0.06 }));
+                match (n, of) {
+                    (0, 1) => tile,
+                    (_, 1) => tile.child(rune::icon(&oc::icons::CHECK, 14.).color(c.text_strong)),
+                    _ => tile.child(label(n.to_string(), 13., 620., c.text_strong)),
+                }
+            }
+        })
+    })
+}
+
 pub struct Line {
     pub name: String,
     /// One per subject, in column order.
@@ -187,7 +208,7 @@ pub fn grid(subjects: &[Tag], related: &[Vec<bool>], lines: Vec<Line>, w: f32, d
 }
 
 /// Which place in a cell is whose, then only the marks that appear.
-pub fn key(judges: &[Tag], shown: &[Opinion], differ: bool, dark: bool) -> El {
+pub fn key(judges: &[Tag], shown: &[Opinion], differ: bool, absent: bool, dark: bool) -> El {
     let c = &oc::kit(dark).c;
     let mut out = row().w_full().flex_wrap().center_y().gap(10.).py(8.);
     for (i, judge) in judges.iter().enumerate() {
@@ -235,6 +256,9 @@ pub fn key(judges: &[Tag], shown: &[Opinion], differ: bool, dark: bool) -> El {
     }
     if shown.iter().any(|o| o.score == Score::CantTell) {
         item(label("?", 13., 620., c.text_base), "Can’t tell");
+    }
+    if absent {
+        item(label("–", 13., 620., c.text_base), "No review");
     }
     out
 }

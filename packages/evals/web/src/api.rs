@@ -338,6 +338,8 @@ pub struct Answer {
     #[serde(default)]
     pub version_notes: crate::builds::Rows<crate::builds::Soft<String>>,
     #[serde(default)]
+    pub cost_notes: crate::builds::Rows<crate::builds::Soft<String>>,
+    #[serde(default)]
     pub older_versions: crate::builds::Rows<serde::de::IgnoredAny>,
     pub builds: Option<crate::builds::Soft<crate::builds::Builds>>,
     pub assessments: Option<crate::quality::Assessments>,

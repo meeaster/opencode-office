@@ -934,6 +934,7 @@ test("a session that failed under an older prompt still reads as failed, and can
   const { builds, missing } = results(o);
   expect(builds.sessions.map((s) => s.status)).toEqual(["failed", "waiting"]);
   expect(builds.sessions[0].builds.map((b) => b.build)).toEqual(was.map(String));
+  expect(builds.sessions[0].builds.map((b) => b.label)).toEqual(["A", "B"]);
   expect(missing).toContain("1 judge session failed");
   const judges = buildJudges(o.root, run.spec.eval, o.cases());
   const page = buildDetail(o.root, o.runs()[0], "shout__opus__rep-1", o.cases(), judges);

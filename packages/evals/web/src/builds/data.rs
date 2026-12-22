@@ -87,7 +87,14 @@ model! {
         merge_picks: Rows<Pick>,
         problems: Soft<Problems>,
     }
-    Cost { usd: Number, usd_per_build: Number, billing: Soft<crate::api::Billing>, partial: Flag, }
+    /// `notes` say what the price leaves out or assumes.
+    Cost {
+        usd: Number,
+        usd_per_build: Number,
+        billing: Soft<crate::api::Billing>,
+        partial: Flag,
+        notes: Rows<Text>,
+    }
     Entry {
         id: Text,
         run_id: Text,
@@ -138,12 +145,15 @@ model! {
         builds: Rows<Candidate>,
         merge: Soft<Merge>,
         last_failure: Text,
+        unused: Soft<Unused>,
         refused: Soft<Refusal>,
         model_unknown: Flag,
         cost: Soft<Cost>,
     }
     Candidate { label: Text, build: Text, display_name: Text, }
     Merge { build: Text, reason: Text, }
+    /// What a judge had written in a session that doesn't count.
+    Unused { merge: Soft<Merge>, text: Text, }
     Refusal { detail: Text, }
     Review {
         session: Text,

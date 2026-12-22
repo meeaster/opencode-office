@@ -235,6 +235,9 @@ moves above its row. Use it wherever judges score the same work.
 
 - Keep each judge in one place in every cell and on every page, in the order
   the server gives. The key names the places and lists only marks that appear.
+- **Would merge** keeps the same places: a check for picked, an empty tile for not
+  picked, a count once there are several sessions and a dash for no review.
+- Say **1 review failed** when a session failed. **Not judged yet** means none ran.
 - On a build page, fold reviews by judges no longer asked under **Former
   judges · not counted**.
 - Use one hue. Height and number carry the score, so nothing reads as a pass
@@ -265,7 +268,8 @@ moves above its row. Use it wherever judges score the same work.
   Omit a repeated grade total directly below an identical grade count.
 - Separate workflow and judging cost and time. Label estimates, partial
   prices and their denominators. Explain symbols locally: `—` unavailable,
-  `0` measured zero. A scripted run can incur no charge and have no known price.
+  `0` measured zero. What a price leaves out or assumes opens from the line that
+  explains it. A scripted run can incur no charge and have no known price.
 - Show only the blue arc and score out of 100 for confidence. Give the control
   an accessible name including “Confidence” and its score. Tapping it
   explains the index in the shared detail strip. Keep this action separate
