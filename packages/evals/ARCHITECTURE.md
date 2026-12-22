@@ -48,7 +48,8 @@ starting each request. Provider limits, subscription reserves and machine pressu
 can further restrict dispatch. A quota hold blocks new work for that provider
 across experiments. An in-flight request can exceed its reservation and the budget.
 A failed judge whose cost isn't fully known keeps its whole reservation as spent. If its
-usage was lost altogether, or if it was a judge session in a container, nothing else starts.
+usage was lost altogether, or if it was a build or a judge session in a container, nothing
+else starts.
 
 Usage includes descendant sessions. [Cost accounting](src/core/costs.ts) separates
 workflow and judging costs. A judge request can yield multiple votes; reports
@@ -99,6 +100,13 @@ in Docker through [the container boundary](src/adapters/container.ts):
    the result. A pass needs a zero exit and a JUnit report showing exactly the
    declared number of tests. Anything unproven is recorded as `did_not_run`.
 
+Whether a check or reproduction ran, and how it ended, comes from the container's own state.
+Docker's client also exits with 1 when it can't start a container or loses the connection.
+
+**Same versions.** A Claude alias means whatever the installed Claude Code says it means. The
+preview, and again the start of a build or judge session, compares OpenCode and Claude Code in
+the image with this machine's and refuses a difference. `check` runs no model and accepts any image.
+
 Containers, networks, images and temporary homes carry the runner's process identity.
 Every `run`, `grade` and `check`, previews included, first removes those whose owner is
 gone. It never touches a live run's. A killed runner can't record anything, so each build
@@ -106,7 +114,10 @@ and judge session leaves [what to record](src/adapters/attempts.ts) in `runs/<id
 before anything is paid for and withdraws it once the real result is saved. The next
 command turns what a killed runner left there into an interrupted attempt with unknown
 cost, and the previews list it. A build that was already saved keeps its result instead and
-is never built again.
+is never built again. A build whose usage couldn't be collected is recorded the same way, as
+a runner error with unknown cost, or as finished if only its sessions couldn't be read. A
+runner error is tried again on resume. The previews list every attempt behind an open trial,
+and a question counts all attempts in what a build cost.
 
 **No web.** The real solution may be public. `websearch` and `webfetch` are denied and web
 search is off, which also keeps OpenCode from asking Claude to search. `agentConfig()` in
@@ -258,8 +269,9 @@ review votes, prompts and digests don't pass through it.
   network. [The rules](src/core/lens-proof.ts) use only what the runner sees. The symptom
   is text in the output, or the time the container ran. It has to show on the build, not on
   the start, and not on the build with the blamed file emptied. A reproduction that
-  contains its own symptom is not run. A control that times out, can't start or is killed
-  settles nothing. A saved verdict counts only while its saved runs support it. Later reruns
+  contains its own symptom is not run. A run that times out, never started or is
+  killed settles nothing, on the build as on the controls, and `check --reproductions` tries
+  it again. A saved verdict counts only while its saved runs support it. Later reruns
   use the commit, image and dependencies the build started from. Slow claims must be slow three times out of three.
 - **Records.** `runs/<id>/lens-sessions/` holds one file per attempt, named by its key and
   digest, and `runs/<id>/lens-proofs/` the reruns. The judge's session is an artifact. A

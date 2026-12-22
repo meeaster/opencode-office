@@ -44,25 +44,25 @@ export function spendingLimit(budget: number) {
         );
       }
     },
-    // Failed judges may have lost their last usage event. Keep the whole
+    // Failed requests may have lost their last usage event. Keep the whole
     // reservation charged to admission; the job still reports observed spend.
     recordFailure(metrics: SessionTreeMetrics, reservedUsd: number | null) {
       if (!metrics.partial) {
         return this.record(metrics);
       }
       if (reservedUsd === null || !(reservedUsd > 0)) {
-        throw Error("Missing failed judge reservation");
+        throw Error("Missing reservation of a failed request");
       }
       spent += Math.max(reservedUsd, metrics.estimatedCost + metrics.reportedCost);
       if (!Number.isFinite(spent) || spent > budget) {
-        throw new BudgetStop("Budget stop: partial judge usage exceeded guarded budget.");
+        throw new BudgetStop("Budget stop: partial usage exceeded guarded budget.");
       }
     },
     /** For a request whose cost can't be known: charge the reservation, then start nothing else. */
     stopUncertain(metrics: SessionTreeMetrics, reservedUsd: number | null): never {
       this.recordFailure({ ...metrics, partial: true }, reservedUsd);
       throw Error(
-        "Budget error: a judge failed and its cost isn't fully known, so its whole reservation counts as spent. Inspect the run before continuing.",
+        "Budget error: the last request's cost isn't fully known, so its whole reservation counts as spent. Inspect the run before continuing.",
       );
     },
     record(metrics: SessionTreeMetrics) {

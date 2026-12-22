@@ -28,6 +28,8 @@ function find(file: string, among = closure) {
   const root = among.find((p) => existsSync(join(p, file)));
   return root && join(root, file);
 }
+// The builder is an ordinary user, so a private umask here would lock it out of every command.
+process.umask(0o022);
 const stage = mkdtempSync(join(process.env.TMPDIR ?? "/tmp", "evals-image-"));
 try {
   for (const dir of ["usr/bin", "etc/ssl/certs", "lib64", "tmp", "root"]) {

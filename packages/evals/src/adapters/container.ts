@@ -113,6 +113,33 @@ function confined(limits: BuildSpec["limits"], network: string) {
 }
 const cleanGit = "GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null";
 
+export type Versions = { opencode: string; claude: string | null };
+const askVersions = `export HOME=/tmp/version; echo "opencode $(opencode --version)"
+if command -v claude > /dev/null; then echo "claude $(claude --version)"; fi; rm -rf /tmp/version`;
+export const versionIn = (text: string) => /\d+\.\d+\.\d+[\w.-]*/.exec(text)?.[0] ?? null;
+function readVersions(text: string): Versions {
+  const of = (name: string) =>
+    versionIn(text.split("\n").find((l) => l.startsWith(name + " ")) ?? "");
+  const opencode = of("opencode");
+  if (!opencode) {
+    throw Error("The build image has no working OpenCode");
+  }
+  return { opencode, claude: of("claude") };
+}
+/** The agent versions in an image, before anything is prepared from it. */
+export async function imageVersions(id: string) {
+  await requireImage(id);
+  return readVersions(
+    await docker([
+      "run",
+      "--rm",
+      "--pull=never",
+      "--network=none",
+      "--user=1000:1000",
+      ...owned(id, "sh", "-c", askVersions),
+    ]),
+  );
+}
 export async function requireImage(id: string) {
   if ((await attempt(["image", "inspect", id])).exitCode !== 0) {
     throw Error(`Missing local build image ${id}`);
@@ -199,15 +226,11 @@ git update-ref refs/heads/main "$commit"; echo "$tree"`,
         throw Error(`Dependencies must be ignored by the repository: ${changed}`);
       }
     }
-    const version = await run(1000, "HOME=/tmp/version opencode --version; rm -rf /tmp/version");
-    const opencode = /\d+\.\d+\.\d+[\w.-]*/.exec(version)?.[0];
-    if (!opencode) {
-      throw Error("The build image has no working OpenCode");
-    }
+    const versions = readVersions(await run(1000, askVersions));
     prepared = await docker(["commit", "--change", `LABEL ${label}=${ownerMarker()}`, id], {
       seconds: 1800,
     });
-    return { image: prepared, tree, opencode, dispose: () => removed(image(prepared ?? "")) };
+    return { image: prepared, tree, versions, dispose: () => removed(image(prepared ?? "")) };
   } finally {
     await removed(container(id));
   }
@@ -471,16 +494,26 @@ export async function openChecks(
             ? stdout.toString("utf8", 512, 512 + size)
             : null;
         },
-        /** How long the container itself ran, without Docker's own overhead. */
-        async ranMs() {
-          const times = await docker([
+        /**
+         * What became of the container itself. Docker's client also exits with 1 when it can't
+         * start one or loses the connection, which looks like an ordinary failure of the command.
+         */
+        async ending() {
+          const state = await docker([
             "inspect",
             "--format",
-            "{{.State.StartedAt}} {{.State.FinishedAt}}",
+            "{{.State.StartedAt}} {{.State.FinishedAt}} {{.State.Status}} {{.State.ExitCode}}",
             check,
           ]);
-          const [from, to] = times.split(" ").map((t) => Date.parse(t));
-          return to > from ? to - from : null;
+          const [started, finished, status, code] = state.split(" ");
+          const [from, to] = [started, finished].map((t) => Date.parse(t));
+          return {
+            // Docker writes the year 1 for a time that never came.
+            started: from > 0,
+            exitCode: from > 0 && status === "exited" ? Number(code) : null,
+            /** Without Docker's own overhead. */
+            ranMs: from > 0 && to > from ? to - from : null,
+          };
         },
         stop: () => removed(container(check)),
       };
@@ -488,6 +521,9 @@ export async function openChecks(
     dispose: () => removed(...targets),
   };
 }
+
+type Checks = Extract<Awaited<ReturnType<typeof openChecks>>, { invalid: undefined }>;
+export type CheckBox = Awaited<ReturnType<Checks["create"]>>;
 
 export type Checkout = { label: string; patch: Uint8Array<ArrayBuffer> | null };
 /**

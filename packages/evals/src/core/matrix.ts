@@ -4,10 +4,13 @@ import type { Cell, Id, TrialOutcome } from "./types.ts";
 export function trialKey(c: Cell) {
   return `${c.caseId}__${c.variantId}__rep-${c.rep}`;
 }
-function resumable(outcome?: TrialOutcome) {
+function resumable(outcome?: TrialOutcome, build = false) {
   return (
     outcome?.status === "quota_exhausted" ||
-    (outcome?.status === "failed" && outcome.reason === "interrupted")
+    (outcome?.status === "failed" &&
+      (outcome.reason === "interrupted" ||
+        // A fault of the runner leaves no build to judge, and may have been paid for.
+        (build && outcome.reason === "runner_error")))
   );
 }
 export function planMatrix(
@@ -53,7 +56,10 @@ export function pendingCells(
   existing: ReadonlyArray<Trial>,
   filter: { case?: string; variant?: string },
 ) {
-  const done = new Set(existing.flatMap((t) => (resumable(t.outcome) ? [] : [trialKey(t)])));
+  const builds = new Set(spec.cases.flatMap((c) => (c.build ? [c.id] : [])));
+  const done = new Set(
+    existing.flatMap((t) => (resumable(t.outcome, builds.has(t.caseId)) ? [] : [trialKey(t)])),
+  );
   return spec.cells.filter(
     (c) =>
       (!filter.case || c.caseId === filter.case) &&

@@ -569,6 +569,26 @@ test("a killed runner leaves an interrupted attempt with unknown cost, and only 
   expect(entry?.wallMs).toBeNull();
   expect(model(o, "opus")).toMatchObject({ wallMsPerBuild: 60_000, cost: { usdPerBuild: 0.5 } });
 });
+test("what a build cost includes the attempts it replaced", () => {
+  using o = lensOffice();
+  o.build({ variant: "terra", files: good });
+  o.build({ variant: "opus", files: {}, end: "interrupted" });
+  o.build({ variant: "opus", files: clumsy });
+  const cost = (key: string) => ({
+    model: model(o, key).cost,
+    build: results(o).builds.entries.find((e) => String(e.key) === key)?.cost,
+  });
+  const whole = { usd: 1, partial: false };
+  expect(cost("opus")).toMatchObject({ model: { ...whole, usdPerBuild: 1 }, build: whole });
+  expect(cost("terra")).toMatchObject({ model: { usd: 0.5 }, build: { usd: 0.5 } });
+  // A replaced attempt nobody can price leaves the total incomplete, not lower.
+  const [run] = o.runs();
+  const storage = store(o.root, run.runId);
+  const [{ build }] = storage.builds().filter((b) => b.build.trialKey.includes("opus"));
+  storage.saveBuild(killedBuild({ ...build, createdAt: 5 }).build);
+  expect(cost("opus")).toMatchObject({ build: { usd: 1, partial: true } });
+  expect(model(o, "opus").builds).toMatchObject({ total: 1, passed: 1 });
+});
 test("a judge whose cost was lost keeps its reservation, and no other session starts", async () => {
   using o = lensOffice();
   pairOf(o);

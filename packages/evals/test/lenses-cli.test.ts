@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { readdirSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { saveSession } from "../src/adapters/lenses.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
@@ -24,7 +25,7 @@ function fixture() {
       })),
     }),
   );
-  const cli = (...args: Array<string>) => {
+  const cliWith = (extra: Record<string, string>, ...args: Array<string>) => {
     const child = Bun.spawnSync(
       [
         process.execPath,
@@ -40,6 +41,7 @@ function fixture() {
           OFFICE_DIR: o.office,
           OFFICE_EVALS_SIMULATED_PROVIDER: "/dev/null",
           PATH: process.env.PATH,
+          ...extra,
         },
       },
     );
@@ -49,6 +51,7 @@ function fixture() {
       stderr: child.stderr.toString(),
     };
   };
+  const cli = (...args: Array<string>) => cliWith({}, ...args);
   const review = (...args: Array<string>) =>
     cli(
       ..."grade --lenses --question best-builder --case shout --bootstrap-usd 0.1".split(" "),
@@ -65,7 +68,7 @@ function fixture() {
     } = JSON.parse(p.stdout);
     return { ...data, plan: /Plan ID: ([a-f0-9]{64})/.exec(p.stderr)?.[1] ?? "" };
   };
-  return { o, cli, review, preview, [Symbol.dispose]: () => o[Symbol.dispose]() };
+  return { o, cli, cliWith, review, preview, [Symbol.dispose]: () => o[Symbol.dispose]() };
 }
 
 test("a session runs only under the plan that was previewed", () => {
@@ -169,4 +172,64 @@ test("a preview refuses a sign-in that can't enter a container, before giving a 
     "Containers need an active subscription sign-in. Connect openai first",
   );
   expect(refused.stderr).not.toContain("Plan ID:");
+});
+
+test("a preview refuses an image with other agent versions than this machine's", () => {
+  using f = fixture();
+  const { office } = f.o;
+  f.o.write(
+    "evals/panels/pair.yaml",
+    JSON.stringify({
+      id: "pair",
+      judges: [
+        { id: "gpt", model: "openai/gpt-6.3-astra#medium" },
+        { id: "opus", model: "claude-agent/opus#medium" },
+      ],
+    }),
+  );
+  const expires = Date.now() + 7_200_000;
+  const db = new Database(join(office, "host.db"), { create: true });
+  db.run("CREATE TABLE credential(integration_id,active,time_created,value)");
+  for (const [provider, value] of [
+    ["openai", { type: "oauth", access: "fixture-access", refresh: "fixture-refresh", expires }],
+    ["claude-agent", { type: "external", methodID: "claude-login" }],
+  ] as const) {
+    db.run("INSERT INTO credential VALUES (?,1,1,?)", [provider, JSON.stringify(value)]);
+  }
+  db.close();
+  mkdirSync(join(office, "claude"));
+  const claudeAiOauth = { accessToken: "fixture-access-2", expiresAt: expires };
+  writeFileSync(join(office, "claude/.credentials.json"), JSON.stringify({ claudeAiOauth }));
+  const bin = join(office, "bin");
+  mkdirSync(bin);
+  const stub = (name: string, body: string) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  stub("opencode", "echo 'opencode v2.6.6'");
+  stub("claude", "echo '2.1.354 (Claude Code)'");
+  const preview = (opencode: string, claude: string) => {
+    const said = `opencode opencode v${opencode}\nclaude ${claude} (Claude Code)`;
+    stub("docker", `[ "$1" = run ] && printf '%s\\n' '${said}'; true`);
+    return f.cliWith(
+      {
+        PATH: `${bin}:${process.env.PATH}`,
+        OPENCODE_DB: join(office, "host.db"),
+        CLAUDE_CONFIG_DIR: join(office, "claude"),
+        OPENCODE_CLAUDE_PATH: "",
+      },
+      ..."grade --lenses --question best-builder --case shout --bootstrap-usd 0.1".split(" "),
+      ..."--budget 1 --dry-run".split(" "),
+    );
+  };
+  for (const [opencode, claude, message] of [
+    ["2.6.4", "2.1.354", "OpenCode is 2.6.4 in the build image and 2.6.6 here. Rebuild"],
+    ["2.6.6", "2.1.353", "Claude Code is 2.1.353 in the build image and 2.1.354 here. Rebuild"],
+  ]) {
+    const refused = preview(opencode, claude);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain(message);
+    expect(refused.stderr).not.toContain("Plan ID:");
+  }
+  const same = preview("2.6.6", "2.1.354");
+  expect(same.stderr).toContain("Plan ID:");
+  expect(same.code).toBe(0);
 });

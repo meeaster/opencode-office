@@ -462,6 +462,11 @@ function relatives(judge: Judge, entry: BuildEntry) {
   );
 }
 
+/** Every attempt was paid for, whichever one counts. */
+const spentOn = ({ saved, trial }: BuildEntry) => [
+  saved?.build.metrics ?? trial.outcome.metrics,
+  ...(saved?.earlier ?? []).map((b) => b.metrics),
+];
 function money(metrics: ReadonlyArray<Parameters<typeof rollup>[0][number]["metrics"]>) {
   const { usd, billing, partial } = rollup(metrics.map((m) => ({ metrics: m, fraction: 1 })));
   return { usd, billing, partial };
@@ -545,10 +550,9 @@ export function buildResults(
   const models = keys.map((key) => {
     const own = current.filter((e) => e.key === key);
     const older = entries.filter((e) => e.older && e.key === key);
-    const spent = own.map((e) => e.saved?.build.metrics ?? e.trial.outcome.metrics);
-    const cost = money(spent);
+    const cost = money(own.flatMap(spentOn));
     // A build without a price would make the others look cheaper.
-    const priced = spent.filter((m) => money([m]).usd !== null).length;
+    const priced = own.filter((e) => money(spentOn(e)).usd !== null).length;
     const judged = own.filter((e) => required.length && required.every((j) => said(e, j).length));
     const covered = [...Map.groupBy(judged, (e) => e.task.id).values()];
     const problems = own.flatMap((e) => reviews.get(e) ?? []).flatMap((r) => r.problems);
@@ -756,7 +760,7 @@ export function entryView(e: BuildEntry) {
       build?.patch.status === "saved"
         ? { files: build.patch.files, added: build.patch.added, removed: build.patch.removed }
         : null,
-    cost: money([build?.metrics ?? e.trial.outcome.metrics]),
+    cost: money(spentOn(e)),
     // Zero means the runner was killed and nobody knows.
     wallMs: (build?.wallMs ?? e.trial.outcome.wallMs) || null,
   };

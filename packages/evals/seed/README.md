@@ -131,8 +131,8 @@ On the first run with a provider, check `model.status` in `runs/RUN_ID/builds/` 
 spending more. `match` is right. A `mismatch` never counts, and can also mean that the
 provider writes the name differently.
 
-`office-eval check RUN_ID` reruns the current checks on saved builds. An
-interrupted build is rebuilt on resume; an interrupted check is not, so rerun it. A run
+`office-eval check RUN_ID` reruns the current checks on saved builds. An interrupted build,
+or one the runner lost, is rebuilt on resume; an interrupted check is not, so rerun it. A run
 can't be resumed after its check files changed. Preview a new run instead.
 
 If a patch mentions the checks (`/checks` or `EVAL_`), its passes don't count until
@@ -144,7 +144,14 @@ office-eval check RUN_ID --accept TRIAL_KEY
 
 If a command is killed outright, the next `run`, `grade` or `check`, previews included,
 removes what it left behind and records its build or judge session as interrupted with
-unknown cost. The preview shows it, because you may already have paid for it.
+unknown cost. If a build's usage can't be collected, the command stops, counts the whole
+reservation as spent and records the build with unknown cost. A preview lists such attempts
+under `attemptsBefore`, because you may already have paid for them.
+
+Builds and judge sessions run only if the image has the same OpenCode and Claude Code versions
+as this machine, so an alias such as `opus` means the same model in both. After an update,
+build a new image and put its ID in the case. That changes the case, so builds made with the
+old image stop counting. Hold updates until a comparison is finished.
 
 Builders and judges get no web search or fetch. The agent can read its own provider
 sign-in inside the container, so only an active subscription sign-in may enter. Only that

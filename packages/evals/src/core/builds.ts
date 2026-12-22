@@ -97,7 +97,12 @@ export type BuildChecks = {
   mentions: Array<Mention>;
   accepted?: boolean;
 };
-export type SavedBuild = { build: BuildRecord; checks: BuildChecks | null };
+export type SavedBuild = {
+  build: BuildRecord;
+  checks: BuildChecks | null;
+  /** Attempts that this one replaced, newest first. They cost money too. */
+  earlier: ReadonlyArray<BuildRecord>;
+};
 
 function choice<T extends string>(values: ReadonlyArray<T>, value: unknown, name: string): T {
   const found = values.find((v) => v === value);
