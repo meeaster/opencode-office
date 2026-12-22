@@ -281,6 +281,8 @@ test("serve CLI honors environment defaults and gives explicit flags precedence"
           OFFICE_DIR: office,
           OFFICE_EVALS_WEB_DIR: explicit ? "missing" : webDir,
           OFFICE_EVALS_PORT: explicit ? "invalid" : "0",
+          // A retired setting that an older service definition can still pass.
+          OFFICE_EVALS_DIAGNOSTIC: explicit ? "not JSON" : '{"officeDir":"/missing"}',
         },
         stdout: "pipe",
         stderr: "pipe",

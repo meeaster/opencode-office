@@ -158,7 +158,6 @@ export function effortData(
     q.ruleVersion,
     q.quality,
     q.selector,
-    q.judgePolicy,
     slots.map((j) => [j.model, j.agent]),
     referenceSetId,
   ]);

@@ -330,16 +330,29 @@ nor false alarms. Keep IDs distinct from known defects. Defects can record
 `relabeledAfter`, `reason`, `evidence`, `evidenceKind` and `confidence`
 (low, medium or high). These fields stay outside blind prompts.
 
-Set top-level `judgePolicy: cross-family` to exclude a subject's own provider
-family from scores and findings. Claude subscription and Anthropic API are one
-family. The default is `all`. Missing neutral votes leave a gap and do not
-satisfy coverage or verdict minima. Arms report `eligibleVotes`; billed costs
-include all current-key votes from selected panels. A panel list accepts votes
-from the union of their judges, counting shared judges once.
+Every panel judge's vote counts, including on work from its own model family.
+Arms report `eligibleVotes`. A panel list accepts votes from the union of
+their judges, counting shared judges once. A `judgePolicy` left in an older
+question file has no effect.
 
-The planner counts only eligible judges when checking completed comparisons.
-It skips questions whose selected judges cannot provide a neutral vote for
-every required arm and budgets the full panel for new blind bundles.
+To stop asking a judge but keep its saved votes, move it from `judges` to
+`alsoCount` in the panel:
+
+```yaml
+id: reviewers
+judges:
+  - { id: first, model: provider-a/model-a#medium }
+  - { id: second, model: provider-b/model-b#medium }
+alsoCount:
+  - { id: earlier, model: provider-c/model-c#high }
+```
+
+Everything in `judges` is required. The planner asks and budgets those judges
+only, and a review or pair is complete when each of them has voted. Votes from
+`alsoCount` judges count in scores, shares, false alarms and confidence, but
+are never requested or missing. Pairs with an extra vote carry more votes in
+a matchup than pairs without one. Without `alsoCount` every judge is required.
+Removing a judge altogether stops its votes counting.
 
 ## Live jobs
 
@@ -369,14 +382,13 @@ Register `ruleVersion: 2`, `quality: { panel: comparisons, minShare: 0.7}` and
 panel may differ from the independent scoring panel. Use one criterion per
 matchup. A `preference` criterion names `arm` and `against` axis values;
 for `compare.by: skill` also specify the exact `model` including effort.
-For `compare.by: model` register each unordered matchup once. Cross-family
-comparisons exclude judges related to either reviewer. A model must win
+For `compare.by: model` register each unordered matchup once. A model must win
 against every rival. Without such a winner the result is inconclusive.
 
 Preference gaps estimate one route to minimum coverage per matchup. Keep
 fully judged pairs first, then reuse matched and single reviews. Count shared
 new reviews once. Price missing pair votes on existing and future pairs with
-the eligible roster. Required gaps include `kind` (reviews, pairVotes or setup)
+the required judges. Required gaps include `kind` (reviews, pairVotes or setup)
 and `count`; a null estimate means unknown. Detail `optionalGrades` prices
 missing ordinary votes individually, outside the required total. Question
 runs include ordinary grading, so check actual bundles and caps in a dry run.
@@ -573,8 +585,8 @@ catalog rates, assuming uncached input. Live use requires explicit
 `--allow-peak-price` together with `--only-keys`, `--judges` and `--budget`.
 The normal request guard and quota stops still apply. Use `grade --pairwise
 --panel name` to collect calibration votes without changing the question’s
-panel. Family exclusions still apply. Only eligible judges in the question’s
-configured panel contribute to its verdict.
+panel. Only judges in the question’s configured panel contribute to its
+verdict.
 
 `pair-proxy` prices a two-review grading request until the judge has
 fully priced pair requests (`pair-request`). This is an estimate of a new prompt.
@@ -601,7 +613,7 @@ preferences and reports of meaningful or critical false alarms by matchup.
 Check the judge's reason and the original review before accepting a report.
 `withoutFlags` tests clearing that side's serious reports in that matchup
 alone. A reviewer can then lead but still lack coverage or fail against
-another rival. `missingVotes` counts empty eligible seats on existing pairs,
+another rival. `missingVotes` counts empty required seats on existing pairs,
 including surplus pairs. Use `gaps` for work needed toward the minimum.
 
 With eligible pair votes, `assessments` compares those votes with the same
@@ -660,42 +672,6 @@ models keep the name requested; their recorded answer is in the JSON.
   counting only if it was made before the newest version's first review.
 
 For records without a version, an optional `evals/model-history.yaml` lists which version (`name`) each `alias` meant until a given time (`validUntil`).
-
-#### Show an existing diagnostic snapshot
-
-For a private preview of a three-model preference question with all three
-matchups, supply one trusted, isolated office to the viewer process. Its
-`evals/` must contain the original cross-family question, a second question
-with `judgePolicy: all`, the same panels, setups, cases and saved reviews,
-and the additional judgments. Only the second question's ID, title,
-decision text and body may otherwise differ. Keep this office outside the
-viewer assets and the live evidence library. Grant the preview account
-read access only. Keep the report behind authenticated access: reasons
-can contain sensitive text even after filtering.
-
-For example, add this environment setting to the existing preview command,
-keeping its usual office, loopback port, base path and viewer directory:
-
-```sh
-OFFICE_EVALS_DIAGNOSTIC='{"officeDir":"/srv/private/snapshot","question":"best","diagnostic":"extra"}' \
-  office-eval serve --web-dir /srv/viewer
-```
-
-Open the original question and expand **Supporting assessments**. On
-`GET /api/questions/best`, check `diagnostic.status` for `ready`.
-`asOf` is the latest displayed additional judgment in epoch milliseconds.
-`extra` counts excluded pair preferences; `reused` counts existing votes
-shown to compare with a ranking. Read `agreed / matched` over pair comparisons,
-including shared places. A missing match contributes nothing. Agreement
-cannot establish correctness, and shared family alone cannot establish bias.
-
-Without a valid mapping the section is absent. Missing or incompatible
-snapshots give `unavailable` on the mapped preference question. Check both
-question files and the selected work against the live office. The process
-reads the snapshot once and checks the live work on each detail request.
-Restart the preview with a replacement snapshot to refresh it or without
-the variable to remove it. Reload the page after restarting. This setting
-does not run judges, write evidence or change any decision or cost.
 
 ## Subscription room
 

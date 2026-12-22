@@ -1,23 +1,17 @@
-import type {
-  GradePlan,
-  GradeRecord,
-  SessionTreeMetrics,
-  Judge,
-  Panel,
-  Id,
-  Score,
-} from "./types.ts";
+import type { GradePlan, GradeRecord, SessionTreeMetrics, Judge, Panel, Score } from "./types.ts";
 
 export function judgeKey(j: Judge) {
   return JSON.stringify([j.model, j.agent]);
 }
-export function judgeSet(panels: ReadonlyArray<Panel>, ids: ReadonlyArray<Id>) {
-  return new Map(
-    panels
-      .filter((p) => ids.includes(p.id))
-      .flatMap((p) => p.judges.map((j) => [judgeKey(j), j] as const)),
-  );
-}
+const distinct = (judges: ReadonlyArray<Judge>) => [
+  ...new Map(judges.map((j) => [judgeKey(j), j])).values(),
+];
+/** The judges to ask. */
+export const requiredJudges = (...panels: ReadonlyArray<Panel>) =>
+  distinct(panels.flatMap((p) => p.judges));
+/** The judges whose votes count, whichever model family they come from. */
+export const countedJudges = (...panels: ReadonlyArray<Panel>) =>
+  distinct(panels.flatMap((p) => [...p.judges, ...(p.alsoCount ?? [])]));
 export function reportPanels(
   grades: ReadonlyArray<GradeRecord>,
   definitions: ReadonlyArray<Panel> = [],
@@ -30,7 +24,7 @@ export function reportPanels(
   }
   const present = new Set(grades.map((g) => judgeKey(g.judge)));
   return [...panels.values()]
-    .filter((p) => p.judges.some((j) => present.has(judgeKey(j))))
+    .filter((p) => countedJudges(p).some((j) => present.has(judgeKey(j))))
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 export type Vote = { draw?: number; grade: GradeRecord; score: Score };

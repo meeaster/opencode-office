@@ -2,27 +2,14 @@ import { pairJudging } from "./costs.ts";
 import { pairVotes, link, matchPairs } from "./pairs.ts";
 import type { PairRecord } from "./pairs.ts";
 import { sampler } from "./confidence.ts";
-import { judgeKey } from "./votes.ts";
+import { countedJudges, judgeKey, requiredJudges } from "./votes.ts";
 import { versionOf } from "./versions.ts";
-import { family } from "./audit.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
 import type { Catalog, Row } from "./questions.ts";
-import type { Id, Panel } from "./types.ts";
+import type { Id } from "./types.ts";
 import { InputError } from "./parse.ts";
 
-export function pairJudges(q: Question, panel: Panel, subjects: Array<string>) {
-  return [
-    ...new Map(
-      panel.judges
-        .filter(
-          (j) =>
-            q.judgePolicy === "all" || subjects.every((model) => family(model) !== family(j.model)),
-        )
-        .map((j) => [judgeKey(j), j]),
-    ).values(),
-  ];
-}
 export function matchups(
   q: Question,
   rows: Array<Row>,
@@ -50,11 +37,12 @@ export function matchups(
         (r) =>
           r.key === key && (rule.kind !== "preference" || !rule.model || rule.model === r.model),
       );
-    const pairs = matchPairs(side(rule.arm), side(rule.against), history).map((pair) => {
-      const judges = pairJudges(q, panel, [pair.left.model, pair.right.model]);
-      return { pair, judges };
-    });
-    return { rule, panel, reference, pairs };
+    return {
+      rule,
+      panel,
+      reference,
+      pairs: matchPairs(side(rule.arm), side(rule.against), history),
+    };
   });
 }
 type Completed = Extract<PairRecord, { status: "completed" }>;
@@ -213,14 +201,14 @@ export function qualityEvidence(
   }
   const records = runs.flatMap((r) => r.pairs ?? []).filter((p) => p.status === "completed");
   const groups = matchups(q, rows, catalog, records).map(({ rule, panel, reference, pairs }) => {
-    const selected = pairs.map(({ pair, judges }) =>
-      pairVotes(pair, judges, panel.id, reference, records),
-    );
-    const evidence = pairs.map(({ pair, judges }, i) => {
+    const counted = countedJudges(panel),
+      required = requiredJudges(panel);
+    const selected = pairs.map((pair) => pairVotes(pair, counted, panel.id, reference, records));
+    const evidence = pairs.map((pair, i) => {
       const left = link(pair.left),
         right = link(pair.right);
       const votes = selected[i].map((record) => unblind(record, left));
-      const missing = judges.filter((j) => !votes.some((v) => judgeKey(v.judge) === judgeKey(j)));
+      const missing = required.filter((j) => !votes.some((v) => judgeKey(v.judge) === judgeKey(j)));
       return {
         caseId: pair.left.task.id,
         left,
@@ -229,7 +217,7 @@ export function qualityEvidence(
         rightModel: pair.right.model,
         votes,
         missing,
-        complete: !!votes.length && !missing.length,
+        complete: !missing.length,
       };
     });
     const result = estimate(evidence, q, config.minShare);

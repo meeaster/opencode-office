@@ -645,7 +645,6 @@ if (import.meta.main) {
     officeDir: o.office,
     port: Number(port ?? 8791),
     webDir,
-    diagnostic: "",
   });
   process.stdout.write(`Synthetic builds at ${server.url.href}api/questions/best-builder\n`);
   const stop = () => {

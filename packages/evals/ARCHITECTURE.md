@@ -173,8 +173,9 @@ record preference or a tie, reasons and differences. Failed or invalid requests
 remain inspectable separately from successful votes.
 
 Optional [listwise grading](src/core/listwise.ts) follows three matched pair
-edges back to the same three saved trials. It requires one eligible judge and
-draw on every edge and three distinct setups and models. A separate guarded
+edges back to the same three saved trials. It needs votes from one judge and
+draw on every edge and three distinct setups and models. Only required judges
+are asked. A separate guarded
 `grade --listwise` invocation sends the independently shuffled group to a
 fresh, tool-free session. The judge orders all three labels in tiers and gives
 a reason. Each attempt has a separate versioned record with its own usage
@@ -203,6 +204,8 @@ review votes, prompts and digests don't pass through it.
   A later build of a repetition that already has one gets a round of its own. A build from
   another model joins its round and brings the round back to the judges; earlier scores
   stand until then.
+- **Judges.** The panel's required judges must include a GPT and a Claude judge. Saved
+  sessions from `alsoCount` judges are shown and counted without being asked for.
 - **Order** is computed, not drawn. The GPT and Claude judges get opposite orders, and the
   first build rotates across features and repetitions.
 - **Container.** [The runner](src/adapters/builds.ts) puts the start and every build in one
@@ -262,8 +265,12 @@ and input packets alongside the ID. The rubric and answer key can change indepen
 [Vote selection](src/core/votes.ts) checks the panel's exact judge (model including
 effort, plus agent), answer key, judging prompt, process reference and original
 labeled bundle with its artifact digests. Recorded tool use disqualifies a vote.
-Questions can also exclude same-family judgments. A superseded grade stays on disk;
+A judge's own model family never matters. A superseded grade stays on disk;
 a missing eligible score stays missing. `evidence-check` explains exclusions.
+
+A panel's `judges` are required: planning asks them, and work is complete when each
+has voted. Votes from its `alsoCount` judges are read the same way, but they are never
+planned, priced or missing. [Votes](src/core/votes.ts) owns both lists.
 
 A question applies its criteria and minimum coverage to the selected evidence.
 [Confidence](src/core/confidence.ts) takes the lower of coverage and stability
@@ -271,8 +278,8 @@ under resampling for each criterion, then the lowest across criteria. A stable
 result can still reflect unrepresentative cases or biased judges.
 
 For pairwise quality questions, [the explanation](src/core/quality.ts) uses
-the selected votes, including those on incomplete pairs. Only complete panels
-earn coverage. It reports uncapped case and repetition counts alongside the
+the selected votes, including those on incomplete pairs. Only pairs with every
+required vote earn coverage. It reports uncapped case and repetition counts alongside the
 rule's capped progress. To test the effect of reported false alarms, it clears
 one side's serious flags in one matchup and applies the same matchup and
 best-model rules with coverage fixed.
@@ -284,26 +291,6 @@ comparison uses the same matching function as the planner. Order and shared
 places yield relative positions within the group. Each ranking contributes
 one record for cost and time even when three pair relations refer to it.
 Neither method contributes to the pair tally, coverage or resampling.
-
-### Diagnostic snapshot
-
-The [HTTP adapter](src/adapters/diagnostic.ts) can load a trusted, isolated
-office once at startup. It reads two question definitions, their catalog and
-ordinary run records for the selected experiment. Only the configured
-question detail requests a [diagnostic comparison](src/core/diagnostic.ts).
-It runs after the ordinary question cache lookup, using the same current
-inputs as the report. No diagnostic records enter the cache or run library.
-
-The snapshot's original question must match the live one. Its second
-question can change the ID, title, decision text and body and must switch
-from cross-family to all judges. The comparison checks panels and process
-references, the selected trials, case revisions, grading keys, reviewer
-setups and artifact digests. It uses ordinary ballot eligibility and listwise
-matching on the same judge, agent and draw. Ambiguous votes or an incompatible
-snapshot make the comparison unavailable. A reused vote must match its live
-record, and appears only alongside a ranking excluded from the result.
-The projection shares the ordinary ranking and tie logic and links to the
-live review indexes. It never evaluates the second question's conclusion.
 
 ## Reports and viewer
 

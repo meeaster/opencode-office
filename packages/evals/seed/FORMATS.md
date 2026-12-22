@@ -331,6 +331,10 @@ does not change any question answer or restore votes.
 Checks reconstruct candidate reviews and votes from run records and rules.
 They compare those candidates with current eligibility per question.
 A superseding vote occupies the same review or pair, judge and draw.
+A vote is lost only if it could have counted. When a question starts to accept a
+judge, that judge's earlier votes can already be out of date. If later work saved
+before that point used a newer case, answer key or rubric, those votes are listed
+by reason but not reported as lost. Without such proof they are reported.
 For a selector or roster change, earlier versions apply only to records
 already present at the transition. Reverting a definition restores eligibility
 on the next check. Record reverted rules if the version warning remains.

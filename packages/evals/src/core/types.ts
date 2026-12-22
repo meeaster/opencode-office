@@ -64,7 +64,10 @@ export type Judge = { id: Id; model: string; agent?: string };
 export type Variant = Judge & { axes?: Record<string, Id>; environment: Environment };
 export type Panel = {
   id: Id;
+  /** The judges asked for new votes. Work is complete when each of them has voted. */
   judges: Array<Judge>;
+  /** Judges whose saved votes count too. They are never asked and never missing. */
+  alsoCount?: Array<Judge>;
   processReference?: string;
 };
 export type RunSpec = {

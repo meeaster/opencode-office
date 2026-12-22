@@ -1,7 +1,7 @@
 import type { RunSnapshot } from "./audit.ts";
 import { reviewDigests, ordinaryVotes, historicalCase } from "./questions.ts";
 import { judgeNames } from "./versions.ts";
-import { reportPanels, byJudge, judgeSet, trialVotes, judgeKey } from "./votes.ts";
+import { reportPanels, byJudge, countedJudges, trialVotes, judgeKey } from "./votes.ts";
 import { runCosts, costTable } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
@@ -41,7 +41,7 @@ export function scoredRun(
     throw Error(`No grades for panel ${panel}`);
   }
   const panels = available.map((p) => p.id);
-  const members = judgeSet(available, panels);
+  const members = new Set(countedJudges(...available).map(judgeKey));
   const selected =
     panel === undefined ? grades : grades.filter((g) => members.has(judgeKey(g.judge)));
   const names = judgeNames([{ grades: selected }]);
@@ -84,14 +84,10 @@ export function scoredRun(
       t.outcome.status === "completed" ? [t.outcome.metrics] : [],
     );
     const scoresByPanel = panels.map((id) => {
-      const roster = judgeSet(available, [id]);
+      const selected = available.filter((p) => p.id === id);
+      const roster = new Map(countedJudges(...selected).map((j) => [judgeKey(j), j]));
       const votes = [...keys].flatMap((key) =>
-        byJudge(
-          votesFor(
-            key,
-            available.filter((p) => p.id === id),
-          ),
-        ).flatMap((v) => {
+        byJudge(votesFor(key, selected)).flatMap((v) => {
           const judge = roster.get(v.key);
           return judge ? [{ judge: judge.id, model: judge.model, score: v.score }] : [];
         }),

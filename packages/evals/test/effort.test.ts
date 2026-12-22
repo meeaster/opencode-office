@@ -610,8 +610,8 @@ function pairedSample() {
   const rows = select(q, [r], catalog);
   const groups = matchups(q, rows, catalog);
   const records = groups.flatMap((group) =>
-    group.pairs.map(({ pair, judges }, i) => {
-      const plan = comparisonPlan(pair, judges[0], panel.id, "", 1);
+    group.pairs.map((pair, i) => {
+      const plan = comparisonPlan(pair, panel.judges[0], panel.id, "", 1);
       const side = plan.unblind.A === link(pair.left) ? ("A" as const) : ("B" as const);
       return {
         ...plan,
@@ -856,43 +856,6 @@ test("skill prices, durations and review lengths stay within each model and pair
     },
     { arm: { n: 3, cost: 5, wallMs: 200, characters: 30 }, against: { n: 3, cost: 1 } },
   ]);
-});
-
-test("future pair roster uses the reused reviewer and the planned opposite variant", () => {
-  const variants = ["openai/gpt-first", "local/other", "third/reviewer"].map((model, i) => ({
-    ...spec.variants[i],
-    model,
-    axes: { model: id(i < 2 ? "left" : "right") },
-  }));
-  const question = doc({
-    ...base,
-    judgePolicy: "cross-family",
-    selector: { ...base.selector, variants: variants.map((v) => v.id) },
-    compare: { by: "model" },
-    settle: {
-      minCases: 1,
-      minReps: 1,
-      criteria: [
-        { id: "match", kind: "preference", text: "compare", arm: "left", against: "right" },
-      ],
-    },
-  });
-  const library = {
-    ...catalog,
-    variants,
-    panels: [parsePanel({ id: "p", judges: [{ id: "j", model: "openai/gpt-judge" }] })],
-  };
-  const r = sample();
-  const trials = variants.slice(1).map((v) => ({ ...r.trials[0], variantId: v.id }));
-  const detail = (n: number) =>
-    evaluateQuestion(
-      question,
-      [{ ...r, spec: { ...spec, variants }, grades: [], trials: trials.slice(0, n) }],
-      library,
-    );
-  expect(detail(1).gaps.filter((g) => g.kind === "setup")).toHaveLength(0);
-  expect(detail(1).gaps.find((g) => g.kind === "pairVotes")?.count).toBe(1);
-  expect(detail(2).quality?.groups[0].pairs[0].missing).toHaveLength(1);
 });
 
 test("dev and holdout question and model GETs expose only calibration aggregates", async () => {

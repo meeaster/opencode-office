@@ -1,6 +1,5 @@
 import { withBuildResults } from "../core/build-results.ts";
 import { buildSnapshots } from "./lenses.ts";
-import type { DiagnosticReader } from "./diagnostic.ts";
 import { processReference } from "./paths.ts";
 import { pinCase } from "./workspace.ts";
 import type { Question } from "../core/question-schema.ts";
@@ -140,12 +139,7 @@ export type QuestionCache = Map<
   Id,
   { fingerprint: string; detail: ReturnType<typeof withBuildResults> }
 >;
-export function questionDetails(
-  root: string,
-  target?: Id,
-  cache?: QuestionCache,
-  diagnostic?: DiagnosticReader,
-) {
+export function questionDetails(root: string, target?: Id, cache?: QuestionCache) {
   const selected = questions(root, target);
   if (!selected.length) {
     return [];
@@ -164,11 +158,7 @@ export function questionDetails(
           ? prior.detail
           : withBuildResults(evaluateQuestion(q, runs, catalog), runs, catalog);
       cache?.set(q.id, { fingerprint, detail });
-      return {
-        ...detail,
-        ruleHistory: ruleHistory(root, q.id),
-        diagnostic: target ? diagnostic?.(detail, catalog, runs) : undefined,
-      };
+      return { ...detail, ruleHistory: ruleHistory(root, q.id) };
     }),
   );
 }

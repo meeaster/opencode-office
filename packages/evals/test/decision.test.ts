@@ -6,6 +6,7 @@ import { id, parsePanel, parseSpec } from "../src/core/parse.ts";
 import { matchups } from "../src/core/quality.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { evaluateQuestion, select } from "../src/core/questions.ts";
+import { countedJudges } from "../src/core/votes.ts";
 import { publicQuestion } from "../src/core/web-evidence.ts";
 
 const q = parseQuestion(`---
@@ -31,11 +32,10 @@ settle:
 `);
 const panel = parsePanel({
   id: "p",
-  judges: ["one", "two", "self"].map((name) => ({
-    id: name,
-    model: name === "self" ? "subject/judge" : `peer/${name}`,
-  })),
+  judges: ["one", "two"].map((name) => ({ id: name, model: `peer/${name}` })),
+  alsoCount: [{ id: "self", model: "subject/judge" }],
 });
+const seats = countedJudges(panel);
 const spec = parseSpec({
   questions: [],
   cells: [],
@@ -77,8 +77,8 @@ const run: RunSnapshot = {
 const catalog = { ...spec, panels: [panel] };
 const groups = matchups(q, select(q, [run], catalog), catalog);
 function ballot(group: number, seat: number, choice: string, flagged = false, task = 0) {
-  const { pair } = groups[group].pairs[task];
-  const plan = comparisonPlan(pair, panel.judges[seat], panel.id, "", 1);
+  const pair = groups[group].pairs[task];
+  const plan = comparisonPlan(pair, seats[seat], panel.id, "", 1);
   const left = plan.unblind.A === link(pair.left) ? "A" : "B";
   const right = left === "A" ? "B" : "A";
   const winner = choice === "none" ? choice : choice === pair.left.key ? left : right;
@@ -139,11 +139,10 @@ test("a veto links to the reported difference and replay respects every other ma
   });
 });
 
-test("excluded and stale votes cannot complete a panel, create ties or add flags", () => {
+test("stale votes cannot complete a panel, create ties or add flags", () => {
   const result = report([
     ...rest,
     ballot(1, 0, "a", true),
-    ballot(1, 2, "c", true),
     { ...ballot(1, 1, "none"), promptVersion: "old" },
   ]);
   expect(result.status).toBe("insufficient");
@@ -162,6 +161,46 @@ test("excluded and stale votes cannot complete a panel, create ties or add flags
     shareMet: null,
     tied: false,
   });
+});
+
+test("a saved vote from an extra judge counts, even on its own family, but never fills a required seat", () => {
+  // The question file still says cross-family, and the judge shares every reviewer's family.
+  const waiting = report([ballot(0, 0, "a"), ballot(0, 2, "a", true)]);
+  expect(waiting.quality?.groups[0]).toMatchObject({
+    total: 2,
+    arm: { wins: 2, seriousFalseAlarms: 1 },
+    progress: { completed: 0 },
+    pairs: [{ complete: false, missing: [panel.judges[1]] }, {}],
+  });
+  const full = [ballot(0, 0, "a"), ballot(0, 1, "a")];
+  const [without, withExtra] = [full, [...full, ballot(0, 2, "b")]].map(
+    (votes) => report(votes).quality?.groups[0],
+  );
+  expect(without).toMatchObject({ total: 2, progress: { completed: 1 } });
+  expect(withExtra).toMatchObject({
+    total: 3,
+    against: { wins: 1 },
+    winner: null,
+    progress: { completed: 1 },
+  });
+  // Without the setting the same judge is required, as every judge on a panel was before.
+  const plain = { ...catalog, panels: [parsePanel({ id: "p", judges: seats })] };
+  const all = evaluateQuestion(q, [{ ...run, pairs: full }], plain);
+  expect(all.quality?.groups[0].pairs[0].missing).toEqual([seats[2]]);
+  // Two required judges on the two other matchups, and nothing for the extra one.
+  const asked = evaluateQuestion(q, [{ ...run, pairs: full }], catalog);
+  expect(asked.gaps.map((g) => [g.kind, g.count])).toEqual([
+    ["pairVotes", 2],
+    ["pairVotes", 2],
+  ]);
+});
+
+test("a panel names each judge once, as asked or as only counted", () => {
+  const judge = { id: "one", model: "peer/one" };
+  for (const alsoCount of [[judge], [{ ...judge, id: "other" }], [{ ...judge, model: "peer/x" }]]) {
+    expect(() => parsePanel({ id: "p", judges: [judge], alsoCount })).toThrow("only counted");
+  }
+  expect(() => parsePanel({ id: "p", judges: [], alsoCount: [judge] })).toThrow("Empty");
 });
 
 test("extra cases remain visible but cannot fill the missing repetition", () => {

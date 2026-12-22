@@ -205,17 +205,17 @@ export function buildEntries(
 /** The judges a build question asks. Both families are always there, whichever models built. */
 export function lensPanel(q: Question, catalog: Pick<Catalog, "panels">) {
   const panel = catalog.panels.find((p) => p.id === q.selector.panel);
-  const judges = judgeSeats(panel?.judges ?? []);
+  const required = judgeSeats(panel?.judges ?? []);
   const problem = !q.settle.profile
     ? "Build questions need `settle: {profile: true}` instead of criteria."
     : !panel
       ? "Build questions need one panel."
       : panel.processReference
         ? "A build panel can't use a review process reference."
-        : ["openai", "anthropic"].some((f) => !judges.some((j) => family(j.model) === f))
+        : ["openai", "anthropic"].some((f) => !required.some((j) => family(j.model) === f))
           ? "The panel needs a GPT judge and a Claude judge."
           : null;
-  return { panel, judges, problem };
+  return { panel, required, judges: [...required, ...(panel?.alsoCount ?? [])], problem };
 }
 
 type Attempt = { status: string; createdAt: number; session: string };
@@ -239,7 +239,7 @@ export function lensReviews(
   const entries = buildEntries(q, runs, catalog);
   const history = runs.flatMap((r) => r.lensSessions ?? []);
   const sessions = history.filter((s): s is LensSession => s.status !== "corrupt");
-  const { panel, judges, problem } = lensPanel(q, catalog);
+  const { panel, required, judges, problem } = lensPanel(q, catalog);
   const rounds = lensRounds(entries.filter((e) => e.outcome === "passed" && !e.older));
   const caseIds = catalog.cases
     .filter((c) => includesCase(q, c))
@@ -259,9 +259,10 @@ export function lensReviews(
                 !usable.some((s) => asksLens(s, l) && round.builds.every((b) => speaksFor(s, b))),
             );
             const turn = caseIds.indexOf(round.task.id) + round.builds[0].trial.rep;
-            const plan = missing.length
-              ? lensPlan(round, judge, panel.id, missing, seat, turn)
-              : null;
+            const plan =
+              missing.length && seat < required.length
+                ? lensPlan(round, judge, panel.id, missing, seat, turn)
+                : null;
             const key = plan && lensKey(plan);
             const failed = own.filter(
               (s) =>
@@ -279,6 +280,7 @@ export function lensReviews(
     rounds,
     seats,
     panel,
+    required,
     judges,
     lenses,
     problem,
@@ -435,7 +437,7 @@ export function buildResults(
   lenses?: ReadonlyArray<Lens>,
 ) {
   const found = lensReviews(q, runs, catalog, lenses);
-  const { entries, judges, seats } = found;
+  const { entries, required, judges, seats } = found;
   const current = entries.filter((e) => !e.older);
   const keys = [
     ...new Set([
@@ -484,7 +486,7 @@ export function buildResults(
     const own = current.filter((e) => e.key === key);
     const older = entries.filter((e) => e.older && e.key === key);
     const cost = money(own.map((e) => e.saved?.build.metrics ?? e.trial.outcome.metrics));
-    const judged = own.filter((e) => judges.length && judges.every((j) => said(e, j).length));
+    const judged = own.filter((e) => required.length && required.every((j) => said(e, j).length));
     const covered = [...Map.groupBy(judged, (e) => e.task.id).values()];
     const problems = own.flatMap((e) => reviews.get(e) ?? []).flatMap((r) => r.problems);
     const count = (status: ProofStatus) => problems.filter((p) => p.status === status).length;

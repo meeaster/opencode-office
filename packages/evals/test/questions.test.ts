@@ -911,8 +911,11 @@ test("changeKind selects matching clean controls for alarm rates and preserves e
   expect(() => parseCase({ id: "x", prompt: "p", changeKind: "other" })).toThrow();
 });
 
-test("cross-family excludes self grades from score and findings, keeps costs and accepts listed panels", () => {
-  const q = parseQuestion(documentFor([compare], { judgePolicy: "cross-family" }));
+test("every panel judge counts whatever its family; an old judgePolicy changes nothing", () => {
+  const q = parseQuestion(documentFor([compare]));
+  for (const judgePolicy of ["cross-family", "all"]) {
+    expect(parseQuestion(documentFor([compare], { judgePolicy }))).toEqual(q);
+  }
   const r = run();
   const neutral = r.grades.map((g) => ({
     ...g,
@@ -937,22 +940,7 @@ test("cross-family excludes self grades from score and findings, keeps costs and
     }));
   const data = { ...r, spec: specClaude, grades: [...neutral, ...self] };
   const panels = [{ id: id("p"), judges: [self[0].judge, neutral[0].judge] }];
-  const d = evaluateQuestion(q, [data], { ...catalog, panels });
-  expect(d.judgePolicy).toBe("cross-family");
-  expect(d.arms[0]).toMatchObject({
-    eligibleVotes: 2,
-    score: 8,
-    defectRecall: 0.5,
-    falseAlarmsPerClean: 2,
-    judgeCostPerTrial: 0.04,
-  });
-  expect(d.gaps).toEqual([]);
-  expect(d.status).toBe("met");
-  const all = evaluateQuestion(parseQuestion(documentFor([compare])), [data], {
-    ...catalog,
-    panels,
-  });
-  expect(all.judgePolicy).toBe("all");
+  const all = evaluateQuestion(q, [data], { ...catalog, panels });
   expect(all.arms[0]).toMatchObject({
     eligibleVotes: 4,
     score: 4.5,
@@ -973,11 +961,10 @@ test("cross-family excludes self grades from score and findings, keeps costs and
         defects: score.defects?.map((d) => ({ ...d, found: false })) ?? [],
       })),
     }));
-  const averaged = evaluateQuestion(
-    parseQuestion(documentFor([compare])),
-    [{ ...data, grades: [...data.grades, ...repeats] }],
-    { ...catalog, panels },
-  );
+  const averaged = evaluateQuestion(q, [{ ...data, grades: [...data.grades, ...repeats] }], {
+    ...catalog,
+    panels,
+  });
   expect(averaged.arms[0]).toMatchObject({
     eligibleVotes: 4,
     score: 3.5,
@@ -987,7 +974,6 @@ test("cross-family excludes self grades from score and findings, keeps costs and
   const other = { ...neutral[0], panel: id("extra") };
   const multi = parseQuestion(
     documentFor([compare], {
-      judgePolicy: "cross-family",
       selector: { eval: "demo", cases: "all", variants: ["a", "b"], panel: ["p", "extra"] },
     }),
   );
@@ -996,37 +982,28 @@ test("cross-family excludes self grades from score and findings, keeps costs and
       ...catalog,
       panels: [...panels, { id: id("extra"), judges: [other.judge] }],
     }).arms[0].eligibleVotes,
-  ).toBe(2);
-  expect(() => parseQuestion(documentFor([compare], { judgePolicy: "self" }))).toThrow();
+  ).toBe(4);
 });
-test("a missing neutral judge blocks verdicts and paired coverage, including with only same-family judges configured", () => {
-  const q = parseQuestion(documentFor([compare], { judgePolicy: "cross-family" }));
+test("an extra judge's saved scores count without being required or standing in for a required judge", () => {
+  const q = parseQuestion(documentFor([compare]));
   const r = run();
-  const d = evaluateQuestion(q, [r], {
-    ...catalog,
-    panels: [{ id: id("p"), judges: [r.grades[0].judge] }],
-  });
-  expect(d.arms[0]).toMatchObject({
-    eligibleVotes: 0,
-    score: null,
-    defectRecall: null,
-    falseAlarmsPerClean: null,
-  });
-  expect(d.status).toBe("insufficient");
-  expect(d.gaps.some((g) => g.text.includes("needs a neutral judge"))).toBe(true);
-  expect(d.criteria[0].confidence.coverage).toBe(0);
-  expect(d.leaning).toBeNull();
-  const neutral = { ...r.grades[0], judge: { id: id("peer"), model: "other/judge" } };
-  const partial = evaluateQuestion(q, [{ ...r, grades: [...r.grades, neutral] }], {
-    ...catalog,
-    panels: [{ id: id("p"), judges: [neutral.judge] }],
-  });
-  expect(partial.criteria[0]).toMatchObject({
-    result: "insufficient",
-    leaning: "toward_met",
-    confidence: { coverage: 50 },
-  });
-  expect(partial.arms[0].eligibleVotes).toBe(1);
+  const [{ judge }] = r.grades;
+  const extra = { id: id("extra"), model: "other/judge" };
+  const saved = r.grades.slice(0, 1).map((g) => ({ ...g, judge: extra }));
+  const evaluate = (grades: typeof r.grades, alsoCount?: Array<typeof extra>) =>
+    evaluateQuestion(q, [{ ...r, grades }], {
+      ...catalog,
+      panels: [{ id: id("p"), judges: [judge], alsoCount }],
+    });
+  const complete = evaluate([...r.grades, ...saved], [extra]);
+  expect(complete).toMatchObject({ status: "met", gaps: [], criteria: [{ result: "met" }] });
+  expect(complete.arms[0].eligibleVotes).toBe(3);
+  expect(complete.byJudge?.map((j) => j.grades.length)).toEqual([4, 2]);
+  expect(evaluate([...r.grades, ...saved]).arms[0].eligibleVotes).toBe(2);
+  const only = evaluate(saved, [extra]);
+  expect(only.arms[0]).toMatchObject({ eligibleVotes: 1, score: 8 });
+  expect(only).toMatchObject({ status: "insufficient", gapCounts: { judgeVotes: 4 } });
+  expect(only.criteria[0].result).toBe("insufficient");
 });
 
 test("routine review quality survives partial and expensive pricing", () => {

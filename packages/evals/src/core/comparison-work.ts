@@ -2,13 +2,12 @@ import { caseOrder } from "./identity.ts";
 import type { RunSnapshot } from "./audit.ts";
 import { judgePrices, reviewerPrices } from "./effort-pricing.ts";
 import { link } from "./pairs.ts";
-import { pairJudges } from "./quality.ts";
 import type { qualityEvidence } from "./quality.ts";
 import type { Question } from "./question-schema.ts";
-import { axis, eligibleJudge, matches } from "./questions.ts";
+import { axis, matches } from "./questions.ts";
 import type { Catalog, Row } from "./questions.ts";
 import type { Id, Judge } from "./types.ts";
-import { judgeKey } from "./votes.ts";
+import { judgeKey, requiredJudges } from "./votes.ts";
 
 type Groups = NonNullable<ReturnType<typeof qualityEvidence>>["groups"];
 type Prices = Array<number | undefined>;
@@ -82,12 +81,9 @@ export function comparisonWork(
     let blocked = false;
     let need = 0,
       future = 0;
-    function ordinary(key: string, model: string, row?: Row) {
+    function ordinary(key: string, row?: Row) {
       for (const j of slots) {
-        if (
-          eligibleJudge(q, model, j.model) &&
-          !row?.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j))
-        ) {
+        if (!row?.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j))) {
           optional.set(JSON.stringify([key, judgeKey(j)]), grade(j.model, 1)?.usd);
         }
       }
@@ -102,11 +98,8 @@ export function comparisonWork(
         for (const key of [pair.left, pair.right]) {
           const row = rows.find((r) => link(r) === key);
           if (row) {
-            ordinary(key, row.model, row);
+            ordinary(key, row);
           }
-        }
-        if (!pair.complete && !pair.missing.length) {
-          blocked = true;
         }
       }
       for (let rep = c?.pairs.length ?? 0; rep < minReps; rep++) {
@@ -115,20 +108,16 @@ export function comparisonWork(
           variant,
           row: c?.singles[side][rep - c.pairs.length],
         }));
-        const models = sides.flatMap(({ variant, row }) =>
-          row ? [row.model] : variant ? [variant.model] : [],
-        );
-        const judges = pairJudges(q, panel, models);
-        if (!judges.length || models.length !== 2) {
+        if (sides.some(({ variant, row }) => !row && !variant)) {
           blocked = true;
         } else {
-          for (const j of judges) {
+          for (const j of requiredJudges(panel)) {
             votes.push(grade(j.model, 2, true)?.usd);
           }
         }
         for (const [side, { variant: v, row }] of sides.entries()) {
           if (row) {
-            ordinary(link(row), row.model, row);
+            ordinary(link(row), row);
             continue;
           }
           need++;
@@ -139,7 +128,7 @@ export function comparisonWork(
           purchased.add(key);
           reviews.push(v && review(v, task)?.usd);
           if (v) {
-            ordinary(key, v.model);
+            ordinary(key);
           }
         }
       }
@@ -147,7 +136,7 @@ export function comparisonWork(
     missingReviews.set(g.id, need);
     if (blocked) {
       gaps.push({
-        ...estimate("setup", `${g.id}: need both arms and an eligible pair judge.`, []),
+        ...estimate("setup", `${g.id}: need both arms.`, []),
         estUsd: null,
       });
     }

@@ -53,7 +53,7 @@ function projectRanking(record: Ranking, positions: Map<string, Position>) {
   };
 }
 
-export function rankingProjection(groups: Groups) {
+function rankingProjection(groups: Groups) {
   const positions = new Map<string, Position>();
   groups.forEach((g, group) =>
     g.pairs.forEach((p, pair) => {

@@ -62,7 +62,8 @@ specific saved work under a particular grading method.
   findings or a clean case. A supported extra finding can be valid even if
   the key omits it.
 - A **rubric** tells a judge how to assess an output. A **panel** selects the
-  judges. A **draw** is one judgment opportunity for a judge. Repeated draws
+  judges: those **required** to vote and, optionally, others whose saved votes
+  also count. A **draw** is one judgment opportunity for a judge. Repeated draws
   on the same review leave the number of independent cases unchanged.
 - A **score** assesses a review against a rubric. One blinded request can
   grade several outputs. A **pair vote** expresses a preference between two
@@ -128,7 +129,7 @@ groups related questions; sharing an area does not pool their evidence.
 
 | Part of a question | What it decides |
 | --- | --- |
-| Selection and eligibility | Which work matches, which judges count, and whether the records still match the applicable inputs and grading rules. |
+| Selection and eligibility | Which work matches, which judges count and which are required, and whether the records still match the applicable inputs and grading rules. |
 | Comparison | Which observations belong together. Each side or group is an **arm**, such as high effort for a particular model. |
 | Measure | How to summarize observations, such as the share of eligible votes for one reviewer. |
 | Decision rule | Which measures decide the answer, what coverage is sufficient and which findings can block a win. |
@@ -139,7 +140,8 @@ now. The same evidence and rule reproduce it without asking another judge.
 **Eligible** means a record can count for this question. **Sufficient** means
 the combined evidence meets the question's requirements. A question can have
 eligible grades and still say **Too early**. A missing vote is neither a tie
-nor a loss. A provisional lean is distinct from a settled answer.
+nor a loss. A vote is missing only when a required judge hasn't given it.
+A provisional lean is distinct from a settled answer.
 
 For the best-model question, a reviewer must meet the rule against every rival.
 A strong showing against one rival can coexist with a tie against another.
@@ -147,11 +149,12 @@ A judge's report of a meaningful or critical false alarm can block a win in
 that matchup even when the vote share clears the threshold. The explanation
 identifies unmet conditions and points back to the work.
 
-Supporting assessments help investigate a decision. A **diagnostic assessment**
-records an additional judgment of the same saved work. The judge can share
-a model family with a reviewer. The question's rule determines which votes
-count. Showing an excluded judgment leaves that rule unchanged. Comparing
-a ranking with an existing vote adds no new vote or independent case.
+Judges vote on every reviewer's work, including work from their own **model
+family**, and those votes count like any other. Audits compare how each judge
+scores its own family with others, so a bias can be seen and weighed.
+
+Supporting assessments help investigate a decision. Comparing a ranking with
+an existing vote adds no new vote or independent case.
 
 Agreement on the same reviews adds no independent cases. A judge can be
 consistent and still be wrong. An audit examines the reliability of these answers. Reference checks use

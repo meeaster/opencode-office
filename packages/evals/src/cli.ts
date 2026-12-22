@@ -5,7 +5,7 @@ import { loadReferences, referenceRequests, referenceSplit } from "./adapters/re
 import { reservation } from "./core/reservations.ts";
 import { referenceReport } from "./adapters/reference-report.ts";
 import { atomic, privateHolds } from "./adapters/store.ts";
-import { exclusion } from "./core/votes.ts";
+import { exclusion, requiredJudges } from "./core/votes.ts";
 import { claimReferencePass, checkPlan, claimPlan, PlanMismatch } from "./adapters/approval.ts";
 import { caseRevision, sha256 } from "./core/identity.ts";
 import { promptVersion } from "./core/blind.ts";
@@ -1511,7 +1511,8 @@ async function main() {
         }
         const groups = matchups(q, select(q, history, catalog), catalog, records);
         for (const { rule, panel: value, reference, pairs } of groups) {
-          for (const { pair, judges: members } of pairs) {
+          const members = requiredJudges(value);
+          for (const pair of pairs) {
             const { left, right } = pair;
             if (
               !work.task(left.task.id) ||

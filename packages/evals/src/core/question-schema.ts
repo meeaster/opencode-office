@@ -181,6 +181,7 @@ export function parseQuestion(raw: string) {
     throw new InputError("Expected question front matter");
   }
   return yaml(parts[1], (value) => {
+    // Older files can still carry a `judgePolicy`. It has no effect: every judge's vote counts.
     const q = object(
       value,
       "id title area purpose decision selector compare measures settle budget judgePolicy references referenceStatus quality ruleVersion",
@@ -251,12 +252,8 @@ export function parseQuestion(raw: string) {
       throw new InputError("Judge comparisons require judge_effort criteria and references");
     }
     if (judge) {
-      if (
-        q.purpose !== "calibrate" ||
-        typeof panel !== "string" ||
-        (q.judgePolicy ?? "all") !== "all"
-      ) {
-        throw new InputError("Judge calibration requires one panel and all judges");
+      if (q.purpose !== "calibrate" || typeof panel !== "string") {
+        throw new InputError("Judge calibration requires one panel");
       }
       unique(
         criteria.flatMap((v) => (v.kind === "judge_effort" ? [v.arm, v.against] : [])),
@@ -280,10 +277,6 @@ export function parseQuestion(raw: string) {
           ? positive(q.ruleVersion, "rule version")
           : null,
       id: id(q.id),
-      judgePolicy: choice(q.judgePolicy === undefined ? "all" : q.judgePolicy, [
-        "all",
-        "cross-family",
-      ]),
       title: text(q.title, "title"),
       area: id(q.area),
       purpose: choice(q.purpose, ["choose", "guard", "calibrate", "learn"]),

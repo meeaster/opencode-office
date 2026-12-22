@@ -35,5 +35,5 @@ description: Pre-register evaluation questions, compare models, efforts, skills 
    --format json`. Compare check results, repetition spread, wall time and
    reported versus estimated costs. Flag failures, timeouts, gaps and ties.
    For grading, check answer key and prompt versions, process reference,
-   seed and unblinding; flag identity clues, self-grading and disagreement.
+   seed and unblinding; flag identity clues and disagreement.
    Report what ran and what it cost. Promote snapshots only on request.

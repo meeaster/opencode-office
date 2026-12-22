@@ -244,7 +244,7 @@ export function comparisonPlan(
     unblind: mapping,
   };
 }
-export function eligiblePairVotes(
+function eligiblePairVotes(
   pair: Pair,
   judges: ReadonlyArray<Judge>,
   panel: GradePlan["panel"],

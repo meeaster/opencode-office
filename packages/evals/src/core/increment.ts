@@ -12,7 +12,6 @@ import type { Estimate } from "./effort-pricing.ts";
 import { judgePrices, reviewerPrices } from "./effort-pricing.ts";
 import type { Pricing } from "./metrics.ts";
 import {
-  eligibleJudge,
   evaluateQuestion,
   includesCase,
   matches,
@@ -288,10 +287,7 @@ function opportunities(input: EvalInput, work: Planner) {
     );
     const panels = [q.selector.panel].flat();
     const judges = panels.flatMap((key) => catalog.panels.find((p) => p.id === key)?.judges ?? []);
-    if (
-      !judges.length ||
-      variants.some((v) => !judges.some((j) => eligibleJudge(q, v.model, j.model)))
-    ) {
+    if (!judges.length) {
       return [];
     }
     const wantsFindings =
@@ -316,14 +312,12 @@ function opportunities(input: EvalInput, work: Planner) {
       : rows.filter((r) =>
           panels.every((key) => {
             const panel = catalog.panels.find((p) => p.id === key);
-            return panel?.judges.every(
-              (j) =>
-                !eligibleJudge(q, r.model, j.model) ||
-                r.votes.some(
-                  (v) =>
-                    judgeKey(v.grade.judge) === judgeKey(j) &&
-                    (!wantsFindings || recorded(r, v.score)),
-                ),
+            return panel?.judges.every((j) =>
+              r.votes.some(
+                (v) =>
+                  judgeKey(v.grade.judge) === judgeKey(j) &&
+                  (!wantsFindings || recorded(r, v.score)),
+              ),
             );
           }),
         );
@@ -351,9 +345,8 @@ function opportunities(input: EvalInput, work: Planner) {
     ) {
       return [];
     }
-    const required = judges.filter((j) => variants.some((v) => eligibleJudge(q, v.model, j.model)));
-    if (required.some((j) => !work.judge(j))) {
-      if (work.filters.judges && required.some((j) => !work.filters.judges?.includes(j.model))) {
+    if (judges.some((j) => !work.judge(j))) {
+      if (work.filters.judges && judges.some((j) => !work.filters.judges?.includes(j.model))) {
         work.stops.add("Missing required judge for " + q.id);
       }
       return [];

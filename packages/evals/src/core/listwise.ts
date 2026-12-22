@@ -20,8 +20,8 @@ import {
   quotaTime,
   text,
 } from "./parse.ts";
-import { matchups, pairJudges } from "./quality.ts";
-import { judgeKey } from "./votes.ts";
+import { matchups } from "./quality.ts";
+import { countedJudges, judgeKey, requiredJudges } from "./votes.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Catalog, Row } from "./questions.ts";
 import type { Question } from "./question-schema.ts";
@@ -182,7 +182,8 @@ function packet(
   const { bundle, unblind } = buildBlindBundles(reviews, c.rubric, reference, plan.seed, c.expect);
   if (
     version(c, revision) !== plan.promptVersion ||
-    rankingSeed(revision.method, Object.values(plan.unblind), plan.judge, plan.draw) !== plan.seed ||
+    rankingSeed(revision.method, Object.values(plan.unblind), plan.judge, plan.draw) !==
+      plan.seed ||
     answerKeyVersion(c.expect) !== plan.answerKeyVersion ||
     sha256(reference) !== plan.processRef ||
     digest(unblind) !== digest(plan.unblind) ||
@@ -270,8 +271,8 @@ export function listwiseMatches(
   }
   const { panel, reference } = groups[0];
   const edgesByGroup = groups.map(({ pairs }) =>
-    pairs.map(({ pair, judges }) => {
-      const votes = pairVotes(pair, judges, panel.id, reference, records);
+    pairs.map((pair) => {
+      const votes = pairVotes(pair, countedJudges(panel), panel.id, reference, records);
       for (const vote of votes) {
         const score = (row: Row) =>
           row.votes.find(
@@ -316,11 +317,6 @@ export function listwiseMatches(
     ) {
       continue;
     }
-    const judges = pairJudges(
-      q,
-      panel,
-      reviews.map((r) => r.model),
-    );
     const current = reviews.every(
       (r) =>
         r.trial.reviewDigest && catalog.cases.some((c) => caseRevision(c) === caseRevision(r.task)),
@@ -334,18 +330,17 @@ export function listwiseMatches(
           matches.set(vote.voteId, { ...matches.get(vote.voteId), ...state });
         }
       };
-      const [vote] = votes;
-      const judge = judges.find((j) => judgeKey(j) === judgeKey(vote.judge));
-      if (!judge || !current || votes.length !== 3) {
-        mark({ status: !judge ? "ineligible" : current ? "incomplete" : "stale" });
+      const [{ judge, draw }] = votes;
+      if (!current || votes.length !== 3) {
+        mark({ status: current ? "incomplete" : "stale" });
         continue;
       }
-      const plan = rankingPlan(reviews, panel, reference, judge, vote.draw);
+      const plan = rankingPlan(reviews, panel, reference, judge, draw);
       const same = history.filter(
         (r): r is ListwiseRecord =>
           r.status !== "corrupt" &&
           judgeKey(r.judge) === judgeKey(judge) &&
-          r.draw === vote.draw &&
+          r.draw === draw &&
           digest(Object.values(r.unblind).sort()) === digest(Object.values(plan.unblind).sort()),
       );
       const exact = same
@@ -366,6 +361,9 @@ export function listwiseMatches(
             ? "ineligible"
             : (last ?? (damaged ? "corrupt" : same.length ? "stale" : "missing")),
       });
+      if (!requiredJudges(panel).some((j) => judgeKey(j) === judgeKey(judge))) {
+        continue;
+      }
       // Bind approval to every contributing setup and ballot. The ranking itself can
       // still be reused by a different question selecting the exact same reviews.
       const setups = reviews.map((r) =>

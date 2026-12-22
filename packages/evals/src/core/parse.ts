@@ -377,14 +377,24 @@ export function parseVariant(x: unknown): Variant {
   };
 }
 export function parsePanel(x: unknown): Panel {
-  const p = object(x, "id judges processReference");
+  const p = object(x, "id judges alsoCount processReference");
   const judges = named(p.judges, (v) => parseJudge(v));
   if (!judges.length) {
     fail("Empty judge panel");
   }
+  const alsoCount =
+    p.alsoCount === undefined ? undefined : named(p.alsoCount, (v) => parseJudge(v));
+  if (
+    alsoCount?.some((a) =>
+      judges.some((j) => j.id === a.id || (j.model === a.model && j.agent === a.agent)),
+    )
+  ) {
+    fail("A judge is either asked or only counted");
+  }
   return {
     id: id(p.id),
     judges,
+    alsoCount,
     processReference: p.processReference === undefined ? undefined : path(p.processReference),
   };
 }

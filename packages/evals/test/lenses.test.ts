@@ -12,7 +12,7 @@ import type { Shows } from "../src/core/lens-reply.ts";
 import { lensOrder } from "../src/core/lens-sessions.ts";
 import { lenses } from "../src/core/lenses.ts";
 import { pairVersion } from "../src/core/pairs.ts";
-import { parseCase } from "../src/core/parse.ts";
+import { id, parseCase, parsePanel } from "../src/core/parse.ts";
 import { maskIdentity, parsePatch } from "../src/core/patch.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { evaluateQuestion } from "../src/core/questions.ts";
@@ -281,6 +281,34 @@ test("judges get the request, the lenses and the builds in opposite orders, and 
     { picked: 1, sessions: 1 },
   ]);
   expect(o.plan().requests).toEqual([]);
+});
+
+test("an extra judge's saved reviews count, but no session is asked of it", async () => {
+  using o = lensOffice();
+  const file = join(o.root, "panels/pair.yaml");
+  const pair = parsePanel(JSON.parse(readFileSync(file, "utf8")));
+  const extra = { id: id("glm"), model: "opencode-go/glm-5.4#high" };
+  const panel = (value: Partial<typeof pair>) =>
+    writeFileSync(file, JSON.stringify({ ...pair, ...value }));
+  panel({ judges: [...pair.judges, extra] });
+  pairOf(o);
+  await o.judge(content);
+  panel({ alsoCount: [extra] });
+  expect(model(o, "opus").lenses[0].judges.map((j) => `${j.judge} ${j.mean}`)).toEqual([
+    "astra 3",
+    "opus 3",
+    "glm 3",
+  ]);
+  pairOf(o, 2);
+  const { sessions } = await o.judge(content);
+  expect(sessions.map((s) => s.model).sort()).toEqual([
+    "claude-agent/opus#medium",
+    "openai/gpt-6.3-astra#medium",
+  ]);
+  // Two fully judged builds, although the extra judge saw only one of them.
+  expect(model(o, "opus").early).toBe(false);
+  panel({ judges: pair.judges.slice(0, 1), alsoCount: pair.judges.slice(1) });
+  expect(results(o).builds.problem).toContain("a GPT judge and a Claude judge");
 });
 
 test("the first build shown rotates across features, rounds and judges", () => {

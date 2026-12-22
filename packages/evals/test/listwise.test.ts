@@ -100,7 +100,6 @@ purpose: choose
 decision: Choose a reviewer
 selector: {eval: demo, cases: all, variants: [a,b,c], panel: peers}
 compare: {by: model}
-judgePolicy: cross-family
 ruleVersion: 2
 quality: {panel: peers, minShare: 0.7}
 measures: [score]
@@ -422,22 +421,28 @@ test("join current edges and scores by exact review, judge and draw", () => {
   expect(match().pending).toHaveLength(0);
   expect(listwiseMatches(q, rows.slice(0, 2), catalog, runs).pending).toHaveLength(0);
 });
-test("a third reviewer from the judge's family or a different repetition cannot complete the triangle", () => {
+test("a judge ranks its own family's reviews; an extra judge is never asked to", () => {
+  using f = fixture();
+  const { q, catalog } = f;
+  const runs = f.load();
+  runs[2].spec.variants[0].model = "peer/c#low";
+  const match = (panels = catalog.panels) => {
+    const now = { ...catalog, panels };
+    return listwiseMatches(q, select(q, runs, now), now, runs);
+  };
+  expect(match().matches.get("edge-0")?.status).toBe("missing");
+  expect(match().pending).toHaveLength(1);
+  const [panel] = catalog.panels;
+  const other = { id: id("asked"), model: "peer/asked#high" };
+  const extra = match([{ ...panel, judges: [other], alsoCount: panel.judges }]);
+  expect(extra.matches.size).toBe(3);
+  expect(extra.pending).toHaveLength(0);
+});
+test("a different repetition cannot complete the triangle", () => {
   using f = fixture();
   const { q, catalog, rows } = f;
   const runs = f.load();
-  const model = runs[2].spec.variants[0].model;
-  runs[2].spec.variants[0].model = "peer/c#low";
   const match = () => listwiseMatches(q, select(q, runs, catalog), catalog, runs);
-  expect(match().matches.get("edge-0")?.status).toBe("ineligible");
-  expect(evaluateQuestion(q, runs, catalog).assessments?.listwise).toEqual({
-    matched: 0,
-    agreed: 0,
-    ties: 0,
-    unavailable: { ineligible: 1 },
-  });
-  expect(match().pending).toHaveLength(0);
-  runs[2].spec.variants[0].model = model;
   const other = { ...rows[2], trial: { ...rows[2].trial, rep: 2 } };
   runs[2].trials.push(other.trial);
   const edge = runs[1].pairs[0];
