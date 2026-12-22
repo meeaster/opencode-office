@@ -275,7 +275,7 @@ test("invisible-only reasons fail grading and retain the cost", () => {
     {
       status: "invalid",
       metrics: { reportedCost: 0.01 },
-      answered: { answered: [{ model: "fixture-answer" }] },
+      answered: { answered: [{ model: "j" }] },
     },
   ]);
 });
@@ -364,6 +364,36 @@ test("a new checksum cannot validate blank reasons, corrupt usage or a different
   }
 });
 
+test("a ranking by another model is kept but no longer answers", () => {
+  using f = fixture();
+  expect(f.run(f.preview().plan).exitCode).toBe(0);
+  const dir = join(f.root, "runs/saved-a/listwise");
+  const [file] = readdirSync(dir);
+  const saved = JSON.parse(readFileSync(join(dir, file), "utf8"));
+  const status = (answered: unknown) => {
+    rmSync(dir, { recursive: true });
+    const data = JSON.stringify({ ...saved, answered });
+    mkdirSync(dir);
+    writeFileSync(join(dir, file.split("-")[0] + "-" + sha256(data) + ".json"), data);
+    const runs = f.load();
+    return listwiseMatches(f.q, select(f.q, runs, f.catalog), f.catalog, runs).matches.get("edge-0")
+      ?.status;
+  };
+  const answered = (state: string) => ({
+    requested: "p/m",
+    answered: [{ model: "other", responses: 1 }],
+    auxiliary: null,
+    status: state,
+    source: "provider-response",
+  });
+  expect(["match", "unknown", "mismatch", "mixed"].map((s) => status(answered(s)))).toEqual([
+    "completed",
+    "completed",
+    "ineligible",
+    "ineligible",
+  ]);
+  expect(status(undefined)).toBe("completed");
+});
 test("malformed price history fails closed before issuing a preview", () => {
   using f = fixture();
   const dir = join(f.root, "runs/saved-b/grades");

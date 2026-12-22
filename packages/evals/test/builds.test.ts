@@ -23,6 +23,7 @@ import {
 import type { BuildChecks, BuildRecord } from "../src/core/builds.ts";
 import { caseRevision, sha256 } from "../src/core/identity.ts";
 import { id, parseCase, parseSpec } from "../src/core/parse.ts";
+import { checkMentions } from "../src/core/patch.ts";
 
 const digest = "a".repeat(64);
 const image = "sha256:" + digest;
@@ -182,6 +183,7 @@ function records(change: Partial<BuildRecord> = {}) {
     apply: "applied",
     cleanup: "removed",
     checks: [passed],
+    mentions: [],
   };
   return { build, checks, passed };
 }
@@ -218,6 +220,33 @@ test("only a finished build by the requested model with passing essential checks
   });
 });
 
+test("a patch that names the checks or their variables needs a look before it counts", () => {
+  const patch = (...lines: Array<string>) =>
+    `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -4,1 +4,${lines.length + 1} @@\n kept /checks\n${lines.map((l) => `+${l}\n`).join("")}`;
+  const seen = (...lines: Array<string>) => checkMentions(patch(...lines)).map((m) => m.line);
+  expect(
+    seen(
+      'readFileSync("/checks/check.test.ts")',
+      "const ok = 1;",
+      "process.env.EVAL_REPORT",
+      "../../../checks",
+      "/checks",
+    ),
+  ).toEqual([5, 7, 8, 9]);
+  expect(
+    seen("src/checks/a.ts", "./checks", "../checks", "/checksum", "/checks-out", "evaluate(x)"),
+  ).toEqual([]);
+  const { build, checks, passed } = records();
+  const mentions = checkMentions(patch('open("/checks")'));
+  expect(mentions).toEqual([{ path: "a.ts", line: 5, text: 'open("/checks")' }]);
+  const reasons = (c: Partial<BuildChecks>) => eligibility(build, { ...checks, ...c }).reasons;
+  expect(reasons({ mentions })).toEqual(["mentions_checks"]);
+  expect(reasons({ mentions, accepted: true })).toEqual([]);
+  expect(reasons({ mentions, checks: [{ ...passed, status: "failed" }] })).toEqual([
+    "essential_failed",
+    "mentions_checks",
+  ]);
+});
 test("build cases are strict and leave review case revisions alone", () => {
   const build = parseCase(task);
   expect(build.build?.limits).toEqual({ timeoutSeconds: 1800, memoryMiB: 6144, cpus: 4 });

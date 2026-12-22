@@ -1,4 +1,5 @@
 import { family } from "./audit.ts";
+import { wrongModel } from "./builds.ts";
 import { digest, link } from "./pairs.ts";
 import {
   fingerprint,
@@ -426,6 +427,10 @@ export type CompletedSession = Extract<LensSession, { status: "completed" }>;
 export type SavedSession = LensSession | { status: "corrupt" };
 
 export const currentLenses = lenses;
+/** Finished by the judge that was asked. */
+export const counts = (s: SavedSession): s is CompletedSession =>
+  s.status === "completed" && !wrongModel(s.answered);
+export const modelUnknown = (s: LensSession) => !s.answered || s.answered.status === "unknown";
 /** Whether this session's words about this build still hold: same request, start, patch and guide. */
 export function speaksFor(s: LensSession, build: LensBuild) {
   const label = Object.keys(s.unblind).find((k) => s.unblind[k] === link(build));
@@ -446,6 +451,11 @@ const names: Record<(typeof failures)[number], string> = {
   interrupted: "The session was interrupted",
 };
 export function failureText(s: LensSession) {
+  const wrong = wrongModel(s.answered);
+  if (s.status === "completed" && wrong) {
+    const who = s.answered?.answered.map((a) => a.model).join(", ");
+    return `Answered by ${wrong === "wrong_model" ? "a different model" : "more than one model"}: ${who}`;
+  }
   return s.status === "completed" || s.status === "quota_exhausted"
     ? null
     : names[s.status] + (s.validationError ? `: ${s.validationError}` : "");

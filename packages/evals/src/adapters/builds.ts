@@ -22,6 +22,7 @@ import type { Shows } from "../core/lens-reply.ts";
 import { reviewDir } from "../core/lens-sessions.ts";
 import type { Proof } from "../core/lens-sessions.ts";
 import { object } from "../core/parse.ts";
+import { checkMentions } from "../core/patch.ts";
 import { providerOf } from "../core/quota.ts";
 import type { Answered, BuildSpec, Case, Judge, TrialOutcome, Variant } from "../core/types.ts";
 import {
@@ -598,11 +599,17 @@ function remote(
       definitionDir: string,
       c: BuildCase,
       patch: Uint8Array<ArrayBuffer> | null,
-    ): Promise<Pick<BuildChecks, "apply" | "checks" | "cleanup">> {
+    ): Promise<Pick<BuildChecks, "apply" | "checks" | "cleanup" | "mentions">> {
       const { build } = c;
       const none = (reason: NonNullable<CheckResult["reason"]>) =>
         build.checks.map((d) => notRun(d, reason));
       const dir = join(definitionDir, "checks", c.id);
+      const mentions = patch
+        ? checkMentions(Buffer.from(patch).toString("utf8")).map((m) => ({
+            ...m,
+            text: evidence(m.text),
+          }))
+        : [];
       const source = await prepared(definitionDir, c);
       const opened = await openChecks(source, build.limits, { from: dir, at: "/checks" }, patch);
       if (opened.invalid !== undefined) {
@@ -612,6 +619,7 @@ function remote(
           apply: "invalid",
           checks,
           cleanup: await opened.dispose(),
+          mentions,
         };
       }
       const checks: Array<CheckResult> = [];
@@ -656,7 +664,7 @@ function remote(
       } finally {
         cleanup = await opened.dispose();
       }
-      return { apply: patch ? "applied" : "unmodified", checks, cleanup };
+      return { apply: patch ? "applied" : "unmodified", checks, cleanup, mentions };
     },
 
     /** Check a saved build, recording why when there is nothing to check. */
@@ -675,6 +683,7 @@ function remote(
           apply: "no_patch",
           checks: c.build.checks.map((d) => notRun(d, "no_patch")),
           cleanup: "removed",
+          mentions: [],
         };
       } else {
         try {
@@ -690,10 +699,15 @@ function remote(
               notRun(d, signal?.aborted ? "interrupted" : "runner_error"),
             ),
             cleanup: "failed",
+            mentions: [],
           };
         }
       }
-      const record: BuildChecks = { ...base, ...result };
+      // Someone already looked at this exact patch, and new checks don't change what it says.
+      const accepted = storage
+        .builds()
+        .some((b) => b.checks?.accepted && b.checks.patchSha256 === base.patchSha256);
+      const record: BuildChecks = { ...base, ...result, ...(accepted ? { accepted } : {}) };
       storage.saveBuildChecks(record);
       return record;
     },

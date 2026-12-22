@@ -1,6 +1,6 @@
 import { InputError } from "./parse.ts";
 
-type Hunk = { oldStart: number; oldLines: number; lines: Array<string> };
+type Hunk = { oldStart: number; oldLines: number; newStart: number; lines: Array<string> };
 export type PatchFile = {
   path: string;
   status: "added" | "deleted" | "modified";
@@ -63,13 +63,18 @@ export function parsePatch(patch: string): Array<PatchFile> {
       } else if (line === "GIT binary patch" || line.startsWith("Binary files ")) {
         file.binary = true;
       }
-      const range = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+      const range = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
       if (!range) {
         continue;
       }
       let before = Number(range[2] ?? 1),
-        after = Number(range[3] ?? 1);
-      const hunk: Hunk = { oldStart: Number(range[1]), oldLines: before, lines: [] };
+        after = Number(range[4] ?? 1);
+      const hunk: Hunk = {
+        oldStart: Number(range[1]),
+        oldLines: before,
+        newStart: Number(range[3]),
+        lines: [],
+      };
       while (before > 0 || after > 0 || lines[i]?.startsWith("\\")) {
         const row = lines[i++];
         if (row === undefined) {
@@ -98,6 +103,28 @@ export function parsePatch(patch: string): Array<PatchFile> {
   return files;
 }
 
+export type Mention = { path: string; line: number; text: string };
+const checksPath = /(?:^|[^\w./-]|(?:\.\.\/){2,}\.\.)\/checks(?![\w-])|\bEVAL_/;
+/**
+ * Added lines that name the checks folder or a variable only checks have. Product code has no
+ * reason to, and could use them to answer from the expected values while it is being checked.
+ */
+export function checkMentions(patch: string): Array<Mention> {
+  const found = parsePatch(patch).flatMap((file) =>
+    file.hunks.flatMap((hunk) => {
+      let line = hunk.newStart - 1;
+      return hunk.lines.flatMap((row) => {
+        if (!/^[-\\]/.test(row)) {
+          line++;
+        }
+        return row.startsWith("+") && checksPath.test(row.slice(1))
+          ? [{ path: file.path, line, text: row.slice(1).trim().slice(0, 200) }]
+          : [];
+      });
+    }),
+  );
+  return found.slice(0, 20);
+}
 export type Leak = {
   path: string;
   /** Line within the file's section of the patch. */

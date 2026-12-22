@@ -192,7 +192,7 @@ export function formatMarkdownReport(r: Report) {
         v.timedOut,
         v.quotaExhausted,
         v.wallMs?.mean.toFixed(0),
-        `${v.passed}/${v.checks}`,
+        v.checks ? `${v.passed}/${v.checks}` : "—",
       ].join(" | "),
     ),
     "",

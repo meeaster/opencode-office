@@ -25,6 +25,7 @@ let judgeFailures = 0;
 let plannedStops: Set<string> | undefined;
 import { pairVotes, comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
 import { matchups } from "./core/quality.ts";
+import { counts } from "./core/lens-sessions.ts";
 import { listwiseMatches, listwiseRequest } from "./core/listwise.ts";
 import type { Row } from "./core/questions.ts";
 import { select } from "./core/questions.ts";
@@ -56,6 +57,7 @@ import { runChecks } from "./adapters/checks.ts";
 import { judgeExecutor } from "./adapters/judge-executor.ts";
 import { grade, pendingGrades } from "./adapters/judges.ts";
 import {
+  acceptMentions,
   buildSnapshots,
   judgeBuilds,
   keeper,
@@ -75,7 +77,7 @@ import {
   validateBuild,
 } from "./adapters/builds.ts";
 import type { BuildCase, BuildRunner } from "./adapters/builds.ts";
-import { checksRevision } from "./core/builds.ts";
+import { checksRevision, needsLook } from "./core/builds.ts";
 import type { BuildRecord } from "./core/builds.ts";
 
 function diagnostic(value: string) {
@@ -96,6 +98,7 @@ office-eval grade --lenses --question id [--case id] [--only-keys key,...] [--ti
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
 office-eval check <experiment> --case id (--patch FILE | --unmodified)
 office-eval check <run-id> [--case id] (rerun the current checks on saved builds; no model requests)
+office-eval check <run-id> --accept trial-key (you looked at a patch that names the checks and it is fine)
 office-eval check <run-id> --reproductions [--case id] (rerun judges' reproductions that have no result yet; no model requests)
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <experiment>] [--runs <id1,id2,...>] [--format md|json]
@@ -329,6 +332,12 @@ async function run(
           const saved = await builder.checkSaved(definitionDir, built.task, built.build, storage);
           const passed = saved.checks.filter((v) => v.status === "passed").length;
           print(`${key}: ${passed} of ${saved.checks.length} checks passed`);
+          if (needsLook(saved)) {
+            const [{ path, line }] = saved.mentions;
+            print(
+              `${key}: not counted yet, because ${path}:${line} names the checks. If that is harmless: office-eval check ${runId} --accept ${key}`,
+            );
+          }
         }
         finish?.(
           outcome.status === "timed_out"
@@ -854,8 +863,21 @@ function questionBatches(
 }
 async function checkBuilds(
   target: Id,
-  o: { case?: string; patch?: string; unmodified?: boolean; reproductions?: boolean },
+  o: {
+    case?: string;
+    patch?: string;
+    unmodified?: boolean;
+    reproductions?: boolean;
+    accept?: string;
+  },
 ) {
+  if (o.accept !== undefined) {
+    if (o.case || o.patch !== undefined || o.unmodified || o.reproductions) {
+      throw Error("Use --accept on its own");
+    }
+    print(JSON.stringify({ accepted: acceptMentions(store(root, target), o.accept) }, null, 2));
+    return;
+  }
   const only = o.case === undefined ? undefined : id(o.case);
   await using runner = buildRunner(office, lifetime?.signal);
   const tasks = (evalId: Id) =>
@@ -868,8 +890,8 @@ async function checkBuilds(
     const results = [];
     const current = tasks(store(root, target).spec().eval);
     for (const s of lensSessions(root, target)) {
-      const c = s.status === "completed" ? current.find((c) => c.id === s.caseId) : undefined;
-      if (s.status === "completed" && c && !lifetime?.signal.aborted) {
+      const c = counts(s) ? current.find((c) => c.id === s.caseId) : undefined;
+      if (counts(s) && c && !lifetime?.signal.aborted) {
         results.push({
           session: s.session,
           proofs: await proveSession(runner, root, s, c, diagnostic),
@@ -893,7 +915,9 @@ async function checkBuilds(
       o.patch === undefined ? null : readFileSync(o.patch),
     );
     print(JSON.stringify({ checksRevision: checksRevision(c.build), ...result }, null, 2));
-    passed = result.checks.every((v) => !v.essential || v.status === "passed");
+    passed =
+      !result.mentions.length &&
+      result.checks.every((v) => !v.essential || v.status === "passed");
   } else {
     const storage = store(root, target);
     const current = tasks(storage.spec().eval).filter(isBuild);
@@ -908,7 +932,9 @@ async function checkBuilds(
       throw Error("No saved builds match the current cases");
     }
     print(JSON.stringify(results, null, 2));
-    passed = results.every((r) => r.checks.every((v) => !v.essential || v.status === "passed"));
+    passed = results.every(
+      (r) => !needsLook(r) && r.checks.every((v) => !v.essential || v.status === "passed"),
+    );
   }
   if (!passed) {
     process.exitCode = 1;
@@ -948,6 +974,7 @@ async function main() {
       listwise: { type: "boolean" },
       lenses: { type: "boolean" },
       reproductions: { type: "boolean" },
+      accept: { type: "string" },
       "allow-peak-price": { type: "boolean" },
       panel: { type: "string" },
       case: { type: "string" },
@@ -987,7 +1014,7 @@ async function main() {
         : o.pairwise
           ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run plan"
           : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
-    check: "case patch unmodified reproductions",
+    check: "case patch unmodified reproductions accept",
     report: "panel format promote",
     audit: "eval runs format",
     audits: "input format",

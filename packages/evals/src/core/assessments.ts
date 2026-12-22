@@ -7,7 +7,7 @@ import type { qualityEvidence } from "./quality.ts";
 import type { Question } from "./question-schema.ts";
 import type { Catalog, Row } from "./questions.ts";
 import type { Judge } from "./types.ts";
-import { judgeKey } from "./votes.ts";
+import { judgeKey, spoiled } from "./votes.ts";
 import { versionNames } from "./versions.ts";
 import type { Vote } from "./votes.ts";
 import { trialKey } from "./matrix.ts";
@@ -131,7 +131,7 @@ export function supportingAssessments(
     }
     const trial = trialKey(row.trial);
     const prior = run.grades.filter((g) => same(g) && g.scores.some((s) => s.trialKey === trial));
-    if (prior.some((g) => g.metrics?.toolCalls)) {
+    if (prior.some(spoiled)) {
       return { status: "ineligible" };
     }
     if (

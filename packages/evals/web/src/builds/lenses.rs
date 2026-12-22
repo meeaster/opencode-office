@@ -40,37 +40,55 @@ fn average(judges: &[data::Judge], own: Option<&LensScores>) -> Vec<Opinion> {
             Opinion {
                 score: match found {
                     Some(j) if j.mean.is_some() => Score::Given(j.mean.unwrap_or_default()),
+                    Some(j) if j.unproven.is_some_and(|n| n > 0) => Score::Unproven(j.only()),
                     Some(j) if j.cant_tell.is_some_and(|n| n > 0) => Score::CantTell,
                     _ => Score::Missing,
                 },
                 same_family: found.is_some_and(|j| j.same_family.unwrap_or_default()),
-                unproven: found.is_some_and(|j| j.resting_on_unproven.is_some_and(|n| n > 0)),
+                unproven: found.is_some_and(|j| j.unproven.is_some_and(|n| n > 0)),
             }
         })
         .collect()
 }
+impl data::JudgeScores {
+    /// The one value of the scores that don't count, if they agree.
+    fn only(&self) -> Option<f64> {
+        let mut all = self
+            .scores
+            .items
+            .iter()
+            .filter(|s| s.support.as_deref() == Some("unproven"))
+            .map(|s| *s.score);
+        let first = all.next()??;
+        all.all(|s| s == Some(first)).then_some(first)
+    }
+}
 type Said<'a> = (&'a Review, &'a data::LensScore);
+/// A panel can keep a name and change the model behind it.
+fn same(a: &data::Judge, b: &data::Judge) -> bool {
+    a.id.is_some() && *a.id == *b.id && *a.model == *b.model
+}
 /// A judge can review one build twice when a lens was added later.
 fn said<'a>(reviews: &'a [Review], judge: &data::Judge, lens: &str) -> Option<Said<'a>> {
     reviews
         .iter()
-        .filter(|r| {
-            let id = r.judge.as_ref().and_then(|j| j.id.as_ref());
-            id.is_some() && id == judge.id.as_ref()
-        })
+        .filter(|r| r.judge.as_ref().is_some_and(|j| same(j, judge)))
         .find_map(|r| {
             let mut scores = r.scores.items.iter();
             Some((r, scores.find(|s| s.lens.as_deref() == Some(lens))?))
         })
 }
 fn opinion(said: Option<Said>) -> Opinion {
+    let unproven = said.is_some_and(|(_, s)| s.support.as_deref() == Some("unproven"));
     Opinion {
-        score: match said {
-            Some((_, s)) => s.score.map_or(Score::CantTell, Score::Given),
+        score: match said.map(|(_, s)| *s.score) {
+            Some(Some(v)) if unproven => Score::Unproven(Some(v)),
+            Some(Some(v)) => Score::Given(v),
+            Some(None) => Score::CantTell,
             None => Score::Missing,
         },
         same_family: said.is_some_and(|(r, _)| r.same_family.unwrap_or_default()),
-        unproven: said.is_some_and(|(_, s)| s.support.as_deref() == Some("unproven")),
+        unproven,
     }
 }
 fn wide(opinions: &[Opinion]) -> bool {
@@ -323,9 +341,11 @@ fn opinions(
                 flags.push("Same family");
             }
             if view.unproven {
-                flags.push("Unproven concern");
+                flags.push("Unproven concern, not counted");
             }
-            if versionless(judge) {
+            if said.is_some_and(|(r, _)| r.model_unknown.unwrap_or_default()) {
+                flags.push("Model unknown");
+            } else if said.is_some() && versionless(judge) {
                 flags.push("Version not recorded");
             }
             page = page.child(
@@ -335,7 +355,7 @@ fn opinions(
                     .child(judge_tag(judge).button(dark))
                     .child(strong(
                         match view.score {
-                            Score::Given(_) => view.text(),
+                            Score::Given(_) | Score::Unproven(_) => view.text(),
                             Score::CantTell => "Can’t tell".into(),
                             Score::Missing => "No score".into(),
                         },
@@ -450,6 +470,10 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
             (None, Some(m), _) if m.build.is_none() => (strong("None", dark), "None".into()),
             (_, _, Some("waiting")) => (badge("awaiting", "Waiting", dark), "Waiting".into()),
             (_, _, Some("failed")) => (badge("wrong", "No review", dark), "No review".into()),
+            (_, _, Some("excluded")) => (
+                badge("overstated", "Not counted", dark),
+                "Not counted".into(),
+            ),
             (_, _, Some("refused")) => {
                 (badge("overstated", "Not judged", dark), "Not judged".into())
             }
@@ -503,10 +527,20 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
                 page = page
                     .child(labels)
                     .child(prose(text(&m.reason, "No reason recorded."), dark));
+                if x.model_unknown.unwrap_or_default() {
+                    page = page.child(note("Model unknown", dark));
+                }
             } else {
                 let refused = x.refused.as_ref().and_then(|r| r.detail.as_deref());
                 let why = refused.or(x.last_failure.as_deref());
                 page = page.child(prose(why.unwrap_or("Not judged yet."), dark));
+                if let Some(cost) = x.cost.as_ref().filter(|_| x.last_failure.is_some()) {
+                    let price = match *cost.usd {
+                        None => "unknown".into(),
+                        usd => dollars(usd, cost.partial.unwrap_or_default()),
+                    };
+                    page = page.child(note(format!("Cost {price}"), dark));
+                }
             }
             page = page.child(row().h(10.));
         }
@@ -638,35 +672,61 @@ fn file(run: &Soft<String>, trial: &Soft<String>, path: &str, quote: &str) -> Op
 }
 /// The judges' view of one build, for its own page.
 pub(super) fn of_build(mut page: El, b: &Build, s: &State, dark: bool) -> El {
-    let reviews = &b.reviews.items;
-    if reviews.is_empty() {
+    if b.reviews.items.is_empty() {
         return page;
     }
-    let mut judges: Vec<&data::Judge> = vec![];
-    for judge in reviews.iter().filter_map(|r| r.judge.as_ref()) {
-        if !judges.iter().any(|j| *j.id == *judge.id) {
-            judges.push(judge);
+    let (now, former): (Vec<_>, Vec<_>) = b
+        .judges
+        .items
+        .iter()
+        .cloned()
+        .partition(|j| j.current.unwrap_or(true));
+    page = page.child(heading("Reviews", dark).pb(0.));
+    page = by_judges(page, b, &now, "", s, dark);
+    if !former.is_empty() {
+        let open = s.build.former;
+        page = page.child(row().h(14.)).child(rule(dark)).child(
+            toggle("Former judges · not counted", open, dark)
+                .on_press(|s: &mut State| s.build.former = !s.build.former),
+        );
+        if open {
+            page = by_judges(page, b, &former, "former-", s, dark);
         }
     }
-    let judges: Vec<_> = judges.into_iter().cloned().collect();
+    page
+}
+fn by_judges(
+    mut page: El,
+    b: &Build,
+    judges: &[data::Judge],
+    prefix: &str,
+    s: &State,
+    dark: bool,
+) -> El {
+    let reviews = &b.reviews.items;
     let tags: Vec<_> = judges.iter().map(judge_tag).collect();
+    let mut shown = vec![];
+    for lens in b.lenses.items.iter().filter_map(|l| l.id.as_deref()) {
+        shown.extend(judges.iter().map(|j| opinion(said(reviews, j, lens))));
+    }
+    // The family shows under each score that is opened.
+    shown.iter_mut().for_each(|o| o.same_family = false);
     page = page
-        .child(heading("Reviews", dark).pb(0.))
-        .child(profile::key(&tags, &[], false, dark));
-    page = page.child(rule(dark));
+        .child(profile::key(&tags, &shown, false, dark))
+        .child(rule(dark));
     let route = |path: &str, quote: &str| file(&b.run_id, &b.trial_key, path, quote);
     for lens in &b.lenses.items {
         let Some(id) = lens.id.as_deref() else {
             continue;
         };
         let title = name(&b.lenses.items, Some(id));
-        let key = format!("lens-{id}");
+        let key = format!("{prefix}lens-{id}");
         page = opinions(
             page,
             &key,
             &title,
             reviews,
-            &judges,
+            judges,
             id,
             Some(lens),
             &route,
@@ -676,6 +736,10 @@ pub(super) fn of_build(mut page: El, b: &Build, s: &State, dark: bool) -> El {
     }
     let found: Vec<_> = reviews
         .iter()
+        .filter(|r| {
+            let own = r.judge.as_ref();
+            own.is_some_and(|j| judges.iter().any(|k| same(j, k)))
+        })
         .flat_map(|r| r.problems.items.iter().map(move |p| (r, p)))
         .collect();
     if !found.is_empty() {

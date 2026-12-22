@@ -11,6 +11,7 @@ import {
   InputError,
 } from "./parse.ts";
 import { sha256 } from "./identity.ts";
+import type { Mention } from "./patch.ts";
 import { failureReasons } from "./types.ts";
 import type { Answered, BuildSpec, Id, Json, SessionTreeMetrics, TrialOutcome } from "./types.ts";
 
@@ -92,6 +93,9 @@ export type BuildChecks = {
   apply: (typeof applied)[number];
   cleanup: (typeof cleanups)[number];
   checks: Array<CheckResult>;
+  /** Lines of the patch that name the checks. Its passes wait until someone has looked at them. */
+  mentions: Array<Mention>;
+  accepted?: boolean;
 };
 export type SavedBuild = { build: BuildRecord; checks: BuildChecks | null };
 
@@ -224,6 +228,11 @@ export function parseBuildChecks(value: unknown): BuildChecks {
         output: typeof c.output === "string" ? c.output : "",
       };
     }),
+    mentions: list(b.mentions, (v) => {
+      const m = object(v, "path line text");
+      return { path: text(m.path, "path"), line: positive(m.line, "line"), text: String(m.text) };
+    }),
+    accepted: b.accepted === undefined ? undefined : flag(b.accepted),
   };
 }
 
@@ -278,6 +287,17 @@ export function answeredBy(
           : "mismatch",
     source,
   };
+}
+/**
+ * A result that another model gave, or helped to give, can't speak for the one that was asked.
+ * One whose model is unknown still counts, and is flagged. Older records name no model.
+ */
+export function wrongModel(answered: Answered | undefined) {
+  return answered?.status === "mismatch"
+    ? "wrong_model"
+    : answered?.status === "mixed"
+      ? "mixed_models"
+      : null;
 }
 // OpenCode keeps a transcript only for requests that do the work, in the main
 // session and in subagents, so every response here counts towards the build.
@@ -467,7 +487,8 @@ export type EligibilityReason =
   | "not_checked"
   | "stale_checks"
   | "essential_failed"
-  | "essential_did_not_run";
+  | "essential_did_not_run"
+  | "mentions_checks";
 const ended = {
   finished: null,
   failed: "build_failed",
@@ -476,6 +497,7 @@ const ended = {
   quota_exhausted: "quota_exhausted",
 } as const;
 
+export const needsLook = (c: BuildChecks) => c.mentions.length > 0 && !c.accepted;
 // The one rule for which builds judges may compare. Pass the current checks
 // revision to also refuse results from superseded checks.
 export function eligibility(build: BuildRecord, checks: BuildChecks | null, revision?: string) {
@@ -484,10 +506,9 @@ export function eligibility(build: BuildRecord, checks: BuildChecks | null, revi
   if (end) {
     found.push(end);
   }
-  if (build.model.status === "mismatch") {
-    found.push("wrong_model");
-  } else if (build.model.status === "mixed") {
-    found.push("mixed_models");
+  const wrong = wrongModel(build.model);
+  if (wrong) {
+    found.push(wrong);
   }
   if (build.patch.status !== "saved") {
     found.push(build.patch.status === "no_change" ? "no_change" : "patch_unavailable");
@@ -509,6 +530,9 @@ export function eligibility(build: BuildRecord, checks: BuildChecks | null, revi
     }
     if (!essential.length || essential.some((c) => c.status === "did_not_run")) {
       found.push("essential_did_not_run");
+    }
+    if (needsLook(checks)) {
+      found.push("mentions_checks");
     }
   }
   return {

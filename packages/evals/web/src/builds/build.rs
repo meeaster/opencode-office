@@ -34,6 +34,19 @@ pub fn detail(mut page: El, b: &Build, s: &State, dark: bool) -> El {
     if !reasons.is_empty() {
         page = page.child(strong(reasons, dark).w_full().wrap());
     }
+    // Its passes prove nothing until someone has looked at these lines.
+    let waiting = b
+        .reasons
+        .items
+        .iter()
+        .any(|r| r.as_deref() == Some("mentions_checks"));
+    for m in b.mentions.items.iter().filter(|_| waiting) {
+        let path = text(&m.path, "Unknown file");
+        let at = format!("{path}:{}", count(&m.line));
+        page = page
+            .child(note(&at, dark).w_full().wrap_anywhere().pt(6.))
+            .child(code(text(&m.text, "Unreadable line"), dark));
+    }
     if !b.checks.readable {
         page = page.child(unreadable("the checks", dark));
     } else if b.checks.items.is_empty() {
@@ -60,11 +73,20 @@ pub fn detail(mut page: El, b: &Build, s: &State, dark: bool) -> El {
                     .pt(19.)
                     .pb(8.)
                     .child(label(name, 17., 620., c.text_strong))
-                    .child(note(format!("{good}/{}", group.len()), dark)),
+                    .child(note(
+                        if waiting {
+                            "Not counted".into()
+                        } else {
+                            format!("{good}/{}", group.len())
+                        },
+                        dark,
+                    )),
             )
             .child(rule(dark));
         for (i, check) in group {
-            page = page.child(check.view(i, s, dark)).child(rule(dark));
+            page = page
+                .child(check.view(i, waiting, s, dark))
+                .child(rule(dark));
         }
     }
     page = lenses::of_build(page, b, s, dark);
@@ -131,10 +153,11 @@ fn details(mut page: El, b: &Build, dark: bool) -> El {
     page
 }
 impl Check {
-    fn view(&self, i: usize, s: &State, dark: bool) -> El {
+    fn view(&self, i: usize, waiting: bool, s: &State, dark: bool) -> El {
         let c = &oc::kit(dark).c;
         let open = s.build.section == Some(format!("check-{i}"));
         let (key, word) = match self.status.as_deref() {
+            Some("passed") if waiting => ("awaiting", "Passed, not counted"),
             Some("passed") => ("verified", "Passed"),
             Some("failed") => ("wrong", "Failed"),
             Some("did_not_run") => ("awaiting", "Did not run"),

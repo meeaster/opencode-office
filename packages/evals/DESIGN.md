@@ -205,6 +205,8 @@ counts. Past six builds, the counts replace the strip.
 - Flag **Different model**, **Mixed models** and **Model unknown** before a
   tap. Put the models that answered, helper models and how the run ended in
   **Run details**.
+- When a patch names the checks, show those lines above them and mark each pass
+  **not counted**.
 - List an older version's builds under **Older versions · not counted**, even
   when they passed.
 - Read a patch one file at a time. Wrap code to the screen, with the line
@@ -227,11 +229,14 @@ moves above its row. Use it wherever judges score the same work.
 | Outline around a cell | Judges differ by two or more on a build |
 | Empty box with **?** | The judge couldn't tell |
 | Dash without a box | No score yet |
-| Dot in a corner | The score rests on an unproven concern |
+| Dot in a corner | A score lowered for an unproven problem, never averaged |
+| Number without a bar | Only such scores; a dash if they differ |
 | Line under a column heading | That judge shares the model's family |
 
-- Keep each judge in one place in every cell. The key names the places and
-  lists only marks that appear.
+- Keep each judge in one place in every cell and on every page, in the order
+  the server gives. The key names the places and lists only marks that appear.
+- On a build page, fold reviews by judges no longer asked under **Former
+  judges · not counted**.
 - Use one hue. Height and number carry the score, so nothing reads as a pass
   or a failure.
 - Never add or average across measures or judges, and never rank subjects.

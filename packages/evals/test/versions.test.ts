@@ -21,6 +21,7 @@ import { parseQuestion } from "../src/core/question-schema.ts";
 import { evaluateQuestion, formatQuestions, select } from "../src/core/questions.ts";
 import type { Answered, GradePlan, Trial } from "../src/core/types.ts";
 import { parseModelHistory, splitVersions, versionOf } from "../src/core/versions.ts";
+import { exclusion } from "../src/core/votes.ts";
 import { publicQuestion } from "../src/core/web-evidence.ts";
 
 const opus = "claude-agent/opus#medium",
@@ -262,6 +263,26 @@ test("a review of unknown version counts unless it predates the newest one", () 
   expect(split(review(1, undefined, sol), review(2, by("other-name"), sol))).toEqual([[1, 2], []]);
 });
 
+test("a vote by another model or a mix never counts; an unknown one and older records do", () => {
+  const plan: GradePlan = {
+    draw: 1,
+    promptVersion: "p",
+    answerKeyVersion: "a",
+    panel: id("panel"),
+    judge: { id: id("judge"), model: opus },
+    seed: 1,
+    processRef: "r",
+    packetDigest: "d",
+    unblind: { A: "x" },
+  };
+  const vote = (answered?: Answered) =>
+    exclusion({ ...plan, status: "completed", metrics: null, answered }, plan);
+  expect(vote(by("claude-sonnet-5-6"))).toBe("wrong-model");
+  expect(vote(by("claude-opus-5-6", "claude-opus-5-5"))).toBe("wrong-model");
+  expect(vote(by("claude-opus-5-5"))).toBeUndefined();
+  expect(vote(by())).toBeUndefined();
+  expect(vote()).toBeUndefined();
+});
 test("the recorded answer never reaches a prompt, a plan or a vote's identity", () => {
   const { trials } = run("1-a", 1);
   const plan = (grades: Parameters<typeof planGrades>[5]) => [

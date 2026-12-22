@@ -117,7 +117,9 @@ Reviews and judges use the same reader. Judges share a server, so each answer is
 its session. A review in the `personal` environment has no isolated home to read, so its
 version is unknown. [Versions](src/core/versions.ts) owns what the reports show and which
 reviews count when an alias has moved; question selection applies it, so answers, plans and
-rankings agree.
+rankings agree. A judge that was a different model, or a mix, never counts: one
+[rule](src/core/builds.ts), `wrongModel()`, covers builds, lens reviews, scores, pair votes
+and rankings. Records from before answers were saved are left as they were.
 
 **Limits.** The builder can read its own provider sign-in. It receives an
 access token without the refresh token, and a build is refused if that token
@@ -125,6 +127,15 @@ would expire first. Usage, sessions and the answering model come from files
 the builder could alter; the patch, time, ending and check results do not. A
 check that loads patched code into its own process can be deceived by it.
 Prefer checks that run the product as a separate process.
+
+While its checks run, product code can also read the check files and see the `EVAL_`
+variables, so it could answer from the expected values. The builder never sees either and
+would have to guess. A patch whose added lines name `/checks` or `EVAL_` is flagged, and its
+passes don't count until `office-eval check RUN_ID --accept TRIAL` records that someone
+looked. This catches plain mentions only. A path put together at run time, a listing of
+`/` or of the whole environment, or a compiled file gets past it, so skim any patch that
+looks odd.
+
 ### Offline container example
 
 The [code review fixture](fixture/README.md) has a separate entry point and
@@ -233,7 +244,8 @@ review votes, prompts and digests don't pass through it.
   changed guide, rubric or patch stops a session counting without making it unreadable.
   Changed checks retire a build until it passes them again; its reviews then count again,
   since judges never saw the checks. Damaged files are reported and block new sessions.
-- **No automatic retry.** A failed, timed-out or invalid session is listed, and repeated
+- **No automatic retry.** A session that failed, timed out, was invalid or was answered by
+  another model is listed, and repeated
   only when its key is named with `--only-keys` in a new plan.
 - **Price.** A session is priced from patch sizes, the number of builds and an assumed
   number of turns, or from earlier sessions if those cost more, and reserved at double.

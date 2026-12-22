@@ -29,6 +29,7 @@ pub struct Open {
     files: bool,
     request: bool,
     details: bool,
+    former: bool,
 }
 
 // More files than this push the run details off the page.
@@ -116,6 +117,7 @@ fn why(code: &str) -> String {
         "mixed_models" => "Mixed models",
         "not_checked" => "Not checked",
         "stale_checks" => "Checks changed since",
+        "mentions_checks" => "Names the checks",
         "essential_failed" => "Essential check failed",
         "essential_did_not_run" => "Essential check did not run",
         "changed_request" => "Request changed since",
@@ -414,7 +416,11 @@ pub fn question(mut page: El, a: &Answer, b: &Soft<Builds>, s: &State, w: f32, d
             .on_press(|s: &mut State| s.criteria = !s.criteria),
     );
     if s.criteria {
-        page = history(page.child(prose(&a.question.decision, dark)), a, dark);
+        let how = "Hidden checks come first. Judges then score each lens of the builds that pass.";
+        page = page
+            .child(prose(how, dark))
+            .child(prose(&a.question.decision, dark));
+        page = history(page, a, dark);
     }
     page = page
         .child(rule(dark))

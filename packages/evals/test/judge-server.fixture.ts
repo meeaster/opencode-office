@@ -19,7 +19,7 @@ export const serveFixture = `if(process.argv[2]==="serve"){
  const child=Bun.spawn([process.argv[1],"run","--standalone","--model",ref.providerID+"/"+ref.id],{env:{...process.env,OPENCODE_DB:dbPath},stdin:new Blob([text]),stdout:"pipe",stderr:"pipe"});
  const [code,out,err]=await Promise.all([child.exited,child.stdout.text(),child.stderr.text()]);
  // What the answering-model hook writes in a real server.
- require("node:fs").appendFileSync(process.env.HOME+"/answered-models",JSON.stringify({model:"fixture-answer",kind:"primary",sessionID})+"\\n");
+ require("node:fs").appendFileSync(process.env.HOME+"/answered-models",JSON.stringify({model:ref.id,kind:"primary",sessionID})+"\\n");
  emit("session.step.started",{sessionID});
  if(await Bun.file(dbPath).exists()){
  const db=new Database(dbPath);

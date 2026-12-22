@@ -447,7 +447,7 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     expect(cli("grade", runId, "--panel", "p").exitCode).toBe(0);
     expect(storage.grades().flatMap((g) => g.scores)).toHaveLength(4);
     expect(storage.grades()[0].answered?.answered).toEqual([
-      { model: "fixture-answer", responses: 1 },
+      { model: "judge", responses: 1 },
     ]);
     const before = readFileSync(storage.path("run.json"), "utf8");
     const list = await (await get("questions")).json();

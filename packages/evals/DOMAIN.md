@@ -85,7 +85,8 @@ patch does what was asked; an **essential** check must pass. Three outcomes foll
 - **Failed**: the model is responsible, for example a failed essential check, no
   change or running out of time. A failed build is shown as failed and gets no scores.
 - **No result**: nobody can say, for example a check that didn't run, checks that
-  changed since, a provider error or a different model answering.
+  changed since, a provider error or a different model answering. A patch that names the
+  checks also has no result until someone has looked at it and accepted it.
 
 A **lens review** is what one judge says about a finished build. The judge gets the
 builds of one feature as folders it can read and run, without names, builder messages,
@@ -101,8 +102,11 @@ Simplicity or Tests, or says it can't tell.
 - A problem is **proven** when the runner repeats it on that build and not on the
   unmodified start. It is **not reproduced** when a rerun doesn't show it, and **not
   proven** when there is nothing that could settle it.
-- A score lowered for a problem that isn't proven keeps the judge's number and is marked
-  as resting on an unproven concern.
+- A score lowered for a problem that isn't proven keeps the judge's number and its reason,
+  and is marked. It isn't **counted**: no average, disagreement or summary uses it.
+- A review counts only for the judge that gave it. One answered by another model, or by a
+  mix, is kept with its reason and cost, and that judge is still missing. The same holds
+  for scores, pair votes and rankings.
 - A **merge pick** is the one build a judge would merge, or none.
 - A GPT and a Claude judge are always asked and see the builds in opposite orders. A
   judge's score for its own family is labelled.
@@ -111,7 +115,8 @@ Simplicity or Tests, or says it can't tell.
 - A build carries the name of the version that answered, such as Opus 5.6, even when an
   alias was requested. Versions are never pooled: only the newest one's builds count
   towards an answer, and the rest are listed as an **older version**.
-- If the model that answered wasn't recorded, the build still counts and is marked.
+- If the model that answered wasn't recorded, the build or review still counts and is
+  marked.
 
 ## Model versions
 

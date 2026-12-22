@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildDetail, sessionQuote, stillNeeded } from "../src/adapters/lenses.ts";
-import { questionDetails } from "../src/adapters/questions.ts";
+import { acceptMentions, buildDetail, sessionQuote, stillNeeded } from "../src/adapters/lenses.ts";
+import { buildJudges, questionDetails } from "../src/adapters/questions.ts";
+import { store } from "../src/adapters/store.ts";
 import { buildResults, formatBuildResults, withBuildResults } from "../src/core/build-results.ts";
 import { promptVersion } from "../src/core/blind.ts";
 import { judgeProof, reproductionFault, showed } from "../src/core/lens-proof.ts";
@@ -343,9 +344,9 @@ test("scores stay the judge's own, and one lowered by an unproven problem says s
     const opus = model(o, "opus");
     const edge = opus.lenses.find((l) => l.lens === "edge-cases")?.judges[0];
     expect(edge).toMatchObject({
-      mean: 2,
+      mean: support === "unproven" ? null : 2,
       scores: [{ score: 2, support }],
-      restingOnUnproven: support === "unproven" ? 1 : 0,
+      unproven: support === "unproven" ? 1 : 0,
     });
     expect(opus.problems[status]).toBe(2);
     const { builds } = results(o);
@@ -364,6 +365,37 @@ test("scores stay the judge's own, and one lowered by an unproven problem says s
   }
 });
 
+test("a score lowered by an unproven problem is shown but never averaged or compared", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  pairOf(o, 2);
+  await o.judge((s) => ({
+    ...lensReply(s, (patch) =>
+      isClumsy(patch)
+        ? {
+            scores: { "edge-cases": s.model.startsWith("openai") ? 1 : 4 },
+            problem: { lens: "edge-cases", reproduced: s.model.startsWith("openai") },
+          }
+        : {},
+    ),
+    proof: "not_reproduced",
+  }));
+  const edge = model(o, "opus").lenses.find((l) => l.lens === "edge-cases");
+  expect(edge).toMatchObject({
+    disagreements: 0,
+    judges: [
+      { mean: null, builds: 0, cantTell: 0, unproven: 2 },
+      { mean: null, builds: 0, unproven: 2 },
+    ],
+  });
+  expect(edge?.judges[0].scores.map((s) => [s.score, s.support])).toEqual([
+    [1, "unproven"],
+    [1, "unproven"],
+  ]);
+  const { builds } = results(o);
+  expect(builds.disagreements).toEqual([]);
+  expect(formatBuildResults(builds).join("\n")).toContain("1* 1*");
+});
 test("a problem that couldn't be rerun is shown as not rerun", async () => {
   using o = lensOffice();
   pairOf(o);
@@ -380,6 +412,58 @@ test("a problem that couldn't be rerun is shown as not rerun", async () => {
   expect(review.problems[0]).toMatchObject({ status: "not_proven", statusReason: "not_rerun" });
 });
 
+test("a build page keeps every judge on the same side and tells former judges apart", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  // The second judge answers first, so the order of the sessions differs from the panel's.
+  const first = o.plan().requests.find((r) => r.plan.judge.model.startsWith("claude"));
+  await o.judge(content, [first?.lens.key ?? ""]);
+  const page = () => {
+    const [run] = o.runs();
+    const judges = buildJudges(o.root, run.spec.eval, o.cases());
+    return buildDetail(o.root, run, "shout__opus__rep-1", o.cases(), judges)?.judges.map((j) => [
+      j.displayName,
+      j.current,
+    ]);
+  };
+  const both = [
+    ["Astra 6.3 · medium", true],
+    ["Opus 5.6 · medium", true],
+  ];
+  expect(page()?.map(([, now]) => now)).toEqual([true, true]);
+  await o.judge(content);
+  expect(page()).toEqual(both);
+  expect(results(o).builds.judges.map((j) => j.displayName)).toEqual(both.map(([n]) => String(n)));
+  const file = join(o.root, "panels/pair.yaml");
+  writeFileSync(file, readFileSync(file, "utf8").replace("gpt-6.3-astra", "gpt-6.2-sol"));
+  expect(page()).toEqual([
+    ["Sol 6.2 · medium", true],
+    ["Opus 5.6 · medium", true],
+    ["Astra 6.3 · medium", false],
+  ]);
+});
+test("a build that names the checks is flagged, not judged and not counted until accepted", async () => {
+  using o = lensOffice();
+  o.build({ variant: "terra", files: good });
+  const cheat = { "src/x.ts": 'export const seen = read("/checks/check.test.ts");\n' };
+  o.build({ variant: "opus", files: cheat });
+  const { builds, missing } = results(o);
+  const flagged = builds.entries.find((e) => e.reasons.length);
+  expect(flagged).toMatchObject({
+    outcome: "unresolved",
+    reasons: ["mentions_checks"],
+    checks: { essential: { passed: 0, total: 1, unconfirmed: 1 } },
+    mentions: [{ path: "src/x.ts", line: 1 }],
+  });
+  expect(missing).toContain("1 of 2 builds name the checks. Look at them, then accept them.");
+  expect(formatBuildResults(builds).join("\n")).toContain("src/x.ts:1");
+  expect(o.plan().requests.every((r) => r.lens.asked.labels.length === 1)).toBe(true);
+  const [run] = o.runs();
+  expect(buildDetail(o.root, run, "shout__opus__rep-1", o.cases())?.mentions).toHaveLength(1);
+  acceptMentions(store(o.root, run.runId), "shout__opus__rep-1");
+  expect(results(o).builds.checks).toMatchObject({ passed: 2, unresolved: 0 });
+  expect(() => acceptMentions(store(o.root, run.runId), "shout__terra__rep-1")).toThrow("Nothing");
+});
 test("a failed session is kept, counts nothing and is repeated only when named", async () => {
   using o = lensOffice();
   pairOf(o);
@@ -403,6 +487,50 @@ test("a failed session is kept, counts nothing and is repeated only when named",
   expect(o.plan().failed).toHaveLength(1);
 });
 
+test("a session answered by another model or a mix counts nothing, and says so with its cost", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  const { outcomes } = await o.judge((s) => ({
+    ...content(s),
+    answered: s.model.startsWith("openai") ? ["gpt-else"] : ["claude-opus-5-6", "claude-sonnet-5-6"],
+  }));
+  expect(outcomes).toEqual([false, false]);
+  const { builds, state } = results(o);
+  expect(builds.judging).toMatchObject({ requests: 2, counted: 0, failed: 2, superseded: 0 });
+  expect(builds.judging.cost.usd).toBeCloseTo(0.1);
+  expect(builds.entries.flatMap((e) => e.reviews)).toEqual([]);
+  expect(builds.models.flatMap((m) => m.mergePicks.map((p) => p.sessions))).toEqual([0, 0, 0, 0]);
+  expect(state).toBe("Too early");
+  expect(builds.sessions.map((s) => [s.status, s.lastFailure, s.cost.usd])).toEqual([
+    ["failed", "Answered by a different model: gpt-else", 0.05],
+    ["failed", "Answered by more than one model: claude-opus-5-6, claude-sonnet-5-6", 0.05],
+  ]);
+  expect(formatBuildResults(builds).join("\n")).toContain(
+    "Answered by a different model: gpt-else. $0.0500",
+  );
+  const [run] = o.runs();
+  expect(buildDetail(o.root, run, "shout__opus__rep-1", o.cases())?.reviews).toEqual([]);
+  // The judge is missing, but a paid repeat still has to be asked for by name.
+  const next = o.plan();
+  expect(next.requests).toEqual([]);
+  expect(next.failed.map((f) => f.status)).toEqual(["wrong_model", "mixed_models"]);
+  await o.judge(content, [next.failed[0].key]);
+  const again = results(o).builds;
+  expect(again.judging).toMatchObject({ requests: 3, counted: 1, failed: 2 });
+  expect(again.sessions.map((s) => s.status)).toEqual(["judged", "excluded", "failed"]);
+  expect(again.judges.map((j) => j.displayName)).toEqual(["Astra 6.3 · medium", "Opus · medium"]);
+});
+
+test("a session whose model wasn't recorded counts and is flagged", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  await o.judge((s) => ({ ...content(s), answered: s.model.startsWith("openai") ? [] : undefined }));
+  const { builds } = results(o);
+  expect(builds.judging).toMatchObject({ counted: 2, failed: 0 });
+  expect(builds.entries[0].reviews.map((r) => r.modelUnknown)).toEqual([true, false]);
+  expect(builds.sessions.map((s) => s.modelUnknown)).toEqual([true, false]);
+  expect(formatBuildResults(builds).join("\n")).toContain("answering model unknown");
+});
 test("changes after the preview, a timeout or a quota stop prevent more sessions", async () => {
   using o = lensOffice();
   pairOf(o);

@@ -5,6 +5,7 @@ import {
   checkCounts,
   entryView,
   lensReviews,
+  namedJudge,
   modelView,
   pendingSessions,
   reviewsOf,
@@ -13,6 +14,7 @@ import {
 import type { BuildEntry, BuildSnapshot, LensTarget } from "../core/build-results.ts";
 import type { spendingLimit } from "../core/budget.ts";
 import type { Estimate } from "../core/effort-pricing.ts";
+import { needsLook } from "../core/builds.ts";
 import { sha256 } from "../core/identity.ts";
 import { reproductionFault } from "../core/lens-proof.ts";
 import { quoted } from "../core/lens-reply.ts";
@@ -20,7 +22,10 @@ import type { Asked } from "../core/lens-reply.ts";
 import {
   checkedReply,
   citedPaths,
+  counts,
   currentLenses,
+  failureText,
+  judgeSeats,
   lensKey,
   lensMethod,
   lensPrompt,
@@ -45,12 +50,13 @@ import type { Question } from "../core/question-schema.ts";
 import type { Catalog } from "../core/questions.ts";
 import type { providerLimits } from "../core/quota.ts";
 import type { Quote } from "../core/reservations.ts";
-import type { Case, Id, SessionTreeMetrics } from "../core/types.ts";
+import type { Case, Id, Judge, SessionTreeMetrics } from "../core/types.ts";
+import { judgeKey } from "../core/votes.ts";
 import type { BuildCase, BuildRunner } from "./builds.ts";
 import type { Launch } from "./opencode.ts";
 import { evidence, redact } from "./redaction.ts";
 import { atomic, files, listRuns, store } from "./store.ts";
-import type { JobWriter } from "./store.ts";
+import type { JobWriter, Store } from "./store.ts";
 
 const folder = (root: string, run: Id, kind: "lens-sessions" | "lens-proofs") =>
   join(root, "runs", run, kind);
@@ -213,7 +219,7 @@ export function sessionRequests(
   const observed = Map.groupBy(
     found.sessions.flatMap((s) => {
       const usd = s.metrics.estimatedCost + s.metrics.reportedCost;
-      return s.status === "completed" && !s.metrics.partial && usd > 0
+      return counts(s) && !s.metrics.partial && usd > 0
         ? [{ model: s.judge.model, usd, builds: Object.keys(s.unblind).length }]
         : [];
     }),
@@ -453,6 +459,10 @@ export async function judgeBuilds(
   if (session.status === "completed") {
     finish?.("completed", metrics);
     limit.record(metrics);
+    if (!counts(session)) {
+      signals.warn(`Judge session not counted. ${failureText(session)}\n`);
+      return false;
+    }
     await proveSession(runner, root, session, c, signals.warn);
     return true;
   }
@@ -466,6 +476,19 @@ export async function judgeBuilds(
     limit.recordFailure(metrics, request.reservedUsd);
   }
   return signals.cancelled() ? undefined : false;
+}
+/** Someone looked at the lines that name the checks and found them harmless. */
+export function acceptMentions(storage: Store, key: string) {
+  const checks = storage.builds().find((b) => b.build.trialKey === key)?.checks;
+  if (!checks || !needsLook(checks)) {
+    throw new InputError(`Nothing to accept for ${key}`);
+  }
+  storage.saveBuildChecks({
+    ...checks,
+    createdAt: Math.max(Date.now(), checks.createdAt + 1),
+    accepted: true,
+  });
+  return checks.mentions;
 }
 const isBuildCase = (c: Case): c is BuildCase => c.build !== undefined;
 
@@ -586,6 +609,8 @@ export function buildDetail(
   run: BuildSnapshot,
   key: string,
   cases: ReadonlyArray<Case>,
+  /** The judges now asked about these builds, in the order every page shows them. */
+  current: ReadonlyArray<Judge> = [],
 ) {
   const trial = run.trials.find((t) => trialKey(t) === key);
   const [snapshot] = buildSnapshots(root, [run]);
@@ -619,6 +644,14 @@ export function buildDetail(
   const { checks: _, ...view } = entryView(entry);
   // Another run can keep the session that covers this build.
   const sessions = listRuns(root).flatMap((r) => lensSessions(root, r));
+  const reviews = entry.outcome === "passed" ? reviewsOf(sessions, entry) : [];
+  const asked = new Set(current.map(judgeKey));
+  const others = judgeSeats(
+    sessions
+      .filter(counts)
+      .filter((s) => reviews.some((r) => r.session === s.session) && !asked.has(judgeKey(s.judge)))
+      .map((s) => s.judge),
+  );
   return {
     ...view,
     eval: run.spec.eval,
@@ -650,6 +683,14 @@ export function buildDetail(
       version,
       anchors,
     })),
-    reviews: entry.outcome === "passed" ? reviewsOf(sessions, entry) : [],
+    judges: [...current, ...others].map((j) => ({
+      ...namedJudge(
+        j,
+        sessions.filter((s) => s.status !== "corrupt"),
+      ),
+      // Without a question about these builds, nobody has replaced anyone.
+      current: !current.length || asked.has(judgeKey(j)),
+    })),
+    reviews,
   };
 }

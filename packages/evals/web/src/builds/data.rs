@@ -116,15 +116,17 @@ model! {
     Version { display_name: Text, builds: Soft<Standing>, }
     Lens { id: Text, name: Text, asks: Text, anchors: Rows<Text>, }
     #[derive(Clone)]
-    Judge { id: Text, model: Text, display_name: Text, }
+    Judge { id: Text, model: Text, display_name: Text, current: Flag, }
     LensScores { lens: Text, judges: Rows<JudgeScores>, disagreements: Count, }
     JudgeScores {
         judge: Text,
         same_family: Flag,
         mean: Number,
         cant_tell: Count,
-        resting_on_unproven: Count,
+        unproven: Count,
+        scores: Rows<Scored>,
     }
+    Scored { score: Number, support: Text, }
     Pick { judge: Text, picked: Count, sessions: Count, }
     Problems { proven: Count, }
     Judging { cost: Soft<Cost>, }
@@ -137,6 +139,8 @@ model! {
         merge: Soft<Merge>,
         last_failure: Text,
         refused: Soft<Refusal>,
+        model_unknown: Flag,
+        cost: Soft<Cost>,
     }
     Candidate { label: Text, build: Text, display_name: Text, }
     Merge { build: Text, reason: Text, }
@@ -144,6 +148,7 @@ model! {
     Review {
         session: Text,
         judge: Soft<Judge>,
+        model_unknown: Flag,
         same_family: Flag,
         scores: Rows<LensScore>,
         problems: Rows<Problem>,
@@ -182,11 +187,14 @@ model! {
         wall_ms: Number,
         request: Text,
         checks: Rows<Check>,
+        mentions: Rows<Mention>,
         files: Rows<File>,
         patch_unavailable: Text,
         lenses: Rows<Lens>,
+        judges: Rows<Judge>,
         reviews: Rows<Review>,
     }
+    Mention { path: Text, line: Count, text: Text, }
     Check {
         id: Text,
         behavior: Text,

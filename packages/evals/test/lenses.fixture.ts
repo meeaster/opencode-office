@@ -16,7 +16,7 @@ import type { Asked } from "../src/core/lens-reply.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { id, parseSpec } from "../src/core/parse.ts";
-import { parsePatch } from "../src/core/patch.ts";
+import { checkMentions, parsePatch } from "../src/core/patch.ts";
 import { providerLimits } from "../src/core/quota.ts";
 
 export const models: Record<string, string> = {
@@ -299,6 +299,7 @@ export function lensOffice() {
       checksRevision: b.checksRevision ?? checksRevision(task.build),
       apply: body ? "applied" : "no_patch",
       cleanup: "removed",
+      mentions: checkMentions(body),
       checks: task.build.checks.map((c) => {
         const own = c.essential ? status : "failed";
         return {
@@ -400,7 +401,12 @@ export function lensOffice() {
                       },
             answered: answeredBy(
               model,
-              model.startsWith("openai") ? ["gpt-6.3-astra"] : ["claude-opus-5-6"],
+              said.answered ??
+                [
+                  model.startsWith("claude-agent/")
+                    ? "claude-opus-5-6"
+                    : model.split("/")[1].split("#")[0],
+                ],
               "provider-response",
             ),
             sessions: "{}",
@@ -497,6 +503,8 @@ export type Reply = {
   end?: "timed_out" | "failed" | "quota_exhausted";
   proof?: ProofReason;
   unprovable?: boolean;
+  /** The models that answered, when they aren't the one requested. */
+  answered?: Array<string>;
 };
 type Opinion = {
   score?: number;

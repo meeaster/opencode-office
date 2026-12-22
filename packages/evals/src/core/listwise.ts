@@ -21,7 +21,7 @@ import {
   text,
 } from "./parse.ts";
 import { matchups } from "./quality.ts";
-import { countedJudges, judgeKey, requiredJudges } from "./votes.ts";
+import { countedJudges, judgeKey, requiredJudges, spoiled } from "./votes.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Catalog, Row } from "./questions.ts";
 import type { Question } from "./question-schema.ts";
@@ -347,7 +347,7 @@ export function listwiseMatches(
         .filter((r) => pairKey(r) === pairKey(plan))
         .sort((a, b) => b.createdAt - a.createdAt);
       const ranking = exact.find(
-        (r): r is Completed => r.status === "completed" && !r.metrics.toolCalls,
+        (r): r is Completed => r.status === "completed" && !spoiled(r),
       );
       if (ranking) {
         mark({ status: "completed", ranking });

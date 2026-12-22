@@ -8,7 +8,7 @@ import type { Question } from "./question-schema.ts";
 import { select, reviewDigests } from "./questions.ts";
 import type { QuestionDetail, Row } from "./questions.ts";
 import type { Case, Id, Panel, GradePlan } from "./types.ts";
-import { countedJudges, judgeKey, exclusion } from "./votes.ts";
+import { countedJudges, judgeKey, exclusion, spoiled } from "./votes.ts";
 
 export type Rules = {
   questions: Array<Question>;
@@ -28,6 +28,7 @@ type Outcome =
   | "unknown"
   | "superseded"
   | "judge-used-tools"
+  | "wrong-model"
   | "not-completed";
 type Counts = Partial<Record<Outcome, number>>;
 
@@ -129,7 +130,7 @@ function inventory(runs: Array<RunSnapshot>) {
     for (const g of run.grades) {
       gradeRecords.push(g.scores.map((s) => s.voteId));
       for (const score of g.scores) {
-        mark("ordinary", score.voteId, g.metrics?.toolCalls ? "judge-used-tools" : "unknown");
+        mark("ordinary", score.voteId, spoiled(g) ?? "unknown");
         times.set(score.voteId, g.createdAt ?? 0);
         const caseId = caseOf.get(run.runId + "/" + score.trialKey);
         used(caseId, "answer-key", g.answerKeyVersion, g.createdAt ?? 0);
@@ -142,11 +143,7 @@ function inventory(runs: Array<RunSnapshot>) {
     mark(
       "pair",
       v.voteId,
-      v.status !== "completed"
-        ? "not-completed"
-        : v.metrics.toolCalls
-          ? "judge-used-tools"
-          : "unknown",
+      v.status !== "completed" ? "not-completed" : (spoiled(v) ?? "unknown"),
     );
     times.set(v.voteId, v.createdAt);
     const caseId = caseOf.get(Object.values(v.unblind)[0]);
@@ -269,7 +266,7 @@ function voteCandidates(
   for (const run of runs) {
     const reviews = reviewDigests(run.trials);
     for (const g of run.grades) {
-      if (g.status !== "completed" || g.metrics?.toolCalls) {
+      if (g.status !== "completed" || spoiled(g)) {
         continue;
       }
       const panels = selected.panels
@@ -284,7 +281,7 @@ function voteCandidates(
     }
   }
   for (const g of pairs) {
-    if (g.status !== "completed" || g.metrics.toolCalls) {
+    if (g.status !== "completed" || spoiled(g)) {
       continue;
     }
     const keys = Object.values(g.unblind).sort();

@@ -9,7 +9,14 @@ pub enum Score {
     Given(f64),
     /// The judge looked and couldn't say. Never drawn as a low score.
     CantTell,
+    /// Lowered for a problem nobody proved. Shown, never averaged or compared.
+    /// Empty when several such scores differ.
+    Unproven(Option<f64>),
     Missing,
+}
+fn number(v: f64) -> String {
+    let text = format!("{v:.1}");
+    text.strip_suffix(".0").unwrap_or(&text).to_owned()
 }
 #[derive(Clone, Copy)]
 pub struct Opinion {
@@ -20,17 +27,16 @@ pub struct Opinion {
 impl Opinion {
     pub fn text(&self) -> String {
         match self.score {
-            Score::Given(v) => {
-                let text = format!("{v:.1}");
-                text.strip_suffix(".0").unwrap_or(&text).to_owned()
-            }
+            Score::Given(v) | Score::Unproven(Some(v)) => number(v),
             Score::CantTell => "?".into(),
+            Score::Unproven(None) => "–".into(),
             Score::Missing => "–".into(),
         }
     }
     pub fn spoken(&self) -> String {
         let mut text = match self.score {
-            Score::Given(_) => self.text(),
+            Score::Given(_) | Score::Unproven(Some(_)) => self.text(),
+            Score::Unproven(None) => "scores differ".into(),
             Score::CantTell => "can’t tell".into(),
             Score::Missing => "no score".into(),
         };
@@ -38,7 +44,7 @@ impl Opinion {
             text.push_str(", same family");
         }
         if self.unproven {
-            text.push_str(", unproven concern");
+            text.push_str(", unproven concern not counted");
         }
         text
     }
@@ -63,6 +69,9 @@ fn tile(o: &Opinion, most: f64, dark: bool) -> El {
                 );
         }
         Score::CantTell => tile = tile.border(1., c.text_base).radius(3.),
+        Score::Unproven(_) => {
+            tile = tile.fill(c.bg_base.mix(c.text_strong, if dark { 0.07 } else { 0.06 }))
+        }
         Score::Missing => {}
     }
     let ink = match o.score {
@@ -219,7 +228,10 @@ pub fn key(judges: &[Tag], shown: &[Opinion], differ: bool, dark: bool) -> El {
         item(el().w(12.).h(2.).fill(c.text_base), "Same family");
     }
     if shown.iter().any(|o| o.unproven) {
-        item(el().w(5.).h(5.).radius(3.).fill(c.warning.fg), "Unproven");
+        item(
+            el().w(5.).h(5.).radius(3.).fill(c.warning.fg),
+            "Unproven, not counted",
+        );
     }
     if shown.iter().any(|o| o.score == Score::CantTell) {
         item(label("?", 13., 620., c.text_base), "Can’t tell");
@@ -243,6 +255,8 @@ mod tests {
         assert_eq!(text(Score::Given(4.)).0, "4");
         assert_eq!(text(Score::Given(3.25)).0, "3.2");
         assert_eq!(text(Score::CantTell), ("?".into(), "can’t tell".into()));
+        assert_eq!(text(Score::Unproven(Some(2.))).0, "2");
+        assert_eq!(text(Score::Unproven(None)).0, "–");
         assert_eq!(text(Score::Missing), ("–".into(), "no score".into()));
     }
 }

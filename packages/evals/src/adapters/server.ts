@@ -9,7 +9,7 @@ import { evidence } from "./redaction.ts";
 import { evalCatalog } from "./catalog.ts";
 import { cachedUsage, machineReport, roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
-import { questionDetails } from "./questions.ts";
+import { buildJudges, questionDetails } from "./questions.ts";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { resolved, within } from "./paths.ts";
 import { extname, join } from "node:path";
@@ -74,7 +74,13 @@ function dependencies(officeDir: string): EvalApiDeps {
     review: (run, t) => readReview(root, run, t),
     build: (runId, key) => {
       const run = reportRun(root, runId);
-      return buildDetail(root, run, key, run.currentCases);
+      let judges: ReturnType<typeof buildJudges> = [];
+      try {
+        judges = buildJudges(root, run.spec.eval, run.currentCases);
+      } catch {
+        // A broken question must not make its builds inaccessible.
+      }
+      return buildDetail(root, run, key, run.currentCases, judges);
     },
     loadRun: (runId) => reportRun(root, runId),
     loadAllRuns: (ids, evalId) => loadAuditRuns(root, ids, evalId),

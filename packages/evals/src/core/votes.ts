@@ -1,3 +1,4 @@
+import { wrongModel } from "./builds.ts";
 import type { GradePlan, GradeRecord, SessionTreeMetrics, Judge, Panel, Score } from "./types.ts";
 
 export function judgeKey(j: Judge) {
@@ -65,6 +66,10 @@ type Recorded = GradePlan & {
   metrics?: SessionTreeMetrics | null;
   createdAt?: number | null;
 };
+/** Why a finished vote can never count, whatever it was asked. */
+export function spoiled({ metrics, answered }: Pick<Recorded, "metrics" | "answered">) {
+  return metrics?.toolCalls ? "judge-used-tools" : wrongModel(answered) ? "wrong-model" : undefined;
+}
 export function exclusion(
   record: Recorded,
   target: Pick<
@@ -75,8 +80,9 @@ export function exclusion(
   if (record.status !== "completed") {
     return "not-completed";
   }
-  if (record.metrics?.toolCalls) {
-    return "judge-used-tools";
+  const spoilt = spoiled(record);
+  if (spoilt) {
+    return spoilt;
   }
   if (judgeKey(record.judge) !== judgeKey(target.judge)) {
     return "judge";

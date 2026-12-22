@@ -1,6 +1,6 @@
 import { family } from "./audit.ts";
 import type { RunSnapshot } from "./audit.ts";
-import { checksRevision, eligibility, version } from "./builds.ts";
+import { checksRevision, eligibility, needsLook, version, wrongModel } from "./builds.ts";
 import type { BuildChecks, EligibilityReason, SavedBuild } from "./builds.ts";
 import { rollup } from "./costs.ts";
 import { caseRevision } from "./identity.ts";
@@ -11,6 +11,7 @@ import { proofReasons, proofStatus } from "./lens-proof.ts";
 import type { ProofStatus } from "./lens-proof.ts";
 import {
   asksLens,
+  counts,
   currentLenses,
   failureText,
   judgeSeats,
@@ -19,6 +20,7 @@ import {
   lensPlan,
   lensRounds,
   maxBuilds,
+  modelUnknown,
   speaksFor,
 } from "./lens-sessions.ts";
 import type {
@@ -71,11 +73,15 @@ export function buildOutcome(reasons: ReadonlyArray<Reason>): Outcome {
     : "unresolved";
 }
 export function checkCounts(checks: BuildChecks | null) {
+  const waiting = !!checks && needsLook(checks);
   const count = (essential: boolean) => {
     const rows = checks?.checks.filter((c) => c.essential === essential) ?? [];
+    const passed = rows.filter((c) => c.status === "passed").length;
     return {
       total: rows.length,
-      passed: rows.filter((c) => c.status === "passed").length,
+      passed: waiting ? 0 : passed,
+      /** Passes by a patch that names the checks, until someone has looked at it. */
+      unconfirmed: waiting ? passed : 0,
       failed: rows.filter((c) => c.status === "failed").length,
       didNotRun: rows.filter((c) => c.status === "did_not_run").length,
     };
@@ -250,9 +256,9 @@ export function lensReviews(
       ? rounds.flatMap((round) =>
           judges.map((judge, seat) => {
             const own = sessions.filter((s) => judgeKey(s.judge) === judgeKey(judge));
-            const usable = newest(
-              own.filter((s): s is CompletedSession => s.status === "completed"),
-            ).filter((s) => round.builds.some((b) => speaksFor(s, b)));
+            const usable = newest(own.filter(counts)).filter((s) =>
+              round.builds.some((b) => speaksFor(s, b)),
+            );
             // Only a session that saw the whole round puts its builds on one scale.
             const missing = lenses.filter(
               (l) =>
@@ -267,11 +273,20 @@ export function lensReviews(
             const failed = own.filter(
               (s) =>
                 lensKey(s) === key &&
+                !counts(s) &&
                 // A stop before the session opened spends nothing. A quota stop has its own hold.
                 s.status !== "quota_exhausted" &&
                 (s.status !== "interrupted" || !!s.sessionId),
             );
-            return { round, judge, usable, missing, plan, failed };
+            // Another model answered. Paid for and kept, but never this judge's opinion.
+            const excluded = own.filter(
+              (s) =>
+                s.status === "completed" &&
+                wrongModel(s.answered) &&
+                !failed.includes(s) &&
+                round.builds.some((b) => speaksFor(s, b)),
+            );
+            return { round, judge, usable, missing, plan, failed, excluded };
           }),
         )
       : [];
@@ -299,8 +314,8 @@ export function pendingSessions({ seats }: Reviews): Array<LensTarget> {
             judge,
             plan,
             asked: missing,
-            attempts: failed.map(({ status, createdAt, session }) => ({
-              status,
+            attempts: failed.map(({ status, createdAt, session, answered }) => ({
+              status: wrongModel(answered) ?? status,
               createdAt,
               session,
             })),
@@ -349,6 +364,7 @@ function buildReview(
     session: s.session,
     label,
     judge: judgeView(s.judge, s),
+    modelUnknown: modelUnknown(s),
     sameFamily: relatives(s.judge, entry),
     wouldMerge: s.result.merge.build === label,
     createdAt: s.createdAt,
@@ -377,8 +393,7 @@ export function reviewsOf(
   entry: BuildEntry,
   lenses: ReadonlyArray<Lens> = currentLenses,
 ): Array<BuildReview> {
-  const completed = sessions.filter((s): s is CompletedSession => s.status === "completed");
-  return [...Map.groupBy(completed, (s) => judgeKey(s.judge)).values()].flatMap((own) => {
+  return [...Map.groupBy(sessions.filter(counts), (s) => judgeKey(s.judge)).values()].flatMap((own) => {
     const open = new Set(lenses);
     return newest(own).flatMap((s) => {
       const label = speaksFor(s, entry);
@@ -392,6 +407,14 @@ export function reviewsOf(
     });
   });
 }
+/** Named by the version that last answered for this judge. */
+export const namedJudge = (judge: Judge, sessions: ReadonlyArray<LensSession>) =>
+  judgeView(
+    judge,
+    newest(
+      sessions.filter((s) => judgeKey(s.judge) === judgeKey(judge) && !wrongModel(s.answered)),
+    ).find(versionOf),
+  );
 function judgeView(judge: Judge, s?: LensSession) {
   return {
     id: judge.id,
@@ -428,6 +451,8 @@ function standing(entries: Array<BuildEntry>) {
 
 // One build per model is an anecdote, whatever the question file says.
 const minRepetitions = 2;
+/** A score lowered for a problem nobody proved is shown, but nothing is worked out from it. */
+const settled = (s: { support: "proven" | "unproven" | null }) => s.support !== "unproven";
 /** Judges this far apart on one build and lens are worth a look. */
 const wideGap = 2;
 export function buildResults(
@@ -472,7 +497,9 @@ export function buildResults(
     found.lenses.flatMap((lens) => {
       const scores = judges.flatMap((judge) =>
         said(e, judge).flatMap((s) =>
-          s.lens === lens.id && s.score !== null ? [{ judge: judge.id, score: s.score }] : [],
+          s.lens === lens.id && s.score !== null && settled(s)
+            ? [{ judge: judge.id, score: s.score }]
+            : [],
         ),
       );
       const points = scores.map((s) => s.score);
@@ -526,14 +553,16 @@ export function buildResults(
           const scores = all.flatMap(({ build, score, support }) =>
             score === null ? [] : [{ build, score, support }],
           );
+          const counted = scores.filter(settled);
           return {
             judge: judge.id,
             sameFamily: own.some((e) => relatives(judge, e)),
-            builds: scores.length,
+            builds: counted.length,
             scores,
-            mean: average(scores.map((s) => s.score)),
+            mean: average(counted.map((s) => s.score)),
             cantTell: all.length - scores.length,
-            restingOnUnproven: scores.filter((s) => s.support === "unproven").length,
+            /** Scores resting on an unproven problem. Listed, never in the mean. */
+            unproven: scores.length - counted.length,
           };
         }),
         disagreements: disagreements.filter((d) => d.key === key && d.lens === lens.id).length,
@@ -568,7 +597,7 @@ export function buildResults(
       build,
       displayName: named.get(build) ?? build,
     }));
-  const sessions = seats.flatMap(({ round, judge, usable, plan, failed }) => {
+  const sessions = seats.flatMap(({ round, judge, usable, plan, failed, excluded }) => {
     const common = { caseId: round.task.id, round: round.round, judge: judge.id };
     const refused = plan && roundProblem(round);
     const [last] = newest(failed);
@@ -586,11 +615,26 @@ export function buildResults(
             failedAttempts: 0,
             lastFailure: null,
             refused: null,
+            modelUnknown: modelUnknown(s),
             cost: money([s.metrics]),
             wallMs: s.wallMs,
             createdAt: s.createdAt,
           };
         }),
+      ...excluded.map((s) => ({
+        id: s.session,
+        ...common,
+        status: "excluded" as const,
+        builds: builds(s.unblind, true),
+        merge: null,
+        failedAttempts: 1,
+        lastFailure: failureText(s),
+        refused: null,
+        modelUnknown: false,
+        cost: money([s.metrics]),
+        wallMs: s.wallMs,
+        createdAt: s.createdAt,
+      })),
       ...(plan
         ? [
             {
@@ -606,6 +650,7 @@ export function buildResults(
               failedAttempts: failed.length,
               lastFailure: last ? failureText(last) : null,
               refused,
+              modelUnknown: false,
               cost: money(failed.map((s) => s.metrics)),
               wallMs: failed.reduce((n, s) => n + s.wallMs, 0),
               createdAt: last?.createdAt ?? null,
@@ -626,9 +671,7 @@ export function buildResults(
       version,
       anchors,
     })),
-    judges: judges.map((j) =>
-      judgeView(j, newest(mine.filter((s) => judgeKey(s.judge) === judgeKey(j))).find(versionOf)),
-    ),
+    judges: judges.map((j) => namedJudge(j, mine)),
     checks: standing(current),
     models,
     disagreements: disagreements.map(({ key: _, ...d }) => d),
@@ -646,9 +689,9 @@ export function buildResults(
       wallMs: mine.reduce((n, s) => n + s.wallMs, 0),
       requests: mine.length,
       counted: counted.size,
-      failed: mine.filter((s) => s.status !== "completed").length,
+      failed: mine.filter((s) => !counts(s)).length,
       /** Finished sessions about other patches, lenses or instructions. Kept, never counted. */
-      superseded: mine.filter((s) => s.status === "completed" && !counted.has(s.session)).length,
+      superseded: mine.filter((s) => counts(s) && !counted.has(s.session)).length,
       unreadable: found.corrupt,
     },
   };
@@ -668,6 +711,7 @@ export function entryView(e: BuildEntry) {
     reasons: e.reasons,
     end: build?.end.status ?? null,
     checks: checkCounts(checks),
+    mentions: checks?.mentions ?? [],
     model: modelView(e),
     patch:
       build?.patch.status === "saved"
@@ -705,11 +749,24 @@ export function withBuildResults(
   const state = status === "met" ? "Profile" : "Too early";
   const count = (s: (typeof sessions)[number]["status"]) =>
     sessions.filter((v) => v.status === s).length;
+  const current = builds.entries.filter((e) => !e.olderVersion && e.outcome === "unresolved");
+  const isOther = (e: (typeof current)[number]) =>
+    e.reasons.includes("wrong_model") || e.reasons.includes("mixed_models");
+  const other = current.filter(isOther).length;
+  const naming = current.filter((e) => !isOther(e) && e.reasons.includes("mentions_checks")).length;
   const gap = (text: string) => ({ text, estUsd: null, billing: "unknown" });
   const gaps = [
     ...(problem ? [gap(problem)] : []),
-    ...(checks.unresolved
-      ? [gap(`${checks.unresolved} of ${checks.total} builds have no usable check result.`)]
+    ...(other ? [gap(`${other} of ${checks.total} builds were answered by another model.`)] : []),
+    ...(naming
+      ? [gap(`${naming} of ${checks.total} builds name the checks. Look at them, then accept them.`)]
+      : []),
+    ...(checks.unresolved > other + naming
+      ? [
+          gap(
+            `${checks.unresolved - other - naming} of ${checks.total} builds have no usable check result.`,
+          ),
+        ]
       : []),
     ...(count("waiting") ? [gap(`${count("waiting")} judge sessions missing.`)] : []),
     ...(count("failed") ? [gap(`${count("failed")} judge sessions failed.`)] : []),
@@ -770,7 +827,7 @@ export function formatBuildResults(b: BuildResults) {
       ].join(" | "),
     ),
     "",
-    `Each lens is scored 1 to 5 by ${b.judges.map((j) => j.displayName).join(" / ")}. * rests on an unproven concern. = same family as the builder. Lenses are never added up.`,
+    `Each lens is scored 1 to 5 by ${b.judges.map((j) => j.displayName).join(" / ")}. * was lowered for an unproven problem, so it isn't averaged. = same family as the builder. Lenses are never added up.`,
     "",
     ["Lens", ...b.models.map((m) => m.displayName + (m.early ? " (too early)" : ""))].join(" | "),
     ["---", ...b.models.map(() => "---")].join("|"),
@@ -779,11 +836,16 @@ export function formatBuildResults(b: BuildResults) {
         lens.name,
         ...b.models.map((m) =>
           m.lenses[i].judges
-            .map((j) =>
-              j.mean === null
-                ? "–"
-                : `${Number(j.mean.toFixed(1))}${j.restingOnUnproven ? "*" : ""}${j.sameFamily ? "=" : ""} (n=${j.builds})`,
-            )
+            .map((j) => {
+              const unproven = j.scores.flatMap((s) => (settled(s) ? [] : [`${s.score}*`]));
+              const mean =
+                j.mean === null
+                  ? []
+                  : [
+                      `${Number(j.mean.toFixed(1))}${j.sameFamily ? "=" : ""} (n=${j.builds})`,
+                    ];
+              return [...mean, ...unproven].join(" ") || "–";
+            })
             .join(" / "),
         ),
       ].join(" | "),
@@ -799,8 +861,8 @@ export function formatBuildResults(b: BuildResults) {
     ),
     ...b.sessions.map((s) =>
       s.status === "judged"
-        ? `- ${s.caseId} round ${s.round}, ${judge(s.judge)} would merge ${s.merge?.build ? build(s.merge.build) : "none"}: ${s.merge?.reason} [${s.builds.map((v) => `${v.label} = ${v.displayName}`).join(", ")}]`
-        : `- ${s.caseId} round ${s.round}, ${judge(s.judge)}: ${s.refused?.detail ?? s.lastFailure ?? "not judged yet"}`,
+        ? `- ${s.caseId} round ${s.round}, ${judge(s.judge)} would merge ${s.merge?.build ? build(s.merge.build) : "none"}${s.modelUnknown ? " (answering model unknown)" : ""}: ${s.merge?.reason} [${s.builds.map((v) => `${v.label} = ${v.displayName}`).join(", ")}]`
+        : `- ${s.caseId} round ${s.round}, ${judge(s.judge)}: ${s.refused?.detail ?? (s.lastFailure ? `${s.lastFailure}. ${usd(s.cost.usd)}${s.cost.partial ? " (partial)" : ""}` : "not judged yet")}`,
     ),
     ...b.entries.flatMap((e) =>
       e.reviews.flatMap((r) =>
@@ -818,7 +880,12 @@ export function formatBuildResults(b: BuildResults) {
     ),
     ...b.entries
       .filter((e) => e.outcome !== "passed" && !e.olderVersion)
-      .map((e) => `- ${e.id}: ${e.outcome} (${e.reasons.join(", ")})`),
+      .map((e) => {
+        const named = e.reasons.includes("mentions_checks")
+          ? e.mentions.map((m) => `; ${m.path}:${m.line} ${m.text}`).join("")
+          : "";
+        return `- ${e.id}: ${e.outcome} (${e.reasons.join(", ")})${named}`;
+      }),
     `Judge sessions: ${b.judging.counted} counted, ${b.judging.superseded} superseded, ${b.judging.failed} failed, ${b.judging.unreadable} unreadable; ${usd(b.judging.cost.usd)}`,
   ];
 }
