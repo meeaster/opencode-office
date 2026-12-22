@@ -51,17 +51,31 @@ const kinds = [
   },
 ];
 // A killed runner can leave containers behind. Remove only those whose owner is gone.
-export async function sweepContainers() {
-  for (const { list, inspect, remove } of kinds) {
-    const ids = await docker([...list, "-q", "--no-trunc", "--filter", `label=${label}`]);
+// Listing images is slow, so a command that starts no build looks at them only after finding more.
+export async function sweepContainers(images = true) {
+  let gone = 0,
+    left = 0;
+  const listed = (list: Array<string>) =>
+    docker([...list, "-q", "--no-trunc", "--filter", `label=${label}`]);
+  const early = await Promise.all(
+    kinds.map(({ list }) => (list[0] === "image" ? undefined : listed(list))),
+  );
+  for (const [i, { list, inspect, remove }] of kinds.entries()) {
+    if (list[0] === "image" && !images && !gone) {
+      continue;
+    }
+    const ids = early[i] ?? (await listed(list));
     for (const id of new Set(ids.split("\n").filter(Boolean))) {
       const found = await attempt([...inspect, id]);
       const marker = new RegExp(`"${label}": "(\\d+:\\d+)"`).exec(found.stdout.toString())?.[1];
       if (marker && ownerGone(marker)) {
-        await attempt([...remove, id]);
+        const { exitCode } = await attempt([...remove, id]);
+        gone += exitCode === 0 ? 1 : 0;
+        left += exitCode === 0 ? 0 : 1;
       }
     }
   }
+  return left;
 }
 async function removed(...targets: Array<{ remove: Array<string>; inspect: Array<string> }>) {
   let clean = true;

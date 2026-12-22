@@ -276,6 +276,8 @@ known credential is not saved.
 
 Judge sessions are saved in `runs/<run>/lens-sessions/`, under the run of the first
 build they cover, and the reruns of their reproductions in `runs/<run>/lens-proofs/`.
+`runs/<run>/open/` holds what to record for a build or session if its runner is killed.
+It is empty when nothing is running.
 A question about builds uses `settle: {minCases, minReps, profile: true}`, one panel in
 `selector.panel`, and no criteria or `quality`.
 

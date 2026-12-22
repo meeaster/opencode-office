@@ -346,9 +346,7 @@ export function listwiseMatches(
       const exact = same
         .filter((r) => pairKey(r) === pairKey(plan))
         .sort((a, b) => b.createdAt - a.createdAt);
-      const ranking = exact.find(
-        (r): r is Completed => r.status === "completed" && !spoiled(r),
-      );
+      const ranking = exact.find((r): r is Completed => r.status === "completed" && !spoiled(r));
       if (ranking) {
         mark({ status: "completed", ranking });
         continue;

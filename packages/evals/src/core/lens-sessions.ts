@@ -360,6 +360,7 @@ export function parseLensSession(value: unknown) {
   return {
     ...common,
     status,
+    killed: s.killed === true || undefined,
     validationError:
       s.validationError === undefined ? undefined : text(s.validationError, "validation error"),
   };
@@ -444,11 +445,12 @@ export function speaksFor(s: LensSession, build: LensBuild) {
 export const asksLens = (s: LensSession, lens: Lens) =>
   s.lenses.some((l) => l.id === lens.id && l.revision === lensRevision(lens));
 
-const names: Record<(typeof failures)[number], string> = {
+const names: Record<(typeof failures)[number] | "killed", string> = {
   invalid: "The reply couldn't be used",
   failed: "The judge's session failed",
   timed_out: "The judge ran out of time",
   interrupted: "The session was interrupted",
+  killed: "The runner was killed",
 };
 export function failureText(s: LensSession) {
   const wrong = wrongModel(s.answered);
@@ -458,5 +460,5 @@ export function failureText(s: LensSession) {
   }
   return s.status === "completed" || s.status === "quota_exhausted"
     ? null
-    : names[s.status] + (s.validationError ? `: ${s.validationError}` : "");
+    : names[s.killed ? "killed" : s.status] + (s.validationError ? `: ${s.validationError}` : "");
 }

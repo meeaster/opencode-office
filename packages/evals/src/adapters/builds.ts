@@ -311,6 +311,35 @@ function remote(
   };
 }
 
+/** The records of a build whose runner was killed: interrupted, at an unknown cost. */
+export function killedBuild(
+  known: Pick<BuildRecord, "trialKey" | "createdAt" | "model" | "inputs" | "network">,
+) {
+  const outcome: TrialOutcome = {
+    status: "failed",
+    exitCode: null,
+    reason: "interrupted",
+    wallMs: 0,
+  };
+  const { trialKey, createdAt, model, inputs, network } = known;
+  const build: BuildRecord = {
+    method: buildMethod,
+    trialKey,
+    createdAt,
+    end: buildEnd(outcome),
+    wallMs: 0,
+    model,
+    patch: { status: "unavailable", reason: "capture_failed" },
+    sessionsPath: null,
+    outputPath: null,
+    metrics: null,
+    inputs,
+    network,
+    cleanup: "failed",
+  };
+  return { trial: { createdAt, outcome }, build };
+}
+
 /** Owns the per-case images for one invocation. */ export function buildRunner(
   office: string,
   signal?: AbortSignal,
@@ -338,6 +367,8 @@ function remote(
       launch: Launch,
       key: string,
       storage: Store,
+      /** Called just before anything is spent, with what to record if the runner is killed. */
+      begin: (killed: ReturnType<typeof killedBuild>) => void,
       onQuota: (model: string) => void,
       onRate: (model: string) => void,
       observe?: Parameters<typeof invoke>[6],
@@ -348,7 +379,19 @@ function remote(
       const { limits } = c.build;
       const provider = providerOf(variant.model);
       const route = providerRoute(provider);
+      const inputs = {
+        caseRevision: caseRevision(c),
+        promptSha256: sha256(c.prompt),
+        commit: c.workspace[0].ref,
+        tree: source.tree,
+        image: c.build.image,
+        dependenciesSha256: c.build.dependencies?.sha256 ?? null,
+        opencode: source.opencode,
+      };
+      const network = provider === simulated ? [] : route.hosts;
+      const unknown = answeredBy(variant.model, [], "provider-response");
       const builder = await openBuilder(source, limits, route);
+      begin(killedBuild({ trialKey: key, createdAt, model: unknown, inputs, network }));
       let cleanup: BuildRecord["cleanup"] = "failed";
       let evidenceFiles: Awaited<ReturnType<typeof collect>> | undefined;
       let result: Awaited<ReturnType<typeof invoke>>;
@@ -407,7 +450,7 @@ function remote(
         createdAt,
         end: buildEnd(outcome),
         wallMs: outcome.wallMs,
-        model: evidenceFiles?.answered ?? answeredBy(variant.model, [], "provider-response"),
+        model: evidenceFiles?.answered ?? unknown,
         patch,
         sessionsPath: evidenceFiles?.sessions
           ? storage.buildArtifact(key, createdAt, "sessions.json", evidenceFiles.sessions)
@@ -417,16 +460,8 @@ function remote(
             ? outcome.outputPath
             : (outcome.status === "timed_out" && outcome.partialOutputPath) || null,
         metrics: outcome.metrics ?? null,
-        inputs: {
-          caseRevision: caseRevision(c),
-          promptSha256: sha256(c.prompt),
-          commit: c.workspace[0].ref,
-          tree: source.tree,
-          image: c.build.image,
-          dependenciesSha256: c.build.dependencies?.sha256 ?? null,
-          opencode: source.opencode,
-        },
-        network: provider === simulated ? [] : route.hosts,
+        inputs,
+        network,
         cleanup,
       };
       storage.saveBuild(build);

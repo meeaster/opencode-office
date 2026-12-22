@@ -14,7 +14,10 @@ import { summarizeSessionTree } from "./core/metrics.ts";
 import { createInterface } from "node:readline/promises";
 import { releaseQuota, quotaReleases } from "./adapters/store.ts";
 import { redact, safeOutput } from "./adapters/redaction.ts";
+import { openAttempt, recordKilled } from "./adapters/attempts.ts";
+import { sweepContainers } from "./adapters/container.ts";
 import { jobLifetime, sweepOrphans } from "./adapters/lifecycle.ts";
+import { rollup } from "./core/costs.ts";
 import { reviewLimit, providerLimit } from "./adapters/machine.ts";
 import type { Task } from "./adapters/dispatch.ts";
 import { dispatcher } from "./adapters/dispatch.ts";
@@ -211,6 +214,22 @@ function rankings(question: Id, history: ReturnType<typeof loadRuns>) {
   }
   return { ...result, q, catalog };
 }
+/** A killed command can't clean up after itself or say what it left, so the next one does. */
+async function afterKill() {
+  sweepOrphans();
+  let left = 0;
+  try {
+    left = await sweepContainers(false);
+  } catch {
+    // Work without builds doesn't need Docker. A build reports the problem itself.
+  }
+  if (left) {
+    diagnostic(`${left} containers, networks or images of a killed run couldn't be removed.\n`);
+  }
+  for (const attempt of recordKilled(root)) {
+    diagnostic(`Killed earlier, recorded as interrupted, cost unknown: ${attempt}\n`);
+  }
+}
 async function run(
   storage: Store,
   runId: Id,
@@ -251,6 +270,7 @@ async function run(
         let answered: Trial["answered"];
         let checks: Array<Check> = [];
         let built: { task: BuildCase; build: BuildRecord } | undefined;
+        let settled = () => {};
         try {
           if (isBuild(c)) {
             const launch = launches.get(variant);
@@ -264,6 +284,9 @@ async function run(
               launch,
               key,
               storage,
+              ({ trial, build }) => {
+                settled = openAttempt(root, runId, { trial: { ...cell, ...trial }, build });
+              },
               limits.block,
               dispatch.halve,
               finish?.observe,
@@ -327,6 +350,7 @@ async function run(
           checks = [];
         }
         storage.saveTrial({ ...cell, answered, outcome }, checks);
+        settled();
         // The paid work is already on record, so an interrupted check never repeats a build.
         if (built && outcome.status !== "quota_exhausted" && !lifetime?.signal.aborted) {
           const saved = await builder.checkSaved(definitionDir, built.task, built.build, storage);
@@ -555,6 +579,14 @@ async function execute(
         b.spec.questions,
         b.spec.timeout,
         b.spec.cells,
+        ...(b.existing && b.spec.cells.length && b.spec.cases.some(isBuild)
+          ? // Building again after an interruption needs a new look, even under the same limits.
+            [
+              store(root, b.existing)
+                .builds()
+                .map((v) => [v.build.trialKey, v.build.createdAt]),
+            ]
+          : []),
         b.pending?.map((r) => [
           r.plan,
           r.c,
@@ -624,7 +656,6 @@ async function execute(
     recordRules(root);
   }
   const limit = spendingLimit(budget);
-  sweepOrphans();
   await using builder = buildRunner(office, lifetime?.signal);
   job = startJob(root, action.kind);
   job.plan({ planId });
@@ -916,8 +947,7 @@ async function checkBuilds(
     );
     print(JSON.stringify({ checksRevision: checksRevision(c.build), ...result }, null, 2));
     passed =
-      !result.mentions.length &&
-      result.checks.every((v) => !v.essential || v.status === "passed");
+      !result.mentions.length && result.checks.every((v) => !v.essential || v.status === "passed");
   } else {
     const storage = store(root, target);
     const current = tasks(storage.spec().eval).filter(isBuild);
@@ -1199,6 +1229,9 @@ async function main() {
     print(body);
     return;
   }
+  if (command !== "validate") {
+    await afterKill();
+  }
   if (command === "check") {
     lifetime = jobLifetime();
     await checkBuilds(id(target), o);
@@ -1475,7 +1508,7 @@ async function main() {
             judge: plan.judge.model,
             lenses: plan.lenses.map((l) => l.id),
             patchBytes: lens.patchBytes,
-            priorAttempts: lens.attempts.length,
+            priorAttempts: lens.attempts.map(({ status, costUsd }) => ({ status, costUsd })),
             estimate,
           })),
           notRequested: {
@@ -1767,7 +1800,42 @@ async function main() {
     throw Error("Expected --variants");
   }
   const cells = work.matrix(spec, saved?.trials());
-  print(JSON.stringify(cells, null, 2));
+  // Someone may have paid for these already, so say so before asking for them again.
+  const interrupted = history.flatMap((r) =>
+    (r.builds ?? []).flatMap(({ build }) => {
+      const trial = r.trials.find((t) => trialKey(t) === build.trialKey);
+      const model = r.spec.variants.find((v) => v.id === trial?.variantId)?.model;
+      return build.end.status === "interrupted" && trial
+        ? [
+            {
+              run: r.runId,
+              caseId: trial.caseId,
+              model,
+              at: build.createdAt,
+              metrics: build.metrics,
+            },
+          ]
+        : [];
+    }),
+  );
+  const earlier = (c: (typeof cells)[number]) =>
+    interrupted
+      .filter((b) => b.caseId === c.caseId && b.model === c.model)
+      .map(({ run, at, metrics }) => ({
+        run,
+        at: new Date(at).toISOString(),
+        costUsd: rollup([{ metrics, fraction: 1 }]).usd,
+      }));
+  print(
+    JSON.stringify(
+      cells.map((c) => {
+        const interruptedBefore = earlier(c);
+        return interruptedBefore.length ? { ...c, interruptedBefore } : c;
+      }),
+      null,
+      2,
+    ),
+  );
   if (!cells.length) {
     if (!dry) {
       print("0 pending");

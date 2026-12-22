@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptMentions, buildDetail, sessionQuote, stillNeeded } from "../src/adapters/lenses.ts";
+import { openAttempt, recordKilled } from "../src/adapters/attempts.ts";
+import { killedBuild } from "../src/adapters/builds.ts";
+import {
+  acceptMentions,
+  buildDetail,
+  keeper,
+  killedSession,
+  sessionRecord,
+  sessionQuote,
+  stillNeeded,
+} from "../src/adapters/lenses.ts";
 import { buildJudges, questionDetails } from "../src/adapters/questions.ts";
 import { store } from "../src/adapters/store.ts";
 import { buildResults, formatBuildResults, withBuildResults } from "../src/core/build-results.ts";
@@ -464,6 +474,61 @@ test("a build that names the checks is flagged, not judged and not counted until
   expect(results(o).builds.checks).toMatchObject({ passed: 2, unresolved: 0 });
   expect(() => acceptMentions(store(o.root, run.runId), "shout__terra__rep-1")).toThrow("Nothing");
 });
+test("a killed runner leaves an interrupted attempt with unknown cost, and only once", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  const [request] = o.plan().requests;
+  const run = keeper(request.plan);
+  const record = sessionRecord(request, killedSession());
+  openAttempt(o.root, run, { session: record });
+  // Its owner is this process, which is alive.
+  expect(recordKilled(o.root)).toEqual([]);
+  expect(o.plan().failed).toEqual([]);
+  const dir = join(o.root, "runs", run, "open");
+  const orphan = () => {
+    for (const file of readdirSync(dir)) {
+      const path = join(dir, file);
+      const saved = JSON.parse(readFileSync(path, "utf8"));
+      writeFileSync(path, JSON.stringify({ ...saved, owner: "999999999:1" }));
+    }
+  };
+  orphan();
+  expect(recordKilled(o.root)).toHaveLength(1);
+  expect(recordKilled(o.root)).toEqual([]);
+  expect(o.plan().failed).toEqual([
+    {
+      key: request.lens.key,
+      model: request.plan.judge.model,
+      status: "interrupted",
+      costUsd: null,
+    },
+  ]);
+  expect(o.plan().requests).toHaveLength(1);
+  expect(results(o).builds.judging).toMatchObject({ failed: 1, cost: { usd: null } });
+  // A session saved before the kill stands on its own.
+  openAttempt(o.root, run, { session: sessionRecord(request, killedSession()) });
+  await o.judge(content, [request.lens.key]);
+  orphan();
+  recordKilled(o.root);
+  expect(results(o).builds.judging.requests).toBe(2);
+
+  const storage = store(o.root, run);
+  const [{ build }] = storage.builds();
+  const killed = killedBuild({ ...build, trialKey: "yell__opus__rep-2", createdAt: 5 });
+  const cell = { caseId: id("yell"), variantId: id("opus"), rep: 2 };
+  openAttempt(o.root, run, { ...killed, trial: { ...cell, ...killed.trial } });
+  orphan();
+  recordKilled(o.root);
+  expect(storage.trials().find((t) => t.caseId === "yell")?.outcome).toMatchObject({
+    status: "failed",
+    reason: "interrupted",
+  });
+  const entry = results(o).builds.entries.find((e) => e.caseId === "yell");
+  expect(entry).toMatchObject({ outcome: "unresolved", end: "interrupted", cost: { usd: null } });
+  // It would drag the averages down as if it had been instant and free.
+  expect(entry?.wallMs).toBeNull();
+  expect(model(o, "opus")).toMatchObject({ wallMsPerBuild: 60_000, cost: { usdPerBuild: 0.5 } });
+});
 test("a failed session is kept, counts nothing and is repeated only when named", async () => {
   using o = lensOffice();
   pairOf(o);
@@ -492,7 +557,9 @@ test("a session answered by another model or a mix counts nothing, and says so w
   pairOf(o);
   const { outcomes } = await o.judge((s) => ({
     ...content(s),
-    answered: s.model.startsWith("openai") ? ["gpt-else"] : ["claude-opus-5-6", "claude-sonnet-5-6"],
+    answered: s.model.startsWith("openai")
+      ? ["gpt-else"]
+      : ["claude-opus-5-6", "claude-sonnet-5-6"],
   }));
   expect(outcomes).toEqual([false, false]);
   const { builds, state } = results(o);
@@ -524,7 +591,10 @@ test("a session answered by another model or a mix counts nothing, and says so w
 test("a session whose model wasn't recorded counts and is flagged", async () => {
   using o = lensOffice();
   pairOf(o);
-  await o.judge((s) => ({ ...content(s), answered: s.model.startsWith("openai") ? [] : undefined }));
+  await o.judge((s) => ({
+    ...content(s),
+    answered: s.model.startsWith("openai") ? [] : undefined,
+  }));
   const { builds } = results(o);
   expect(builds.judging).toMatchObject({ counted: 2, failed: 0 });
   expect(builds.entries[0].reviews.map((r) => r.modelUnknown)).toEqual([true, false]);

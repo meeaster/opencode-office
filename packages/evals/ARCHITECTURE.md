@@ -97,8 +97,13 @@ in Docker through [the container boundary](src/adapters/container.ts):
    the result. A pass needs a zero exit and a JUnit report showing exactly the
    declared number of tests. Anything unproven is recorded as `did_not_run`.
 
-Containers, networks and images carry the runner's process identity. Each
-invocation removes those whose owner is gone.
+Containers, networks, images and temporary homes carry the runner's process identity.
+Every `run`, `grade` and `check`, previews included, first removes those whose owner is
+gone. It never touches a live run's. A killed runner can't record anything, so each build
+and judge session leaves [what to record](src/adapters/attempts.ts) in `runs/<id>/open/`
+before anything is paid for and withdraws it once the real result is saved. The next
+command turns what a killed runner left there into an interrupted attempt with unknown
+cost, and the previews list it.
 
 [Build records](src/core/builds.ts) hold every attempt separately from its
 checks, so corrected checks can be rerun without another build. One function

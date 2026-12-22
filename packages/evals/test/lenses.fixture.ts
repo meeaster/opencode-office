@@ -401,12 +401,11 @@ export function lensOffice() {
                       },
             answered: answeredBy(
               model,
-              said.answered ??
-                [
-                  model.startsWith("claude-agent/")
-                    ? "claude-opus-5-6"
-                    : model.split("/")[1].split("#")[0],
-                ],
+              said.answered ?? [
+                model.startsWith("claude-agent/")
+                  ? "claude-opus-5-6"
+                  : model.split("/")[1].split("#")[0],
+              ],
               "provider-response",
             ),
             sessions: "{}",

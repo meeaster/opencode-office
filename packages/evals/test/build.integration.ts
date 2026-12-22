@@ -527,3 +527,82 @@ test(
   },
   3 * minutes,
 );
+
+const sleeping = async () => {
+  const inside = () =>
+    leftovers().some((id) => {
+      try {
+        return execFileSync("docker", ["top", id], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).includes("sleep 300");
+      } catch {
+        return false;
+      }
+    });
+  while (!inside()) {
+    await Bun.sleep(300);
+  }
+};
+test(
+  "the next command cleans up after a killed runner and shows what may have been paid",
+  async () => {
+    const main = { root, office };
+    root = mkdtempSync(join(tmpdir(), "eval-kill-"));
+    office = buildOffice(root, image);
+    const homes = new Set(temporary());
+    const added = () => temporary().filter((name) => !homes.has(name));
+    try {
+      const library = join(root, "evals");
+      const builder = office.start("slow");
+      await sleeping();
+      const preview =
+        "run greeter --case greeting --variants slow --bootstrap-usd 1 --budget 5 --dry-run".split(
+          " ",
+        );
+      const running = [leftovers(), added()];
+      expect(running.every((list) => list.length > 0)).toBe(true);
+      // Another command leaves a live run alone.
+      expect(
+        JSON.parse((await office.cli(...preview)).stdout)[0].interruptedBefore,
+      ).toBeUndefined();
+      expect([leftovers(), added()]).toEqual(running);
+      builder.kill("SIGKILL");
+      await builder.exited;
+      expect(leftovers().length).toBeGreaterThan(0);
+
+      const [run] = listRuns(library);
+      const next = await office.cli(...preview);
+      expect(next.stderr).toContain(`cost unknown: ${run} greeting__slow__rep-1`);
+      expect([leftovers(), added()]).toEqual([[], []]);
+      expect(JSON.parse(next.stdout)).toMatchObject([
+        { interruptedBefore: [{ run, costUsd: null }] },
+      ]);
+      expect(store(library, run).trials()[0].outcome).toMatchObject({
+        status: "failed",
+        reason: "interrupted",
+      });
+      const resume = await office.cli(
+        ...`run --resume ${run} --case greeting --bootstrap-usd 1 --budget 5 --dry-run`.split(" "),
+      );
+      expect(resume.stdout, resume.stderr).toContain("interruptedBefore");
+
+      await build("success");
+      office.ask(["success"], ["gpt-slow", "claude-slow"]);
+      const planId = /Plan ID: (\w+)/.exec((await office.cli(...plain, "--dry-run")).stderr)?.[1];
+      const judge = office.spawn(...plain, "--plan", planId ?? "");
+      await sleeping();
+      judge.kill("SIGKILL");
+      await judge.exited;
+      const again = await office.cli(...plain, "--dry-run");
+      expect([leftovers(), added()]).toEqual([[], []]);
+      expect(JSON.parse(again.stdout).notRequested.failedBefore).toMatchObject([
+        { status: "interrupted", costUsd: null },
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      ({ root, office } = main);
+    }
+  },
+  4 * minutes,
+);

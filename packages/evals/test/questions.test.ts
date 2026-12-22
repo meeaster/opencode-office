@@ -446,9 +446,7 @@ console.log(JSON.stringify({type:"text",sessionID:"ses_fixture",part:{text}}));`
     writeFileSync(file, raw);
     expect(cli("grade", runId, "--panel", "p").exitCode).toBe(0);
     expect(storage.grades().flatMap((g) => g.scores)).toHaveLength(4);
-    expect(storage.grades()[0].answered?.answered).toEqual([
-      { model: "judge", responses: 1 },
-    ]);
+    expect(storage.grades()[0].answered?.answered).toEqual([{ model: "judge", responses: 1 }]);
     const before = readFileSync(storage.path("run.json"), "utf8");
     const list = await (await get("questions")).json();
     expect(list).toMatchObject([{ id: "q", status: "mixed", evidence: { runs: 1, trials: 4 } }]);

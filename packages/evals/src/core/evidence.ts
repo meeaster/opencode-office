@@ -140,11 +140,7 @@ function inventory(runs: Array<RunSnapshot>) {
     }
   }
   for (const v of pairs) {
-    mark(
-      "pair",
-      v.voteId,
-      v.status !== "completed" ? "not-completed" : (spoiled(v) ?? "unknown"),
-    );
+    mark("pair", v.voteId, v.status !== "completed" ? "not-completed" : (spoiled(v) ?? "unknown"));
     times.set(v.voteId, v.createdAt);
     const caseId = caseOf.get(Object.values(v.unblind)[0]);
     used(caseId, "answer-key", v.answerKeyVersion, v.createdAt);

@@ -43,7 +43,7 @@ import { trialKey } from "../core/matrix.ts";
 import { summarizeSessionTree } from "../core/metrics.ts";
 import type { Pricing } from "../core/metrics.ts";
 import { digest, link } from "../core/pairs.ts";
-import { id, InputError } from "../core/parse.ts";
+import { id, InputError, object } from "../core/parse.ts";
 import { builderNames, maskIdentity, parsePatch } from "../core/patch.ts";
 import type { Leak } from "../core/patch.ts";
 import type { Question } from "../core/question-schema.ts";
@@ -52,6 +52,7 @@ import type { providerLimits } from "../core/quota.ts";
 import type { Quote } from "../core/reservations.ts";
 import type { Case, Id, Judge, SessionTreeMetrics } from "../core/types.ts";
 import { judgeKey } from "../core/votes.ts";
+import { openAttempt } from "./attempts.ts";
 import type { BuildCase, BuildRunner } from "./builds.ts";
 import type { Launch } from "./opencode.ts";
 import { evidence, redact } from "./redaction.ts";
@@ -227,7 +228,7 @@ export function sessionRequests(
   );
   const requests: Array<SessionRequest> = [];
   const refused: Array<{ builds: Array<string>; reason: string; detail: string }> = [];
-  const failed: Array<{ key: string; model: string; status: string }> = [];
+  const failed: Array<{ key: string; model: string; status: string; costUsd: number | null }> = [];
   for (const { round, judge, plan, asked, attempts } of pendingSessions(found)) {
     const key = lensKey(plan);
     if (options.only && !options.only.has(key)) {
@@ -239,7 +240,16 @@ export function sessionRequests(
       continue;
     }
     if (attempts.length && !options.only) {
-      failed.push({ key, model: judge.model, status: attempts[attempts.length - 1].status });
+      const spent = attempts.map((a) => a.costUsd);
+      failed.push({
+        key,
+        model: judge.model,
+        status: attempts[attempts.length - 1].status,
+        // One unknown price makes the total unknown.
+        costUsd: spent.some((usd) => usd === null)
+          ? null
+          : spent.reduce<number>((n, usd) => n + (usd ?? 0), 0),
+      });
       continue;
     }
     const shown = new Map<string, ReturnType<typeof shownPatch>>();
@@ -333,18 +343,27 @@ type Ending =
 /** One run keeps the whole session, even when it also covers builds from other runs. */
 export const keeper = ({ unblind }: Pick<LensPlan, "unblind">) =>
   id(Object.values(unblind).sort()[0].split("/")[0]);
-export function saveSession(
-  root: string,
-  { plan, c, lens }: SessionRequest,
-  ending: Ending & {
-    wallMs: number;
-    metrics: SessionTreeMetrics;
-    sessionId?: string;
-    answered?: unknown;
-    network?: Array<string>;
-    transcriptPath?: string;
+type Ended = Ending & {
+  wallMs: number;
+  metrics: SessionTreeMetrics;
+  /** The runner was killed, so nobody knows what the session cost. */
+  killed?: true;
+  sessionId?: string;
+  answered?: unknown;
+  network?: Array<string>;
+  transcriptPath?: string;
+};
+export type SessionRecord = { key: string; data: string };
+export const killedSession = (): Ended => ({
+  status: "interrupted",
+  killed: true,
+  wallMs: 0,
+  metrics: {
+    ...summarizeSessionTree([], {}),
+    partialReasons: ["The runner was killed"],
   },
-) {
+});
+export function sessionRecord({ plan, c, lens }: SessionRequest, ending: Ended): SessionRecord {
   const data = JSON.stringify(
     {
       ...plan,
@@ -359,11 +378,28 @@ export function saveSession(
     null,
     2,
   );
+  return { key: lens.key, data };
+}
+/** Keeps a killed attempt out when the same session was saved after it began. */
+export function saveSessionRecord(root: string, run: Id, { key, data }: SessionRecord) {
   const session = parseLensSession(JSON.parse(data));
-  const dir = folder(root, keeper(plan), "lens-sessions");
-  atomic(join(dir, `${lens.key}-${sha256(data)}.json`), data);
+  const dir = folder(root, run, "lens-sessions");
+  const saved =
+    session.status === "interrupted" &&
+    session.killed &&
+    files(dir, ".json")
+      .filter((file) => file.startsWith(key))
+      .some((file) => {
+        const other = object(JSON.parse(readFileSync(join(dir, file), "utf8")));
+        return Number(other.createdAt) >= session.createdAt;
+      });
+  if (!saved) {
+    atomic(join(dir, `${key}-${sha256(data)}.json`), data);
+  }
   return session;
 }
+export const saveSession = (root: string, request: SessionRequest, ending: Ended) =>
+  saveSessionRecord(root, keeper(request.plan), sessionRecord(request, ending));
 
 let checker: Promise<string> | undefined;
 /** The validator as one file, so a judge can check its reply by the runner's own rules. */
@@ -402,6 +438,9 @@ export async function judgeBuilds(
   const definition = join(root, "definitions", store(root, keeper(plan)).spec().eval);
   const finish = job?.start({ case: c.id, model: judge.model, judge: judge.id });
   const started = Date.now();
+  const settled = openAttempt(root, keeper(plan), {
+    session: sessionRecord(request, killedSession()),
+  });
   let review: Awaited<ReturnType<BuildRunner["review"]>>;
   try {
     checker ??= replyChecker();
@@ -433,6 +472,7 @@ export async function judgeBuilds(
     const metrics = summarizeSessionTree([], {});
     const status = signals.cancelled() ? ("interrupted" as const) : ("failed" as const);
     saveSession(root, request, { status, wallMs: Date.now() - started, metrics });
+    settled();
     finish?.("failed", metrics);
     return signals.cancelled() ? undefined : false;
   }
@@ -456,6 +496,7 @@ export async function judgeBuilds(
       ? storage.buildArtifact(`lens-${lens.key}`, started, "sessions.json", review.sessions)
       : undefined,
   });
+  settled();
   if (session.status === "completed") {
     finish?.("completed", metrics);
     limit.record(metrics);

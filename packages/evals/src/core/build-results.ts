@@ -224,7 +224,7 @@ export function lensPanel(q: Question, catalog: Pick<Catalog, "panels">) {
   return { panel, required, judges: [...required, ...(panel?.alsoCount ?? [])], problem };
 }
 
-type Attempt = { status: string; createdAt: number; session: string };
+type Attempt = { status: string; createdAt: number; session: string; costUsd: number | null };
 export type LensTarget = {
   round: Round<BuildEntry>;
   judge: Judge;
@@ -276,7 +276,7 @@ export function lensReviews(
                 !counts(s) &&
                 // A stop before the session opened spends nothing. A quota stop has its own hold.
                 s.status !== "quota_exhausted" &&
-                (s.status !== "interrupted" || !!s.sessionId),
+                (s.status !== "interrupted" || !!s.sessionId || !!s.killed),
             );
             // Another model answered. Paid for and kept, but never this judge's opinion.
             const excluded = own.filter(
@@ -314,10 +314,11 @@ export function pendingSessions({ seats }: Reviews): Array<LensTarget> {
             judge,
             plan,
             asked: missing,
-            attempts: failed.map(({ status, createdAt, session, answered }) => ({
+            attempts: failed.map(({ status, createdAt, session, answered, metrics }) => ({
               status: wrongModel(answered) ?? status,
               createdAt,
               session,
+              costUsd: money([metrics]).usd,
             })),
           },
         ]
@@ -393,19 +394,21 @@ export function reviewsOf(
   entry: BuildEntry,
   lenses: ReadonlyArray<Lens> = currentLenses,
 ): Array<BuildReview> {
-  return [...Map.groupBy(sessions.filter(counts), (s) => judgeKey(s.judge)).values()].flatMap((own) => {
-    const open = new Set(lenses);
-    return newest(own).flatMap((s) => {
-      const label = speaksFor(s, entry);
-      const asked = label ? [...open].filter((l) => asksLens(s, l)) : [];
-      asked.forEach((l) => open.delete(l));
-      const review =
-        label && asked.length
-          ? buildReview(s, label, entry, new Set(asked.map((l) => l.id)))
-          : null;
-      return review ? [review] : [];
-    });
-  });
+  return [...Map.groupBy(sessions.filter(counts), (s) => judgeKey(s.judge)).values()].flatMap(
+    (own) => {
+      const open = new Set(lenses);
+      return newest(own).flatMap((s) => {
+        const label = speaksFor(s, entry);
+        const asked = label ? [...open].filter((l) => asksLens(s, l)) : [];
+        asked.forEach((l) => open.delete(l));
+        const review =
+          label && asked.length
+            ? buildReview(s, label, entry, new Set(asked.map((l) => l.id)))
+            : null;
+        return review ? [review] : [];
+      });
+    },
+  );
 }
 /** Named by the version that last answered for this judge. */
 export const namedJudge = (judge: Judge, sessions: ReadonlyArray<LensSession>) =>
@@ -436,6 +439,7 @@ function money(metrics: ReadonlyArray<Parameters<typeof rollup>[0][number]["metr
 }
 const average = (xs: Array<number>) =>
   xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 function standing(entries: Array<BuildEntry>) {
   const count = (o: Outcome) => entries.filter((e) => e.outcome === o).length;
   const passed = count("passed"),
@@ -512,7 +516,10 @@ export function buildResults(
   const models = keys.map((key) => {
     const own = current.filter((e) => e.key === key);
     const older = entries.filter((e) => e.older && e.key === key);
-    const cost = money(own.map((e) => e.saved?.build.metrics ?? e.trial.outcome.metrics));
+    const spent = own.map((e) => e.saved?.build.metrics ?? e.trial.outcome.metrics);
+    const cost = money(spent);
+    // A build without a price would make the others look cheaper.
+    const priced = spent.filter((m) => money([m]).usd !== null).length;
     const judged = own.filter((e) => required.length && required.every((j) => said(e, j).length));
     const covered = [...Map.groupBy(judged, (e) => e.task.id).values()];
     const problems = own.flatMap((e) => reviews.get(e) ?? []).flatMap((r) => r.problems);
@@ -528,9 +535,12 @@ export function buildResults(
       unknownModel: own.filter((e) => e.flags.length).length,
       cost: {
         ...cost,
-        usdPerBuild: cost.usd === null || !own.length ? null : cost.usd / own.length,
+        usdPerBuild: cost.usd === null || !priced ? null : cost.usd / priced,
       },
-      wallMsPerBuild: average(own.map((e) => e.saved?.build.wallMs ?? e.trial.outcome.wallMs)),
+      // A killed runner left no time behind.
+      wallMsPerBuild: average(
+        own.map((e) => e.saved?.build.wallMs ?? e.trial.outcome.wallMs).filter((ms) => ms > 0),
+      ),
       /** Features with enough fully judged builds, against how many the question asks for. */
       early: covered.filter((rows) => rows.length >= minReps).length < minCases,
       lenses: found.lenses.map((lens) => ({
@@ -718,7 +728,8 @@ export function entryView(e: BuildEntry) {
         ? { files: build.patch.files, added: build.patch.added, removed: build.patch.removed }
         : null,
     cost: money([build?.metrics ?? e.trial.outcome.metrics]),
-    wallMs: build?.wallMs ?? e.trial.outcome.wallMs,
+    // Zero means the runner was killed and nobody knows.
+    wallMs: (build?.wallMs ?? e.trial.outcome.wallMs) || null,
   };
 }
 export function modelView(e: BuildEntry) {
@@ -759,7 +770,11 @@ export function withBuildResults(
     ...(problem ? [gap(problem)] : []),
     ...(other ? [gap(`${other} of ${checks.total} builds were answered by another model.`)] : []),
     ...(naming
-      ? [gap(`${naming} of ${checks.total} builds name the checks. Look at them, then accept them.`)]
+      ? [
+          gap(
+            `${naming} of ${checks.total} builds name the checks. Look at them, then accept them.`,
+          ),
+        ]
       : []),
     ...(checks.unresolved > other + naming
       ? [
@@ -768,9 +783,11 @@ export function withBuildResults(
           ),
         ]
       : []),
-    ...(count("waiting") ? [gap(`${count("waiting")} judge sessions missing.`)] : []),
-    ...(count("failed") ? [gap(`${count("failed")} judge sessions failed.`)] : []),
-    ...(count("refused") ? [gap(`${count("refused")} judge sessions can't run as they are.`)] : []),
+    ...(count("waiting") ? [gap(`${plural(count("waiting"), "judge session")} missing.`)] : []),
+    ...(count("failed") ? [gap(`${plural(count("failed"), "judge session")} failed.`)] : []),
+    ...(count("refused")
+      ? [gap(`${plural(count("refused"), "judge session")} can't run as they are.`)]
+      : []),
     ...(early.length
       ? [gap(`${early.length} of ${models.length} models need more judged builds.`)]
       : []),
@@ -841,9 +858,7 @@ export function formatBuildResults(b: BuildResults) {
               const mean =
                 j.mean === null
                   ? []
-                  : [
-                      `${Number(j.mean.toFixed(1))}${j.sameFamily ? "=" : ""} (n=${j.builds})`,
-                    ];
+                  : [`${Number(j.mean.toFixed(1))}${j.sameFamily ? "=" : ""} (n=${j.builds})`];
               return [...mean, ...unproven].join(" ") || "–";
             })
             .join(" / "),
