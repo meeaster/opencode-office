@@ -93,6 +93,10 @@ export type ModelUsage = {
   tokens: Tokens;
   reportedCost: number;
   estimatedCost: number;
+  /** Claude Code only: whether the record says how long its cache writes were kept. */
+  cacheLifetime?: "assumed" | "recorded";
+  /** The part of the estimate those cache writes make up. */
+  cacheWriteUsd?: number;
 };
 export type SessionTreeMetrics = {
   byModel: Array<ModelUsage>;

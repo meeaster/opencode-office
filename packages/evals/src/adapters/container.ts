@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdtempSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { BuildSpec } from "../core/types.ts";
 import { ownerGone, ownerMarker, temporaryRoot } from "./lifecycle.ts";
@@ -8,7 +8,27 @@ import { redact } from "./redaction.ts";
 
 const label = "office-evals.owner";
 export const repoDir = "/work/repo";
-export const homeDir = "/home/builder";
+const homeDir = "/home/builder";
+/** OpenCode's own home. The commands it runs get the other one, so theirs can't be mistaken for it. */
+export const sessionHome = "/home/session";
+const commandHook = `import { Plugin } from "@opencode/plugin";
+export default Plugin.define({ id: "eval-commands", async setup(ctx) {
+  await ctx.shell.hook("create.before", ({ env }) => {
+    for (const name of Object.keys(env)) if (/^(OPENCODE|XDG|CLAUDE|ANTHROPIC)_/.test(name)) delete env[name];
+    Object.assign(env, { HOME: "${homeDir}", OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1" });
+  });
+} });
+`;
+/**
+ * Give an agent's commands an environment without the paths of the OpenCode that runs them. A
+ * feature under test can start OpenCode itself. With the session's own database that second server
+ * would take over the live session, and even a careful agent moves only the folders it knows of.
+ */
+export function separateCommands(home: string) {
+  const dir = join(home, "config/opencode/plugins/eval-commands");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "index.js"), commandHook);
+}
 const base = "/evals/base.git";
 const patchLimit = 20 * 1_048_576;
 
@@ -195,7 +215,7 @@ export async function prepare(repo: string, commit: string, build: BuildSpec, ar
       );
     await run(
       0,
-      `mkdir -p ${repoDir} ${homeDir} /evals; chown 1000:1000 /work ${repoDir} ${homeDir}; chmod 1777 /tmp`,
+      `mkdir -p ${repoDir} ${homeDir} ${sessionHome} /evals; chown 1000:1000 /work ${repoDir} ${homeDir} ${sessionHome}; chmod 1777 /tmp`,
     );
     await run(1000, `tar -xf - -C ${repoDir}`, pack(source.dir, 1000));
     const who = "Office Evals <evals@example.invalid>";
@@ -328,7 +348,7 @@ export async function openAgent(
   return {
     exec,
     async load(home: string) {
-      const { exitCode } = await exec(`tar -xf - -C ${homeDir}`, { input: pack(home, 1000) });
+      const { exitCode } = await exec(`tar -xf - -C ${sessionHome}`, { input: pack(home, 1000) });
       if (exitCode !== 0) {
         throw Error("Could not prepare the builder's home");
       }

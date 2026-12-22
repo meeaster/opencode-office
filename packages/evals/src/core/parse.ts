@@ -24,6 +24,7 @@ import type {
   Variant,
 } from "./types.ts";
 import { trialKey } from "./matrix.ts";
+import { correctClaudeCosts } from "./metrics.ts";
 export class InputError extends Error {}
 function fail(message: string): never {
   throw new InputError(message);
@@ -508,7 +509,7 @@ export function parseMetrics(value: unknown): SessionTreeMetrics {
   if (typeof m.partial !== "boolean") {
     fail("Expected metrics.partial");
   }
-  return {
+  return correctClaudeCosts({
     tokens: parseTokens(m.tokens),
     ...usageCost(m),
     errors: usageCount(m.errors),
@@ -526,9 +527,12 @@ export function parseMetrics(value: unknown): SessionTreeMetrics {
         billing: item.billing,
         tokens: parseTokens(item.tokens),
         ...usageCost(item),
+        ...(item.cacheLifetime === "assumed" || item.cacheLifetime === "recorded"
+          ? { cacheLifetime: item.cacheLifetime, cacheWriteUsd: number(item.cacheWriteUsd) }
+          : {}),
       };
     }),
-  };
+  });
 }
 function outcome(value: unknown): TrialOutcome {
   const o = object(value);

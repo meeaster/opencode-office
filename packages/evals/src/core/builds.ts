@@ -13,6 +13,7 @@ import {
 import { sha256 } from "./identity.ts";
 import type { Mention } from "./patch.ts";
 import { failureReasons } from "./types.ts";
+import type { CacheLifetimes } from "./metrics.ts";
 import type { Answered, BuildSpec, Id, Json, SessionTreeMetrics, TrialOutcome } from "./types.ts";
 
 export const buildMethod = "build-v1";
@@ -325,6 +326,27 @@ export function transcriptModels(lines: string) {
     }
   }
   return [...models.values()];
+}
+
+/** Tokens written to Claude's cache for five minutes and for an hour, from a Claude Code transcript. */
+export function cacheLifetimes(lines: string): CacheLifetimes {
+  const writes = new Map<string, CacheLifetimes>();
+  for (const line of lines.split("\n")) {
+    try {
+      const message = object(object(JSON.parse(line)).message);
+      const made = object(object(message.usage).cache_creation);
+      writes.set(String(message.id), {
+        short: Number(made.ephemeral_5m_input_tokens) || 0,
+        hour: Number(made.ephemeral_1h_input_tokens) || 0,
+      });
+    } catch {
+      // An interrupted process can leave a truncated last line.
+    }
+  }
+  return [...writes.values()].reduce(
+    (sum, w) => ({ short: sum.short + w.short, hour: sum.hour + w.hour }),
+    { short: 0, hour: 0 },
+  );
 }
 
 // Side requests leave no transcript. Claude Code's exit summary may name their

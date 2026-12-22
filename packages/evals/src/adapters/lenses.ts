@@ -338,9 +338,10 @@ type Ending =
       reproductions: Record<string, Array<{ path: string; text: string }> | null>;
     }
   | { status: "invalid"; rawResponse: string; validationError: string }
-  | { status: "failed" | "timed_out" | "interrupted" }
+  | { status: "failed" | "timed_out" | "interrupted"; reason?: string; rawResponse?: string }
   | {
       status: "quota_exhausted";
+      rawResponse?: string;
       provider: string;
       model: string;
       message: string;
@@ -479,7 +480,13 @@ export async function judgeBuilds(
     );
     const metrics = summarizeSessionTree([], {});
     const status = signals.cancelled() ? ("interrupted" as const) : ("failed" as const);
-    saveSession(root, request, { status, wallMs: Date.now() - started, metrics });
+    const reply = Error.isError(error) && "reply" in error ? error.reply : null;
+    saveSession(root, request, {
+      status,
+      rawResponse: typeof reply === "string" ? redact(reply) : undefined,
+      wallMs: Date.now() - started,
+      metrics,
+    });
     settled();
     finish?.("failed", metrics);
     if (began) {
@@ -523,6 +530,9 @@ export async function judgeBuilds(
     limit.recordFailure(metrics, request.reservedUsd);
     return;
   }
+  if (session.rawResponse) {
+    signals.warn(`Judge session not counted. ${failureText(session)}. Its reply was kept.\n`);
+  }
   finish?.("failed", metrics, session.sessionId);
   if (metrics.partial) {
     limit.stopUncertain(metrics, request.reservedUsd);
@@ -550,16 +560,20 @@ async function readEnding(
   asked: Asked,
   cancelled: boolean,
 ): Promise<Ending> {
+  // The session decides whether a reply counts, but what the judge wrote is always kept.
+  const rawResponse = reply === null ? undefined : redact(reply);
   if (result.status === "quota_exhausted") {
     const { status, provider, model, resetsAt } = result;
-    return { status, provider, model, resetsAt, message: redact(result.message) };
+    return { status, provider, model, resetsAt, message: redact(result.message), rawResponse };
   }
   if (result.status !== "completed") {
-    return { status: cancelled ? "interrupted" : result.status };
+    return cancelled || result.status === "timed_out"
+      ? { status: cancelled ? "interrupted" : result.status, rawResponse }
+      : { status: result.status, reason: result.reason, rawResponse };
   }
   const invalid = (error: unknown): Ending => ({
     status: "invalid",
-    rawResponse: redact(reply ?? ""),
+    rawResponse: rawResponse ?? "",
     validationError: redact(Error.isError(error) ? error.message : String(error)),
   });
   if (reply === null) {

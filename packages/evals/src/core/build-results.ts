@@ -14,7 +14,9 @@ import {
   counts,
   currentLenses,
   failureText,
+  guideRevision,
   judgeSeats,
+  labelOf,
   lensKey,
   lensMethod,
   lensPlan,
@@ -22,6 +24,7 @@ import {
   maxBuilds,
   modelUnknown,
   speaksFor,
+  unusedReply,
 } from "./lens-sessions.ts";
 import type {
   CompletedSession,
@@ -257,10 +260,6 @@ export function lensReviews(
   const sessions = history.filter((s): s is LensSession => s.status !== "corrupt");
   const { panel, required, judges, problem } = lensPanel(q, catalog);
   const rounds = lensRounds(entries.filter((e) => e.outcome === "passed" && !e.older));
-  const caseIds = catalog.cases
-    .filter((c) => includesCase(q, c))
-    .map((c) => c.id)
-    .sort();
   const seats =
     panel && !problem
       ? rounds.flatMap((round) =>
@@ -274,19 +273,24 @@ export function lensReviews(
               (l) =>
                 !usable.some((s) => asksLens(s, l) && round.builds.every((b) => speaksFor(s, b))),
             );
-            const turn = caseIds.indexOf(round.task.id) + round.builds[0].trial.rep;
             const plan =
               missing.length && seat < required.length
-                ? lensPlan(round, judge, panel.id, missing, seat, turn)
+                ? lensPlan(round, judge, panel.id, missing, seat)
                 : null;
             const key = plan && lensKey(plan);
-            const failed = own.filter(
+            const attempted = own.filter(
               (s) =>
-                lensKey(s) === key &&
                 !counts(s) &&
                 // A stop before the session opened spends nothing. A quota stop has its own hold.
                 s.status !== "quota_exhausted" &&
                 (s.status !== "interrupted" || !!s.sessionId || !!s.killed),
+            );
+            const failed = attempted.filter((s) => lensKey(s) === key);
+            // These answered an older question, so they hold nothing back. Shown until one is asked anew.
+            const failedBefore = attempted.filter(
+              (s) =>
+                s.promptVersion !== guideRevision(round.task) &&
+                round.builds.every((b) => labelOf(s, b)),
             );
             // Another model answered. Paid for and kept, but never this judge's opinion.
             const excluded = own.filter(
@@ -296,7 +300,7 @@ export function lensReviews(
                 !failed.includes(s) &&
                 round.builds.some((b) => speaksFor(s, b)),
             );
-            return { round, judge, usable, missing, plan, failed, excluded };
+            return { round, judge, usable, missing, plan, failed, failedBefore, excluded };
           }),
         )
       : [];
@@ -431,7 +435,12 @@ export function whyNoScore(
   lenses: ReadonlyArray<Lens> = currentLenses,
 ) {
   const own = newest(
-    sessions.filter((s) => judgeKey(s.judge) === judgeKey(judge) && speaksFor(s, entry)),
+    sessions.filter(
+      (s) =>
+        judgeKey(s.judge) === judgeKey(judge) &&
+        // A failure still explains the gap after the question has changed.
+        (counts(s) ? speaksFor(s, entry) : labelOf(s, entry)),
+    ),
   );
   if (lenses.every((l) => own.some((s) => counts(s) && asksLens(s, l)))) {
     return null;
@@ -468,8 +477,9 @@ const spentOn = ({ saved, trial }: BuildEntry) => [
   ...(saved?.earlier ?? []).map((b) => b.metrics),
 ];
 function money(metrics: ReadonlyArray<Parameters<typeof rollup>[0][number]["metrics"]>) {
-  const { usd, billing, partial } = rollup(metrics.map((m) => ({ metrics: m, fraction: 1 })));
-  return { usd, billing, partial };
+  const cost = rollup(metrics.map((m) => ({ metrics: m, fraction: 1 })));
+  const { usd, billing, partial, notes } = cost;
+  return { usd, billing, partial, notes };
 }
 const average = (xs: Array<number>) =>
   xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
@@ -640,7 +650,17 @@ export function buildResults(
       build,
       displayName: named.get(build) ?? build,
     }));
-  const sessions = seats.flatMap(({ round, judge, usable, plan, failed, excluded }) => {
+  /** What a session that doesn't count had to say, resolved to the build it meant. */
+  const unused = (s?: LensSession) => {
+    const reply = s && unusedReply(s);
+    const label = reply?.merge?.label;
+    return reply
+      ? { ...reply, merge: reply.merge && { ...reply.merge, build: label ? s.unblind[label] : null } }
+      : null;
+  };
+  const sessions = seats.flatMap((seat) => {
+    const { round, judge, usable, plan, excluded } = seat;
+    const failed = seat.failed.length ? seat.failed : seat.failedBefore;
     const common = { caseId: round.task.id, round: round.round, judge: judge.id };
     const refused = plan && roundProblem(round);
     const [last] = newest(failed);
@@ -657,6 +677,7 @@ export function buildResults(
             merge: { build: build && s.unblind[build], label: build, reason },
             failedAttempts: 0,
             lastFailure: null,
+            unused: null,
             refused: null,
             modelUnknown: modelUnknown(s),
             cost: money([s.metrics]),
@@ -672,6 +693,7 @@ export function buildResults(
         merge: null,
         failedAttempts: 1,
         lastFailure: failureText(s),
+        unused: unused(s),
         refused: null,
         modelUnknown: false,
         cost: money([s.metrics]),
@@ -688,10 +710,12 @@ export function buildResults(
                 : last
                   ? ("failed" as const)
                   : ("waiting" as const),
-              builds: builds(plan.unblind, false),
+              // A kept reply names builds by the letters of its own session.
+              builds: builds((last ?? plan).unblind, false),
               merge: null,
               failedAttempts: failed.length,
               lastFailure: last ? failureText(last) : null,
+              unused: unused(last),
               refused,
               modelUnknown: false,
               cost: money(failed.map((s) => s.metrics)),
@@ -840,7 +864,8 @@ export function withBuildResults(
     optionalGrades: undefined,
     status,
     state,
-    verdict: verdict(status, state),
+    // A profile has no winner to lean towards.
+    verdict: { ...verdict(status, state), lean: null },
     leaning: null,
     headline: checks.total
       ? `${checks.passed} of ${checks.total} builds passed the essential checks`
@@ -910,7 +935,7 @@ export function formatBuildResults(b: BuildResults) {
     ...b.sessions.map((s) =>
       s.status === "judged"
         ? `- ${s.caseId} round ${s.round}, ${judge(s.judge)} would merge ${s.merge?.build ? build(s.merge.build) : "none"}${s.modelUnknown ? " (answering model unknown)" : ""}: ${s.merge?.reason} [${s.builds.map((v) => `${v.label} = ${v.displayName}`).join(", ")}]`
-        : `- ${s.caseId} round ${s.round}, ${judge(s.judge)}: ${s.refused?.detail ?? (s.lastFailure ? `${s.lastFailure}. ${usd(s.cost.usd)}${s.cost.partial ? " (partial)" : ""}` : "not judged yet")}`,
+        : `- ${s.caseId} round ${s.round}, ${judge(s.judge)}: ${s.refused?.detail ?? (s.lastFailure ? `${s.lastFailure}. ${usd(s.cost.usd)}${s.cost.partial ? " (partial)" : ""}${s.unused ? ". Its reply was kept but not counted" : ""}` : "not judged yet")}`,
     ),
     ...b.entries.flatMap((e) =>
       e.reviews.flatMap((r) =>
@@ -934,6 +959,7 @@ export function formatBuildResults(b: BuildResults) {
           : "";
         return `- ${e.id}: ${e.outcome} (${e.reasons.join(", ")})${named}`;
       }),
+    ...new Set(b.models.flatMap((m) => m.cost.notes).concat(b.judging.cost.notes)),
     `Judge sessions: ${b.judging.counted} counted, ${b.judging.superseded} superseded, ${b.judging.failed} failed, ${b.judging.unreadable} unreadable; ${usd(b.judging.cost.usd)}`,
   ];
 }

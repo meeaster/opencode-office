@@ -131,6 +131,15 @@ call, `web_search_call` or `server_tool_use`.
 checks, so corrected checks can be rerun without another build. One function
 decides whether a build is eligible for review.
 
+**The session and its commands.** The feature being built is OpenCode itself, so builders and
+judges run OpenCode inside the session that OpenCode is running. One command that inherited
+`OPENCODE_DB` started a second server on the live database, which resumed the live session and
+ended it. A [plugin](src/adapters/container.ts), `separateCommands`, therefore takes every
+`OPENCODE_`, `XDG_`, `CLAUDE_` and `ANTHROPIC_` variable out of the agent's commands and gives
+them `/home/builder`, while the session keeps its database, settings and sign-in in
+`/home/session`. This prevents accidents, not intent: both run as one user, so a command that
+names `/home/session` can still open it.
+
 **Who answered.** OpenCode records the model requested. For Claude the runner
 reads the responding model from Claude Code's transcripts, which OpenCode
 keeps only for the main session and its subagents. For other providers a
@@ -147,6 +156,12 @@ reviews count when an alias has moved; question selection applies it, so answers
 rankings agree. A judge that was a different model, or a mix, never counts: one
 [rule](src/core/builds.ts), `wrongModel()`, covers builds, lens reviews, scores, pair votes,
 rankings and ordinary reviews. Records from before answers were saved are left as they were.
+
+**Claude's price.** OpenCode prices every Claude cache write at the five-minute rate, but Claude
+Code usually keeps its cache for an hour, which costs 60% more. Container sessions save the
+lifetimes from Claude Code's transcripts. Where a record has none, [metrics](src/core/metrics.ts)
+uses the one-hour rate when it is read and the results say so. Saved records are never
+rewritten. A price that no known rate explains is left alone and marked partial.
 
 **Sign-in.** The builder can read its own provider sign-in, so only an active subscription
 sign-in may enter a container. It gets the access token without the refresh token. An API
@@ -248,8 +263,9 @@ review votes, prompts and digests don't pass through it.
   stand until then.
 - **Judges.** The panel's required judges must include a GPT and a Claude judge. Saved
   sessions from `alsoCount` judges are shown and counted without being asked for.
-- **Order** is computed, not drawn. The GPT and Claude judges get opposite orders, and the
-  first build rotates across features and repetitions.
+- **Order** is computed, not drawn. The digest of each patch decides its place, so a repeated
+  preview gives the same order and a model's name has no say in it. The GPT and Claude judges
+  get opposite orders.
 - **Container.** [The runner](src/adapters/builds.ts) puts the start and every build in one
   image, each as its own folder with a one-commit repository. Dependencies are shared,
   owned by root and read-only. The judge runs in the same kind of container as a builder:
@@ -263,7 +279,8 @@ review votes, prompts and digests don't pass through it.
 - **Reply.** The judge writes one JSON file and can check it with the runner's own
   [validator](src/core/lens-reply.ts). The runner checks it again after the session. A
   reply with any fault, such as a fourth problem or a missing score, is saved as invalid
-  and counts for nothing. Quotes are compared with an untouched copy of the image; a quote
+  and counts for nothing. What the judge had written is saved with every ending, even when
+  the session itself failed, and shown as not counted. Only a killed runner loses it. Quotes are compared with an untouched copy of the image; a quote
   that isn't there is marked.
 - **Proof.** Each reproduction is rerun from the exact saved patch in containers without
   network. [The rules](src/core/lens-proof.ts) use only what the runner sees. The symptom
@@ -280,7 +297,8 @@ review votes, prompts and digests don't pass through it.
   since judges never saw the checks. Damaged files are reported and block new sessions.
 - **No automatic retry.** A session that failed, timed out, was invalid or was answered by
   another model is listed, and repeated
-  only when its key is named with `--only-keys` in a new plan.
+  only when its key is named with `--only-keys` in a new plan. A changed guide or patch asks
+  a new question with a new key, so an old failure stays listed but holds nothing back.
 - **Price.** A session is priced from patch sizes, the number of builds and an assumed
   number of turns, or from earlier sessions if those cost more, and reserved at double.
 

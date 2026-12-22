@@ -137,7 +137,26 @@ const judged = (kind, after = "") => [
     command: `cat > /tmp/judge.mjs <<'JUDGE'\n${judging}\nJUDGE\nbun /tmp/judge.mjs ${kind}; bun /evals/check-reply.js; true${after}`,
   })})).output`,
 ];
+// Starts OpenCode's background service, as a feature under test can, then waits long enough for it
+// to pick up any session it finds.
+const status = 'console.log(Bun.spawnSync(["opencode", "mcp", "list"]).stdout.toString());\n';
+const serves = (folder, before = "") => [
+  "execute",
+  `return (await tools.shell(${JSON.stringify({
+    command: `${before}bun ${folder}/status.ts; sleep 6; opencode debug paths; env | cut -d= -f1; ls -A ~`,
+  })})).output`,
+];
+// What a careful judge did in a real session: move every folder it knew of.
+const moved =
+  "export HOME=$(mktemp -d); export XDG_CONFIG_HOME=$HOME/c XDG_DATA_HOME=$HOME/d XDG_STATE_HOME=$HOME/s XDG_CACHE_HOME=$HOME/k; ";
 const scenarios = {
+  serves: [
+    ["execute", write("/work/repo/greet.ts", shout) + write("/work/repo/status.ts", status)],
+    serves("/work/repo"),
+  ],
+  "gpt-serves": [judged("single"), serves("/work/A", moved)],
+  "claude-serves": [judged("single"), serves("/work/A")],
+  "gpt-breaks": [judged("single"), 500],
   crashy: [
     [
       "execute",

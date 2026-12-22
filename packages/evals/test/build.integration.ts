@@ -240,7 +240,7 @@ test(
       "+CapBnd:\t0000000000000000",
       "+CapEff:\t0000000000000000",
       "+commits 1 remotes 0",
-      "+homes builder ",
+      "+homes builder session ",
       "+libstdc++ loads",
       "+reachable nothing",
     ]);
@@ -480,6 +480,84 @@ test(
     }
   },
   5 * minutes,
+);
+
+test(
+  "a feature that starts OpenCode can't reach the OpenCode that runs its builder or judge",
+  async () => {
+    const main = { root, office };
+    root = mkdtempSync(join(tmpdir(), "eval-serve-"));
+    office = buildOffice(root, image);
+    try {
+      const built = await build("serves");
+      expect(built.verdict.eligible).toBe(true);
+      office.ask(["serves"], ["gpt-serves", "claude-serves"]);
+      const { code, stderr, builds, sessions } = await review();
+      expect({ code, stderr }).toMatchObject({ code: 0 });
+      expect(builds.judging).toMatchObject({ requests: 2, counted: 2, failed: 0 });
+      const paths = [
+        built.build.sessionsPath,
+        ...sessions.map((s) => (s.status === "corrupt" ? null : s.transcriptPath)),
+      ];
+      for (const path of paths) {
+        const saved: { sessions: Array<{ messages: Array<{ parts: Array<object> }> }> } = JSON.parse(
+          readFileSync(built.storage.path(path ?? ""), "utf8"),
+        );
+        const messages = saved.sessions.flatMap((s) => s.messages);
+        expect(JSON.stringify(messages)).not.toContain("The server restarted");
+        const said = JSON.stringify(
+          messages.flatMap((m) => m.parts.map((p) => ("state" in p ? p.state : null))),
+        );
+        // Its own server did run, on folders of its own.
+        expect(said).toContain("No MCP servers configured");
+        expect(said).toMatch(/db +\/(home\/builder|tmp)\//);
+        expect(said).not.toMatch(/\/home\/session|OPENCODE_DB|OPENCODE_CONFIG|credentials/);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      ({ root, office } = main);
+    }
+  },
+  3 * minutes,
+);
+
+test(
+  "a judge's reply is kept when its session breaks, and never counts",
+  async () => {
+    const main = { root, office };
+    root = mkdtempSync(join(tmpdir(), "eval-kept-"));
+    office = buildOffice(root, image);
+    try {
+      await build("success");
+      const kept = (r: Awaited<ReturnType<typeof review>>) => {
+        expect(r.code).toBe(1);
+        expect(r.builds.judging).toMatchObject({ counted: 0 });
+        const [first] = r.builds.sessions;
+        expect(first.unused?.merge?.reason).toBe("It does the job without the extra file.");
+        return first.lastFailure;
+      };
+      office.ask(["success"], ["gpt-breaks", "claude-single"]);
+      expect(kept(await review())).toBe(
+        "The judge's session failed: provider error",
+      );
+      // The container itself can't be stopped, so the session is never read back.
+      office.ask(["success"], ["gpt-single", "claude-single"]);
+      const preview = await office.cli(...plain, "--dry-run");
+      const planId = /Plan ID: (\w+)/.exec(preview.stderr)?.[1] ?? "";
+      const stuck = await office.cliWith({ fault: "cannot-stop" }, ...plain, "--plan", planId);
+      expect(stuck.code).toBe(1);
+      const library = join(root, "evals");
+      const [saved] = listRuns(library)
+        .flatMap((r) => lensSessions(library, r))
+        .filter((s) => s.status === "failed" && s.judge.id === "gpt-single");
+      expect(saved).toMatchObject({ rawResponse: expect.stringContaining('"merge"') });
+      expect(leftovers()).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      ({ root, office } = main);
+    }
+  },
+  3 * minutes,
 );
 
 test(

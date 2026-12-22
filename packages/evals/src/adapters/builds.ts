@@ -5,6 +5,7 @@ import {
   answeredBy,
   buildEnd,
   buildMethod,
+  cacheLifetimes,
   checksMethod,
   checkResult,
   checksRevision,
@@ -21,12 +22,13 @@ import { plainPath } from "../core/lens-reply.ts";
 import type { Shows } from "../core/lens-reply.ts";
 import { reviewDir } from "../core/lens-sessions.ts";
 import type { Proof } from "../core/lens-sessions.ts";
+import { withCacheLifetimes } from "../core/metrics.ts";
+import type { CacheLifetimes } from "../core/metrics.ts";
 import { object } from "../core/parse.ts";
 import { checkMentions } from "../core/patch.ts";
 import { providerOf } from "../core/quota.ts";
 import type { Answered, BuildSpec, Case, Judge, TrialOutcome, Variant } from "../core/types.ts";
 import {
-  homeDir,
   imageVersions,
   openAgent,
   openBuilder,
@@ -36,6 +38,8 @@ import {
   readPristine,
   repoDir,
   requireImage,
+  separateCommands,
+  sessionHome,
   sweepContainers,
   versionIn,
 } from "./container.ts";
@@ -239,23 +243,24 @@ function sessionTree(path: string) {
 async function collect(builder: Agent, home: string, model: string) {
   // The write-ahead log holds the last steps of a build that was cut off.
   for (const suffix of ["", "-wal", "-shm"]) {
-    await builder.file(`${homeDir}/opencode.db${suffix}`, join(home, "opencode.db" + suffix));
+    await builder.file(`${sessionHome}/opencode.db${suffix}`, join(home, "opencode.db" + suffix));
   }
-  const room = await builder.text(`cat ${homeDir}/codex-room`, 1_048_576);
+  const room = await builder.text(`cat ${sessionHome}/codex-room`, 1_048_576);
   if (room) {
     writeFileSync(join(home, "codex-room"), room);
   }
   let answered: Answered;
+  let cache: CacheLifetimes = { short: 0, hour: 0 };
   if (providerOf(model) === "claude-agent") {
-    const responses = transcriptModels(
-      await builder.text(
-        `cd ${homeDir}/.claude/projects; find . -type f -name '*.jsonl' -exec grep -hF '"assistant"' {} +`,
-      ),
+    const transcript = await builder.text(
+      `cd ${sessionHome}/.claude/projects; find . -type f -name '*.jsonl' -exec grep -hF '"assistant"' {} +`,
     );
-    const state = await builder.text(`cat ${homeDir}/.claude.json`, 8 * 1_048_576);
+    const responses = transcriptModels(transcript);
+    cache = cacheLifetimes(transcript);
+    const state = await builder.text(`cat ${sessionHome}/.claude.json`, 8 * 1_048_576);
     answered = answeredBy(model, responses, "claude-transcript", sideModels(state, responses));
   } else {
-    const log = loggedModels(await builder.text(`cat ${homeDir}/answered-models`, 8 * 1_048_576));
+    const log = loggedModels(await builder.text(`cat ${sessionHome}/answered-models`, 8 * 1_048_576));
     answered = answeredBy(model, log.responses, "provider-response", log.auxiliary);
   }
   let sessions: string | null = null;
@@ -264,7 +269,7 @@ async function collect(builder: Agent, home: string, model: string) {
   } catch {
     // The build stopped before it created a session.
   }
-  return { answered, sessions };
+  return { answered, sessions, cache };
 }
 
 const judgeVariant = (judge: Judge): Variant => ({
@@ -350,11 +355,12 @@ function remote(
     shortLivedMs: providerOf(model) === simulated ? undefined : signInMs(seconds),
     async enter(home, env) {
       const settings = join(home, "config/opencode/opencode.json");
-      writeFileSync(settings, readFileSync(settings, "utf8").replaceAll(home, homeDir));
+      writeFileSync(settings, readFileSync(settings, "utf8").replaceAll(home, sessionHome));
+      separateCommands(home);
       await agent.load(home);
       const inside = Object.fromEntries(
         Object.entries(env).flatMap(([name, value]) =>
-          value?.startsWith(home) ? [[name, value.replace(home, homeDir)]] : [],
+          value?.startsWith(home) ? [[name, value.replace(home, sessionHome)]] : [],
         ),
       );
       return (args) =>
@@ -548,6 +554,9 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
           fault = Error.isError(error) ? error.message : String(error);
           return undefined;
         });
+        if (result?.metrics && evidenceFiles) {
+          result.metrics = withCacheLifetimes(result.metrics, evidenceFiles.cache);
+        }
         // An agent that couldn't be stopped may still be writing.
         if (stopped) {
           changed = await builder.patch().catch(() => changed);
@@ -635,14 +644,16 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
       const limits = { ...c.build.limits, timeoutSeconds: session.seconds };
       try {
         const agent = await openAgent(room.image, limits, route, reviewDir);
-        const kept: { answered?: Answered; sessions: string | null; reply: string | null } = {
-          sessions: null,
+        const kept: Partial<Awaited<ReturnType<typeof collect>>> & { reply: string | null } = {
           reply: null,
         };
+        const readReply = async () =>
+          (await agent.text(`cat ${reviewDir}/reply.json`, 1_048_576)) || null;
+        let begun = false;
         const reproductions: Record<string, Array<ReproductionFile> | null> = {};
         const inside = remote(agent, judge.model, session.seconds, reviewDir, async (home) => {
+          kept.reply = await readReply();
           Object.assign(kept, await collect(agent, home, judge.model));
-          kept.reply = (await agent.text(`cat ${reviewDir}/reply.json`, 1_048_576)) || null;
           for (const problem of session.problems) {
             reproductions[problem] = await reproductionFiles(agent, problem);
           }
@@ -664,17 +675,30 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
               ...inside,
               async enter(home, env) {
                 const command = await inside.enter(home, env);
+                begun = true;
                 begin();
                 return command;
               },
             },
           );
+        } catch (error) {
+          // A fault on this side still leaves what the judge had written.
+          if (begun && Error.isError(error)) {
+            Object.assign(error, { reply: kept.reply ?? (await readReply()) });
+          }
+          throw error;
         } finally {
           await agent.dispose();
         }
+        const { answered, sessions = null, reply, cache } = kept;
+        if (cache) {
+          result.metrics = withCacheLifetimes(result.metrics, cache);
+        }
         return {
           result,
-          ...kept,
+          answered,
+          sessions,
+          reply,
           reproductions,
           network: route.hosts,
           read: (paths: ReadonlyArray<string>) => readPristine(room.image, limits, paths),

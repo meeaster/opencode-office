@@ -6,11 +6,32 @@ import { trialKey } from "./matrix.ts";
 type Share = { metrics?: SessionTreeMetrics | null; fraction: number };
 type ModelCost = { model: string; billing: ModelUsage["billing"]; usd: number | null };
 
+/** Said once wherever such a cost is reported. */
+export const cacheNote =
+  "Claude Code's cache writes are priced for an hour; the record doesn't say how long they were kept.";
+/** Why a cost isn't whole, for someone who doesn't know the runner. */
+function explain(reason: string) {
+  if (reason === "Interrupted request") {
+    return "A session was cut off, so its last request isn't included.";
+  }
+  if (reason === "The runner was killed") {
+    return "A run was killed, so nobody knows its full cost.";
+  }
+  if (reason.startsWith("Missing usage") || reason === "Session history unavailable") {
+    return "A request left no usage record, so it isn't included.";
+  }
+  if (reason === "Usage not recorded") {
+    return "An attempt left no usage record, so it isn't included.";
+  }
+  return /^Missing \w+ price/.test(reason) ? "A model has no known price." : reason + ".";
+}
+
 export function rollup(shares: ReadonlyArray<Share>) {
   const models = new Map<string, ModelCost>();
   const reasons = new Set<string>();
   let usd: number | null = null;
   const modes = new Set<ModelUsage["billing"]>();
+  let assumed = false;
   for (const { metrics, fraction } of shares) {
     if (!metrics) {
       reasons.add("Usage not recorded");
@@ -29,6 +50,7 @@ export function rollup(shares: ReadonlyArray<Share>) {
     }
     for (const item of metrics.byModel) {
       modes.add(item.billing);
+      assumed ||= item.cacheLifetime === "assumed";
       const key = `${item.billing}:${item.model}`;
       const value: ModelCost = models.get(key) ?? {
         model: item.model,
@@ -48,6 +70,7 @@ export function rollup(shares: ReadonlyArray<Share>) {
     billing,
     partial: reasons.size > 0,
     reasons: [...reasons],
+    notes: [...new Set([...[...reasons].map(explain), ...(assumed ? [cacheNote] : [])])],
     byModel: [...models.values()],
   };
 }
@@ -201,6 +224,7 @@ export function costTable(groups: Array<{ name: string; costs: RunCosts }>) {
     ),
     "",
     ...[...reasons].map((reason) => `- ${reason}`),
+    ...(groups.some((g) => g.costs.total.notes.includes(cacheNote)) ? [`- ${cacheNote}`] : []),
     "",
     "Group | Panel | Judge cost | Total with subject | Per trial",
     "---|---|---|---|---",

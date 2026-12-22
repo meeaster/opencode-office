@@ -10,8 +10,13 @@ import { pricingContext, claudeModelsKey } from "../src/adapters/pricing.ts";
 import { metrics } from "../src/adapters/session-db.ts";
 import { formatAuditMarkdown } from "../src/core/audit.ts";
 import { trialKey } from "../src/core/matrix.ts";
-import { billingMode, summarizeSessionTree } from "../src/core/metrics.ts";
-import { id, parseGrade, parseTrial, parseSpec } from "../src/core/parse.ts";
+import { cacheLifetimes } from "../src/core/builds.ts";
+import {
+  billingMode,
+  summarizeSessionTree,
+  withCacheLifetimes,
+} from "../src/core/metrics.ts";
+import { id, parseGrade, parseMetrics, parseTrial, parseSpec } from "../src/core/parse.ts";
 import { aggregateRun, formatMarkdownReport } from "../src/core/report.ts";
 import type { Trial, GradeRecord } from "../src/core/types.ts";
 
@@ -108,15 +113,21 @@ test("current OpenCode models.dev cache, subscription aliases and missing prices
     expect(billingMode("openai/demo")).toBe("api");
     expect(billingMode("custom/model", new Set(["custom"]))).toBe("subscription");
     expect(billingMode("opencode-go/fixture")).toBe("api");
-    for (const model of ["google/fixture#high", "claude-agent/alias"]) {
+    // Evals only ever signs in to Claude Code with a subscription.
+    expect(billingMode("claude-agent/alias")).toBe("subscription");
+    // The Claude alias writes one token to its cache at twice the input price.
+    for (const [model, cost] of [
+      ["google/fixture#high", 284],
+      ["claude-agent/alias", 282],
+    ] as const) {
       const usage = summarizeSessionTree(
         [{ ...row, model }],
         pricing,
-        new Set(["google", "claude-agent"]),
+        new Set(["google"]),
       );
       expect(usage.partial).toBe(false);
       expect(usage.byModel?.[0].billing).toBe("subscription");
-      expect(usage.estimatedCost).toBeCloseTo(284 / 1e6, 9);
+      expect(usage.estimatedCost).toBeCloseTo(cost / 1e6, 9);
     }
     const unknown = summarizeSessionTree([row], pricing);
     expect(unknown.partial).toBe(true);
@@ -124,6 +135,78 @@ test("current OpenCode models.dev cache, subscription aliases and missing prices
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const opusPrice = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
+const million = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 1e6 };
+const opusUsage = (model: string) =>
+  summarizeSessionTree([{ ...row, model, tokens: million }], {
+    "claude-agent/opus": opusPrice,
+    "anthropic/opus": opusPrice,
+  });
+test("Claude Code's cache writes cost what their lifetime costs, an hour unless the record says", () => {
+  expect(opusUsage("claude-agent/opus#medium")).toMatchObject({
+    estimatedCost: 8,
+    byModel: [{ cacheLifetime: "assumed", cacheWriteUsd: 8 }],
+  });
+  // OpenCode's own requests ask for five minutes, the listed price.
+  expect(opusUsage("anthropic/opus").estimatedCost).toBe(5);
+  expect(opusUsage("anthropic/opus").byModel[0].cacheLifetime).toBeUndefined();
+
+  const line = (id: string, short: number, hour: number) =>
+    JSON.stringify({
+      type: "assistant",
+      message: {
+        id,
+        usage: {
+          cache_creation: { ephemeral_5m_input_tokens: short, ephemeral_1h_input_tokens: hour },
+        },
+      },
+    });
+  // Each content block repeats its message's usage, and the last line can be cut off.
+  const seen = cacheLifetimes(
+    [line("1", 100, 200), line("1", 100, 200), line("2", 0, 100), line("3", 9, 9).slice(0, -4)].join(
+      "\n",
+    ),
+  );
+  expect(seen).toEqual({ short: 100, hour: 300 });
+  const known = withCacheLifetimes(opusUsage("claude-agent/opus#medium"), seen);
+  expect(known.estimatedCost).toBeCloseTo(0.25 * 5 + 0.75 * 8, 9);
+  expect(known.byModel[0]).toMatchObject({ cacheLifetime: "recorded" });
+  expect(withCacheLifetimes(opusUsage("claude-agent/opus"), { short: 0, hour: 0 })).toEqual(
+    opusUsage("claude-agent/opus"),
+  );
+});
+
+test("saved Claude costs are corrected when read, once, and only at a rate the record proves", () => {
+  const used = { input: 1000, output: 2000, reasoning: 0, cacheRead: 3e6, cacheWrite: 4e5 };
+  const saved = (estimatedCost: number, model = "claude-agent/opus#medium") => ({
+    tokens: used,
+    byModel: [{ model, billing: "api", tokens: used, reportedCost: 0, estimatedCost }],
+    reportedCost: 0,
+    estimatedCost,
+    toolCalls: 0,
+    subagents: 0,
+    errors: 0,
+    partial: false,
+    partialReasons: [],
+  });
+  // 0.004 input, 0.04 output, 0.6 read and 2.0 written at the five-minute price.
+  const read = parseMetrics(saved(2.644));
+  expect(read.estimatedCost).toBeCloseTo(2.644 + 1.2, 9);
+  expect(read.byModel[0]).toMatchObject({ billing: "subscription", cacheLifetime: "assumed" });
+  expect(read.byModel[0].cacheWriteUsd).toBeCloseTo(3.2, 9);
+  expect(parseMetrics(read)).toEqual(read);
+  expect(parseMetrics(saved(2.644, "openai/gpt"))).toMatchObject({
+    estimatedCost: 2.644,
+    byModel: [{ billing: "api" }],
+  });
+  // No list price explains this total, so nothing is invented.
+  expect(parseMetrics(saved(2.7))).toMatchObject({
+    estimatedCost: 2.7,
+    partial: true,
+    partialReasons: ["Cache writes priced for five minutes for claude-agent/opus#medium"],
+  });
 });
 
 function trial(variantId: string, caseId = "case"): Trial {
