@@ -23,6 +23,8 @@ struct Report {
     #[serde(default)]
     questions: Option<Vec<crate::review::Contribution>>,
     simulation: Option<crate::review::Simulation>,
+    #[serde(default)]
+    builds: bool,
     trials: Vec<crate::review::Trial>,
     available_panels: Vec<String>,
     variants: Vec<Variant>,
@@ -148,6 +150,7 @@ pub struct Results {
     pub questions: Option<Vec<crate::review::Contribution>>,
     pub simulation: Option<crate::review::Simulation>,
     pub trials: Vec<crate::review::Trial>,
+    pub builds: bool,
     pub columns: Vec<Column>,
     pub means: Vec<Option<f64>>,
     pub cells: Vec<Vec<Option<f64>>>,
@@ -218,6 +221,7 @@ impl Report {
                 questions: self.questions,
                 simulation: self.simulation,
                 trials: self.trials,
+                builds: self.builds,
                 columns,
                 means,
                 cells,
@@ -331,7 +335,11 @@ pub struct PriorCriterion {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
-    pub diagnostic: Option<crate::quality::Diagnostic>,
+    #[serde(default)]
+    pub version_notes: crate::builds::Rows<crate::builds::Soft<String>>,
+    #[serde(default)]
+    pub older_versions: crate::builds::Rows<serde::de::IgnoredAny>,
+    pub builds: Option<crate::builds::Soft<crate::builds::Builds>>,
     pub assessments: Option<crate::quality::Assessments>,
     pub explanation: Option<crate::quality::Explanation>,
     pub rule_history: Vec<PriorRule>,
@@ -388,6 +396,13 @@ pub enum Page {
     Eval(crate::evals::Definition),
     Run(Run, Results),
     Review(crate::review::Review),
+    Builds(Answer, String),
+    Build(crate::builds::Build),
+    Patch(crate::builds::Patch),
+    Lens(Answer, String),
+    Picks(Answer),
+    Problems(Answer),
+    Problem(crate::builds::Build, String, String),
     Models(crate::models::Index, Option<Audit>, Vec<Summary>),
     Profile(crate::models::Profile, Option<Audit>),
 }
@@ -395,6 +410,20 @@ pub enum Page {
 async fn answer(id: &str) -> Result<Answer, String> {
     let id_path = js_sys::encode_uri_component(id);
     get(&format!("./api/questions/{id_path}")).await
+}
+
+async fn build(run: &str, key: &str) -> Result<crate::builds::Build, String> {
+    get(&format!(
+        "./api/runs/{}/builds/{}",
+        js_sys::encode_uri_component(run),
+        js_sys::encode_uri_component(key)
+    ))
+    .await
+}
+fn decode(text: &str) -> Result<String, String> {
+    js_sys::decode_uri_component(text)
+        .map(String::from)
+        .map_err(|_| "Unknown file".into())
 }
 
 async fn judge_audit(role: &str) -> Result<Option<Audit>, String> {
@@ -458,6 +487,46 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
         Some(("matchup", path)) => {
             let (id, group) = path.split_once('/').ok_or("Unknown matchup")?;
             Ok(Page::Matchup(answer(id).await?, group.into()))
+        }
+        Some(("builds", path)) => {
+            let (id, key) = path.split_once('/').ok_or("Unknown model")?;
+            Ok(Page::Builds(answer(id).await?, key.into()))
+        }
+        Some(("build", path)) => {
+            let (run, key) = path.split_once('/').ok_or("Unknown build")?;
+            build(run, key).await.map(Page::Build)
+        }
+        Some(("lens", path)) => {
+            let (id, lens) = path.split_once('/').ok_or("Unknown lens")?;
+            Ok(Page::Lens(answer(id).await?, decode(lens)?))
+        }
+        Some(("picks", id)) => answer(id).await.map(Page::Picks),
+        Some(("problems", id)) => answer(id).await.map(Page::Problems),
+        Some(("problem", path)) => {
+            let parts: Vec<_> = path.split('/').collect();
+            let [run, key, session, id] = parts[..] else {
+                return Err("Unknown problem".into());
+            };
+            Ok(Page::Problem(
+                build(run, key).await?,
+                decode(session)?,
+                decode(id)?,
+            ))
+        }
+        Some(("patch", path)) => {
+            let mut parts = path.split('/');
+            let [Some(run), Some(key), Some(file)] = [parts.next(), parts.next(), parts.next()]
+            else {
+                return Err("Unknown file".into());
+            };
+            let quote = parts.next().map(decode).transpose()?;
+            let quote = quote.as_deref().filter(|q| !q.is_empty());
+            let build = build(run, key).await?;
+            Ok(Page::Patch(crate::builds::Patch::new(
+                build,
+                &decode(file)?,
+                quote,
+            )))
         }
         Some(("question", id)) => answer(id).await.map(Page::Question),
         Some(("review", path)) => {

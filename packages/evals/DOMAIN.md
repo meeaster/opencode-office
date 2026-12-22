@@ -62,7 +62,8 @@ specific saved work under a particular grading method.
   findings or a clean case. A supported extra finding can be valid even if
   the key omits it.
 - A **rubric** tells a judge how to assess an output. A **panel** selects the
-  judges. A **draw** is one judgment opportunity for a judge. Repeated draws
+  judges: those **required** to vote and, optionally, others whose saved votes
+  also count. A **draw** is one judgment opportunity for a judge. Repeated draws
   on the same review leave the number of independent cases unchanged.
 - A **score** assesses a review against a rubric. One blinded request can
   grade several outputs. A **pair vote** expresses a preference between two
@@ -75,6 +76,58 @@ specific saved work under a particular grading method.
   task from judging it. A failed attempt can consume resources without adding
   a usable observation. An unknown price stays unknown.
 
+### Feature builds
+
+A **build** is a trial whose result is a patch. Its **checks** decide whether the
+patch does what was asked; an **essential** check must pass. Three outcomes follow:
+
+- **Passed**: every essential check passed. Only these builds are reviewed.
+- **Failed**: the model is responsible, for example a failed essential check, no
+  change or running out of time. A failed build is shown as failed and gets no scores.
+- **No result**: nobody can say, for example a check that didn't run, checks that
+  changed since, a provider error, an interruption, a used-up quota or a different model
+  answering. None of these lowers a model's share of passed builds. A patch that names the
+  checks also has no result until someone has looked at it and accepted it.
+
+A **lens review** is what one judge says about a finished build. The judge gets the
+builds of one feature as folders it can read and run, without names, builder messages,
+costs or check results. It scores each build from 1 to 5 on each **lens**, such as
+Simplicity or Tests, or says it can't tell.
+
+- A lens is a separate question with its own scale. Scores are never added up or
+  averaged across lenses, so a question about builds describes each model and names no
+  winner. Edge cases and Tests lose points for too much as well as too little.
+- Each lens has a version. Adding or rewording one never retires the scores of another.
+- A **problem** is something that would matter in real use: who hits it, how likely it is
+  and what it costs. A judge reports at most three per build.
+- A problem is **proven** when the runner repeats it on that build and not on the
+  unmodified start or without the blamed file, and all of those runs worked properly. It is
+  **not reproduced** when a rerun doesn't show it, and **not proven** when there is nothing
+  that could settle it.
+- A score lowered for a problem that isn't proven keeps the judge's number and its reason,
+  and is marked. It isn't **counted**: no average, disagreement or summary uses it.
+- A review counts only for the judge that gave it. One answered by another model, or by a
+  mix, is kept with its reason and cost, and that judge is still missing. The same holds
+  for scores, pair votes, rankings and ordinary reviews.
+- A judge is its model and agent. Renaming its ID keeps its scores.
+- A **merge pick** is the one build a judge would merge, or none.
+- A GPT and a Claude judge are always asked and see the builds in opposite orders. A
+  judge's score for its own family is labelled.
+- One judged build per model and feature is **Too early**, whatever minimum the question
+  sets. After that the question has a **Profile**.
+- A build carries the name of the version that answered, such as Opus 5.6, even when an
+  alias was requested. Versions are never pooled: only the newest one's builds count
+  towards an answer, and the rest are listed as an **older version**.
+- If the model that answered wasn't recorded, the build or review still counts and is
+  marked.
+
+## Model versions
+
+An **alias** such as Opus means whichever version is current. The **answering version** is the
+one that did the work. A review belongs to its answering version, and only the newest version
+speaks for the alias. A review with an unknown version still counts unless it predates that
+version.
+
 ## How questions use evidence
 
 A question selects an experiment, cases, setups and a panel. It can draw on
@@ -84,7 +137,7 @@ groups related questions; sharing an area does not pool their evidence.
 
 | Part of a question | What it decides |
 | --- | --- |
-| Selection and eligibility | Which work matches, which judges count, and whether the records still match the applicable inputs and grading rules. |
+| Selection and eligibility | Which work matches, which judges count and which are required, and whether the records still match the applicable inputs and grading rules. |
 | Comparison | Which observations belong together. Each side or group is an **arm**, such as high effort for a particular model. |
 | Measure | How to summarize observations, such as the share of eligible votes for one reviewer. |
 | Decision rule | Which measures decide the answer, what coverage is sufficient and which findings can block a win. |
@@ -95,7 +148,8 @@ now. The same evidence and rule reproduce it without asking another judge.
 **Eligible** means a record can count for this question. **Sufficient** means
 the combined evidence meets the question's requirements. A question can have
 eligible grades and still say **Too early**. A missing vote is neither a tie
-nor a loss. A provisional lean is distinct from a settled answer.
+nor a loss. A vote is missing only when a required judge hasn't given it.
+A provisional lean is distinct from a settled answer.
 
 For the best-model question, a reviewer must meet the rule against every rival.
 A strong showing against one rival can coexist with a tie against another.
@@ -103,11 +157,12 @@ A judge's report of a meaningful or critical false alarm can block a win in
 that matchup even when the vote share clears the threshold. The explanation
 identifies unmet conditions and points back to the work.
 
-Supporting assessments help investigate a decision. A **diagnostic assessment**
-records an additional judgment of the same saved work. The judge can share
-a model family with a reviewer. The question's rule determines which votes
-count. Showing an excluded judgment leaves that rule unchanged. Comparing
-a ranking with an existing vote adds no new vote or independent case.
+Judges vote on every reviewer's work, including work from their own **model
+family**, and those votes count like any other. Audits compare how each judge
+scores its own family with others, so a bias can be seen and weighed.
+
+Supporting assessments help investigate a decision. Comparing a ranking with
+an existing vote adds no new vote or independent case.
 
 Agreement on the same reviews adds no independent cases. A judge can be
 consistent and still be wrong. An audit examines the reliability of these answers. Reference checks use

@@ -229,6 +229,77 @@ non-tied families at p ≤ .05, no observed regression in other objective or
 invalid rates, and all required controls. Three holdout families cannot
 meet this threshold even on a sweep (p = .125). Keep the baseline.
 
+## Feature builds
+
+A build case asks for a patch and checks it out of the agent's sight. Keep
+build cases and review cases in separate experiments. Example:
+
+```yaml
+id: greeting-flag
+prompt: |
+  Add a --shout flag to greet.ts that prints the greeting in upper case.
+  Without the flag, output stays as it is.
+workspace:
+  - { repo: example, ref: before-flag }
+build:
+  image: sha256:... # local image ID, never a tag
+  dependencies: { archive: greeting-flag.tar, sha256: ... }
+  limits: { timeoutSeconds: 1800, memoryMiB: 6144, cpus: 4 }
+  checks:
+    - id: shouts
+      behavior: --shout prints the greeting in upper case
+      essential: true
+      tests: 2
+      command: bun test --reporter=junit --reporter-outfile="$EVAL_REPORT" ./shout.test.ts
+      timeoutSeconds: 120
+```
+
+- A build needs exactly one repository and at least one essential check.
+  `packets`, `expect` and top-level `checks` are not allowed. The case's time
+  limit replaces `--timeout`. Limits and dependencies are optional.
+- `dependencies.archive` is an uncompressed tar in `definitions/<experiment>/dependencies/`
+  with paths relative to the repository root. Everything in it must be ignored
+  by the repository. Make sure it contains nothing newer than the pinned commit.
+- Put hidden files in `definitions/<experiment>/checks/<case>/`. A check starts
+  in a copy of that folder with no network. `EVAL_REPO` is the patched
+  repository and `EVAL_REPORT` is where the command writes JUnit XML.
+- `tests` is the exact number that must run. Tests skipped by a filter don't
+  count, so one file can serve several checks through `bun test -t`.
+- Setups need a `minimal` environment without MCP servers. A Claude alias such
+  as `claude-agent/opus#medium` uses the current version of that family. The
+  build records which version answered.
+
+Each attempt is saved in `runs/<run>/builds/`, its checks in
+`runs/<run>/build-checks/`, and its patch and sessions in `artifacts/`.
+Patches are byte exact, so filter them before display. A patch containing a
+known credential is not saved.
+
+Judge sessions are saved in `runs/<run>/lens-sessions/`, under the run of the first
+build they cover, and the reruns of their reproductions in `runs/<run>/lens-proofs/`.
+`runs/<run>/open/` holds what to record for a build or session if its runner is killed.
+It is empty when nothing is running.
+A question about builds uses `settle: {minCases, minReps, profile: true}`, one panel in
+`selector.panel`, and no criteria or `quality`.
+
+## Answering model
+
+Reviews, scores, pair votes, rankings, judge sessions and failed judge attempts can have an
+`answered` field, in the same form as a build's `model`:
+
+```json
+{
+  "requested": "claude-agent/opus#medium",
+  "answered": [{ "model": "claude-opus-5-6", "responses": 1 }],
+  "auxiliary": null,
+  "status": "match",
+  "source": "claude-transcript"
+}
+```
+
+The field is optional and never part of a prompt, plan ID or vote identity. A missing or
+unreadable one means the version is unknown; the result still counts. See
+[Which version answered](README.md#which-version-answered).
+
 ## Evidence checks
 
 `office-eval evidence-check [--format json|md]` reads the library without
@@ -262,6 +333,10 @@ does not change any question answer or restore votes.
 Checks reconstruct candidate reviews and votes from run records and rules.
 They compare those candidates with current eligibility per question.
 A superseding vote occupies the same review or pair, judge and draw.
+A vote is lost only if it could have counted. When a question starts to accept a
+judge, that judge's earlier votes can already be out of date. If later work saved
+before that point used a newer case, answer key or rubric, those votes are listed
+by reason but not reported as lost. Without such proof they are reported.
 For a selector or roster change, earlier versions apply only to records
 already present at the transition. Reverting a definition restores eligibility
 on the next check. Record reverted rules if the version warning remains.

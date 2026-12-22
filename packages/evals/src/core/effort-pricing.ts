@@ -24,6 +24,7 @@ export type Estimate = {
     | "case-size"
     | "global"
     | "pair-uncached-peak"
+    | "lens-session"
     | "pair-proxy"
     | "pair-request"
     | "request"

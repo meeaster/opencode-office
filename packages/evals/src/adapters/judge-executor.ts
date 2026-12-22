@@ -1,4 +1,5 @@
 import { captureWindows } from "./signals.ts";
+import { awaitAnswered, readAnswered } from "./answered.ts";
 import { protect, evidence } from "./redaction.ts";
 import { supervised } from "./process.ts";
 import { temporaryRoot } from "./lifecycle.ts";
@@ -7,7 +8,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { judgeKey } from "../core/votes.ts";
 import { providerOf } from "../core/quota.ts";
-import type { Judge, Json } from "../core/types.ts";
+import type { Answered, Judge, Json, SessionTreeMetrics } from "../core/types.ts";
 import { object, text } from "../core/parse.ts";
 import type { Launch } from "./opencode.ts";
 import { judgeEnvironment, quotaSignal } from "./opencode.ts";
@@ -22,6 +23,15 @@ type Request = {
   prompt: string;
   seconds: number;
   observe?: (data: Snapshot) => void;
+  /** Called just before anything is spent. */
+  begin?: () => void;
+};
+// Another judge transport need not know which model answered.
+type Settled = {
+  sessionId: string;
+  wallMs: number;
+  metrics: SessionTreeMetrics;
+  answered?: Answered;
 };
 type Signals = {
   launches?: ReadonlyMap<string, Launch>;
@@ -180,7 +190,7 @@ async function open(
     const provider = providerOf(judge.model);
     const [id, variant] = judge.model.slice(provider.length + 1).split("#");
     const model = { providerID: provider, id, variant };
-    async function run({ prompt, seconds, observe }: Request) {
+    async function run({ prompt, seconds, observe, begin }: Request) {
       stop.throwIfAborted();
       const started = Date.now(),
         deadline = AbortSignal.timeout(seconds * 1000);
@@ -202,6 +212,7 @@ async function open(
           wallMs: Date.now() - started,
           metrics,
           sessionId: undefined,
+          answered: undefined,
         };
       }
       const sid = text(object(created.data).id, "session");
@@ -311,6 +322,7 @@ async function open(
         throw Error("Judge packet changed during credential setup");
       }
       try {
+        begin?.();
         await (await api(path + "/prompt", { text: prompt, delivery: "steer" }, signal)).text();
         status = await ended.promise;
       } catch {
@@ -333,7 +345,17 @@ async function open(
       }
       const metrics = publish(status);
       captureWindows(office, provider, home, join(home, "opencode.db"), sid);
-      const common = { sessionId: sid, wallMs: Date.now() - started, metrics };
+      const wallMs = Date.now() - started;
+      const answered =
+        status === "completed"
+          ? await awaitAnswered(home, judge.model, sid)
+          : readAnswered(home, judge.model, sid);
+      const common: Settled = {
+        sessionId: sid,
+        wallMs,
+        metrics,
+        answered,
+      };
       if (status === "completed") {
         return { ...common, status, output };
       }

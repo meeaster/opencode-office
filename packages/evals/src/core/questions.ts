@@ -18,18 +18,21 @@ import {
   exclusion,
   latestVotes,
   byJudge,
-  judgeSet,
+  countedJudges,
+  requiredJudges,
   judgeKey,
   trialVotes,
   findingsByJudge,
 } from "./votes.ts";
 import type { Vote } from "./votes.ts";
-import { family } from "./audit.ts";
 import { answerKeyVersion, promptVersion } from "./blind.ts";
 import { recallSaturated } from "./saturation.ts";
 import { confidence, compared } from "./confidence.ts";
 import { modelName, modelIdentity } from "./model-name.ts";
+import { splitVersions, versionNames, versionOf, versionReport } from "./versions.ts";
+import type { VersionNames } from "./versions.ts";
 import { trialKey } from "./matrix.ts";
+import { link } from "./pairs.ts";
 import { subjectCosts, judgeCosts } from "./costs.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
@@ -49,7 +52,6 @@ export type Row = {
   model: string;
   key: Id;
   task: Case;
-  billed?: Array<Vote>;
   votes: Array<Vote>;
 };
 export type Criterion = Question["settle"]["criteria"][number];
@@ -86,9 +88,6 @@ export function historicalCase(task: Case, cases: ReadonlyArray<Case>) {
       }
     : task;
 }
-export function eligibleJudge(q: Question, subject: string, judge: string) {
-  return q.judgePolicy === "all" || family(subject) !== family(judge);
-}
 export function reviewDigests(trials: ReadonlyArray<Trial>) {
   return new Map(
     trials.flatMap((t) => (t.reviewDigest ? [[trialKey(t), t.reviewDigest] as const] : [])),
@@ -114,7 +113,7 @@ export function ordinaryVotes(
         }
         const target = { ...revision, processRef: sha256(processRef) };
         const packet = packetDigest(task, grade.unblind, reviews, target);
-        return panel.judges.some(
+        return countedJudges(panel).some(
           (judge) => !exclusion(grade, { ...target, judge, packetDigest: packet }),
         );
       }),
@@ -123,6 +122,10 @@ export function ordinaryVotes(
   );
 }
 export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
+  return selectReviews(q, runs, catalog).rows;
+}
+/** The reviews that answer a question, and those by an earlier version of the same alias. */
+function selectReviews(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: Catalog) {
   const rows: Array<Row> = [];
   const panels = catalog.panels.filter((p) => [q.selector.panel].flat().includes(p.id));
   for (const run of runs) {
@@ -148,13 +151,6 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
       if (catalog.cases.some((c) => c.id === task.id && caseRevision(c) !== caseRevision(task))) {
         continue;
       }
-      const current = ordinaryVotes(
-        votes.get(trialKey(trial)) ?? [],
-        enriched,
-        panels,
-        reviews,
-        catalog.references,
-      );
       rows.push({
         run: run.runId,
         characters: run.characters?.get(trialKey(trial)),
@@ -162,12 +158,18 @@ export function select(q: Question, runs: ReadonlyArray<RunSnapshot>, catalog: C
         task: enriched,
         model: variant.model,
         key: axis(variant, q.compare.by),
-        billed: q.judgePolicy === "cross-family" ? current : undefined,
-        votes: current.filter((vote) => eligibleJudge(q, variant.model, vote.grade.judge.model)),
+        votes: ordinaryVotes(
+          votes.get(trialKey(trial)) ?? [],
+          enriched,
+          panels,
+          reviews,
+          catalog.references,
+        ),
       });
     }
   }
-  return rows;
+  // Judge questions use reviews only as material to grade.
+  return q.references ? { rows, older: [] } : splitVersions(rows);
 }
 export function saturatedCases(rows: Array<Row>) {
   const cases = new Set<Id>();
@@ -213,23 +215,19 @@ function alarms(rows: Array<Row>, important = false) {
 function summarize(key: Id, rows: Array<Row>) {
   const counts = [...Map.groupBy(rows, (r) => r.task.id).values()].map((items) => items.length);
   const costs = subjectCosts(rows.map((r) => r.trial));
-  const judgeTotals = judgeCosts([
-    ...new Set(rows.flatMap((r) => (r.billed ?? r.votes).map((v) => v.grade))),
-  ]);
-  const times = rows.flatMap((r) => {
-    const paid = r.billed ?? r.votes;
-    if (!paid.length || paid.some((v) => v.grade.wallMs === null)) {
+  const judgeTotals = judgeCosts([...new Set(rows.flatMap((r) => r.votes.map((v) => v.grade)))]);
+  const times = rows.flatMap(({ votes }) => {
+    if (!votes.length || votes.some((v) => v.grade.wallMs === null)) {
       return [];
     }
-    return [paid.reduce((n, v) => n + (v.grade.wallMs ?? 0) / v.grade.scores.length, 0)];
+    return [votes.reduce((n, v) => n + (v.grade.wallMs ?? 0) / v.grade.scores.length, 0)];
   });
-  const judge = rows.map((r) => {
-    const paid = r.billed ?? r.votes;
-    if (!paid.length) {
+  const judge = rows.map(({ votes }) => {
+    if (!votes.length) {
       return null;
     }
     let sum = 0;
-    for (const { grade } of paid) {
+    for (const { grade } of votes) {
       const { costPerVote } = judgeCosts([grade]);
       if (costPerVote === null) {
         return null;
@@ -329,7 +327,7 @@ function threshold(
   };
 }
 
-function check(c: Criterion, groups: Map<Id, Array<Row>>) {
+function check(c: Criterion, groups: Map<Id, Array<Row>>, name: VersionNames["name"]) {
   function result(pass: boolean | null, detail: string, winner?: Id) {
     const outcome: Result = pass === null ? "insufficient" : pass ? "met" : "not_met";
     return { id: c.id, text: c.text, result: outcome, detail, winner };
@@ -362,7 +360,7 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
         r.votes.flatMap(({ score }) =>
           recorded(r, score)
             ? (score.defects?.map((d) => ({
-                key: `${modelName(r.model)} ${r.task.id}/${d.id}`,
+                key: `${name(r.model)} ${r.task.id}/${d.id}`,
                 found: d.found,
               })) ?? [])
             : [],
@@ -392,7 +390,7 @@ function check(c: Criterion, groups: Map<Id, Array<Row>>) {
       {
         pass:
           c.op === "lte" ? a <= b - c.margin : c.op === "gt" ? a > b + c.margin : a >= b + c.margin,
-        detail: `${model ? `${modelName(model)}: ` : ""}${c.arm} ${a.toFixed(3)} vs ${c.against} ${b.toFixed(3)}`,
+        detail: `${model ? `${name(model)}: ` : ""}${c.arm} ${a.toFixed(3)} vs ${c.against} ${b.toFixed(3)}`,
       },
     ];
   });
@@ -430,6 +428,7 @@ function ruleProgress(
   q: Question,
   rule: Criterion,
   matched: ReturnType<typeof matchedRepetitions>,
+  name: VersionNames["name"],
 ) {
   const { minCases, minReps, criteria } = q.settle;
   const pair = "against" in rule;
@@ -442,7 +441,7 @@ function ruleProgress(
     const done = best.reduce((sum, n) => sum + Math.min(n, minReps), 0);
     const label = [
       criteria.length > 1 ? (pair ? `${rule.arm} vs ${rule.against}` : rule.arm) : null,
-      matched.length > 1 && model ? modelName(model) : null,
+      matched.length > 1 && model ? name(model) : null,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -545,22 +544,27 @@ export function evaluateQuestion(
   catalog: Catalog,
 ) {
   const q = question,
-    reviews = select(q, snapshots, catalog);
-  const slots = [...judgeSet(catalog.panels, [q.selector.panel].flat()).values()];
+    { rows: reviews, older } = selectReviews(q, snapshots, catalog);
+  const panels = catalog.panels.filter((p) => [q.selector.panel].flat().includes(p.id));
+  const slots = requiredJudges(...panels),
+    counted = countedJudges(...panels);
   const history = snapshots.filter((r) => r.spec.eval === q.selector.eval);
   const calibration = q.references ? calibrate(q, reviews, slots, history) : undefined;
   const rows: Array<Row> = calibration?.rows ?? reviews;
+  const graded = [...new Set(rows.flatMap((r) => r.votes.map((v) => v.grade)))].map((g) => ({
+    model: g.judge.model,
+    version: versionOf(g),
+  }));
+  const names = versionNames(
+    calibration ? graded : rows.map((r) => ({ model: r.model, version: versionOf(r.trial) })),
+  );
   const effort = q.settle.criteria.filter((c) => c.kind === "reviewer_effort");
   const ready = calibration
     ? calibration.paired
     : rows.filter(
         (r) =>
           r.votes.length &&
-          slots.every(
-            (j) =>
-              !eligibleJudge(q, r.model, j.model) ||
-              r.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j)),
-          ),
+          slots.every((j) => r.votes.some((v) => judgeKey(v.grade.judge) === judgeKey(j))),
       );
 
   const paired: Array<Row> =
@@ -593,10 +597,7 @@ export function evaluateQuestion(
   }
   const arms = [...observedGroups]
     .map(([key, items]) => {
-      const models = [...new Set(items.map((r) => r.model))].map((model) => ({
-        model,
-        displayName: modelName(model),
-      }));
+      const models = [...new Set(items.map((r) => r.model))].map(names.identity);
       const variant = effort.length ? catalog.variants.find((v) => v.id === key) : undefined;
       if (variant && !models.length) {
         models.push(modelIdentity(variant.model));
@@ -703,9 +704,9 @@ export function evaluateQuestion(
   );
   const saturated = needsBugs ? saturatedCases(rows) : new Set<Id>();
 
-  const observed = [
-    ...new Set(rows.flatMap((r) => (r.billed ?? r.votes).map((v) => v.grade))),
-  ].filter((g) => g.status !== "quota_exhausted" && g.metrics);
+  const observed = [...new Set(rows.flatMap((r) => r.votes.map((v) => v.grade)))].filter(
+    (g) => g.status !== "quota_exhausted" && g.metrics,
+  );
   const { costPerVote: vote, cost: judgeCost } = judgeCosts(observed);
   const { costPerTrial: subject, cost: subjectCost } = subjectCosts(rows.map((r) => r.trial));
   const billing =
@@ -799,47 +800,25 @@ export function evaluateQuestion(
         }
       }
     }
-    let missingVotes = 0;
-    if (needsVotes || q.judgePolicy === "cross-family") {
-      let missingNeutral = 0,
-        neutralSlots = 0;
+    if (needsVotes) {
       for (const r of rows) {
-        let missing = 0;
         const structured = r.task.expect?.kind === "clean" ? needsClean : needsBugs;
         for (const slot of slots) {
-          if (slot.model && !eligibleJudge(q, r.model, slot.model)) {
-            continue;
-          }
           if (
             !r.votes.some(
               (v) =>
                 judgeKey(v.grade.judge) === judgeKey(slot) && (!structured || recorded(r, v.score)),
             )
           ) {
-            missing++;
+            gradeCount++;
           }
         }
-        if (q.judgePolicy === "cross-family" && !r.votes.length) {
-          missingNeutral++;
-          neutralSlots += Math.max(1, missing);
-        } else {
-          missingVotes += missing;
-        }
-      }
-      gradeCount = missingVotes + neutralSlots;
-      if (missingNeutral) {
-        gap(
-          `Each trial without an eligible vote needs a neutral judge (${missingNeutral} affected).`,
-          neutralSlots,
-          vote,
-          judgeCost.billing,
-        );
       }
     }
-    if (missingVotes) {
+    if (gradeCount) {
       gap(
-        `Missing ${count(missingVotes, needsBugs || needsClean ? "trusted defect/false-alarm vote" : "trusted vote")}.`,
-        missingVotes,
+        `Missing ${count(gradeCount, needsBugs || needsClean ? "trusted defect/false-alarm vote" : "trusted vote")}.`,
+        gradeCount,
         vote,
         judgeCost.billing,
       );
@@ -851,7 +830,7 @@ export function evaluateQuestion(
       ? { criteria: quality.criteria.map((c) => c.confidence), overall: quality.overall }
       : null) ??
     confidence(q, paired, keys, (rule, sample) => {
-      const { result, winner } = check(rule, sample);
+      const { result, winner } = check(rule, sample, names.name);
       return result === "insufficient" ? null : (winner ?? result);
     });
   const progress: ReturnType<typeof ruleProgress> = [];
@@ -859,7 +838,7 @@ export function evaluateQuestion(
   const criteria =
     quality?.criteria ??
     rules.map((rule, i) => {
-      const { id, text, result, detail: raw, winner } = check(rule, groups);
+      const { id, text, result, detail: raw, winner } = check(rule, groups, names.name);
       const named =
         winner && q.compare.by === "model" ? arms.find((a) => a.key === winner) : undefined;
       const detail = named ? raw.replace(named.key, () => named.displayName) : raw;
@@ -868,7 +847,7 @@ export function evaluateQuestion(
         matched.length > 0 &&
         matched.every(({ reps }) => reps.filter((n) => n >= minReps).length >= minCases);
       if (!calibration) {
-        progress.push(...ruleProgress(q, rule, matched));
+        progress.push(...ruleProgress(q, rule, matched, names.name));
       }
       const target =
         rule.kind === "threshold"
@@ -993,7 +972,7 @@ export function evaluateQuestion(
     ...report,
     assessments:
       quality && !calibration
-        ? supportingAssessments(q, quality.groups, reviews, catalog, snapshots, slots)
+        ? supportingAssessments(q, quality.groups, reviews, catalog, snapshots, counted)
         : undefined,
     gapCounts:
       quality || calibration
@@ -1018,12 +997,27 @@ export function evaluateQuestion(
     ...effortData(
       q,
       catalog,
-      slots,
+      counted,
       rows,
       groups,
       criteria,
       arms,
       work?.missingReviews ?? new Map(),
+      names,
+    ),
+    ...versionReport(
+      calibration ? [] : reviews,
+      older,
+      [
+        ...graded,
+        ...(quality?.groups ?? []).flatMap((g) =>
+          g.pairs.flatMap((p) =>
+            p.votes.map((v) => ({ model: v.judge.model, version: v.version })),
+          ),
+        ),
+      ],
+      link,
+      snapshots.flatMap((r) => r.pairs ?? []),
     ),
     optionalGrades: work?.optionalGrades,
     evidence: evidence(rows),
@@ -1031,8 +1025,7 @@ export function evaluateQuestion(
     referencedReviews: calibration
       ? new Set(rows.map((r) => r.run + "/" + trialKey(r.trial))).size
       : undefined,
-    byJudge: quality ? undefined : scoresByJudge(rows, slots, reviews),
-    judgePolicy: q.judgePolicy,
+    byJudge: quality ? undefined : scoresByJudge(rows, counted, reviews),
     confidence: overall,
     question,
     arms,
@@ -1173,6 +1166,7 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
         ]
       : []),
     ...d.gaps.map((g) => `- Gap: ${g.text} (${usd(g.estUsd, g.billing)})`),
+    ...d.versionNotes.map((n) => `- ${n}`),
     `Runs: ${d.runs.join(", ")}`,
   ].join("\n");
 }

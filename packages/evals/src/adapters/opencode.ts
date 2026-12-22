@@ -1,5 +1,6 @@
 import { protectCredentials, protect, evidence } from "./redaction.ts";
 import type { Snapshot } from "./session-db.ts";
+import { installAnsweredHook, readAnswered } from "./answered.ts";
 import { installHook, captureWindows } from "./signals.ts";
 import { providerOf } from "../core/quota.ts";
 import { object } from "../core/parse.ts";
@@ -97,14 +98,14 @@ export function validateEnvironment(office: string, e: Environment) {
 }
 
 // OpenCode imports auth.json on first database creation. Never copy the host's history or whole auth file.
-function providerAuth(provider: string) {
+function providerAuth(provider: string, activeOnly = false) {
   if (existsSync(hostDb)) {
     const db = new Database(hostDb, { readonly: true });
     try {
       if (db.query("SELECT 1 FROM sqlite_master WHERE name='credential'").get()) {
         const row = db
           .query<{ value: string }, [string]>(
-            "SELECT value FROM credential WHERE integration_id=? ORDER BY active DESC,time_created DESC LIMIT 1",
+            `SELECT value FROM credential WHERE integration_id=? ${activeOnly ? "AND active=1" : ""} ORDER BY active DESC,time_created DESC LIMIT 1`,
           )
           .get(provider);
         if (row) {
@@ -139,6 +140,63 @@ function providerAuth(provider: string) {
       db.close();
     }
   }
+}
+// OpenCode Go and Zen share the console integration and device login.
+const integrationOf = (provider: string) => (provider === "opencode-go" ? "opencode" : provider);
+function claudeCredentials() {
+  const source = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  const credentials = readFileSync(join(source, ".credentials.json"), "utf8");
+  try {
+    protectCredentials(JSON.parse(credentials));
+  } catch {
+    protect(credentials.trim());
+  }
+  return credentials;
+}
+/**
+ * The only sign-in an agent in a container may get, because it can read it: active, from a
+ * subscription, and usable for this work alone. Without the refresh token it can't rotate the
+ * login the owner is using. Throws when there is none.
+ */
+export function containerSignIn(provider: string, neededMs: number) {
+  let auth: ReturnType<typeof providerAuth>;
+  try {
+    auth = providerAuth(integrationOf(provider), true);
+  } catch {
+    throw Error(`Could not provision credentials for ${provider}`);
+  }
+  if (auth?.type === "api") {
+    throw Error(
+      `Containers can't use an API key. Connect ${provider} with its subscription sign-in first`,
+    );
+  }
+  if (!auth || (provider === "claude-agent" && auth.type !== "external")) {
+    throw Error(`Containers need an active subscription sign-in. Connect ${provider} first`);
+  }
+  if (auth.type === "oauth") {
+    return { auth: shortLived({ ...auth, refresh: "" }, auth.expires, neededMs) };
+  }
+  if (provider !== "claude-agent" || auth.methodID !== "claude-login") {
+    throw Error(`Unsupported external login for ${provider}`);
+  }
+  const credentials = claudeCredentials();
+  let claude: Record<string, Json>;
+  try {
+    claude = object(object(JSON.parse(credentials)).claudeAiOauth);
+  } catch {
+    throw Error("Could not read the Claude subscription login");
+  }
+  const { refreshToken: _, ...login } = claude;
+  return {
+    auth,
+    claude: JSON.stringify({ claudeAiOauth: shortLived(login, login.expiresAt, neededMs) }),
+  };
+}
+function shortLived(value: Record<string, Json>, expires: Json | undefined, neededMs: number) {
+  if (typeof expires !== "number" || expires < Date.now() + neededMs) {
+    throw Error("The sign-in expires before this work could finish. Refresh it, then retry");
+  }
+  return value;
 }
 // In 2.6 standalone runs resolve the model before Claude's asynchronous catalog probe finishes.
 function seedClaudeModels(path: string) {
@@ -308,6 +366,16 @@ export function resolveLaunch(office: string, modelRef: string, environment?: En
 }
 export type Launch = ReturnType<typeof resolveLaunch>;
 
+/** The configuration an agent runs with. A builder or lens judge brings its own permissions. */
+export function agentConfig(launch: Launch, instructions: Array<string>, restricted?: boolean) {
+  return JSON.stringify({
+    instructions,
+    mcp: { servers: launch.inputs.servers },
+    ...launch.settings,
+    ...(restricted ? { permissions: [{ action: "*", resource: "*", effect: "deny" }] } : {}),
+  });
+}
+
 async function isolated(
   home: string,
   launch: Launch,
@@ -317,6 +385,7 @@ async function isolated(
   cwd: string,
   seconds: number,
   stop?: AbortSignal,
+  shortLivedMs?: number,
 ): Promise<NodeJS.ProcessEnv> {
   const dir = join(home, "config/opencode");
   const provider = providerOf(modelRef);
@@ -325,6 +394,9 @@ async function isolated(
   mkdirSync(dir, { recursive: true });
   if (provider === "openai") {
     installHook(dir);
+  }
+  if (provider !== "claude-agent") {
+    installAnsweredHook(dir, provider);
   }
   for (const skill of skills) {
     const target = join(dir, "skills", skill.name);
@@ -339,21 +411,13 @@ async function isolated(
     writeFileSync(file, body);
     return file;
   });
-  writeFileSync(
-    join(dir, "opencode.json"),
-    JSON.stringify({
-      instructions: files,
-      mcp: { servers },
-      ...launch.settings,
-      permissions: e.judge ? [{ action: "*", resource: "*", effect: "deny" }] : undefined,
-    }),
-    { mode: 0o600 },
-  );
-  // OpenCode Go and Zen share the console integration and device login.
-  const integration = provider === "opencode-go" ? "opencode" : provider;
-  let auth;
+  writeFileSync(join(dir, "opencode.json"), agentConfig(launch, files, e.judge), { mode: 0o600 });
+  const integration = integrationOf(provider);
+  const contained =
+    shortLivedMs === undefined ? undefined : containerSignIn(provider, shortLivedMs);
+  let auth: Record<string, Json> | undefined;
   try {
-    auth = providerAuth(integration);
+    auth = contained ? contained.auth : providerAuth(integration);
   } catch {
     throw Error(`Could not provision credentials for ${provider}`);
   }
@@ -380,15 +444,9 @@ async function isolated(
     if (integration !== "claude-agent" || auth.methodID !== "claude-login") {
       throw Error(`Unsupported external login for ${provider}`);
     }
-    const source = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
     const target = join(home, ".claude");
     mkdirSync(target, { mode: 0o700 });
-    const credentials = readFileSync(join(source, ".credentials.json"), "utf8");
-    try {
-      protectCredentials(JSON.parse(credentials));
-    } catch {
-      protect(credentials.trim());
-    }
+    const credentials = contained?.claude ?? claudeCredentials();
     writeFileSync(join(target, ".credentials.json"), credentials, { mode: 0o600, flag: "wx" });
     // External subscription methods require the standalone login flow.
     const login = await execute(
@@ -530,6 +588,15 @@ export function judgeEnvironment(
     stop,
   );
 }
+/** Run the agent somewhere other than this host, from a home prepared here. */
+export type Remote = {
+  cwd: string;
+  /** How long the sign-in has to last. Undefined when the provider needs none. */
+  shortLivedMs?: number;
+  enter(home: string, env: NodeJS.ProcessEnv): Promise<(args: Array<string>) => Array<string>>;
+  /** End the agent, then copy its session database back into the home. */
+  leave(home: string): Promise<void>;
+};
 export async function invoke(
   office: string,
   cwd: string,
@@ -541,15 +608,29 @@ export async function invoke(
   onRate?: (model: string) => void,
   stop?: AbortSignal,
   launch = resolveLaunch(office, v.model, v.environment),
+  remote?: Remote,
 ) {
   const e = v.environment;
   let timer: ReturnType<typeof setInterval> | undefined;
   const home = e.kind === "minimal" ? temporaryRoot("home") : undefined;
+  if (remote && !home) {
+    throw Error("An isolated build needs a minimal environment");
+  }
   try {
     const { command } = launch;
     const env =
       home && e.kind === "minimal"
-        ? await isolated(home, launch, e, v.model, command, cwd, seconds, stop)
+        ? await isolated(
+            home,
+            launch,
+            e,
+            v.model,
+            command,
+            cwd,
+            seconds,
+            stop,
+            remote?.shortLivedMs,
+          )
         : process.env;
     const args = [
       "run",
@@ -606,7 +687,7 @@ export async function invoke(
         observe?.(last);
       }
     }
-    if (observe && home) {
+    if (observe && home && !remote) {
       timer = setInterval(() => sample("running"), 2000);
     }
     function detect(source: "stdout" | "stderr", line: string) {
@@ -640,11 +721,12 @@ export async function invoke(
     if (evidence(prompt) !== prompt) {
       throw Error("Review prompt changed during credential setup");
     }
+    const enter = home ? await remote?.enter(home, env) : undefined;
     const result = await execute(
-      command,
-      args,
+      enter ? "docker" : command,
+      enter ? enter(args) : args,
       cwd,
-      env,
+      enter ? process.env : env,
       seconds,
       stop,
       prompt,
@@ -658,8 +740,11 @@ export async function invoke(
         pending = lines.pop() ?? "";
         return lines.some((line) => detect(source, line));
       },
-      observe ? (pid) => monitor(pid, home ? [home, cwd] : [cwd], footprint) : undefined,
+      observe && !remote ? (pid) => monitor(pid, home ? [home, cwd] : [cwd], footprint) : undefined,
     );
+    if (home) {
+      await remote?.leave(home);
+    }
     if (pending) {
       detect("stdout", pending);
     }
@@ -677,7 +762,7 @@ export async function invoke(
         if (event.type === "text") {
           const part = object(event.part);
           if (typeof part.text === "string") {
-            output += part.text.replaceAll(cwd, "[workspace]");
+            output += part.text.replaceAll(remote?.cwd ?? cwd, "[workspace]");
           }
         }
         if (event.type === "error") {
@@ -702,7 +787,9 @@ export async function invoke(
             : "completed",
     );
     const usage = last?.metrics ?? metrics(env.OPENCODE_DB || hostDb, sessionId ?? "");
+    const answered = home && !remote ? readAnswered(home, v.model) : undefined;
     const partial = {
+      answered,
       sessionId,
       metrics: {
         ...usage,
@@ -737,6 +824,7 @@ export async function invoke(
     }
     return {
       status: "completed" as const,
+      answered,
       sessionId,
       wallMs,
       output,
@@ -750,7 +838,7 @@ export async function invoke(
   }
 }
 export function capture(
-  result: Awaited<ReturnType<typeof invoke>>,
+  { answered: _, ...result }: Awaited<ReturnType<typeof invoke>>,
   save: (data: string) => string,
 ): TrialOutcome {
   if (result.status === "failed" || result.status === "quota_exhausted") {

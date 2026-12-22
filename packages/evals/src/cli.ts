@@ -5,7 +5,7 @@ import { loadReferences, referenceRequests, referenceSplit } from "./adapters/re
 import { reservation } from "./core/reservations.ts";
 import { referenceReport } from "./adapters/reference-report.ts";
 import { atomic, privateHolds } from "./adapters/store.ts";
-import { exclusion } from "./core/votes.ts";
+import { exclusion, requiredJudges } from "./core/votes.ts";
 import { claimReferencePass, checkPlan, claimPlan, PlanMismatch } from "./adapters/approval.ts";
 import { caseRevision, sha256 } from "./core/identity.ts";
 import { promptVersion } from "./core/blind.ts";
@@ -14,7 +14,10 @@ import { summarizeSessionTree } from "./core/metrics.ts";
 import { createInterface } from "node:readline/promises";
 import { releaseQuota, quotaReleases } from "./adapters/store.ts";
 import { redact, safeOutput } from "./adapters/redaction.ts";
+import { openAttempt, recordKilled } from "./adapters/attempts.ts";
+import { sweepContainers } from "./adapters/container.ts";
 import { jobLifetime, sweepOrphans } from "./adapters/lifecycle.ts";
+import { rollup } from "./core/costs.ts";
 import { reviewLimit, providerLimit } from "./adapters/machine.ts";
 import type { Task } from "./adapters/dispatch.ts";
 import { dispatcher } from "./adapters/dispatch.ts";
@@ -25,6 +28,7 @@ let judgeFailures = 0;
 let plannedStops: Set<string> | undefined;
 import { pairVotes, comparisonPlan, comparisonPrompt, link, pairKey } from "./core/pairs.ts";
 import { matchups } from "./core/quality.ts";
+import { counts } from "./core/lens-sessions.ts";
 import { listwiseMatches, listwiseRequest } from "./core/listwise.ts";
 import type { Row } from "./core/questions.ts";
 import { select } from "./core/questions.ts";
@@ -40,7 +44,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { id, parseCase, parsePanel, parseVariant, positive, unique, yaml } from "./core/parse.ts";
 import { pendingCells, trialKey } from "./core/matrix.ts";
-import type { RunSpec, TrialOutcome, Check, Id } from "./core/types.ts";
+import type { RunSpec, Trial, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
 import { questionVotes, audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
 import { startEvalServer } from "./adapters/server.ts";
@@ -48,13 +52,37 @@ import { forecast, wallTime } from "./core/timing.ts";
 import type { TimedItem } from "./core/timing.ts";
 import { loadAuditRuns, startJob, listRuns, loadRuns, store } from "./adapters/store.ts";
 import type { JobWriter, Store } from "./adapters/store.ts";
-import { pinCase, sealCase, workspace } from "./adapters/workspace.ts";
+import { checksDigest, pinCase, sealCase, workspace } from "./adapters/workspace.ts";
 import type { Launch } from "./adapters/opencode.ts";
 import type { Variant } from "./core/types.ts";
 import { capture, invoke, resolveLaunch, validateEnvironment } from "./adapters/opencode.ts";
 import { runChecks } from "./adapters/checks.ts";
 import { judgeExecutor } from "./adapters/judge-executor.ts";
 import { grade, pendingGrades } from "./adapters/judges.ts";
+import {
+  acceptMentions,
+  buildSnapshots,
+  judgeBuilds,
+  keeper,
+  lensSessions,
+  proveSession,
+  saveSession,
+  sessionRequests,
+  stillNeeded,
+} from "./adapters/lenses.ts";
+import type { SessionRequest } from "./adapters/lenses.ts";
+import { formatBuildResults, isBuildQuestion } from "./core/build-results.ts";
+import {
+  buildLaunch,
+  buildRunner,
+  isBuild,
+  judgeLaunch,
+  requireSignIn,
+  validateBuild,
+} from "./adapters/builds.ts";
+import type { BuildCase, BuildRunner } from "./adapters/builds.ts";
+import { checksRevision, needsLook } from "./core/builds.ts";
+import type { BuildRecord } from "./core/builds.ts";
 
 function diagnostic(value: string) {
   process.stderr.write(redact(value));
@@ -70,7 +98,12 @@ office-eval run [experiment] [--question id,...] [--case id] [--variants id,...]
 office-eval run --resume <run-id> [--case id] [--variants id,...] [--concurrency N] [--timeout S] [--budget USD] [--dry-run | --plan ID]
 office-eval grade --pairwise --question id,... [--panel name] [--case id] [--variants id,...] [--seed N] [--allow-peak-price] [--only-keys key,...] [--skip-keys key,...] [--judges provider/model#effort,...] [--budget USD] [--dry-run | --plan ID]
 office-eval grade --listwise --question id [--case id] [--judges provider/model#effort,...] [--seed N] [--bootstrap-usd USD] [--budget USD] [--dry-run | --plan ID]
+office-eval grade --lenses --question id [--case id] [--only-keys key,...] [--timeout S] [--bootstrap-usd USD] [--budget USD] [--dry-run | --plan ID]
 office-eval grade <run-id> [--panel name] [--judges provider/model#effort,...] [--case id] [--variants id,...] [--budget USD] [--process-ref path] [--seed N] [--dry-run | --plan ID]
+office-eval check <experiment> --case id (--patch FILE | --unmodified)
+office-eval check <run-id> [--case id] (rerun the current checks on saved builds; no model requests)
+office-eval check <run-id> --accept trial-key (you looked at a patch that names the checks and it is fine)
+office-eval check <run-id> --reproductions [--case id] (rerun judges' reproductions that have no result yet; no model requests)
 office-eval report <run-id> [--panel name] [--format md|json] [--promote]
 office-eval audit [--eval <experiment>] [--runs <id1,id2,...>] [--format md|json]
 office-eval audits list | show ID [--format md|json]
@@ -116,9 +149,33 @@ function panel(name: string | undefined, override?: string) {
     : value.processReference && join(root, value.processReference);
   return { value, reference: path ? processReference(root, path) : "" };
 }
+const library = () => buildSnapshots(root, loadRuns(root, listRuns(root)));
+function buildQuestion(key: Id) {
+  const [
+    {
+      questions: [q],
+      catalog,
+    },
+  ] = questionInputs(root, [key]);
+  if (!isBuildQuestion(q, catalog.cases)) {
+    throw Error("Lens reviews require a question about feature builds");
+  }
+  return { q, catalog };
+}
+function refuseBuildQuestions(inputs: ReturnType<typeof questionInputs>) {
+  for (const { questions, catalog } of inputs) {
+    for (const q of questions) {
+      if (isBuildQuestion(q, catalog.cases)) {
+        throw Error(
+          `${q.id} is about feature builds. Run them with \`run ${q.selector.eval} --variants\`, then use \`grade --lenses\`.`,
+        );
+      }
+    }
+  }
+}
 // Room checks may await the network. Refresh shared state afterwards, at the queue boundary.
 function dispatchHistory(model: string) {
-  const runs = loadRuns(root, listRuns(root));
+  const runs = library();
   if (
     exhaustedProviders(runs, quotaReleases(root), Date.now(), privateHolds(root)).has(
       providerOf(model),
@@ -139,12 +196,14 @@ function savedReview(row: Row) {
   return { output: read(t.outputPath), diff: t.diffPath ? read(t.diffPath) : undefined };
 }
 function rankings(question: Id, history: ReturnType<typeof loadRuns>) {
+  const inputs = questionInputs(root, [question]);
+  refuseBuildQuestions(inputs);
   const [
     {
       questions: [q],
       catalog,
     },
-  ] = questionInputs(root, [question]);
+  ] = inputs;
   const result = listwiseMatches(q, select(q, history, catalog), catalog, history);
   if (!result.supported) {
     throw Error(
@@ -156,6 +215,22 @@ function rankings(question: Id, history: ReturnType<typeof loadRuns>) {
   }
   return { ...result, q, catalog };
 }
+/** A killed command can't clean up after itself or say what it left, so the next one does. */
+async function afterKill() {
+  sweepOrphans();
+  let left = 0;
+  try {
+    left = await sweepContainers(false);
+  } catch {
+    // Work without builds doesn't need Docker. A build reports the problem itself.
+  }
+  if (left) {
+    diagnostic(`${left} containers, networks or images of a killed run couldn't be removed.\n`);
+  }
+  for (const attempt of recordKilled(root)) {
+    diagnostic(attempt + "\n");
+  }
+}
 async function run(
   storage: Store,
   runId: Id,
@@ -165,6 +240,7 @@ async function run(
   fresh: boolean,
   launches: ReadonlyMap<Variant, Launch>,
   dispatch: ReturnType<typeof dispatcher>,
+  builder: BuildRunner,
 ) {
   const { cases, variants, cells, timeout } = spec;
   print(`Run ${runId}: ${cells.length} pending`);
@@ -192,42 +268,72 @@ async function run(
         const start = performance.now();
         let outcome: TrialOutcome;
         let usage: TrialOutcome["metrics"];
+        let answered: Trial["answered"];
         let checks: Array<Check> = [];
+        let built: { task: BuildCase; build: BuildRecord } | undefined;
+        let settled = () => {};
         try {
-          const w = workspace(office, definitionDir, runId, "cell", c);
-          try {
-            const result = await invoke(
-              office,
-              w.dir,
-              variant,
-              c.prompt,
-              timeout,
-              limits.block,
-              finish?.observe,
-              dispatch.halve,
-              lifetime?.signal,
-              launches.get(variant),
-            );
-            usage = result.metrics;
-            outcome = capture(result, (body) => storage.artifact(key, "output", body));
-            if (outcome.status === "completed") {
-              const diff = w.diff();
-              if (diff) {
-                outcome.diffPath = storage.artifact(key, "diff", diff);
-              }
-              checks = await runChecks(
-                c.checks,
-                key,
-                w.dir,
-                storage.path(outcome.outputPath),
-                join(definitionDir, "checks"),
-                lifetime?.signal,
-              );
+          if (isBuild(c)) {
+            const launch = launches.get(variant);
+            if (!launch) {
+              throw Error("Missing build launch");
             }
-          } finally {
-            w.cleanup();
+            const result = await builder.build(
+              definitionDir,
+              c,
+              variant,
+              launch,
+              key,
+              storage,
+              ({ trial, build }) => {
+                settled = openAttempt(root, runId, { trial: { ...cell, ...trial }, build });
+              },
+              limits.block,
+              dispatch.halve,
+              finish?.observe,
+            );
+            outcome = result.outcome;
+            built = { task: c, build: result.build };
+          } else {
+            const w = workspace(office, definitionDir, runId, "cell", c);
+            try {
+              const result = await invoke(
+                office,
+                w.dir,
+                variant,
+                c.prompt,
+                timeout,
+                limits.block,
+                finish?.observe,
+                dispatch.halve,
+                lifetime?.signal,
+                launches.get(variant),
+              );
+              usage = result.metrics;
+              answered = result.answered;
+              outcome = capture(result, (body) => storage.artifact(key, "output", body));
+              if (outcome.status === "completed") {
+                const diff = w.diff();
+                if (diff) {
+                  outcome.diffPath = storage.artifact(key, "diff", diff);
+                }
+                checks = await runChecks(
+                  c.checks,
+                  key,
+                  w.dir,
+                  storage.path(outcome.outputPath),
+                  join(definitionDir, "checks"),
+                  lifetime?.signal,
+                );
+              }
+            } finally {
+              w.cleanup();
+            }
           }
-        } catch {
+        } catch (error) {
+          if (isBuild(c)) {
+            diagnostic(`${key}: ${error instanceof Error ? error.message : String(error)}\n`);
+          }
           outcome = {
             status: "failed",
             exitCode: null,
@@ -240,11 +346,24 @@ async function run(
             reason: lifetime?.signal.aborted ? "interrupted" : "runner_error",
           };
         }
-        if (lifetime?.signal.aborted && outcome.status === "completed") {
+        if (lifetime?.signal.aborted && outcome.status === "completed" && !built) {
           outcome = { ...outcome, status: "failed", reason: "interrupted", exitCode: null };
           checks = [];
         }
-        storage.saveTrial({ ...cell, outcome }, checks);
+        storage.saveTrial({ ...cell, answered, outcome }, checks);
+        settled();
+        // The paid work is already on record, so an interrupted check never repeats a build.
+        if (built && outcome.status !== "quota_exhausted" && !lifetime?.signal.aborted) {
+          const saved = await builder.checkSaved(definitionDir, built.task, built.build, storage);
+          const passed = saved.checks.filter((v) => v.status === "passed").length;
+          print(`${key}: ${passed} of ${saved.checks.length} checks passed`);
+          if (needsLook(saved)) {
+            const [{ path, line }] = saved.mentions;
+            print(
+              `${key}: not counted yet, because ${path}:${line} names the checks. If that is harmless: office-eval check ${runId} --accept ${key}`,
+            );
+          }
+        }
         finish?.(
           outcome.status === "timed_out"
             ? "failed"
@@ -285,7 +404,7 @@ type Batch = {
       charges: Array<{ judge: Id; usd: number; reservedUsd: number; variants: Array<Id> }>;
     }
   >;
-  pending?: Array<PendingGrade & { reservedUsd: number | null }>;
+  pending?: Array<(PendingGrade | SessionRequest) & { reservedUsd: number | null }>;
 };
 const minutes = (s: number) => Number((s / 60).toFixed(1));
 let estimateTime: ReturnType<typeof wallTime>;
@@ -320,6 +439,19 @@ function schedule(batches: Array<Batch>, workers: number) {
     }
     if (b.pending) {
       for (const r of b.pending) {
+        if ("lens" in r) {
+          // Review timings say nothing about a judge that works in the code.
+          items.push({
+            stage: 1,
+            workers: 1,
+            role: "judge",
+            model: r.plan.judge.model,
+            case: r.c.id,
+            finish: null,
+            basis: "no history",
+          });
+          continue;
+        }
         vote(r.plan.judge.model, r.c.id, Object.keys(r.plan.unblind).length, "pairPrompt" in r);
       }
     } else {
@@ -387,9 +519,11 @@ async function execute(
   const config = {
     byKind: {
       review: concurrency,
-      judge: guard.serial
-        ? 1
-        : [...new Set(items.filter((i) => i.role === "judge").map((i) => providerOf(i.model)))],
+      // A judge session holds a checkout of every build. This machine has room for one.
+      judge:
+        guard.serial || batches.some((b) => b.pending?.some((r) => "lens" in r))
+          ? 1
+          : [...new Set(items.filter((i) => i.role === "judge").map((i) => providerOf(i.model)))],
     },
     byProvider: Object.fromEntries(
       items.map((i) => {
@@ -402,16 +536,42 @@ async function execute(
   for (const { spec } of batches) {
     for (const variant of spec.variants) {
       if (spec.cells.some((c) => c.variantId === variant.id) && !reviews.has(variant)) {
-        reviews.set(variant, resolveLaunch(office, variant.model, variant.environment));
+        reviews.set(
+          variant,
+          spec.cases.some(isBuild)
+            ? buildLaunch(office, variant)
+            : resolveLaunch(office, variant.model, variant.environment),
+        );
       }
     }
   }
+  const inContainer = new Map(
+    batches.flatMap((b) =>
+      (b.pending ?? []).flatMap((r) =>
+        "lens" in r ? [[r.plan.judge.model, judgeLaunch(office, r.plan.judge)] as const] : [],
+      ),
+    ),
+  );
   const judges = new Map(
     [...new Set(items.filter((i) => i.role === "judge").map((i) => i.model))].map((model) => [
       model,
-      resolveLaunch(office, model),
+      inContainer.get(model) ?? resolveLaunch(office, model),
     ]),
   );
+  for (const { spec, pending } of batches) {
+    for (const { caseId, variantId } of spec.cells) {
+      const c = spec.cases.find((v) => v.id === caseId);
+      const variant = spec.variants.find((v) => v.id === variantId);
+      if (c && variant && isBuild(c)) {
+        requireSignIn(variant.model, c.build.limits.timeoutSeconds);
+      }
+    }
+    for (const r of pending ?? []) {
+      if ("lens" in r) {
+        requireSignIn(r.plan.judge.model, spec.timeout);
+      }
+    }
+  }
   const planId = checkPlan(
     {
       command: action.kind,
@@ -434,10 +594,24 @@ async function execute(
         b.spec.questions,
         b.spec.timeout,
         b.spec.cells,
+        ...(b.existing && b.spec.cells.length && b.spec.cases.some(isBuild)
+          ? // Building again after an interruption needs a new look, even under the same limits.
+            [
+              store(root, b.existing)
+                .builds()
+                .map((v) => [v.build.trialKey, v.build.createdAt]),
+            ]
+          : []),
         b.pending?.map((r) => [
           r.plan,
           r.c,
-          "pairPrompt" in r ? r.pairPrompt : "listwise" in r ? r.listwise : r.bundle,
+          "lens" in r
+            ? r.lens
+            : "pairPrompt" in r
+              ? r.pairPrompt
+              : "listwise" in r
+                ? r.listwise
+                : r.bundle,
         ]),
       ]),
       judges: batches.map((b) =>
@@ -473,7 +647,7 @@ async function execute(
   const locks = new Set<string>();
   for (const batch of planned) {
     for (const item of batch.pending ?? []) {
-      if ("listwise" in item) {
+      if ("listwise" in item || "lens" in item) {
         for (const key of Object.values(item.plan.unblind)) {
           locks.add(key.split("/")[0]);
         }
@@ -497,7 +671,7 @@ async function execute(
     recordRules(root);
   }
   const limit = spendingLimit(budget);
-  sweepOrphans();
+  await using builder = buildRunner(office, lifetime?.signal);
   job = startJob(root, action.kind);
   job.plan({ planId });
   await using executor = judgeExecutor(office, {
@@ -551,7 +725,7 @@ async function execute(
       if (!existing) {
         storage.create(spec);
       }
-      await run(storage, runId, spec, limit, prices, !existing, reviews, dispatch);
+      await run(storage, runId, spec, limit, prices, !existing, reviews, dispatch, builder);
       if (executor.cancelled || limits.stops.size || process.exitCode) {
         return;
       }
@@ -572,7 +746,9 @@ async function execute(
           reservedUsd: request.reservedUsd,
           onCancel: () => {
             const metrics = summarizeSessionTree([], {});
-            if ("listwise" in request) {
+            if ("lens" in request) {
+              saveSession(root, request, { status: "interrupted", wallMs: 0, metrics });
+            } else if ("listwise" in request) {
               const { method, prompt } = request.listwise;
               storage.saveListwise({
                 ...request.plan,
@@ -587,17 +763,51 @@ async function execute(
             }
           },
           start: async () => {
-            const { plan } = request;
+            const { judge } = request.plan;
             const pair = "pairPrompt" in request;
             using _reservation = await tracker?.start(
-              plan.judge.model,
+              judge.model,
               "vote",
-              pair ? 1 : request.bundle.candidates.length,
+              pair || "lens" in request ? 1 : request.bundle.candidates.length,
             );
-            const history = dispatchHistory(plan.judge.model);
+            const history = dispatchHistory(judge.model);
             if (!history) {
               return;
             }
+            if ("lens" in request) {
+              const { q, catalog } = buildQuestion(spec.questions[0]);
+              if (!stillNeeded(q, catalog, history, request)) {
+                throw new PlanMismatch("Builds or reviews changed; check a fresh preview.");
+              }
+              const launch = judges.get(judge.model);
+              if (!launch) {
+                throw Error("Missing judge launch");
+              }
+              const judged = await judgeBuilds(
+                builder,
+                root,
+                request,
+                launch,
+                spec.timeout,
+                limits,
+                limit,
+                {
+                  rate: (model) => dispatch.halve(model),
+                  cancelled: () => !!lifetime?.signal.aborted,
+                  warn: diagnostic,
+                },
+                job,
+              );
+              if (judged === false) {
+                judgeFailures++;
+              }
+              if (judged) {
+                print(`Recorded 1 judge session for ${value.id}`);
+              }
+              return;
+            }
+            // Only reviews are left, whose plans have draws and packets.
+            const { plan } = request;
             if ("listwise" in request) {
               const fresh = rankings(spec.questions[0], history).pending.find(
                 (t) => pairKey(t.plan) === pairKey(plan),
@@ -697,6 +907,82 @@ function questionBatches(
     };
   });
 }
+async function checkBuilds(
+  target: Id,
+  o: {
+    case?: string;
+    patch?: string;
+    unmodified?: boolean;
+    reproductions?: boolean;
+    accept?: string;
+  },
+) {
+  if (o.accept !== undefined) {
+    if (o.case || o.patch !== undefined || o.unmodified || o.reproductions) {
+      throw Error("Use --accept on its own");
+    }
+    print(JSON.stringify({ accepted: acceptMentions(store(root, target), o.accept) }, null, 2));
+    return;
+  }
+  const only = o.case === undefined ? undefined : id(o.case);
+  await using runner = buildRunner(office, lifetime?.signal);
+  const tasks = (evalId: Id) =>
+    evalCases(root, evalId).filter((c) => (!only || c.id === only) && isBuild(c));
+  let passed: boolean;
+  if (o.reproductions) {
+    if (o.patch !== undefined || o.unmodified) {
+      throw Error("Use --reproductions on its own");
+    }
+    const results = [];
+    for (const s of lensSessions(root, target)) {
+      if (counts(s) && (!only || s.caseId === only) && !lifetime?.signal.aborted) {
+        results.push({
+          session: s.session,
+          proofs: await proveSession(runner, root, s, diagnostic),
+        });
+      }
+    }
+    print(JSON.stringify(results, null, 2));
+    return;
+  }
+  if (o.patch !== undefined || o.unmodified) {
+    if (!only || (o.patch !== undefined && o.unmodified)) {
+      throw Error("Expected --case and either --patch or --unmodified");
+    }
+    const c = tasks(target).find(isBuild);
+    if (!c) {
+      throw Error("Unknown build case");
+    }
+    const result = await runner.check(
+      evalDir(target),
+      c,
+      o.patch === undefined ? null : readFileSync(o.patch),
+    );
+    print(JSON.stringify({ checksRevision: checksRevision(c.build), ...result }, null, 2));
+    passed =
+      !result.mentions.length && result.checks.every((v) => !v.essential || v.status === "passed");
+  } else {
+    const storage = store(root, target);
+    const current = tasks(storage.spec().eval).filter(isBuild);
+    const results = [];
+    for (const { build } of storage.builds()) {
+      const c = current.find((c) => caseRevision(c) === build.inputs.caseRevision);
+      if (c && !lifetime?.signal.aborted) {
+        results.push(await runner.checkSaved(evalDir(storage.spec().eval), c, build, storage));
+      }
+    }
+    if (!results.length) {
+      throw Error("No saved builds match the current cases");
+    }
+    print(JSON.stringify(results, null, 2));
+    passed = results.every(
+      (r) => !needsLook(r) && r.checks.every((v) => !v.essential || v.status === "passed"),
+    );
+  }
+  if (!passed) {
+    process.exitCode = 1;
+  }
+}
 async function main() {
   const {
     positionals: [command, target, ...rest],
@@ -720,6 +1006,8 @@ async function main() {
       plan: { type: "string" },
       budget: { type: "string" },
       "bootstrap-usd": { type: "string" },
+      patch: { type: "string" },
+      unmodified: { type: "boolean" },
       question: { type: "string" },
       variants: { type: "string" },
       eval: { type: "string" },
@@ -727,6 +1015,9 @@ async function main() {
       judges: { type: "string" },
       pairwise: { type: "boolean" },
       listwise: { type: "boolean" },
+      lenses: { type: "boolean" },
+      reproductions: { type: "boolean" },
+      accept: { type: "string" },
       "allow-peak-price": { type: "boolean" },
       panel: { type: "string" },
       case: { type: "string" },
@@ -759,11 +1050,14 @@ async function main() {
         ? "resume case variants budget bootstrap-usd concurrency timeout dry-run plan"
         : "question variants reps case judges budget bootstrap-usd concurrency timeout dry-run plan",
     "release-quota": "",
-    grade: o.listwise
-      ? "listwise question judges case budget bootstrap-usd seed dry-run plan"
-      : o.pairwise
-        ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run plan"
-        : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
+    grade: o.lenses
+      ? "lenses question case budget bootstrap-usd only-keys timeout dry-run plan"
+      : o.listwise
+        ? "listwise question judges case budget bootstrap-usd seed dry-run plan"
+        : o.pairwise
+          ? "pairwise panel allow-peak-price question judges case variants budget seed only-keys skip-keys dry-run plan"
+          : "panel judges case variants budget bootstrap-usd process-ref seed dry-run plan",
+    check: "case patch unmodified reproductions accept",
     report: "panel format promote",
     audit: "eval runs format",
     audits: "input format",
@@ -785,6 +1079,7 @@ async function main() {
       command === "audit" ||
       command === "report" ||
       command === "validate" ||
+      command === "check" ||
       command === "grade" ||
       command === "run"
     ) ||
@@ -796,7 +1091,7 @@ async function main() {
         command === "evidence-check" ||
         command === "serve" ||
         command === "audit" ||
-        (command === "grade" && (o.pairwise || o.listwise))
+        (command === "grade" && (o.pairwise || o.listwise || o.lenses))
           ? target !== undefined
           : !target))
   ) {
@@ -920,7 +1215,10 @@ async function main() {
     print(
       format === "json"
         ? JSON.stringify(target ? details[0] : details.map(questionSummary), null, 2)
-        : formatQuestions(details, !!target),
+        : [
+            formatQuestions(details, !!target),
+            ...(target && details[0].builds ? formatBuildResults(details[0].builds) : []),
+          ].join("\n"),
     );
     return;
   }
@@ -944,12 +1242,19 @@ async function main() {
     print(body);
     return;
   }
+  if (command !== "validate") {
+    await afterKill();
+  }
+  if (command === "check") {
+    lifetime = jobLifetime();
+    await checkBuilds(id(target), o);
+    return;
+  }
   const dry = !!o["dry-run"];
   const timeout = positive(
     Number(o.timeout ?? process.env.OFFICE_EVALS_DEFAULT_TIMEOUT ?? 600),
     "timeout",
   );
-  const concurrency = positive(Number(o.concurrency ?? reviewLimit()), "concurrency");
   const reps = o.reps === undefined ? undefined : positive(Number(o.reps), "reps");
   const caseId = o.case === undefined ? undefined : id(o.case);
   const selected = o.variants?.split(",").map(id);
@@ -960,14 +1265,37 @@ async function main() {
         judges: judges.map((model, i) => ({ id: `judge-${i + 1}`, model })),
       })
     : undefined;
-  const evals =
-    command === "run" && !o.resume
+  const requested = o.concurrency ?? process.env.OFFICE_EVALS_REVIEW_CONCURRENCY;
+  const buildRun =
+    command === "run" &&
+    (o.resume
+      ? store(root, id(o.resume)).spec().cases
+      : target
+        ? evalCases(root, id(target))
+        : []
+    ).some(isBuild);
+  // Builds are heavy. Run them one at a time unless asked otherwise.
+  const concurrency = positive(Number(requested ?? (buildRun ? 1 : reviewLimit())), "concurrency");
+  if (buildRun && (o.question || judges)) {
+    throw Error("Build runs take --variants; review the finished builds with grade --lenses");
+  }
+  const inputs =
+    command === "run" && !o.resume && !buildRun
       ? questionInputs(
           root,
           unique(o.question?.split(",").map(id) ?? [], (v) => v),
           target ? id(target) : undefined,
         )
       : [];
+  // Build questions have their own commands, so an unnamed selection leaves them out.
+  const evals = o.question
+    ? inputs
+    : inputs.filter(
+        ({ questions, catalog }) => !questions.some((q) => isBuildQuestion(q, catalog.cases)),
+      );
+  if (o.question) {
+    refuseBuildQuestions(evals);
+  }
   const byQuestion = command === "run" && !o.resume && (evals.length > 0 || !target || !!judges);
   if (o.budget !== undefined && !/^\d+(?:\.\d+)?$/.test(o.budget)) {
     throw Error("Expected a positive USD budget");
@@ -978,7 +1306,7 @@ async function main() {
       : byQuestion || process.env.OFFICE_EVALS_INCREMENT_BUDGET !== undefined
         ? Number(process.env.OFFICE_EVALS_INCREMENT_BUDGET ?? 2)
         : null;
-  const history = command === "validate" ? [] : loadRuns(root, listRuns(root));
+  const history = command === "validate" ? [] : library();
   if (command !== "validate") {
     tracker = await trackRoom(root, history);
   }
@@ -1155,6 +1483,74 @@ async function main() {
     );
     return execute(batches, work, action, 1);
   }
+  if (command === "grade" && o.lenses) {
+    if (!o.question) {
+      throw Error("Lens reviews require --question");
+    }
+    const only = o["only-keys"] === undefined ? undefined : new Set(o["only-keys"].split(","));
+    const { q, catalog } = buildQuestion(id(o.question));
+    const found = sessionRequests(root, q, catalog, history, {
+      only,
+      pricing: pricingContext().pricing,
+      bootstrapUsd: work.filters.bootstrapUsd,
+    });
+    const planned = found.requests.filter((r) => work.task(r.c.id));
+    const known = new Set(planned.map((r) => r.lens.key));
+    const unmatched = [...(only ?? [])].filter((key) => !known.has(key));
+    if (unmatched.length) {
+      throw new PlanMismatch(`No judge session to request for ${unmatched.join(", ")}`);
+    }
+    const pending = work.requests(q.selector.eval, catalog.cases, planned);
+    // Time is the only thing that ends a session early, so it has its own, longer default.
+    const seconds = o.timeout === undefined ? 2700 : timeout;
+    print(
+      JSON.stringify(
+        {
+          method: "lenses",
+          question: q.id,
+          budget,
+          guard: work.guard,
+          estUsd: work.total,
+          stops: [...work.stops],
+          timeoutSeconds: seconds,
+          requests: pending.map(({ plan, lens, estimate, c }) => ({
+            key: lens.key,
+            caseId: c.id,
+            round: plan.round,
+            builds: plan.unblind,
+            judge: plan.judge.model,
+            lenses: plan.lenses.map((l) => l.id),
+            patchBytes: lens.patchBytes,
+            priorAttempts: lens.attempts.map(({ status, costUsd }) => ({ status, costUsd })),
+            estimate,
+          })),
+          notRequested: {
+            blocked: planned.length - pending.length,
+            failedBefore: found.failed,
+            refusedSessions: found.refused,
+            ineligibleBuilds: found.ineligible,
+          },
+          unknownAnsweringModel: found.unknownModel,
+        },
+        null,
+        2,
+      ),
+    );
+    const batches = [...Map.groupBy(pending, (r) => keeper(r.plan))].map(([run, items]): Batch => {
+      const p = panel(items[0].plan.panel);
+      return {
+        spec: { ...store(root, run).spec(), cells: [], questions: [q.id], timeout: seconds },
+        existing: run,
+        prices: new Map(),
+        pending: items,
+        estUsd: items.some((r) => r.usd === null)
+          ? null
+          : items.reduce((n, r) => n + (r.usd ?? 0), 0),
+        panels: [{ ...p, charges: [] }],
+      };
+    });
+    return execute(batches, work, action, 1);
+  }
   if (command === "grade" && o.pairwise) {
     if (!o.question || (!dry && budget === null)) {
       throw Error("Pair grading requires --question and a live --budget");
@@ -1174,19 +1570,22 @@ async function main() {
     const skip = new Set(o["skip-keys"]?.split(",") ?? []);
     const batches: Array<Batch> = [];
     const requests = [];
-    for (const { questions, catalog } of questionInputs(
+    const inputs = questionInputs(
       root,
       unique(o.question.split(",").map(id), (v) => v),
       undefined,
       o.panel === undefined ? undefined : id(o.panel),
-    )) {
+    );
+    refuseBuildQuestions(inputs);
+    for (const { questions, catalog } of inputs) {
       for (const q of questions) {
         if (!q.quality) {
           throw Error("Expected a preference question");
         }
         const groups = matchups(q, select(q, history, catalog), catalog, records);
         for (const { rule, panel: value, reference, pairs } of groups) {
-          for (const { pair, judges: members } of pairs) {
+          const members = requiredJudges(value);
+          for (const pair of pairs) {
             const { left, right } = pair;
             if (
               !work.task(left.task.id) ||
@@ -1315,6 +1714,11 @@ async function main() {
       throw Error("Expected integer seed");
     }
     const cases = evalCases(root, spec.eval);
+    if (spec.cases.some(isBuild)) {
+      throw Error(
+        "Feature builds are reviewed with grade --lenses; ordinary review grading does not apply",
+      );
+    }
     const pending = work.requests(
       spec.eval,
       cases,
@@ -1390,6 +1794,12 @@ async function main() {
   if (command === "validate") {
     for (const v of spec.variants) {
       validateEnvironment(office, v.environment);
+      if (spec.cases.some(isBuild)) {
+        buildLaunch(office, v);
+      }
+    }
+    for (const c of spec.cases.filter(isBuild)) {
+      await validateBuild(evalDir(spec.eval), c);
     }
     if (o.panel !== undefined) {
       panel(o.panel);
@@ -1403,7 +1813,54 @@ async function main() {
     throw Error("Expected --variants");
   }
   const cells = work.matrix(spec, saved?.trials());
-  print(JSON.stringify(cells, null, 2));
+  if (saved) {
+    for (const c of spec.cases.filter(isBuild)) {
+      if (
+        cells.some((v) => v.caseId === c.id) &&
+        checksDigest(evalDir(spec.eval), c) !== c.build.checksSha256
+      ) {
+        throw new PlanMismatch(
+          `The checks of ${c.id} changed since this run was approved. Preview a new run instead of resuming this one.`,
+        );
+      }
+    }
+  }
+  // Someone may have paid for these already, so say so before asking for them again.
+  const interrupted = history.flatMap((r) =>
+    (r.builds ?? []).flatMap(({ build }) => {
+      const trial = r.trials.find((t) => trialKey(t) === build.trialKey);
+      const model = r.spec.variants.find((v) => v.id === trial?.variantId)?.model;
+      return build.end.status === "interrupted" && trial
+        ? [
+            {
+              run: r.runId,
+              caseId: trial.caseId,
+              model,
+              at: build.createdAt,
+              metrics: build.metrics,
+            },
+          ]
+        : [];
+    }),
+  );
+  const earlier = (c: (typeof cells)[number]) =>
+    interrupted
+      .filter((b) => b.caseId === c.caseId && b.model === c.model)
+      .map(({ run, at, metrics }) => ({
+        run,
+        at: new Date(at).toISOString(),
+        costUsd: rollup([{ metrics, fraction: 1 }]).usd,
+      }));
+  print(
+    JSON.stringify(
+      cells.map((c) => {
+        const interruptedBefore = earlier(c);
+        return interruptedBefore.length ? { ...c, interruptedBefore } : c;
+      }),
+      null,
+      2,
+    ),
+  );
   if (!cells.length) {
     if (!dry) {
       print("0 pending");

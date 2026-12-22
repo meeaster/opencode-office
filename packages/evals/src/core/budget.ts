@@ -58,6 +58,13 @@ export function spendingLimit(budget: number) {
         throw new BudgetStop("Budget stop: partial judge usage exceeded guarded budget.");
       }
     },
+    /** For a request whose cost can't be known: charge the reservation, then start nothing else. */
+    stopUncertain(metrics: SessionTreeMetrics, reservedUsd: number | null): never {
+      this.recordFailure({ ...metrics, partial: true }, reservedUsd);
+      throw Error(
+        "Budget error: a judge failed and its cost isn't fully known, so its whole reservation counts as spent. Inspect the run before continuing.",
+      );
+    },
     record(metrics: SessionTreeMetrics) {
       spent += metrics.estimatedCost + metrics.reportedCost;
       if (!Number.isFinite(spent) || metrics.partial) {

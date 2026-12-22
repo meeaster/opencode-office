@@ -1,4 +1,6 @@
-import type { DiagnosticReader } from "./diagnostic.ts";
+import { isBuildQuestion, lensPanel, withBuildResults } from "../core/build-results.ts";
+import { judgeKey } from "../core/votes.ts";
+import { buildSnapshots } from "./lenses.ts";
 import { processReference } from "./paths.ts";
 import { pinCase } from "./workspace.ts";
 import type { Question } from "../core/question-schema.ts";
@@ -71,6 +73,14 @@ function inputs(root: string, selected: Array<Question>) {
     catalog: { variants, panels, references, cases: evalCases(root, evalId) },
   }));
 }
+/** Whoever is now asked about the builds of an experiment, over all its questions. */
+export function buildJudges(root: string, evalId: Id, cases: ReadonlyArray<Case>) {
+  const panels = definitions(join(root, "panels"), parsePanel);
+  const judges = questions(root)
+    .filter((q) => q.selector.eval === evalId && isBuildQuestion(q, cases))
+    .flatMap((q) => lensPanel(q, { panels }).judges);
+  return [...new Map(judges.map((j) => [judgeKey(j), j])).values()];
+}
 export function questionInputs(root: string, ids: Array<Id>, evalId?: Id, pairPanel?: Id) {
   const selected = !ids.length
     ? questions(root).filter((q) => !evalId || q.selector.eval === evalId)
@@ -136,19 +146,14 @@ function ruleHistory(root: string, key: Id) {
 
 export type QuestionCache = Map<
   Id,
-  { fingerprint: string; detail: ReturnType<typeof evaluateQuestion> }
+  { fingerprint: string; detail: ReturnType<typeof withBuildResults> }
 >;
-export function questionDetails(
-  root: string,
-  target?: Id,
-  cache?: QuestionCache,
-  diagnostic?: DiagnosticReader,
-) {
+export function questionDetails(root: string, target?: Id, cache?: QuestionCache) {
   const selected = questions(root, target);
   if (!selected.length) {
     return [];
   }
-  const runs = loadAuditRuns(root, listRuns(root));
+  const runs = buildSnapshots(root, loadAuditRuns(root, listRuns(root)));
   return inputs(root, selected).flatMap(({ questions: group, catalog }) =>
     group.map((q) => {
       const fingerprint = cache
@@ -158,19 +163,17 @@ export function questionDetails(
         : "";
       const prior = cache?.get(q.id);
       const detail =
-        prior?.fingerprint === fingerprint ? prior.detail : evaluateQuestion(q, runs, catalog);
+        prior?.fingerprint === fingerprint
+          ? prior.detail
+          : withBuildResults(evaluateQuestion(q, runs, catalog), runs, catalog);
       cache?.set(q.id, { fingerprint, detail });
-      return {
-        ...detail,
-        ruleHistory: ruleHistory(root, q.id),
-        diagnostic: target ? diagnostic?.(detail, catalog, runs) : undefined,
-      };
+      return { ...detail, ruleHistory: ruleHistory(root, q.id) };
     }),
   );
 }
 
 export function reportRun(root: string, runId: Id) {
-  const [run] = loadRuns(root, [runId]);
+  const [run] = buildSnapshots(root, loadRuns(root, [runId]));
   const references = new Map<Id, string>();
   for (const p of run.panels) {
     if (!p.processReference) {

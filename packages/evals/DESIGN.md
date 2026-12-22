@@ -83,6 +83,7 @@ Leave ambiguous codenames neutral when the model ID is missing.
 | Scheduled | Blue clock with the trigger |
 | Overstated evidence | Amber triangle with the warning |
 | Failed, rejected, missed | Red cross and a specific outcome |
+| Proven problem | Red circled check and label |
 
 Match colour with a shape, word or pattern. In a vote chart, blue identifies
 the left choice regardless of which side wins. In a question, reserve green
@@ -147,6 +148,11 @@ A chevron signals that a row opens. A status mark alone is not a control.
 
 ## Components
 
+Reuse an existing component first. Add one when it replaces words or makes a
+comparison quicker to see. It must work at 320 px in light and dark, carry its
+meaning without colour, and have an accessible name. Compare it with the text
+version in a screenshot before keeping it, then document it here once.
+
 ### Navigation and disclosures
 
 Keep **Questions · Experiments · Models · Audits** in a consistent order.
@@ -185,18 +191,60 @@ draw, case and both review identities accessible. Preserve the anonymous
 labels when revealing ranked tiers and the judge's reason. Show one
 ranking's time and price together, without summing across pairs.
 
-When a question has a **Same-family judgments** snapshot, place it inside
-Supporting assessments, before the ordinary comparisons. Show **Excluded
-from the result** before expansion. When both blocks appear, introduce the
-second with **Official pair votes** and explain that scores and rankings
-are for comparison only.
-Show the latest judgment in local time. Separate extra preferences from
-reused official votes. Count each ranking once. Agreement compares the same judge's
-pair choice and ranking on matched reviews; it cannot establish correctness
-or family bias. Group matchups under the judge's model and effort. Show
-explicit ties, keep the two methods' anonymous labels with their own reasons
-and link each side or tier to its saved review. Show an unavailable snapshot
-as such. Omit this disclosure when the question has no configured snapshot.
+### Builds
+
+A build question has one row per model: builds that passed the essential
+checks, cost and time per build. The [result strip](web/src/marks.rs) shows
+one 24 px tile per build with the check, cross, hourglass or ring from the
+status marks. Tiles sit in the same place for every model and a gap separates
+requests, so a request that fails everywhere stands out. The row speaks the
+counts. Past six builds, the counts replace the strip.
+
+- Show **Failed**, **Did not run** and **Unresolved** as different outcomes.
+  A missing or unreadable value is a dash or a ring, never zero or a failure.
+- Flag **Different model**, **Mixed models** and **Model unknown** before a
+  tap. Put the models that answered, helper models and how the run ended in
+  **Run details**.
+- When a patch names the checks, show those lines above them and mark each pass
+  **not counted**.
+- List an older version's builds under **Older versions · not counted**, even
+  when they passed.
+- Read a patch one file at a time. Wrap code to the screen, with the line
+  number and a plus or minus beside the tint. Label a quoted line **Quoted**.
+
+When reviews or votes stopped counting because a model moved to a new version,
+show one closed line. Say **version not recorded** only inside the detail of
+that review or vote.
+
+### Score profile
+
+The [profile](web/src/profile.rs) compares subjects over several measures when
+more than one judge scored them. Measures run down the side, subjects across
+the top. Any number of either works: past the width of the screen, each name
+moves above its row. Use it wherever judges score the same work.
+
+| Mark | Meaning |
+| --- | --- |
+| Number in a filled bar | One judge's score, filled to its height |
+| Outline around a cell | Judges differ by two or more on a build |
+| Empty box with **?** | The judge couldn't tell |
+| Dash without a box | No score yet |
+| Dot in a corner | A score lowered for an unproven problem, never averaged |
+| Number without a bar | Only such scores; a dash if they differ |
+| Line under a column heading | That judge shares the model's family |
+
+- Keep each judge in one place in every cell and on every page, in the order
+  the server gives. The key names the places and lists only marks that appear.
+- On a build page, fold reviews by judges no longer asked under **Former
+  judges · not counted**.
+- Use one hue. Height and number carry the score, so nothing reads as a pass
+  or a failure.
+- Never add or average across measures or judges, and never rank subjects.
+- Tap a measure for each judge's score, reason and quoted code. Show the
+  scale and its anchors there.
+- Mark a reported problem **Proven**, **Not reproduced** or **Unproven**.
+  The profile counts proven ones only. Who it affects, how often, the cost and
+  the rerun are on tap.
 
 ### Coverage, cost and uncertainty
 

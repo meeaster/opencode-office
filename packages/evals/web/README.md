@@ -257,6 +257,25 @@ use all observed reviews. An
 asterisk marks partial estimates. Bugs caught uses the threshold’s judge calls, averaging repeat draws first. Majority recall averages strict-majority results across scored defect reviews. An unscored required target prevents an overall lean. Each target shows its own review and observation counts; false alarms are counted per clean case. A dash means the
 measure was not recorded.
 
+### Reading builds
+
+A question about feature builds counts the builds that passed every essential
+check. Tap a model for each of its builds, including failed and unresolved
+ones. A build page lists the essential checks, then the others. Tap a check
+for failed tests and output. Under **Patch**, tap a file to read its changes.
+**Request** holds the task. **Run details** gives how the build ended, the
+billing basis and the models requested and answering. **Model unknown** means
+the answering model wasn't recorded.
+
+**Reviews** compares the models on each lens, with every judge's own score.
+Tap a lens for reasons and quoted code. **Would merge** counts the sessions in
+which each judge picked that model. **Proven problems** opens every reported
+problem. Tap one for who it affects and what the rerun showed.
+
+A run of builds links to the same pages from **Experiments → History**.
+
+An unexpected value in this data reads as missing. The rest of the page stays.
+
 ## Build and serve
 
 Check [viewer admission](../../../docs/nix/services.md#viewer-admission)

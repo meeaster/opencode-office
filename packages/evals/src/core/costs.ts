@@ -1,11 +1,12 @@
 import type { RunSnapshot } from "./audit.ts";
 import type { GradeRecord, ModelUsage, SessionTreeMetrics, Trial } from "./types.ts";
+import type { SavedSession } from "./lens-sessions.ts";
 import { trialKey } from "./matrix.ts";
 
 type Share = { metrics?: SessionTreeMetrics | null; fraction: number };
 type ModelCost = { model: string; billing: ModelUsage["billing"]; usd: number | null };
 
-function rollup(shares: ReadonlyArray<Share>) {
+export function rollup(shares: ReadonlyArray<Share>) {
   const models = new Map<string, ModelCost>();
   const reasons = new Set<string>();
   let usd: number | null = null;
@@ -107,7 +108,10 @@ export function judgeCosts(grades: ReadonlyArray<GradeRecord>) {
 export function runCosts(
   trials: ReadonlyArray<Trial>,
   grades: ReadonlyArray<GradeRecord>,
-  history: Pick<RunSnapshot, "attempts" | "reviewAttempts" | "pairs"> & { runId?: string } = {},
+  history: Pick<RunSnapshot, "attempts" | "reviewAttempts" | "pairs"> & {
+    runId?: string;
+    lensSessions?: ReadonlyArray<SavedSession>;
+  } = {},
   panel?: string,
 ) {
   const keys = new Set(trials.map(trialKey));
@@ -116,7 +120,8 @@ export function runCosts(
     ...(history.reviewAttempts ?? []).filter((t) => keys.has(trialKey(t))),
   ]);
   const subject = rollup(subjectShares);
-  const extra = [...(history.attempts ?? []), ...(history.pairs ?? [])].filter(
+  const sessions = history.lensSessions?.filter((v) => v.status !== "corrupt") ?? [];
+  const extra = [...(history.attempts ?? []), ...(history.pairs ?? []), ...sessions].filter(
     (g) => !panel || g.panel === panel,
   );
   const panels = Map.groupBy(

@@ -5,10 +5,10 @@ import { judgeMetrics } from "./calibration.ts";
 import { judgeCosts, subjectCosts } from "./costs.ts";
 import { reviewStats, caughtDefects, extraDefects } from "./effort.ts";
 import { trialKey } from "./matrix.ts";
-import { modelIdentity } from "./model-name.ts";
 import type { Question } from "./question-schema.ts";
 import type { Row, QuestionDetail, Catalog } from "./questions.ts";
 import type { Id, Judge } from "./types.ts";
+import type { VersionNames } from "./versions.ts";
 import { byJudge } from "./votes.ts";
 
 type Rating = {
@@ -145,6 +145,7 @@ export function effortData(
   ratings: Array<Rating>,
   arms: Array<ObservedArm>,
   missingReviews: ReadonlyMap<Id, number>,
+  names: VersionNames,
 ) {
   const judge = !!q.references,
     role = judge ? "judge" : "reviewer";
@@ -157,7 +158,6 @@ export function effortData(
     q.ruleVersion,
     q.quality,
     q.selector,
-    q.judgePolicy,
     slots.map((j) => [j.model, j.agent]),
     referenceSetId,
   ]);
@@ -175,7 +175,7 @@ export function effortData(
       }
       const [modelId, effort] = model.split("#");
       const identity = {
-        ...modelIdentity(model),
+        ...names.identity(model),
         role,
         armKey: key,
         skill: judge ? null : (variant?.axes?.skill ?? null),

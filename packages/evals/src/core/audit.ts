@@ -5,7 +5,8 @@ import type { PairRecord } from "./pairs.ts";
 import { gradeKey } from "./blind.ts";
 import { byJudge, trialVotes } from "./votes.ts";
 import { recallSaturated } from "./saturation.ts";
-import { modelName } from "./model-name.ts";
+import { allNames } from "./versions.ts";
+import type { VersionNames } from "./versions.ts";
 import { judgeCosts, subjectCosts, money } from "./costs.ts";
 import { quotaCounts } from "./quota.ts";
 import { trialKey } from "./matrix.ts";
@@ -168,7 +169,7 @@ function bias(rows: Array<Observation>) {
   };
 }
 
-function judgeStats(rows: Array<Observation>) {
+function judgeStats(rows: Array<Observation>, { name }: VersionNames) {
   const runIds = [...new Set(rows.map((r) => r.runId))].sort();
   const scores = rows.map((r) => r.score);
   const peers = [
@@ -178,7 +179,7 @@ function judgeStats(rows: Array<Observation>) {
     ),
   ].map(([model, pairs]) => ({
     model,
-    displayName: modelName(model),
+    displayName: name(model),
     sharedCells: pairs.length,
     mae: sum(pairs.map((p) => p.error)) / pairs.length,
     withinOne: pairs.filter((p) => p.error <= 1).length / pairs.length,
@@ -315,6 +316,7 @@ export function questionVotes(details: ReadonlyArray<QuestionDetail>) {
 function sample(
   runs: ReadonlyArray<RunSnapshot>,
   include: (kind: "ordinary" | "pairs", version: string, id: string) => boolean,
+  names: VersionNames,
 ) {
   const batches = runs.map((run) =>
     cells({
@@ -344,7 +346,7 @@ function sample(
   const observed = Map.groupBy(observations(rows), (r) => r.judge);
   const stats = (model: string) => ({
     model,
-    ...judgeStats(observed.get(model) ?? []),
+    ...judgeStats(observed.get(model) ?? [], names),
     tendencies: judgeTendencies(model),
   });
   const models = new Set([...observed.keys(), ...pairs.map((p) => p.judge.model)]);
@@ -362,13 +364,18 @@ export function audit(
   eligible: ReturnType<typeof questionVotes>,
 ) {
   const seen = new Set<string>();
-  const current = sample(runs, (kind, _, id) => {
-    if (!eligible[kind].has(id) || seen.has(id)) {
-      return false;
-    }
-    seen.add(id);
-    return true;
-  });
+  const names = allNames(runs);
+  const current = sample(
+    runs,
+    (kind, _, id) => {
+      if (!eligible[kind].has(id) || seen.has(id)) {
+        return false;
+      }
+      seen.add(id);
+      return true;
+    },
+    names,
+  );
   const { batches, rows } = current;
   const history = (["ordinary", "pairs"] as const).flatMap((kind) => {
     const versions = new Set(
@@ -379,7 +386,7 @@ export function audit(
       ),
     );
     return [...versions].sort().map((promptVersion) => {
-      const past = sample(runs, (k, v) => k === kind && v === promptVersion);
+      const past = sample(runs, (k, v) => k === kind && v === promptVersion, names);
       return {
         kind,
         promptVersion,
@@ -415,7 +422,7 @@ export function audit(
       invalid,
       ...current.stats(model),
       invalidRate: requests ? invalid / requests : null,
-      displayName: modelName(model),
+      displayName: names.name(model),
       ...judgeCosts(grades.get(model) ?? []),
     };
   });
@@ -433,7 +440,7 @@ export function audit(
           }
         : null;
       const asJudge = judges.find((j) => j.model === model) ?? null;
-      return { model, displayName: modelName(model), asSubject, asJudge };
+      return { model, displayName: names.name(model), asSubject, asJudge };
     });
   return {
     eligible: current.counts,

@@ -206,11 +206,20 @@ pub fn list(mut page: El, items: &[Summary], w: f32, dark: bool) -> El {
         let cases = count(s.case_count, "case");
         let setups = count(s.setup_count, "setup");
         let questions = count(s.question_count, "question");
+        // Only reviews have cases with a planted defect, or without one.
+        let kinds = if s.defect_count + s.clean_count == 0 {
+            vec![]
+        } else {
+            vec![
+                format!("{} bugged", s.defect_count),
+                format!("{} clean", s.clean_count),
+            ]
+        };
+        let first: Vec<_> = std::iter::once(cases).chain(kinds).collect();
         let description = format!(
-            "{}, {cases}, {} bugged, {} clean, {setups}, {questions}, coverage {} of {} combinations, last run {date}, spend {}",
+            "{}, {}, {setups}, {questions}, coverage {} of {} combinations, last run {date}, spend {}",
             s.title,
-            s.defect_count,
-            s.clean_count,
+            first.join(", "),
             s.covered_cells,
             s.total_cells,
             s.cost.text()
@@ -225,14 +234,7 @@ pub fn list(mut page: El, items: &[Summary], w: f32, dark: bool) -> El {
                             .child(label(&s.title, 19., 620., c.text_strong).shrink().wrap())
                             .child(arrow(dark)),
                     )
-                    .child(counts(
-                        &[
-                            cases,
-                            format!("{} bugged", s.defect_count),
-                            format!("{} clean", s.clean_count),
-                        ],
-                        dark,
-                    ))
+                    .child(counts(&first, dark))
                     .child(counts(&[setups, questions], dark))
                     .child(coverage(s, w, dark))
                     .child(

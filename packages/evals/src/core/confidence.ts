@@ -110,6 +110,10 @@ export function confidence(
     throw Error("Invalid resample count");
   }
   const rules = q.settle.criteria;
+  if (!rules.length) {
+    const limitedBy = { criterionId: q.id, factor: "coverage" as const };
+    return { criteria: [], overall: { value: 0, limitedBy } };
+  }
   const criteria = rules.map((rule) => estimate(q, rule, keys, rows, verdict, B));
   const limit = criteria.reduce((a, c, i) => (c.value < criteria[a].value ? i : a), 0);
   const { value, stability, coverage } = criteria[limit];

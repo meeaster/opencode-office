@@ -428,8 +428,24 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
                 .pt(18.)
                 .pb(10.),
         )
-        .child(score(&a.verdict, a.confidence.value, dark).py(10.))
+        .child(
+            if a.builds.is_some() {
+                // A profile has no winner to lean towards.
+                let plain = Verdict {
+                    result: a.verdict.result.clone(),
+                    status: a.verdict.status.clone(),
+                    lean: None,
+                };
+                score(&plain, a.confidence.value, dark)
+            } else {
+                score(&a.verdict, a.confidence.value, dark)
+            }
+            .py(10.),
+        )
         .child(rule(dark));
+    if let Some(builds) = &a.builds {
+        return crate::builds::question(page, a, builds, s, w, dark);
+    }
     let observed_judges = a
         .comparisons
         .iter()
@@ -439,7 +455,9 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
             page = page.child(prose(&a.headline, dark).pt(12.));
         }
         page = q.rows(page, a, s, w, dark);
-        page = crate::quality::Assessments::support(page, q, a, s, dark);
+        if let Some(support) = &a.assessments {
+            page = support.view(page, q, &a.question.id, s, dark);
+        }
     } else if judge {
         page = page.child(heading(&a.headline, dark));
         for g in &a.comparisons {
@@ -511,6 +529,23 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
     if a.quality.is_none() && (!judge || a.paired_grades != Some(0) || observed_judges) {
         page = crate::quality::paths(page, &format!("report/{}", a.question.id), false, dark);
     }
+    let notes = &a.version_notes.items;
+    if !notes.is_empty() {
+        let open = s.disclosure.versions;
+        let name = if a.older_versions.items.is_empty() {
+            "Version not recorded"
+        } else {
+            "Older versions not counted"
+        };
+        page = page.child(rule(dark)).child(
+            toggle(name, open, dark).on_press(move |s: &mut State| s.disclosure.versions = !open),
+        );
+        if open {
+            for text in notes.iter().filter_map(|n| n.as_deref()) {
+                page = page.child(prose(text, dark));
+            }
+        }
+    }
     page = page.child(rule(dark)).child(
         toggle("What counts as a win?", s.criteria, dark)
             .on_press(|s: &mut State| s.criteria = !s.criteria),
@@ -545,33 +580,37 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
                 }
             }
         }
-        for prior in &a.rule_history {
-            let date = prior.at.split('T').next().unwrap_or(&prior.at);
-            page = page
-                .child(heading(
-                    &format!(
-                        "Previous rule v{} · {date} · {}",
-                        prior.version, prior.status
-                    ),
-                    dark,
-                ))
-                .child(prose(&prior.rule, dark));
-            for criterion in &prior.criteria {
-                page = page.child(prose(
-                    &format!("{}: {}", criterion.text, criterion.result),
-                    dark,
-                ));
-                if let Some(detail) = &criterion.detail {
-                    page = page.child(prose(detail, dark));
-                }
-            }
-        }
+        page = history(page, a, dark);
     }
     page = page.child(rule(dark)).child(
         toggle("Cases and source runs", s.gaps, dark).on_press(|s: &mut State| s.gaps = !s.gaps),
     );
     if s.gaps {
         page = evidence(page, a, None, dark);
+    }
+    page
+}
+pub(super) fn history(mut page: El, a: &Answer, dark: bool) -> El {
+    for prior in &a.rule_history {
+        let date = prior.at.split('T').next().unwrap_or(&prior.at);
+        page = page
+            .child(heading(
+                &format!(
+                    "Previous rule v{} · {date} · {}",
+                    prior.version, prior.status
+                ),
+                dark,
+            ))
+            .child(prose(&prior.rule, dark));
+        for criterion in &prior.criteria {
+            page = page.child(prose(
+                &format!("{}: {}", criterion.text, criterion.result),
+                dark,
+            ));
+            if let Some(detail) = &criterion.detail {
+                page = page.child(prose(detail, dark));
+            }
+        }
     }
     page
 }

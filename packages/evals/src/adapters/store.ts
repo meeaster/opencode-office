@@ -1,14 +1,17 @@
 import { caseRevision, reviewDigest, sha256 } from "../core/identity.ts";
 import { parseListwise } from "../core/listwise.ts";
+import { parseBuildChecks, parseBuildRecord } from "../core/builds.ts";
+import type { BuildChecks, BuildRecord, SavedBuild } from "../core/builds.ts";
 import { evidence, safeOutput } from "./redaction.ts";
 import { forecast } from "../core/timing.ts";
 import type { TimedItem } from "../core/timing.ts";
 import { toolEntry } from "./session-db.ts";
 import type { Snapshot } from "./session-db.ts";
-import type { GradePlan } from "../core/types.ts";
+import type { Answers, GradePlan } from "../core/types.ts";
 import { pairKey, parsePair } from "../core/pairs.ts";
 import type { PairRecord } from "../core/pairs.ts";
 import { modelIdentity } from "../core/model-name.ts";
+import { parseModelHistory, versionAt, versionOf } from "../core/versions.ts";
 import type { Backoff, Limits } from "../core/dispatch.ts";
 import { sampler, peaks } from "./machine.ts";
 import { status, staleAfterMs, jobHistory, newJob, progress } from "../core/jobs.ts";
@@ -68,7 +71,7 @@ export function definitions<T extends { id: Id }>(folder: string, parse: (value:
     (v) => v.id,
   );
 }
-export function atomic(path: string, data: string) {
+export function atomic(path: string, data: string | Uint8Array) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${crypto.randomUUID()}.tmp`;
   try {
@@ -297,6 +300,33 @@ export function store(root: string, run: Id, sharedRoot?: string) {
       atomic(join(dir, path), evidence(body));
       return path;
     },
+    // Builds keep one artifact per attempt. A patch is stored exactly, or it would not apply.
+    buildArtifact(key: string, attempt: number, kind: string, body: string | Uint8Array) {
+      const path = join("artifacts", `${key}--${attempt}.${kind}`);
+      atomic(join(dir, path), body);
+      return path;
+    },
+    saveBuild(b: BuildRecord) {
+      save(`builds/${b.trialKey}--${b.createdAt}`, parseBuildRecord(b));
+    },
+    saveBuildChecks(c: BuildChecks) {
+      save(`build-checks/${c.trialKey}--${c.createdAt}`, parseBuildChecks(c));
+    },
+    /** The newest attempt of each trial with the newest checks of that attempt. */
+    builds(): Array<SavedBuild> {
+      const checks = records("build-checks", parseBuildChecks);
+      const newest = <T extends { createdAt: number }>(rows: Array<T>) =>
+        rows.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
+      return [...Map.groupBy(records("builds", parseBuildRecord), (b) => b.trialKey).values()].map(
+        (attempts) => {
+          const build = newest(attempts);
+          const own = checks.filter(
+            (c) => c.trialKey === build.trialKey && c.buildCreatedAt === build.createdAt,
+          );
+          return { build, checks: own.length ? newest(own) : null };
+        },
+      );
+    },
     path: (relative: string) => join(dir, relative),
     promote(format: "md" | "json", body: string) {
       atomic(join(root, "reports", `${run}.${format}`), safeOutput(body));
@@ -305,25 +335,46 @@ export function store(root: string, run: Id, sharedRoot?: string) {
 }
 export type Store = ReturnType<typeof store>;
 
+function modelHistory(root: string) {
+  const path = join(root, "model-history.yaml");
+  return existsSync(path) ? yaml(readFileSync(path, "utf8"), parseModelHistory) : [];
+}
 export function loadRuns(root: string, runIds: ReadonlyArray<Id>, evalId?: Id) {
   const panels = definitions(join(root, "panels"), parsePanel);
+  const history = modelHistory(root);
   return runIds.flatMap((runId) => {
     const storage = store(root, runId);
     const spec = storage.spec();
     if (evalId && spec.eval !== evalId) {
       return [];
     }
+    // Records without a date are older than dating itself, so their run's start stands in.
+    const started = Number(runId.split("-")[0]);
+    function versioned<T extends Answers & { createdAt?: number | null }>(
+      record: T,
+      model?: string,
+    ) {
+      const version =
+        versionOf(record) ?? (model && versionAt(history, model, record.createdAt ?? started));
+      return version ? { ...record, version } : record;
+    }
+    // Builds record their own answering model.
+    const models = new Map(
+      spec.cases.some((c) => c.build) ? [] : spec.variants.map((v) => [v.id, v.model]),
+    );
+    const vote = <T extends GradePlan & { createdAt?: number | null }>(g: T) =>
+      versioned(g, g.judge.model);
     return [
       {
         runId,
         panels,
         spec,
-        trials: storage.trials(),
+        trials: storage.trials().map((t) => versioned(t, models.get(t.variantId))),
         checks: storage.checks(),
         attempts: storage.attempts(),
         reviewAttempts: storage.reviewAttempts(),
-        grades: storage.grades(),
-        pairs: storage.pairs(),
+        grades: storage.grades().map(vote),
+        pairs: storage.pairs().map(vote),
         listwise: storage.listwise(spec.cases),
       },
     ];
@@ -741,7 +792,7 @@ export function watchResults(
           !file ||
           (kind !== "runs"
             ? /\.(?:json|md|yaml)$/.test(file)
-            : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs|listwise|attempts)\/[^/]+)\.json$/.test(
+            : /^(?:[^/]+\/)?(?:run|(?:trials|grades|pairs|listwise|attempts|build-checks|lens-sessions|lens-proofs)\/[^/]+)\.json$/.test(
                 file,
               ))
         ) {

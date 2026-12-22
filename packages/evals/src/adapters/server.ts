@@ -1,7 +1,7 @@
-import { diagnosticSource } from "./diagnostic.ts";
 import { evidenceCheck } from "./evidence.ts";
 import { currentRoster, readAudits } from "./audits.ts";
 import { judgeBaseline } from "./reference-report.ts";
+import { buildDetail } from "./lenses.ts";
 import { reportRun } from "./questions.ts";
 import { homedir, userInfo } from "node:os";
 import { evalTemp } from "./lifecycle.ts";
@@ -9,7 +9,7 @@ import { evidence } from "./redaction.ts";
 import { evalCatalog } from "./catalog.ts";
 import { cachedUsage, machineReport, roomReport } from "./room.ts";
 import type { QuestionCache } from "./questions.ts";
-import { questionDetails } from "./questions.ts";
+import { buildJudges, questionDetails } from "./questions.ts";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { resolved, within } from "./paths.ts";
 import { extname, join } from "node:path";
@@ -50,7 +50,7 @@ function reportJobs(root: string) {
   return jobs;
 }
 
-function dependencies(officeDir: string, source: ReturnType<typeof diagnosticSource>): EvalApiDeps {
+function dependencies(officeDir: string): EvalApiDeps {
   const root = join(officeDir, "evals");
   const usage = cachedUsage();
   const cache: QuestionCache = new Map();
@@ -69,9 +69,19 @@ function dependencies(officeDir: string, source: ReturnType<typeof diagnosticSou
     machine: () => machineReport(root),
     job: (key) => loadJob(root, key),
     jobs: () => reportJobs(root),
-    questions: (target) => questionDetails(root, target, cache, source?.read),
+    questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),
     review: (run, t) => readReview(root, run, t),
+    build: (runId, key) => {
+      const run = reportRun(root, runId);
+      let judges: ReturnType<typeof buildJudges> = [];
+      try {
+        judges = buildJudges(root, run.spec.eval, run.currentCases);
+      } catch {
+        // A broken question must not make its builds inaccessible.
+      }
+      return buildDetail(root, run, key, run.currentCases, judges);
+    },
     loadRun: (runId) => reportRun(root, runId),
     loadAllRuns: (ids, evalId) => loadAuditRuns(root, ids, evalId),
   };
@@ -213,7 +223,6 @@ export function startEvalServer({
   report,
   host = "127.0.0.1",
   serveHost = process.env.OFFICE_EVALS_SERVE_HOST,
-  diagnostic = process.env.OFFICE_EVALS_DIAGNOSTIC,
   port = 8789,
   basePath,
   webDir,
@@ -222,7 +231,6 @@ export function startEvalServer({
   report?: EvalApiDeps;
   host?: string;
   serveHost?: string;
-  diagnostic?: string;
   port?: number;
   basePath?: string;
   webDir?: string;
@@ -235,8 +243,7 @@ export function startEvalServer({
     throw Error("Expected a loopback host");
   }
   const prefix = normalizeBasePath(basePath);
-  const source = report ? undefined : diagnosticSource(diagnostic);
-  const deps = report ?? dependencies(officeDir, source);
+  const deps = report ?? dependencies(officeDir);
   const root =
     webDir === undefined
       ? undefined
@@ -244,10 +251,7 @@ export function startEvalServer({
           webDir,
           report?.simulation
             ? [officeDir]
-            : [
-                ...["references", "audits"].map((folder) => join(officeDir, "evals", folder)),
-                ...(source ? [source.officeDir] : []),
-              ],
+            : ["references", "audits"].map((folder) => join(officeDir, "evals", folder)),
         );
   if (root) {
     const version = () => {

@@ -108,6 +108,11 @@ pub(crate) static CLOCK: Icon = Icon {
     view: 16.,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 3.5V8L11 10"/></g>"#,
 };
+static CONFIRMED: Icon = Icon {
+    name: "confirmed",
+    view: 16.,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.2"/><path d="M5 8.2L7.2 10.4L11 6"/></g>"#,
+};
 static WAIT: Icon = Icon {
     name: "recheck-wait",
     view: 16.,
@@ -124,12 +129,12 @@ static RING: Icon = Icon {
     body: r#"<circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="2" fill="none"/>"#,
 };
 
-fn tone(key: &str, dark: bool) -> Color {
+pub(crate) fn tone(key: &str, dark: bool) -> Color {
     let c = &oc::kit(dark).c;
     match key {
         "verified" | "held" | "applied" => c.success.fg,
         "scheduled" => c.info.fg,
-        "wrong" | "rejected" | "didn't hold" => c.danger.fg,
+        "wrong" | "rejected" | "didn't hold" | "confirmed" => c.danger.fg,
         "overstated" | "awaiting" | "pending" => c
             .warning
             .fg
@@ -143,6 +148,7 @@ pub(crate) fn mark(key: &str, dark: bool) -> El {
         "verified" | "held" | "applied" => &oc::icons::CHECK,
         "scheduled" => &CLOCK,
         "wrong" | "rejected" | "didn't hold" => &oc::icons::CLOSE,
+        "confirmed" => &CONFIRMED,
         "overstated" => &oc::icons::WARNING,
         "awaiting" | "pending" => &WAIT,
         "reverted" => &oc::icons::ARROW_LEFT,
@@ -150,7 +156,7 @@ pub(crate) fn mark(key: &str, dark: bool) -> El {
     };
     icon(
         glyph,
-        if matches!(key, "scheduled" | "awaiting") {
+        if matches!(key, "scheduled" | "awaiting" | "confirmed") {
             16.
         } else {
             21.

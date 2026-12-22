@@ -181,6 +181,7 @@ export function parseQuestion(raw: string) {
     throw new InputError("Expected question front matter");
   }
   return yaml(parts[1], (value) => {
+    // Older files can still carry a `judgePolicy`. It has no effect: every judge's vote counts.
     const q = object(
       value,
       "id title area purpose decision selector compare measures settle budget judgePolicy references referenceStatus quality ruleVersion",
@@ -195,7 +196,7 @@ export function parseQuestion(raw: string) {
       throw new InputError("Inverted case size range");
     }
     const c = object(q.compare, "by baseline");
-    const settle = object(q.settle, "minCases minReps criteria");
+    const settle = object(q.settle, "minCases minReps criteria profile");
     const variants = Array.isArray(s.variants)
       ? ids(s.variants)
       : { axes: parseAxes(object(s.variants, "axes").axes) };
@@ -205,7 +206,19 @@ export function parseQuestion(raw: string) {
     if (cases !== "all" && cases.length < minCases) {
       throw new InputError("Too few selected cases for minCases");
     }
-    const criteria = items(settle.criteria, criterion, (v) => v.id);
+    // A profile describes each model. It has no rule to meet and so no criteria.
+    const profile = settle.profile === true;
+    if (
+      settle.profile !== undefined &&
+      (!profile ||
+        (settle.criteria !== undefined && list(settle.criteria, criterion).length > 0) ||
+        q.quality !== undefined ||
+        c.by !== "model" ||
+        typeof panel !== "string")
+    ) {
+      throw new InputError("A profile compares by model with one panel, and has no criteria");
+    }
+    const criteria = profile ? [] : items(settle.criteria, criterion, (v) => v.id);
     const pairwise = criteria.filter(
       (v) => v.kind === "preference" || v.kind === "reviewer_effort",
     );
@@ -239,12 +252,8 @@ export function parseQuestion(raw: string) {
       throw new InputError("Judge comparisons require judge_effort criteria and references");
     }
     if (judge) {
-      if (
-        q.purpose !== "calibrate" ||
-        typeof panel !== "string" ||
-        (q.judgePolicy ?? "all") !== "all"
-      ) {
-        throw new InputError("Judge calibration requires one panel and all judges");
+      if (q.purpose !== "calibrate" || typeof panel !== "string") {
+        throw new InputError("Judge calibration requires one panel");
       }
       unique(
         criteria.flatMap((v) => (v.kind === "judge_effort" ? [v.arm, v.against] : [])),
@@ -268,10 +277,6 @@ export function parseQuestion(raw: string) {
           ? positive(q.ruleVersion, "rule version")
           : null,
       id: id(q.id),
-      judgePolicy: choice(q.judgePolicy === undefined ? "all" : q.judgePolicy, [
-        "all",
-        "cross-family",
-      ]),
       title: text(q.title, "title"),
       area: id(q.area),
       purpose: choice(q.purpose, ["choose", "guard", "calibrate", "learn"]),
@@ -302,6 +307,8 @@ export function parseQuestion(raw: string) {
         minCases,
         minReps: positive(settle.minReps, "minReps"),
         criteria,
+        // Absent otherwise, so other questions read and print as they always have.
+        ...(profile ? { profile } : {}),
       },
       budget:
         q.budget === undefined ? undefined : { maxUsd: amount(object(q.budget, "maxUsd").maxUsd) },

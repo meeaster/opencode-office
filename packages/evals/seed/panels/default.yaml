@@ -1,4 +1,4 @@
-# Replace both model references with available models from different families.
+# Replace both model references with available models. Judges also vote on their own family's work.
 id: default
 judges:
   - id: first

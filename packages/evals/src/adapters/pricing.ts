@@ -8,10 +8,9 @@ import type { Json } from "../core/types.ts";
 export const hostDb =
   process.env.OPENCODE_DB ||
   join(process.env.XDG_DATA_HOME || join(homedir(), ".local/share"), "opencode/opencode.db");
-export const claudeModelsKey =
-  "plugin:" +
-  Buffer.from("opencode.provider.claude-agent", "utf16le").swap16().toString("hex") +
-  ":models";
+export const claudePluginKey =
+  "plugin:" + Buffer.from("opencode.provider.claude-agent", "utf16le").swap16().toString("hex");
+export const claudeModelsKey = claudePluginKey + ":models";
 
 function rate(value: Json) {
   return typeof value === "number" && value >= 0 ? value : undefined;

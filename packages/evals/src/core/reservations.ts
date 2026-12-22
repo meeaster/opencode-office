@@ -7,6 +7,7 @@ import { pairVersion } from "./pairs.ts";
 import { trialKey } from "./matrix.ts";
 import { packetDigest } from "./identity.ts";
 import { providerOf } from "./quota.ts";
+import { spoiled } from "./votes.ts";
 
 export type Quote = Estimate & { factor: number; reservedUsd: number };
 type Sample = { model: string; group: string; usd: number; current: boolean; at: number };
@@ -57,7 +58,7 @@ export function quotes(runs: ReadonlyArray<RunSnapshot>, cases: ReadonlyArray<Ca
       const task = original && historicalCase(original, cases);
       const current =
         !!task &&
-        !g.metrics?.toolCalls &&
+        !spoiled(g) &&
         g.promptVersion === (pair ? pairVersion(task) : promptVersion(task.rubric)) &&
         g.answerKeyVersion === answerKeyVersion(task.expect) &&
         g.packetDigest === packetDigest(task, g.unblind, pair ? digests : local, g);

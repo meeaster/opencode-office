@@ -34,6 +34,22 @@ export type Case = {
   packets: Array<{ from: string; to: string; sha256?: string }>;
   checks: Array<{ id: Id; command: string; timeoutSeconds?: number }>;
   rubric?: Rubric;
+  build?: BuildSpec;
+};
+// A case that asks for a patch, built and checked in separate containers.
+export type BuildSpec = {
+  image: string;
+  dependencies?: { archive: string; sha256: string };
+  limits: { timeoutSeconds: number; memoryMiB: number; cpus: number };
+  checks: Array<{
+    id: Id;
+    behavior: string;
+    essential: boolean;
+    tests: number;
+    command: string;
+    timeoutSeconds: number;
+  }>;
+  checksSha256?: string;
 };
 export type Environment =
   | { kind: "personal" }
@@ -48,7 +64,10 @@ export type Judge = { id: Id; model: string; agent?: string };
 export type Variant = Judge & { axes?: Record<string, Id>; environment: Environment };
 export type Panel = {
   id: Id;
+  /** The judges asked for new votes. Work is complete when each of them has voted. */
   judges: Array<Judge>;
+  /** Judges whose saved votes count too. They are never asked and never missing. */
+  alsoCount?: Array<Judge>;
   processReference?: string;
 };
 export type RunSpec = {
@@ -86,6 +105,24 @@ export type SessionTreeMetrics = {
   errors: number;
   partial: boolean;
 };
+export const answerStatuses = ["match", "mismatch", "mixed", "unknown"] as const;
+export const answerSources = ["claude-transcript", "provider-response"] as const;
+/** Which model answered, next to the one requested. */
+export type Answered = {
+  requested: string;
+  answered: Array<{ model: string; responses: number }>;
+  /** Side requests, such as titles. They never affect the status. Null when not recorded. */
+  auxiliary: Array<{ model: string; purpose: string }> | null;
+  status: (typeof answerStatuses)[number];
+  source: (typeof answerSources)[number] | null;
+};
+export type Version = { models: Array<string> };
+/** Never part of a prompt, a plan or a vote's identity. */
+export type Answers = {
+  answered?: Answered;
+  /** The version that answered, set when loading a library. Never saved. */
+  version?: Version;
+};
 type Interrupted = { metrics?: SessionTreeMetrics; sessionId?: string };
 export type QuotaExhausted = Interrupted & {
   status: "quota_exhausted";
@@ -120,12 +157,13 @@ export type TrialOutcome =
       exitCode: number | null;
       reason: (typeof failureReasons)[number];
     });
-export type Trial = Cell & {
-  reviewDigest?: string;
-  createdAt?: number | null;
-  missingReason?: string;
-  outcome: TrialOutcome;
-};
+export type Trial = Cell &
+  Answers & {
+    reviewDigest?: string;
+    createdAt?: number | null;
+    missingReason?: string;
+    outcome: TrialOutcome;
+  };
 export type Check = {
   trialKey: string;
   id: Id;
@@ -133,7 +171,7 @@ export type Check = {
   wallMs: number;
   output: string;
 };
-export type GradePlan = {
+export type GradePlan = Answers & {
   draw: number;
   promptVersion: string;
   answerKeyVersion: string;

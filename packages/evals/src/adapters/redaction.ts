@@ -27,6 +27,8 @@ export function protectCredentials(value: unknown) {
   }
 }
 protectCredentials(process.env);
+export const leaks = (value: string) =>
+  [...known].some((secret) => secret.length >= 12 && value.includes(secret));
 export const evidence = (value: string) => filterText(value, known);
 export const redact = (value: string) => diagnosticText(value, known);
 export const safeJson = (value: unknown, space?: number) => filteredJson(value, known, space);

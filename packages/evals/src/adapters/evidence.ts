@@ -6,7 +6,7 @@ import { digest } from "../core/pairs.ts";
 import { parseQuestion } from "../core/question-schema.ts";
 import { deriveEvidence } from "../core/evidence.ts";
 import type { Rules } from "../core/evidence.ts";
-import { fingerprint, list, object, parsePanel, text, parseVariant } from "../core/parse.ts";
+import { fingerprint, id, list, object, parsePanel, text, parseVariant } from "../core/parse.ts";
 import { claimAuditLedger } from "./approval.ts";
 import { atomic, definitions, files, listRuns, loadAuditRuns } from "./store.ts";
 import { evalCases, questions } from "./questions.ts";
@@ -42,6 +42,12 @@ function parseRules(input: unknown): Rules {
   });
   return {
     questions: list(r.questions, (q) => parseQuestion("---\n" + JSON.stringify(q) + "\n---\n")),
+    // Rules recorded before every judge counted. Votes they left out can't have been lost.
+    crossFamily: new Set(
+      list(r.questions, (q) => object(q)).flatMap((q) =>
+        q.judgePolicy === "cross-family" ? [id(q.id)] : [],
+      ),
+    ),
     panels: panels.map((p) => p.panel),
     processes: new Map(panels.map((p) => [p.panel.id, p.process])),
   };
@@ -99,14 +105,20 @@ export function recordRules(root: string) {
 function scan(root: string, write: boolean) {
   const { current, references, key, changed, entries } = observations(root, write);
   // Recording a new version must never forgive losses from the version it replaced.
-  const prior = new Map(entries.map((e, i) => [e.key, entries[i + 1]?.at ?? Infinity]));
-  prior.delete(key);
-  const history = [...prior].map(([hash, until]) => {
+  const periods = new Map<string, { from: number; until: number }>();
+  for (const [i, e] of entries.entries()) {
+    const from = periods.get(e.key)?.from ?? (i ? e.at : 0);
+    periods.set(e.key, { from, until: entries[i + 1]?.at ?? Infinity });
+  }
+  // Unrecorded rules have applied to no grading yet, because grading records them first.
+  const since = periods.get(key)?.from ?? (entries.length ? Infinity : 0);
+  periods.delete(key);
+  const history = [...periods].map(([hash, period]) => {
     const data = read(join(directory(root), "rules", hash + ".json"));
     if (digest(data) !== hash) {
       throw Error("Invalid rule digest");
     }
-    return { rules: parseRules(data), until };
+    return { rules: parseRules(data), ...period };
   });
   const runs = loadAuditRuns(root, listRuns(root));
   const cases = new Map(
@@ -126,7 +138,7 @@ function scan(root: string, write: boolean) {
       variants,
     }),
   );
-  const report = deriveEvidence(runs, details, cases, current, history);
+  const report = deriveEvidence(runs, details, cases, current, since, history);
   return { ...report, changed, key };
 }
 

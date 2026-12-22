@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { atomic, store } from "../src/adapters/store.ts";
@@ -7,12 +7,13 @@ import { auditCommand } from "../src/adapters/audits.ts";
 import { evidenceCheck, recordRules } from "../src/adapters/evidence.ts";
 import { questionDetails } from "../src/adapters/questions.ts";
 import { startEvalServer } from "../src/adapters/server.ts";
-import { comparisonPlan, pairVerdict } from "../src/core/pairs.ts";
+import { comparisonPlan, digest, pairVerdict } from "../src/core/pairs.ts";
 import { id, parseSpec, parsePanel } from "../src/core/parse.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { select } from "../src/core/questions.ts";
 
+type Library = ReturnType<typeof library>;
 function library(single = false) {
   const officeDir = mkdtempSync(join(tmpdir(), "evidence-")),
     root = join(officeDir, "evals");
@@ -43,10 +44,15 @@ function library(single = false) {
       { id: "other", model: "local/other" },
     ],
   });
-  function roster(remove = false) {
+  function roster(remove = false, keepVotes = false) {
+    const [first, ...rest] = panel.judges;
     atomic(
       join(root, "panels/panel.yaml"),
-      JSON.stringify({ ...panel, judges: panel.judges.slice(remove ? 1 : 0) }),
+      JSON.stringify({
+        ...panel,
+        judges: remove ? rest : panel.judges,
+        alsoCount: keepVotes ? [first] : undefined,
+      }),
     );
   }
   function edit(index: number, prompt = "inspect", rubric?: string) {
@@ -125,17 +131,21 @@ function library(single = false) {
       }
     }
   }
-  function pairs(counts: Array<number>) {
+  function pairs(counts: Array<number>, seat = 0, rubric?: string) {
+    const cases = spec.cases.map((c) => ({
+      ...c,
+      rubric: rubric ? { criteria: [rubric] } : undefined,
+    }));
     const q = questionDetails(root)[0].question;
     const rows = select(
       q,
       [{ runId: id("run"), spec, trials: storage.trials(), grades: [], checks: [] }],
-      { cases: spec.cases, variants: spec.variants, panels: [panel] },
+      { cases, variants: spec.variants, panels: [panel] },
     );
     for (const [i, n] of counts.entries()) {
       const [left, right] = rows.filter((row) => row.task.id === spec.cases[i].id);
       for (let draw = 1; draw <= n; draw++) {
-        const plan = comparisonPlan({ left, right }, panel.judges[0], panel.id, "", draw);
+        const plan = comparisonPlan({ left, right }, panel.judges[seat], panel.id, "", draw);
         storage.savePair({
           ...plan,
           voteId: crypto.randomUUID(),
@@ -295,6 +305,74 @@ test("adding evidence is clean and removing a required judge retires its votes",
   expect(f.check().unacknowledged.byReason).toEqual({ roster: 2 });
   f.fresh();
   f.blocked();
+});
+test("a judge that moves from required to extra loses no votes", () => {
+  using f = library();
+  recordRules(f.root);
+  f.reviews();
+  f.pairs([2]);
+  f.roster(true, true);
+  recordRules(f.root);
+  expect(f.check()).toMatchObject({ warning: "", counts: { pair: { eligible: 2 } } });
+});
+/** Records the current rules as an earlier release did for a question that said cross-family. */
+function recordCrossFamily(root: string) {
+  recordRules(root);
+  const dir = join(root, "audits/evidence");
+  const [log] = readdirSync(join(dir, "observations"));
+  const { at, key } = JSON.parse(readFileSync(join(dir, "observations", log), "utf8"));
+  const rules = JSON.parse(readFileSync(join(dir, "rules", key + ".json"), "utf8"));
+  rules.questions[0].judgePolicy = "cross-family";
+  atomic(join(dir, "rules", digest(rules) + ".json"), JSON.stringify(rules));
+  atomic(join(dir, "observations", log), JSON.stringify({ at, key: digest(rules) }));
+}
+for (const [name, start, accept] of [
+  ["the rule left out its family", (f: Library) => recordCrossFamily(f.root), () => {}],
+  [
+    "its judge wasn't on the panel",
+    (f: Library) => {
+      f.roster(true);
+      recordRules(f.root);
+    },
+    (f: Library) => f.roster(true, true),
+  ],
+] as const) {
+  test(`a vote that was out of date while ${name} was never lost; one that counted still is`, async () => {
+    using f = library();
+    start(f);
+    f.reviews();
+    f.pairs([1]);
+    await Bun.sleep(2);
+    f.edit(0, "inspect", "second rubric");
+    f.pairs([1], 1, "second rubric");
+    accept(f);
+    expect(f.check()).toMatchObject({
+      warning: "Rules changed, not yet recorded",
+      unacknowledged: { votes: 0 },
+    });
+    await Bun.sleep(2);
+    recordRules(f.root);
+    expect(f.check()).toMatchObject({ warning: "", counts: { pair: { eligible: 1, prompt: 1 } } });
+    // Only the vote that counted in between is lost, however often the rubric changes.
+    f.edit(0, "inspect", "third rubric");
+    expect(f.check().unacknowledged).toMatchObject({ votes: 1, byReason: { prompt: 1 } });
+    // Back on the first rubric the old vote counts, so losing it afterwards is reported.
+    f.edit(0);
+    expect(f.check().counts.pair.eligible).toBe(1);
+    await Bun.sleep(2);
+    f.pairs([1], 1);
+    f.edit(0, "inspect", "third rubric");
+    expect(f.check().unacknowledged.votes).toBe(2);
+  });
+}
+test("without proof that a vote was already out of date, it is reported", () => {
+  using f = library();
+  recordCrossFamily(f.root);
+  f.reviews();
+  f.pairs([1]);
+  recordRules(f.root);
+  f.edit(0, "inspect", "second rubric");
+  expect(f.check().unacknowledged).toMatchObject({ votes: 1, byReason: { prompt: 1 } });
 });
 test("legacy acknowledgement is idempotent and a different exclusion after revert needs a gate", () => {
   using f = library();

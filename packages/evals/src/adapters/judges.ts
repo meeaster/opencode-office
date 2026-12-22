@@ -127,7 +127,8 @@ export async function grade(
   limit: ReturnType<typeof spendingLimit>,
   job?: JobWriter,
 ) {
-  const { plan, c } = request;
+  const { c } = request;
+  let { plan } = request;
   const pair = "pairPrompt" in request;
   const { judge, unblind } = plan;
 
@@ -139,17 +140,28 @@ export async function grade(
     listwise?.prompt ?? (pair ? request.pairPrompt : ordinaryPrompt(c, request.bundle));
   const finish = job?.start({ case: c.id, model: judge.model, judge: judge.id });
   const started = Date.now();
-  let result;
+  let result,
+    began = false,
+    lost = false;
   try {
-    result = await executor.run({ judge, prompt, seconds: timeout, observe: finish?.observe });
+    result = await executor.run({
+      judge,
+      prompt,
+      seconds: timeout,
+      observe: finish?.observe,
+      begin: () => (began = true),
+    });
   } catch {
+    lost = began;
     result = {
       status: executor.cancelled ? ("interrupted" as const) : ("failed" as const),
       wallMs: Date.now() - started,
       metrics: summarizeSessionTree([], {}),
       sessionId: undefined,
+      answered: undefined,
     };
   }
+  plan = { ...plan, answered: result.answered };
   const rank = listwise && { ...plan, method: listwise.method, prompt };
   if (result.status === "quota_exhausted") {
     if (rank) {
@@ -175,6 +187,9 @@ export async function grade(
       store.saveAttempt(plan, result.status, result.wallMs, result.metrics, result.sessionId);
     }
     finish?.("failed", result.metrics);
+    if (lost) {
+      limit.stopUncertain(result.metrics, request.reservedUsd);
+    }
     if (result.sessionId) {
       limit.recordFailure(result.metrics, request.reservedUsd);
     }

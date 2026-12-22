@@ -684,20 +684,34 @@ test("unseen controls precede repeats even without structured history; confirmed
   expect(equal.groups.map((g) => g.caseId)).toEqual([id("small"), id("big")]);
 });
 
-test("planning counts eligible neutral judges only and avoids unjudgeable paired work", () => {
-  const q = parseQuestion(raw.replace("id: which", "id: which\njudgePolicy: cross-family"));
-  const noPeer = { ...input, questions: [q] };
-  expect(planIncrement([noPeer], [snapshot], {}, 1).cells).toBe(0);
-  const peer = { id: id("peer"), model: "other/reviewer" };
-  const neutral = { ...snapshot, grades: snapshot.grades.map((g) => ({ ...g, judge: peer })) };
-  const mixed = {
-    ...noPeer,
-    catalog: { ...catalog, panels: [{ ...panel, judges: [...panel.judges, peer] }] },
+test("only required judges are planned; the saved work of an extra judge changes no plan", () => {
+  const extra = { id: id("extra"), model: "other/reviewer" };
+  const library = (judges: typeof panel.judges, alsoCount?: typeof panel.judges) => ({
+    ...input,
+    catalog: { ...catalog, panels: [{ ...panel, judges, alsoCount }] },
+  });
+  const saved = {
+    ...snapshot,
+    grades: [...snapshot.grades, ...snapshot.grades.map((g) => ({ ...g, judge: extra }))],
   };
-  const plan = planIncrement([mixed], [neutral, { ...snapshot, trials: [] }], {}, 2);
-  expect(plan.groups.map((g) => g.caseId)).toEqual([id("small")]);
-  expect(plan.groups[0].judges).toHaveLength(2);
-  expect(plan.estUsd).toBe(0.38);
+  const today = planIncrement([library(panel.judges)], [saved], {}, 2);
+  expect(planIncrement([library(panel.judges, [extra])], [saved], {}, 2)).toEqual(today);
+  expect(today.groups.flatMap((g) => g.judges.map((j) => j.model))).toEqual(["paid/j"]);
+  const both = planIncrement([library([...panel.judges, extra])], [saved], {}, 2);
+  expect(both.groups[0].judges).toHaveLength(2);
+  // The judge that is asked has graded nothing, so the graded case doesn't count as done.
+  const swapped = library([extra], panel.judges);
+  const other = { ...saved, runId: id("other"), trials: [], grades: saved.grades.slice(1) };
+  expect(planIncrement([swapped], [snapshot, other], {}, 2).groups).toHaveLength(2);
+  // Naming the required judges is enough; it used to stop on every other panel member.
+  const only = (item: typeof input) => {
+    const work = planner([saved], {}, 2, { judges: ["paid/j"] });
+    return questionPlan([item], work);
+  };
+  expect(only(library(panel.judges, [extra])).cells).toBeGreaterThan(0);
+  expect(only(library([...panel.judges, extra])).stops).toEqual([
+    "Missing required judge for which",
+  ]);
 });
 
 test("budget planning holds a quota-exhausted provider across panels despite later success until release or reset", () => {
@@ -735,14 +749,14 @@ test("budget planning holds a quota-exhausted provider across panels despite lat
   expect(exhaustedProviders(runs, new Map(), 49).has("other")).toBe(true);
   expect(exhaustedProviders(runs, new Map(), 50).has("other")).toBe(false);
   expect(exhaustedProviders(runs, new Map([["other", 3]]), 4).has("other")).toBe(false);
-  const neutral = {
-    ...mixed,
-    questions: [parseQuestion(raw.replace("id: which", "id: which\njudgePolicy: cross-family"))],
+  const optional = {
+    ...input,
+    catalog: { ...catalog, panels: [{ ...panel, alsoCount: [peer] }] },
   };
   expect(
-    planIncrement([neutral], [{ ...snapshot, grades: [old, stop, ...snapshot.grades] }], {}, 2)
+    planIncrement([optional], [{ ...snapshot, grades: [old, stop, ...snapshot.grades] }], {}, 2)
       .cells,
-  ).toBe(0);
+  ).toBeGreaterThan(0);
 });
 
 test("matrix preview and dispatch agree at the cap and with a high historical peak", () => {

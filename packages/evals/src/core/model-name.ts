@@ -7,6 +7,7 @@ export function modelLabel(model: string | null) {
   const words = slug
     .replace(/^gpt-(\d+(?:\.\d+)?)-(.+)$/, "$2 $1")
     .replace(/^(?:claude|gemini)-/, "")
+    .replace(/^([a-z]+)-(\d+)-(\d{1,2})$/, "$1 $2.$3")
     .replace(/^(\d+)-(.+)$/, "$2 $1");
   const name = words
     .split(/[- ]/)

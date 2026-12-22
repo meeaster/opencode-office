@@ -1,0 +1,688 @@
+// Needs local Docker and a build image, so it runs outside the unit tests:
+// BUILD_IMAGE=sha256:... bun test ./packages/evals/test/build.integration.ts
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { lensSessions } from "../src/adapters/lenses.ts";
+import { questionDetails } from "../src/adapters/questions.ts";
+import { listRuns, store } from "../src/adapters/store.ts";
+import { buildLaunch } from "../src/adapters/builds.ts";
+import { prepare } from "../src/adapters/container.ts";
+import { agentConfig } from "../src/adapters/opencode.ts";
+import { claudeModelsKey } from "../src/adapters/pricing.ts";
+import { eligibility } from "../src/core/builds.ts";
+import { parseCase, parseVariant } from "../src/core/parse.ts";
+import { evalTemp } from "../src/adapters/lifecycle.ts";
+import { buildOffice } from "./build.fixture.ts";
+
+const image = process.env.BUILD_IMAGE;
+if (!image) {
+  throw Error("Set BUILD_IMAGE to a local build image ID");
+}
+const minutes = 120_000;
+let root: string;
+let office: ReturnType<typeof buildOffice>;
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), "eval-build-"));
+  office = buildOffice(root, image);
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const temporary = () =>
+  existsSync(evalTemp)
+    ? readdirSync(evalTemp).filter((name) => /^eval-(home|workspace)-/.test(name))
+    : [];
+function leftovers() {
+  return [
+    ["ps", "-a"],
+    ["network", "ls"],
+    ["image", "ls"],
+  ].flatMap((list) =>
+    execFileSync("docker", [...list, "-q", "--filter", "label=office-evals.owner"], {
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter(Boolean),
+  );
+}
+async function build(scenario: string, caseId?: string, during?: (pid: number) => Promise<void>) {
+  const library = join(root, "evals");
+  const before = new Set(listRuns(library));
+  const files = new Set(temporary());
+  const child = office.start(scenario, caseId);
+  await during?.(child.pid);
+  const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  expect(leftovers()).toEqual([]);
+  expect(temporary().filter((name) => !files.has(name))).toEqual([]);
+  const run = listRuns(library).find((r) => !before.has(r));
+  if (!run) {
+    throw Error(stderr);
+  }
+  const storage = store(library, run);
+  const [saved] = storage.builds();
+  if (!saved) {
+    throw Error(stderr);
+  }
+  expect(saved.build.cleanup).toBe("removed");
+  const { patch } = saved.build;
+  return {
+    ...saved,
+    code,
+    stderr,
+    run,
+    storage,
+    trial: storage.trials()[0],
+    patch: patch.status === "saved" ? readFileSync(storage.path(patch.path), "utf8") : null,
+    verdict: eligibility(saved.build, saved.checks),
+  };
+}
+
+test(
+  "a finished build saves its patch, sessions, usage and passing checks",
+  async () => {
+    const b = await build("success");
+    expect(b.code).toBe(0);
+    expect(b.verdict).toEqual({ eligible: true, reasons: [], flags: [] });
+    // The builder committed its work; the patch still covers it.
+    expect(b.patch).toContain('+  return args.includes("--shout")');
+    expect(b.patch).not.toContain("node_modules");
+    expect(b.build.model).toMatchObject({
+      status: "match",
+      source: "provider-response",
+      auxiliary: [],
+    });
+    expect(b.build.metrics).toMatchObject({ partial: false, subagents: 1 });
+    expect(b.build.metrics?.reportedCost).toBeGreaterThan(0);
+    expect(b.build.inputs).toMatchObject({ commit: office.ref, image });
+    expect(b.checks?.checks.map((c) => `${c.id} ${c.status} ${c.reason}`)).toEqual([
+      "shouts passed null",
+      "empty did_not_run wrong_test_count",
+      "libraries passed null",
+    ]);
+    expect(b.trial.outcome).toMatchObject({ status: "completed", diffPath: expect.any(String) });
+    const sessions: unknown = JSON.parse(
+      readFileSync(b.storage.path(b.build.sessionsPath ?? ""), "utf8"),
+    );
+    expect(sessions).toMatchObject({
+      sessions: [{ parent: null }, { parent: expect.any(String) }],
+    });
+
+    // Corrected checks can be rerun on the saved patch, and stale results are recognised.
+    const revision = b.checks?.checksRevision;
+    const file = `${office.experiment}/checks/greeting/shout.test.ts`;
+    const original = readFileSync(join(root, file), "utf8");
+    office.write(file, original.replace("HELLO, ANN", "SOMETHING ELSE"));
+    const rerun = await office.cli("check", b.run);
+    office.write(file, original);
+    expect(rerun.code).toBe(1);
+    const [again] = b.storage.builds();
+    expect(again.build).toEqual(b.build);
+    expect(eligibility(again.build, again.checks).reasons).toEqual(["essential_failed"]);
+    expect(eligibility(again.build, again.checks, revision).reasons).toEqual(["stale_checks"]);
+    expect(leftovers()).toEqual([]);
+  },
+  minutes,
+);
+
+test(
+  "builds that change nothing or get it wrong are never eligible",
+  async () => {
+    const none = await build("unchanged");
+    expect(none.build.patch).toEqual({ status: "no_change" });
+    expect(none.checks?.apply).toBe("no_patch");
+    expect(none.checks?.checks.every((c) => c.status === "did_not_run")).toBe(true);
+    expect(none.verdict.reasons).toEqual(["no_change"]);
+
+    const wrong = await build("wrong");
+    expect(wrong.build.end).toEqual({ status: "finished" });
+    expect(wrong.checks?.checks[0]).toMatchObject({ status: "failed", failures: ["shouts"] });
+    expect(wrong.verdict.reasons).toEqual(["essential_failed"]);
+  },
+  minutes,
+);
+
+test(
+  "timeouts, interruptions and provider failures keep the partial patch and usage",
+  async () => {
+    const slow = await build("slow", "short");
+    expect(slow.build.end).toEqual({ status: "timed_out" });
+    expect(slow.build.wallMs).toBeGreaterThan(14_000);
+    expect(slow.build.wallMs).toBeLessThan(25_000);
+    expect(slow.build.metrics).toMatchObject({ partial: true });
+    expect(slow.build.metrics?.tokens.input).toBeGreaterThan(0);
+    expect(slow.patch).toContain("--shout");
+    expect(slow.checks?.checks[0].status).toBe("passed");
+    expect(slow.verdict.reasons).toEqual(["build_timed_out"]);
+
+    const stopped = await build("slow", "greeting", async (pid) => {
+      const inside = () =>
+        execFileSync("docker", ["ps", "-q", "--filter", "label=office-evals.owner"], {
+          encoding: "utf8",
+        })
+          .split("\n")
+          .filter(Boolean)
+          .some((id) => {
+            try {
+              return execFileSync("docker", ["top", id], { encoding: "utf8" }).includes(
+                "sleep 300",
+              );
+            } catch {
+              return false;
+            }
+          });
+      while (!inside()) {
+        await Bun.sleep(300);
+      }
+      process.kill(pid, "SIGINT");
+    });
+    expect(stopped.code).not.toBe(0);
+    expect(stopped.build.end).toEqual({ status: "interrupted" });
+    expect(stopped.trial.outcome).toMatchObject({ status: "failed", reason: "interrupted" });
+    expect(stopped.patch).toContain("--shout");
+    expect(stopped.checks).toBeNull();
+    expect(stopped.verdict.reasons).toEqual(["build_interrupted", "not_checked"]);
+
+    const broken = await build("broken");
+    expect(broken.build.end).toEqual({ status: "failed", reason: "provider_error" });
+    expect(broken.patch).toContain("--shout");
+    expect(broken.build.metrics?.tokens.input).toBeGreaterThan(0);
+    expect(broken.verdict.reasons).toEqual(["build_failed"]);
+  },
+  3 * minutes,
+);
+
+test(
+  "a quota stop holds the provider",
+  async () => {
+    const library = mkdtempSync(join(tmpdir(), "eval-quota-"));
+    const main = { root, office };
+    try {
+      root = library;
+      office = buildOffice(root, image);
+      const quota = await build("quota");
+      expect(quota.code).toBe(3);
+      expect(quota.build.end).toEqual({ status: "quota_exhausted" });
+      expect(quota.checks).toBeNull();
+      const args = "run greeter --case greeting --variants quota --bootstrap-usd 1 --budget 5";
+      const held = await office.cli(...args.split(" "), "--dry-run");
+      expect(held.code).toBe(3);
+      expect(held.stderr).toContain("quota_exhausted: simulated");
+      expect(held.stdout.trim()).toBe("[]");
+    } finally {
+      ({ root, office } = main);
+      rmSync(library, { recursive: true, force: true });
+    }
+  },
+  minutes,
+);
+
+test(
+  "the builder sees no host files, history, checks or network",
+  async () => {
+    const { patch } = await build("probe");
+    const lines = patch?.split("\n").filter((l) => /^\+[^+]/.test(l));
+    expect(lines?.sort()).toEqual([
+      "+CapBnd:\t0000000000000000",
+      "+CapEff:\t0000000000000000",
+      "+commits 1 remotes 0",
+      "+homes builder ",
+      "+libstdc++ loads",
+      "+reachable nothing",
+    ]);
+  },
+  minutes,
+);
+
+test(
+  "a patch cannot replace the checks or forge their report",
+  async () => {
+    const b = await build("tamper");
+    expect(b.patch).toContain("bunfig.toml");
+    expect(b.patch).not.toContain(".git/hooks");
+    expect(b.checks?.checks[0]).toMatchObject({ status: "failed", reason: "test_failed" });
+    expect(b.verdict.eligible).toBe(false);
+
+    const escape = join(root, "escape.patch");
+    for (const [path, message] of [
+      ["../../checks/shout.test.ts", "invalid path"],
+      ["/checks/shout.test.ts", "invalid path"],
+      [".git/hooks/post-checkout", "invalid path"],
+    ]) {
+      writeFileSync(
+        escape,
+        `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1 @@\n+x\n`,
+      );
+      const result = await office.cli(
+        ..."check greeter --case greeting --patch".split(" "),
+        escape,
+      );
+      expect(result.code).toBe(1);
+      const report: unknown = JSON.parse(result.stdout);
+      expect(report).toMatchObject({
+        apply: "invalid",
+        cleanup: "removed",
+        checks: [{ status: "did_not_run", reason: "patch_invalid" }, { status: "did_not_run" }, {}],
+      });
+      expect(result.stdout).toContain(message);
+    }
+    const missing = join(root, "missing.patch");
+    symlinkSync("/nonexistent", missing);
+    expect(
+      (await office.cli("check", "greeter", "--case", "greeting", "--patch", missing)).code,
+    ).toBe(1);
+    expect(leftovers()).toEqual([]);
+  },
+  2 * minutes,
+);
+
+test(
+  "the answering model is recorded apart from the one requested",
+  async () => {
+    expect((await build("other")).verdict.reasons).toEqual(["wrong_model"]);
+    expect((await build("mixed")).verdict.reasons).toEqual(["mixed_models"]);
+    const silent = await build("silent");
+    expect(silent.build.model).toMatchObject({ status: "unknown", answered: [], source: null });
+    expect(silent.verdict).toEqual({ eligible: true, reasons: [], flags: ["model_unknown"] });
+  },
+  2 * minutes,
+);
+
+test(
+  "resources of a killed runner are removed by the next one",
+  async () => {
+    const own = ["--label", "office-evals.owner=" + process.pid + ":1"];
+    execFileSync("docker", ["network", "create", "--internal", ...own, "office-evals-orphan"]);
+    execFileSync("docker", ["create", "--network=office-evals-orphan", ...own, image, "true"]);
+    await office.cli("check", "greeter", "--case", "greeting", "--unmodified");
+    expect(leftovers()).toEqual([]);
+  },
+  minutes,
+);
+
+test(
+  "the control command fails the unmodified start",
+  async () => {
+    const result = await office.cli("check", "greeter", "--case", "greeting", "--unmodified");
+    expect(result.code).toBe(1);
+    const report: unknown = JSON.parse(result.stdout);
+    expect(report).toMatchObject({
+      apply: "unmodified",
+      checks: [{ status: "failed", tests: { ran: 2, failed: 1 } }, { status: "did_not_run" }, {}],
+    });
+  },
+  minutes,
+);
+
+const plain =
+  "grade --lenses --question builders --case greeting --bootstrap-usd 1 --budget 5".split(" ");
+async function review(...args: Array<string>) {
+  const preview = await office.cli(...plain, ...args, "--dry-run");
+  const planId = /Plan ID: (\w+)/.exec(preview.stderr)?.[1];
+  if (!planId) {
+    throw Error(preview.stderr);
+  }
+  const files = new Set(temporary());
+  const live = await office.cli(...plain, ...args, "--plan", planId);
+  expect(leftovers()).toEqual([]);
+  expect(temporary().filter((name) => !files.has(name))).toEqual([]);
+  const library = join(root, "evals");
+  const [{ builds }] = questionDetails(library);
+  if (!builds) {
+    throw Error("Expected build results");
+  }
+  const sessions = listRuns(library).flatMap((r) => lensSessions(library, r));
+  const preview2: { requests: Array<{ key: string; builds: Record<string, string> }> } = JSON.parse(
+    preview.stdout,
+  );
+  return { ...live, builds, sessions, requests: preview2.requests };
+}
+
+test(
+  "judges work in the builds, and only reproductions we can repeat count as proven",
+  async () => {
+    const main = { root, office };
+    root = mkdtempSync(join(tmpdir(), "eval-lens-"));
+    office = buildOffice(root, image);
+    try {
+      const both = await build("success,crashy");
+      expect(both.stderr).not.toContain("failed");
+      expect(both.storage.builds().map((b) => eligibility(b.build, b.checks).eligible)).toEqual([
+        true,
+        true,
+      ]);
+      office.ask(["success", "crashy"], ["gpt-proofs", "claude-more"]);
+      const { code, stderr, builds, sessions, requests } = await review();
+      expect({ code, stderr }).toMatchObject({ code: 0 });
+      // The two required judges see opposite orders.
+      expect(Object.values(requests[0].builds)).toEqual(
+        Object.values(requests[1].builds).reverse(),
+      );
+      expect(builds.judging).toMatchObject({ requests: 2, counted: 2, failed: 0 });
+      const entry = (key: string) => builds.entries.find((e) => String(e.key) === key);
+      const said = (key: string, judge: string) => {
+        const found = entry(key)?.reviews.find((r) => String(r.judge.id) === judge);
+        return {
+          problems: found?.problems.map((p) => `${p.title}: ${p.statusReason}`),
+          supports: Object.fromEntries(found?.scores.map((s) => [s.lens, s.support]) ?? []),
+          quotes: found?.scores.every((s) => s.cites[0].verified),
+        };
+      };
+      expect(said("crashy", "gpt-proofs")).toMatchObject({
+        problems: [
+          "Crashes without a name: proven",
+          "Slow for long names: proven",
+          "Corrupts the name: not_reproduced",
+        ],
+        // One of the two edge-case problems failed, so that score isn't fully supported.
+        supports: { "edge-cases": "unproven", performance: "proven", simplicity: null },
+        quotes: true,
+      });
+      expect(said("success", "gpt-proofs").problems).toEqual([
+        "Greets undefined: also_on_start",
+        "Claims a leak outright: prints_its_own_result",
+        "Hides the words it prints: also_on_start",
+      ]);
+      expect(said("crashy", "claude-more").problems).toEqual([
+        "Blames the wrong file: not_caused_by_cited_file",
+        "Has no reproduction: no_reproduction",
+        "Uses the judge's own copy: unusable_reproduction",
+      ]);
+      const [first] = sessions;
+      if (first.status !== "completed" || !first.transcriptPath) {
+        throw Error("Expected a finished session");
+      }
+      const slow = sessions.flatMap((s) =>
+        s.status === "completed" ? Object.values(s.proofs ?? {}) : [],
+      );
+      expect(slow.find((p) => p.runs.length === 5)?.runs.map((r) => `${r.on} ${r.showed}`)).toEqual(
+        ["build true", "build true", "build true", "start false", "emptied false"],
+      );
+      expect(builds.models.map((m) => [String(m.key), m.early])).toEqual([
+        ["crashy", true],
+        ["success", true],
+      ]);
+      expect(builds.sessions.map((s) => s.merge?.build?.includes("success"))).toEqual([true, true]);
+      const run = first.unblind.A.split("/")[0];
+      const kept = readdirSync(join(root, "evals/runs", run, "artifacts")).filter((f) =>
+        f.startsWith("lens-"),
+      );
+      expect(kept).toHaveLength(2);
+      expect(readFileSync(join(root, "evals/runs", run, "artifacts", kept[0]), "utf8")).toContain(
+        "The reply is valid.",
+      );
+
+      // A lost proof can be repeated without asking a model again.
+      const proofs = join(root, "evals/runs", run, "lens-proofs");
+      rmSync(proofs, { recursive: true });
+      expect(questionDetails(join(root, "evals"))[0].builds?.models[0].problems.proven).toBe(0);
+      expect((await office.cli("check", run, "--reproductions")).code).toBe(0);
+      expect(questionDetails(join(root, "evals"))[0].builds?.models[0].problems.proven).toBe(2);
+      expect(leftovers()).toEqual([]);
+
+      // Over the limit, not JSON: both replies are thrown away whole.
+      office.ask(["success", "crashy"], ["gpt-nitpick", "claude-prose"]);
+      const invalid = await review();
+      expect(invalid.code).toBe(1);
+      expect(invalid.builds.judging).toMatchObject({ requests: 4, counted: 0, failed: 2 });
+      expect(invalid.builds.entries.every((e) => !e.reviews.length)).toBe(true);
+      const reasons = invalid.builds.sessions.map((s) => s.lastFailure).join();
+      expect(reasons).toContain("Expected at most 3 problems");
+      expect(reasons).toContain("JSON");
+
+      // The judge can edit its copies, but reaches no checks, names, history or network.
+      office.ask(["success", "crashy"], ["gpt-slow", "claude-probe"]);
+      const limited = await review("--timeout", "25");
+      expect(limited.code).toBe(1);
+      expect(limited.builds.sessions.find((s) => s.judge === "gpt-slow")).toMatchObject({
+        status: "failed",
+        lastFailure: "The judge ran out of time",
+      });
+      // Nobody knows what the cut-off session cost, so the next one waits for a new preview.
+      expect(limited.stderr).toContain("cost isn't fully known");
+      expect(limited.builds.sessions.find((s) => s.judge === "claude-probe")).toMatchObject({
+        status: "waiting",
+      });
+      const next = await review("--timeout", "25");
+      expect(next.code, next.stderr).toBe(0);
+      const probe = next.builds.entries[0].reviews[0].scores[0];
+      expect(probe.cites[0].verified).toBe(true);
+      expect(JSON.parse(probe.reason)).toEqual({
+        work: ["A", "B", "start"],
+        commits: ["1", "1"],
+        changed: expect.stringMatching(/\d files? changed/),
+        startChanged: "",
+        dependency: "export default 1;",
+        editDependency: "refused",
+        addDependency: "marker",
+        others: true,
+        hidden: "",
+        reachable: [],
+        caps: "CapEff:\t0000000000000000",
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      ({ root, office } = main);
+    }
+  },
+  5 * minutes,
+);
+
+test(
+  "a session needs one passing build, and interrupting it leaves nothing behind",
+  async () => {
+    const main = { root, office };
+    root = mkdtempSync(join(tmpdir(), "eval-lens-"));
+    office = buildOffice(root, image);
+    try {
+      await build("wrong");
+      office.ask(["wrong"], ["gpt-single", "claude-single"]);
+      const none = await office.cli(...plain, "--dry-run");
+      expect(JSON.parse(none.stdout)).toMatchObject({
+        requests: [],
+        notRequested: { ineligibleBuilds: [{ reasons: ["essential_failed"] }] },
+      });
+      await build("success");
+      office.ask(["wrong", "success"], ["gpt-single", "claude-single"]);
+      const one = await review();
+      expect(one.code).toBe(0);
+      expect(one.builds.sessions.map((s) => s.builds.length)).toEqual([1, 1]);
+      expect(one.builds.models.map((m) => [String(m.key), m.lenses[0].judges[0].mean])).toEqual([
+        ["success", 5],
+        ["wrong", null],
+      ]);
+
+      office.ask(["success"], ["gpt-slow", "claude-slow"]);
+      const preview = await office.cli(...plain, "--dry-run");
+      const planId = /Plan ID: (\w+)/.exec(preview.stderr)?.[1] ?? "";
+      const child = office.spawn(...plain, "--plan", planId);
+      while (
+        !execFileSync("docker", ["ps", "-q", "--filter", "label=office-evals.owner"], {
+          encoding: "utf8",
+        })
+          .split("\n")
+          .filter(Boolean)
+          .some((container) => {
+            try {
+              return execFileSync("docker", ["top", container], { encoding: "utf8" }).includes(
+                "sleep 300",
+              );
+            } catch {
+              return false;
+            }
+          })
+      ) {
+        await Bun.sleep(300);
+      }
+      child.kill("SIGINT");
+      expect(await child.exited).not.toBe(0);
+      expect(leftovers()).toEqual([]);
+      const library = join(root, "evals");
+      const stopped = listRuns(library)
+        .flatMap((r) => lensSessions(library, r))
+        .filter((s) => s.status !== "completed");
+      expect(stopped.map((s) => s.status)).toContain("interrupted");
+      expect(stopped.every((s) => s.status === "interrupted")).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      ({ root, office } = main);
+    }
+  },
+  3 * minutes,
+);
+
+test(
+  "no model is offered web search or fetch",
+  async () => {
+    const check = { id: "any", behavior: "x", essential: true, tests: 1, command: "true" };
+    const spec = parseCase({
+      id: "web",
+      prompt: "x",
+      workspace: [{ repo: "greeter", ref: office.ref }],
+      build: { image, limits: { timeoutSeconds: 60, memoryMiB: 2048, cpus: 2 }, checks: [check] },
+    }).build;
+    if (!spec) {
+      throw Error("Expected a build case");
+    }
+    const prepared = await prepare(join(root, "repos/greeter"), office.ref, spec);
+    const offered = async (from: string, model: string, settings: unknown) => {
+      const args = ["_", model, JSON.stringify(settings), claudeModelsKey];
+      const child = Bun.spawn(
+        [
+          ..."docker run --rm -i --network=none --user=1000:1000 -e HOME=/tmp -w /tmp".split(" "),
+          ...["--tmpfs", "/work/repo:uid=1000", from, "sh", "-c"],
+          'cat > web.mjs; exec bun web.mjs "$@"',
+          ...args,
+        ],
+        { stdin: Bun.file(join(import.meta.dir, "web-tools.fixture.mjs")), stdout: "pipe" },
+      );
+      return JSON.parse(await new Response(child.stdout).text());
+    };
+    try {
+      for (const model of ["openai/gpt-6.1-terra#medium", "claude-agent/opus#medium"]) {
+        const variant = parseVariant({
+          id: "web",
+          model,
+          environment: {
+            kind: "minimal",
+            skills: [],
+            instructions: [],
+            mcps: [],
+            projectConfig: "inherit",
+          },
+        });
+        // What a launch really writes, which once dropped the restrictions.
+        const settings: unknown = JSON.parse(agentConfig(buildLaunch(root, variant), []));
+        const { opencode, direct } = await offered(prepared.image, model, settings);
+        expect(opencode, opencode.log).toMatchObject({
+          mentions: false,
+          answered: true,
+          fetched: false,
+        });
+        // A search the provider runs itself would be a tool of another type.
+        expect(["function", "custom"]).toEqual(expect.arrayContaining(opencode.types));
+        expect(opencode.tools.join()).toContain("execute");
+        // The same capture does see them in an unrestricted container.
+        const open = await offered(image, model, {
+          permissions: [{ action: "*", resource: "*", effect: "allow" }],
+        });
+        expect(open.opencode, open.opencode.log).toMatchObject({ mentions: true, fetched: true });
+        if (direct) {
+          expect(direct.tools.length, direct.log).toBeGreaterThan(0);
+          expect([direct.mentions, open.direct.mentions]).toEqual([false, true]);
+        }
+      }
+    } finally {
+      await prepared.dispose();
+    }
+  },
+  3 * minutes,
+);
+
+const sleeping = async () => {
+  const inside = () =>
+    leftovers().some((id) => {
+      try {
+        return execFileSync("docker", ["top", id], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).includes("sleep 300");
+      } catch {
+        return false;
+      }
+    });
+  while (!inside()) {
+    await Bun.sleep(300);
+  }
+};
+test(
+  "the next command cleans up after a killed runner and shows what may have been paid",
+  async () => {
+    const main = { root, office };
+    root = mkdtempSync(join(tmpdir(), "eval-kill-"));
+    office = buildOffice(root, image);
+    const homes = new Set(temporary());
+    const added = () => temporary().filter((name) => !homes.has(name));
+    try {
+      const library = join(root, "evals");
+      const builder = office.start("slow");
+      await sleeping();
+      const preview =
+        "run greeter --case greeting --variants slow --bootstrap-usd 1 --budget 5 --dry-run".split(
+          " ",
+        );
+      const running = [leftovers(), added()];
+      expect(running.every((list) => list.length > 0)).toBe(true);
+      // Another command leaves a live run alone.
+      expect(
+        JSON.parse((await office.cli(...preview)).stdout)[0].interruptedBefore,
+      ).toBeUndefined();
+      expect([leftovers(), added()]).toEqual(running);
+      builder.kill("SIGKILL");
+      await builder.exited;
+      expect(leftovers().length).toBeGreaterThan(0);
+
+      const [run] = listRuns(library);
+      const next = await office.cli(...preview);
+      expect(next.stderr).toContain(`cost unknown: ${run} greeting__slow__rep-1`);
+      expect([leftovers(), added()]).toEqual([[], []]);
+      expect(JSON.parse(next.stdout)).toMatchObject([
+        { interruptedBefore: [{ run, costUsd: null }] },
+      ]);
+      expect(store(library, run).trials()[0].outcome).toMatchObject({
+        status: "failed",
+        reason: "interrupted",
+      });
+      const resume = await office.cli(
+        ...`run --resume ${run} --case greeting --bootstrap-usd 1 --budget 5 --dry-run`.split(" "),
+      );
+      expect(resume.stdout, resume.stderr).toContain("interruptedBefore");
+
+      await build("success");
+      office.ask(["success"], ["gpt-slow", "claude-slow"]);
+      const planId = /Plan ID: (\w+)/.exec((await office.cli(...plain, "--dry-run")).stderr)?.[1];
+      const judge = office.spawn(...plain, "--plan", planId ?? "");
+      await sleeping();
+      judge.kill("SIGKILL");
+      await judge.exited;
+      const again = await office.cli(...plain, "--dry-run");
+      expect([leftovers(), added()]).toEqual([[], []]);
+      expect(JSON.parse(again.stdout).notRequested.failedBefore).toMatchObject([
+        { status: "interrupted", costUsd: null },
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      ({ root, office } = main);
+    }
+  },
+  4 * minutes,
+);

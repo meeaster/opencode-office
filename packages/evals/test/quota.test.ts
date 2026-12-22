@@ -476,6 +476,28 @@ test("a judge that cannot start a session records a failed attempt without charg
   expect(s.attempts()).toMatchObject([{ status: "failed" }]);
 });
 
+test("an ordinary judge whose usage was lost keeps its reservation and stops the queue", async () => {
+  const f = fixture();
+  f.fake("ok");
+  expect(f.cli("run", "demo", "--variants", "c", "--case", "one").code).toBe(0);
+  const s = store(f.root, f.runId());
+  const panel = { id: id("p"), judges: [{ id: id("first"), model: "limited/judge" }] };
+  const [request] = pendingGrades(s.spec().cases, s, panel, "", 1);
+  const limit = spendingLimit(1);
+  const executor: Parameters<typeof grade>[0] = {
+    cancelled: false,
+    run({ begin }) {
+      begin?.();
+      return Promise.reject(Error("database is locked"));
+    },
+    [Symbol.asyncDispose]: () => Promise.resolve(),
+  };
+  const lost = grade(executor, s, { ...request, reservedUsd: 0.4 }, 5, providerLimits(), limit);
+  expect(await lost.catch(String)).toContain("cost isn't fully known");
+  expect(limit.balance().spent).toBe(0.4);
+  expect(s.attempts()).toMatchObject([{ status: "failed" }]);
+});
+
 test.each(["hold", "completed", "duplicate", "different caps", "new run"])(
   "approved resume rechecks shared state: %s",
   async (change) => {

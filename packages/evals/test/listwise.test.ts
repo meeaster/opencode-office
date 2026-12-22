@@ -100,7 +100,6 @@ purpose: choose
 decision: Choose a reviewer
 selector: {eval: demo, cases: all, variants: [a,b,c], panel: peers}
 compare: {by: model}
-judgePolicy: cross-family
 ruleVersion: 2
 quality: {panel: peers, minShare: 0.7}
 measures: [score]
@@ -273,7 +272,11 @@ test("invisible-only reasons fail grading and retain the cost", () => {
   writeFileSync(f.mode, JSON.stringify({ ...reply, reason: "\u200b" }));
   expect(f.run(f.preview().plan).exitCode).toBe(1);
   expect(f.load()[0].listwise).toMatchObject([
-    { status: "invalid", metrics: { reportedCost: 0.01 } },
+    {
+      status: "invalid",
+      metrics: { reportedCost: 0.01 },
+      answered: { answered: [{ model: "j" }] },
+    },
   ]);
 });
 
@@ -361,6 +364,36 @@ test("a new checksum cannot validate blank reasons, corrupt usage or a different
   }
 });
 
+test("a ranking by another model is kept but no longer answers", () => {
+  using f = fixture();
+  expect(f.run(f.preview().plan).exitCode).toBe(0);
+  const dir = join(f.root, "runs/saved-a/listwise");
+  const [file] = readdirSync(dir);
+  const saved = JSON.parse(readFileSync(join(dir, file), "utf8"));
+  const status = (answered: unknown) => {
+    rmSync(dir, { recursive: true });
+    const data = JSON.stringify({ ...saved, answered });
+    mkdirSync(dir);
+    writeFileSync(join(dir, file.split("-")[0] + "-" + sha256(data) + ".json"), data);
+    const runs = f.load();
+    return listwiseMatches(f.q, select(f.q, runs, f.catalog), f.catalog, runs).matches.get("edge-0")
+      ?.status;
+  };
+  const answered = (state: string) => ({
+    requested: "p/m",
+    answered: [{ model: "other", responses: 1 }],
+    auxiliary: null,
+    status: state,
+    source: "provider-response",
+  });
+  expect(["match", "unknown", "mismatch", "mixed"].map((s) => status(answered(s)))).toEqual([
+    "completed",
+    "completed",
+    "ineligible",
+    "ineligible",
+  ]);
+  expect(status(undefined)).toBe("completed");
+});
 test("malformed price history fails closed before issuing a preview", () => {
   using f = fixture();
   const dir = join(f.root, "runs/saved-b/grades");
@@ -418,22 +451,28 @@ test("join current edges and scores by exact review, judge and draw", () => {
   expect(match().pending).toHaveLength(0);
   expect(listwiseMatches(q, rows.slice(0, 2), catalog, runs).pending).toHaveLength(0);
 });
-test("a third reviewer from the judge's family or a different repetition cannot complete the triangle", () => {
+test("a judge ranks its own family's reviews; an extra judge is never asked to", () => {
+  using f = fixture();
+  const { q, catalog } = f;
+  const runs = f.load();
+  runs[2].spec.variants[0].model = "peer/c#low";
+  const match = (panels = catalog.panels) => {
+    const now = { ...catalog, panels };
+    return listwiseMatches(q, select(q, runs, now), now, runs);
+  };
+  expect(match().matches.get("edge-0")?.status).toBe("missing");
+  expect(match().pending).toHaveLength(1);
+  const [panel] = catalog.panels;
+  const other = { id: id("asked"), model: "peer/asked#high" };
+  const extra = match([{ ...panel, judges: [other], alsoCount: panel.judges }]);
+  expect(extra.matches.size).toBe(3);
+  expect(extra.pending).toHaveLength(0);
+});
+test("a different repetition cannot complete the triangle", () => {
   using f = fixture();
   const { q, catalog, rows } = f;
   const runs = f.load();
-  const model = runs[2].spec.variants[0].model;
-  runs[2].spec.variants[0].model = "peer/c#low";
   const match = () => listwiseMatches(q, select(q, runs, catalog), catalog, runs);
-  expect(match().matches.get("edge-0")?.status).toBe("ineligible");
-  expect(evaluateQuestion(q, runs, catalog).assessments?.listwise).toEqual({
-    matched: 0,
-    agreed: 0,
-    ties: 0,
-    unavailable: { ineligible: 1 },
-  });
-  expect(match().pending).toHaveLength(0);
-  runs[2].spec.variants[0].model = model;
   const other = { ...rows[2], trial: { ...rows[2].trial, rep: 2 } };
   runs[2].trials.push(other.trial);
   const edge = runs[1].pairs[0];
