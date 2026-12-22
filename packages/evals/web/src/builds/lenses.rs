@@ -409,7 +409,7 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
     let mut sessions: Vec<_> = b.sessions.items.iter().enumerate().collect();
     let group = |x: &data::Session| {
         let case = case_name(text(&x.case_id, "unknown request"));
-        format!("{case} · round {}", text(&x.round, "—"))
+        format!("{case} · rep {}", text(&x.round, "—"))
     };
     sessions.sort_by_key(|(i, x)| (group(x), *i));
     if sessions.is_empty() {
@@ -526,7 +526,7 @@ fn proof(p: &Problem, dark: bool) -> El {
 }
 fn status_of(p: &Problem) -> (&'static str, &'static str) {
     match p.status.as_deref() {
-        Some("proven") => ("wrong", "Proven"),
+        Some("proven") => ("confirmed", "Proven"),
         Some("not_reproduced") => ("mixed", "Not reproduced"),
         Some("not_proven") => ("overstated", "Unproven"),
         _ => ("mixed", "Unknown"),
@@ -600,7 +600,7 @@ pub fn problems(mut page: El, a: &Answer, dark: bool) -> El {
         }
         any = true;
         rows.sort_by_key(|(_, _, p)| match status_of(p).0 {
-            "wrong" => 0,
+            "confirmed" => 0,
             "overstated" => 1,
             _ => 2,
         });

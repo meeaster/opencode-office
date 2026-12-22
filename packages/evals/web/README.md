@@ -272,9 +272,7 @@ Tap a lens for reasons and quoted code. **Would merge** counts the sessions in
 which each judge picked that model. **Proven problems** opens every reported
 problem. Tap one for who it affects and what the rerun showed.
 
-A run of builds links to the same pages from **Experiments → History**. The
-run report doesn't say what kind of work it holds, so for a run without checks
-or grades the viewer asks for its first build.
+A run of builds links to the same pages from **Experiments → History**.
 
 An unexpected value in this data reads as missing. The rest of the page stays.
 

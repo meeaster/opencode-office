@@ -108,24 +108,6 @@ impl State {
             });
         });
     }
-    /// The run is already on screen. This only turns its links into build links.
-    fn find_builds(&self, url: String) {
-        let handle = self.handle.clone();
-        let route = self.route.clone();
-        js_sys::futures::spawn_local(async move {
-            if !api::is_build(&url).await {
-                return;
-            }
-            handle.update(move |s, tx| {
-                tx.instant();
-                if s.route == route
-                    && let Some(Page::Run(_, results)) = &mut s.data
-                {
-                    results.builds = true;
-                }
-            });
-        });
-    }
     fn refresh(&mut self) {
         let hash = web_sys::window()
             .and_then(|w| w.location().hash().ok())
@@ -181,16 +163,7 @@ impl State {
                             room.machine = Some(m);
                         }
                     }
-                    Ok(mut data) => {
-                        if let Page::Run(run, results) = &mut data {
-                            results.builds =
-                                matches!(&s.data, Some(Page::Run(_, old)) if old.builds);
-                            if !results.builds
-                                && let Some(url) = results.build_url(&run.run_id)
-                            {
-                                s.find_builds(url);
-                            }
-                        }
+                    Ok(data) => {
                         if s.data.is_none()
                             && let Page::Patch(patch) = &data
                             && let Some(line) = patch.target()

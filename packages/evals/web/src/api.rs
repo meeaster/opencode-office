@@ -23,6 +23,8 @@ struct Report {
     #[serde(default)]
     questions: Option<Vec<crate::review::Contribution>>,
     simulation: Option<crate::review::Simulation>,
+    #[serde(default)]
+    builds: bool,
     trials: Vec<crate::review::Trial>,
     available_panels: Vec<String>,
     variants: Vec<Variant>,
@@ -219,7 +221,7 @@ impl Report {
                 questions: self.questions,
                 simulation: self.simulation,
                 trials: self.trials,
-                builds: false,
+                builds: self.builds,
                 columns,
                 means,
                 cells,
@@ -411,32 +413,17 @@ async fn answer(id: &str) -> Result<Answer, String> {
 }
 
 async fn build(run: &str, key: &str) -> Result<crate::builds::Build, String> {
-    get(&build_url(run, key)).await
-}
-fn build_url(run: &str, key: &str) -> String {
-    format!(
+    get(&format!(
         "./api/runs/{}/builds/{}",
         js_sys::encode_uri_component(run),
         js_sys::encode_uri_component(key)
-    )
+    ))
+    .await
 }
 fn decode(text: &str) -> Result<String, String> {
     js_sys::decode_uri_component(text)
         .map(String::from)
         .map_err(|_| "Unknown file".into())
-}
-pub async fn is_build(url: &str) -> bool {
-    matches!(request::<serde::de::IgnoredAny>(url).await, Ok(Some(_)))
-}
-impl Results {
-    /// Run reports don't say what kind of work they hold. Builds have no checks,
-    /// grades or pair votes here, so only a run without them is worth asking about.
-    pub fn build_url(&self, run: &str) -> Option<String> {
-        let voted = self.questions.iter().flatten().any(|q| q.voted());
-        let bare = self.trials.iter().all(crate::review::Trial::bare);
-        let first = self.trials.first().filter(|_| bare && !voted)?;
-        Some(build_url(run, first.key()))
-    }
 }
 
 async fn judge_audit(role: &str) -> Result<Option<Audit>, String> {

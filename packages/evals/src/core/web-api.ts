@@ -245,6 +245,7 @@ function routes(
       summary: runSummary(run),
       questions: linkedQuestions(runId, deps),
       simulation: deps.simulation,
+      builds: run.spec.cases.some((c) => c.build) || undefined,
       availablePanels,
       selectedPanel: selectedPanel ?? null,
       trials: evidence.trials(report.grades, counted),

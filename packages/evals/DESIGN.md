@@ -83,6 +83,7 @@ Leave ambiguous codenames neutral when the model ID is missing.
 | Scheduled | Blue clock with the trigger |
 | Overstated evidence | Amber triangle with the warning |
 | Failed, rejected, missed | Red cross and a specific outcome |
+| Proven problem | Red circled check and label |
 
 Match colour with a shape, word or pattern. In a vote chart, blue identifies
 the left choice regardless of which side wins. In a question, reserve green

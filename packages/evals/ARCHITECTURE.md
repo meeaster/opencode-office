@@ -250,7 +250,8 @@ reach anything but that provider, and can't change patches, checks or proofs. Le
 reviews are for builds you started yourself, not for code from strangers.
 
 Quotas and run costs include judge sessions. The evaluator replaces the review-shaped
-answer of a build question. `/api/questions/<id>` adds `builds`, and
+answer of a build question. `/api/questions/<id>` adds `builds`,
+`/api/runs/<run>` sets `builds: true` when the run holds builds, and
 `/api/runs/<run>/builds/<trial>` serves one build with its checks, patch, reviews and
 reproductions.
 

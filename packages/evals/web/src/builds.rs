@@ -410,7 +410,7 @@ pub fn question(mut page: El, a: &Answer, b: &Soft<Builds>, s: &State, w: f32, d
         }
     }
     page = page.child(rule(dark)).child(
-        toggle("What counts as a win?", s.criteria, dark)
+        toggle("How it’s judged", s.criteria, dark)
             .on_press(|s: &mut State| s.criteria = !s.criteria),
     );
     if s.criteria {

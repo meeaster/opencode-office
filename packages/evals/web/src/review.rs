@@ -73,15 +73,6 @@ struct Alarm {
     text: String,
 }
 
-impl Trial {
-    pub fn key(&self) -> &str {
-        &self.key
-    }
-    pub fn bare(&self) -> bool {
-        self.checks.is_empty() && self.grades.is_empty()
-    }
-}
-
 pub fn trials(
     mut page: El,
     run: &crate::api::Run,
@@ -403,12 +394,6 @@ pub struct Contribution {
     reviews: usize,
     eligible_grades: usize,
     pair_votes: Option<usize>,
-}
-
-impl Contribution {
-    pub fn voted(&self) -> bool {
-        self.pair_votes.is_some()
-    }
 }
 
 #[derive(Deserialize)]

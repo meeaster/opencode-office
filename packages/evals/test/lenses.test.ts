@@ -16,6 +16,7 @@ import { id, parseCase, parsePanel } from "../src/core/parse.ts";
 import { maskIdentity, parsePatch } from "../src/core/patch.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { evaluateQuestion } from "../src/core/questions.ts";
+import { createEvalApi } from "../src/core/web-api.ts";
 import { clumsy, demoOffice, good, lensOffice, lensReply } from "./lenses.fixture.ts";
 import type { Session } from "./lenses.fixture.ts";
 
@@ -676,6 +677,13 @@ test("the demo library shows every state a reader has to understand", async () =
     /private-session|private builder|private provenance/,
   );
   expect(buildDetail(o.root, run, "yell__none__rep-1", o.cases())).toBeNull();
+  const api = createEvalApi({
+    listRuns: () => [run.runId],
+    loadRun: () => run,
+    loadAllRuns: () => [run],
+  });
+  const report = await api(new Request(`http://localhost/api/runs/${run.runId}`));
+  expect(await report.json()).toMatchObject({ builds: true });
 });
 // Values recorded before builds could be reviewed. Saved review votes depend on them.
 test("review prompts keep their versions", () => {
