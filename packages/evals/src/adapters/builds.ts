@@ -30,12 +30,11 @@ import { providerOf } from "../core/quota.ts";
 import type { Answered, BuildSpec, Case, Judge, TrialOutcome, Variant } from "../core/types.ts";
 import {
   imageVersions,
-  openAgent,
   openBuilder,
   openChecks,
   prepare,
   prepareReview,
-  readPristine,
+  reviewTemplate,
   repoDir,
   requireImage,
   separateCommands,
@@ -636,14 +635,23 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
       observe?: Parameters<typeof invoke>[6],
     ) {
       requireSignIn(judge.model, session.seconds);
-      const source = await prepared(definitionDir, c);
+      await sweepContainers();
+      const archive = await validateBuild(definitionDir, c);
+      const [{ repo, ref }] = c.workspace;
+      const source = await reviewTemplate(
+        resolve(office, "repos", repo),
+        ref,
+        c.build,
+        archive,
+        session.checkouts,
+      );
       await requireVersions(source.versions, launch.command, judge.model);
       signal?.throwIfAborted();
       const route = providerRoute(providerOf(judge.model));
-      const room = await prepareReview(source, session.checkouts, session.files);
       const limits = { ...c.build.limits, timeoutSeconds: session.seconds };
+      const room = await prepareReview(source, session.checkouts, session.files, limits);
       try {
-        const agent = await openAgent(room.image, limits, route, reviewDir);
+        const agent = await room.open(route);
         const kept: Partial<Awaited<ReturnType<typeof collect>>> & { reply: string | null } = {
           reply: null,
         };
@@ -701,7 +709,7 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
           reply,
           reproductions,
           network: route.hosts,
-          read: (paths: ReadonlyArray<string>) => readPristine(room.image, limits, paths),
+          read: room.read,
           dispose: room.dispose,
         };
       } catch (error) {

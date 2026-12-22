@@ -16,13 +16,18 @@ import { join } from "node:path";
 import { lensSessions } from "../src/adapters/lenses.ts";
 import { questionDetails } from "../src/adapters/questions.ts";
 import { listRuns, store } from "../src/adapters/store.ts";
-import { buildLaunch } from "../src/adapters/builds.ts";
-import { prepare } from "../src/adapters/container.ts";
+import { buildLaunch, validateBuild } from "../src/adapters/builds.ts";
+import {
+  prepare,
+  prepareReview,
+  reviewTemplate,
+  trimReviewCache,
+} from "../src/adapters/container.ts";
 import { agentConfig } from "../src/adapters/opencode.ts";
 import { claudeModelsKey } from "../src/adapters/pricing.ts";
 import { eligibility } from "../src/core/builds.ts";
 import { parseCase, parseVariant } from "../src/core/parse.ts";
-import { evalTemp } from "../src/adapters/lifecycle.ts";
+import { evalTemp, ownerMarker } from "../src/adapters/lifecycle.ts";
 import { buildOffice } from "./build.fixture.ts";
 
 const image = process.env.BUILD_IMAGE;
@@ -36,25 +41,130 @@ beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "eval-build-"));
   office = buildOffice(root, image);
 });
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+async function cleanOffice() {
+  await trimReviewCache(join(root, "repos/greeter"), 0);
+  rmSync(root, { recursive: true, force: true });
+}
+afterAll(cleanOffice);
 
 const temporary = () =>
   existsSync(evalTemp)
     ? readdirSync(evalTemp).filter((name) => /^eval-(home|workspace)-/.test(name))
     : [];
-function leftovers() {
+function leftovers(owner?: string) {
+  const cached = new Set(
+    execFileSync("docker", ["image", "ls", "-q", "--filter", "label=office-evals.owner=cache"], {
+      encoding: "utf8",
+    }).split("\n"),
+  );
   return [
     ["ps", "-a"],
     ["network", "ls"],
     ["image", "ls"],
   ].flatMap((list) =>
-    execFileSync("docker", [...list, "-q", "--filter", "label=office-evals.owner"], {
-      encoding: "utf8",
-    })
+    execFileSync(
+      "docker",
+      [...list, "-q", "--filter", "label=office-evals.owner" + (owner ? "=" + owner : "")],
+      {
+        encoding: "utf8",
+      },
+    )
       .split("\n")
-      .filter(Boolean),
+      .filter((id) => id && !cached.has(id)),
   );
 }
+const pair = (left: string, right: string) =>
+  [left, right].map((value, i) => ({
+    label: "AB"[i],
+    patch: Buffer.from(`--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-Greets people.\n+${value}\n`),
+  }));
+
+test(
+  "judges share only clean checkouts; order, inputs, edits and proof reads stay private",
+  async () => {
+    const dir = join(root, office.experiment);
+    const c = parseCase(JSON.parse(readFileSync(join(dir, "cases/greeting.yaml"), "utf8")));
+    if (!c.build) {
+      throw Error("Expected the build fixture");
+    }
+    const build = c.build;
+    const repo = join(root, "repos/greeter");
+    const archive = await validateBuild(dir, { ...c, build });
+    const original = pair("one", "two");
+    const template = await reviewTemplate(repo, office.ref, build, archive, original);
+    if (!archive) {
+      throw Error("Expected the fixture dependencies");
+    }
+    const deps = readFileSync(archive);
+    try {
+      writeFileSync(archive, "different bytes");
+      const changed = await validateBuild(dir, { ...c, build }).catch((error: unknown) => error);
+      expect(String(changed)).toContain("the dependency archive changed");
+    } finally {
+      writeFileSync(archive, deps);
+    }
+    const judge = async (left: string, right: string) => {
+      const order = pair(left, right);
+      const source = await reviewTemplate(repo, office.ref, build, archive, order);
+      expect(source.image).toBe(template.image);
+      const room = await prepareReview(
+        source,
+        order,
+        { "asked.json": JSON.stringify(left) },
+        build.limits,
+      );
+      try {
+        const agent = await room.open({
+          hosts: ["provider.test"],
+          egress: false,
+          script: office.env.OFFICE_EVALS_SIMULATED_PROVIDER,
+        });
+        try {
+          expect(
+            await agent.text(`cd /work; ls -A; cat A/notes.md B/notes.md start/notes.md
+test ! -e /home/session/previous; touch /home/session/previous reply.json
+echo edited > A/notes.md; cat A/notes.md /evals/asked.json`),
+          ).toBe(`A\nB\nstart\n${left}\n${right}\nGreets people.\nedited\n"${left}"`);
+          expect(await room.read(["A/notes.md"])).toEqual(new Map([["A/notes.md", `${left}\n`]]));
+        } finally {
+          expect(await agent.dispose()).toBe("removed");
+        }
+      } finally {
+        expect(await room.dispose()).toBe("removed");
+      }
+    };
+    await judge("one", "two");
+    await judge("two", "one");
+    await judge("changed", "two");
+    const invalid = await prepareReview(
+      template,
+      [{ label: "A", patch: Buffer.from("broken") }],
+      {},
+      build.limits,
+    ).catch((error: unknown) => error);
+    expect(invalid).toBeInstanceOf(Error);
+    expect(String(invalid)).toContain("docker exec failed");
+    const single = await reviewTemplate(repo, office.ref, build, archive, original.slice(0, 1));
+    expect(single.image).not.toBe(template.image);
+    const next = await reviewTemplate(repo, "HEAD", build, archive, original);
+    expect(next.image).not.toBe(template.image);
+    expect(Bun.spawnSync(["docker", "image", "inspect", template.image]).exitCode).not.toBe(0);
+    const tag = execFileSync(
+      "docker",
+      ["image", "inspect", "--format", "{{index .RepoTags 0}}", next.image],
+      { encoding: "utf8" },
+    ).trim();
+    execFileSync("docker", ["tag", single.image, tag]);
+    const mismatch = await reviewTemplate(repo, "HEAD", build, archive, original).catch(
+      (error: unknown) => error,
+    );
+    expect(String(mismatch)).toContain("Unexpected review cache image");
+    execFileSync("docker", ["image", "rm", "--no-prune", next.image]);
+    expect(leftovers(ownerMarker())).toEqual([]);
+  },
+  minutes,
+);
+
 async function build(
   scenario: string,
   caseId?: string,
@@ -475,7 +585,7 @@ test(
         caps: "CapEff:\t0000000000000000",
       });
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      await cleanOffice();
       ({ root, office } = main);
     }
   },
@@ -514,7 +624,7 @@ test(
         expect(said).not.toMatch(/\/home\/session|OPENCODE_DB|OPENCODE_CONFIG|credentials/);
       }
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      await cleanOffice();
       ({ root, office } = main);
     }
   },
@@ -553,7 +663,7 @@ test(
       expect(saved).toMatchObject({ rawResponse: expect.stringContaining('"merge"') });
       expect(leftovers()).toEqual([]);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      await cleanOffice();
       ({ root, office } = main);
     }
   },
@@ -598,7 +708,7 @@ test(
       expect(verdicts()).toEqual(["proven", "proven", "not_reproduced"]);
       expect(leftovers()).toEqual([]);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      await cleanOffice();
       ({ root, office } = main);
     }
   },
@@ -654,7 +764,7 @@ test(
       expect(JSON.parse(done.stdout)).toEqual([]);
       expect(done.stderr).toContain(`Cost unknown: ${unread.run} greeting__crashy__rep-1`);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      await cleanOffice();
       ({ root, office } = main);
     }
   },
@@ -739,7 +849,7 @@ test(
       expect(stopped.map((s) => s.status)).toContain("interrupted");
       expect(stopped.every((s) => s.status === "interrupted")).toBe(true);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      await cleanOffice();
       ({ root, office } = main);
     }
   },
@@ -899,7 +1009,7 @@ test(
         { status: "interrupted", costUsd: null },
       ]);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      await cleanOffice();
       ({ root, office } = main);
     }
   },

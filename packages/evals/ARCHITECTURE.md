@@ -107,7 +107,7 @@ Docker's client also exits with 1 when it can't start a container or loses the c
 preview, and again the start of a build or judge session, compares OpenCode and Claude Code in
 the image with this machine's and refuses a difference. `check` runs no model and accepts any image.
 
-Containers, networks, images and temporary homes carry the runner's process identity.
+Containers, networks, temporary images and temporary homes carry the runner's process identity.
 Every `run`, `grade` and `check`, previews included, first removes those whose owner is
 gone. It never touches a live run's. A killed runner can't record anything, so each build
 and judge session leaves [what to record](src/adapters/attempts.ts) in `runs/<id>/open/`
@@ -267,11 +267,21 @@ review votes, prompts and digests don't pass through it.
   preview gives the same order and a model's name has no say in it. The GPT and Claude judges
   get opposite orders.
 - **Container.** [The runner](src/adapters/builds.ts) puts the start and every build in one
-  image, each as its own folder with a one-commit repository. Dependencies are shared,
+  container, each as its own folder with a one-commit repository. Dependencies are shared,
   owned by root and read-only. The judge runs in the same kind of container as a builder:
   an ordinary user, no mounts, and no network except the gateway to its own provider. It
   gets no project configuration, so an `AGENTS.md` in a build is only a file. Hidden checks,
   names and costs are never in the image.
+- **Judge cache.** Docker keeps the two newest clean layouts per repository path.
+  Each contains identical checkouts at `start` and the requested letters. The key covers the
+  commit and tree, base image ID, verified dependency digest, letters and layout version.
+  The runner verifies the archive again on every use. It applies the current masked patches
+  and reply instructions separately to a fresh writable judge container and an offline
+  container for proof reads. A new order or a changed patch takes effect immediately.
+  No session, sign-in or hidden checks enter the cache.
+  To free space between runs, list `docker image ls --filter label=office-evals.owner=cache`
+  and remove the desired `office-evals-review-…` tags with
+  `docker image rm --no-prune REPOSITORY:TAG`. The next judge rebuilds on a miss.
 - **Identity.** Added comments and prose that say who wrote them are
   [masked](src/core/patch.ts). Code is never changed, because the judge runs it. Other
   mentions of a model and new files named after one stay and are saved with the review.

@@ -3,6 +3,8 @@ import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { basename, dirname, join } from "node:path";
 import type { BuildSpec } from "../core/types.ts";
 import { ownerGone, ownerMarker, temporaryRoot } from "./lifecycle.ts";
+import { maxBuilds, reviewDir } from "../core/lens-sessions.ts";
+import { sha256 } from "../core/identity.ts";
 import { object } from "../core/parse.ts";
 import { redact } from "./redaction.ts";
 
@@ -166,7 +168,14 @@ export async function requireImage(id: string) {
   }
 }
 
-function exportSource(repo: string, commit: string) {
+function sourceTree(repo: string, commit: string) {
+  return execFileSync(
+    "git",
+    ["-C", repo, "rev-parse", "--verify", "--end-of-options", `${commit}^{tree}`],
+    { encoding: "utf8" },
+  ).trim();
+}
+function exportSource(repo: string, tree: string) {
   const parent = temporaryRoot("workspace");
   const dir = join(parent, "source");
   const git = (...args: Array<string>) =>
@@ -176,7 +185,6 @@ function exportSource(repo: string, commit: string) {
       env: { ...process.env, GIT_INDEX_FILE: join(parent, "index") },
     }).trim();
   try {
-    const tree = git("rev-parse", "--verify", "--end-of-options", `${commit}^{tree}`);
     git("read-tree", tree);
     // git archive would apply export-ignore and drop files.
     git("checkout-index", "--all", `--prefix=${dir}/`);
@@ -195,7 +203,18 @@ function pack(dir: string, owner: number) {
 
 /** One image per case: pinned source as a single new commit, plus prepared dependencies. */
 export async function prepare(repo: string, commit: string, build: BuildSpec, archive?: string) {
-  using source = exportSource(repo, commit);
+  const ready = await stage(repo, sourceTree(repo, commit), build, archive);
+  return { ...ready, dispose: () => removed(image(ready.image)) };
+}
+
+async function stage(
+  repo: string,
+  treeId: string,
+  build: BuildSpec,
+  archive?: string,
+  review?: { labels: Array<string>; tag: string },
+) {
+  using source = exportSource(repo, treeId);
   const id = await docker([
     "run",
     "-d",
@@ -206,13 +225,8 @@ export async function prepare(repo: string, commit: string, build: BuildSpec, ar
     "--log-driver=none",
     ...owned(build.image, "sleep", "3600"),
   ]);
-  let prepared: string | undefined;
   try {
-    const run = (user: number, script: string, input?: Options["input"]) =>
-      docker(
-        ["exec", ...(input ? ["-i"] : []), "-u", `${user}:${user}`, id, "sh", "-euc", script],
-        { input, seconds: 1200 },
-      );
+    const run = commands(id);
     await run(
       0,
       `mkdir -p ${repoDir} ${homeDir} ${sessionHome} /evals; chown 1000:1000 /work ${repoDir} ${homeDir} ${sessionHome}; chmod 1777 /tmp`,
@@ -247,13 +261,32 @@ git update-ref refs/heads/main "$commit"; echo "$tree"`,
       }
     }
     const versions = readVersions(await run(1000, askVersions));
-    prepared = await docker(["commit", "--change", `LABEL ${label}=${ownerMarker()}`, id], {
-      seconds: 1800,
-    });
-    return { image: prepared, tree, versions, dispose: () => removed(image(prepared ?? "")) };
+    if (review) {
+      await layout(run, review.labels);
+    }
+    const target = review
+      ? [
+          "--change",
+          `LABEL ${label}=cache`,
+          "--change",
+          `LABEL office-evals.layout=${review.tag}`,
+          id,
+          review.tag,
+        ]
+      : ["--change", `LABEL ${label}=${ownerMarker()}`, id];
+    const image = await docker(["commit", ...target], { seconds: 1800 });
+    return { image, tree, versions };
   } finally {
     await removed(container(id));
   }
+}
+
+function commands(id: string) {
+  return (user: number, script: string, input?: Options["input"]) =>
+    docker(["exec", ...(input ? ["-i"] : []), "-u", `${user}:${user}`, id, "sh", "-euc", script], {
+      input,
+      seconds: 1200,
+    });
 }
 export type Prepared = Awaited<ReturnType<typeof prepare>>;
 
@@ -322,12 +355,7 @@ async function openNetwork(from: string, route: Route) {
 }
 
 /** An agent in its own container, with nothing to reach but its provider. */
-export async function openAgent(
-  from: string,
-  limits: BuildSpec["limits"],
-  route: Route,
-  cwd: string,
-) {
+async function openAgent(from: string, limits: BuildSpec["limits"], route: Route, cwd: string) {
   const network = await openNetwork(from, route);
   let id: string;
   try {
@@ -346,6 +374,7 @@ export async function openAgent(
   const exec = (script: string, options?: Options) =>
     attempt(["exec", ...(options?.input ? ["-i"] : []), id, "sh", "-euc", script], options);
   return {
+    id,
     exec,
     async load(home: string) {
       const { exitCode } = await exec(`tar -xf - -C ${sessionHome}`, { input: pack(home, 1000) });
@@ -546,87 +575,169 @@ type Checks = Extract<Awaited<ReturnType<typeof openChecks>>, { invalid: undefin
 export type CheckBox = Awaited<ReturnType<Checks["create"]>>;
 
 export type Checkout = { label: string; patch: Uint8Array<ArrayBuffer> | null };
-/**
- * One image holding the start and every build side by side. Dependencies are stored once,
- * owned by root and hard-linked into each folder; everything else in a folder is its own copy.
- */
-export async function prepareReview(
-  prepared: Prepared,
-  checkouts: ReadonlyArray<Checkout>,
-  files: Readonly<Record<string, string>>,
-) {
-  const id = await docker([
-    "run",
-    "-d",
-    "--pull=never",
-    "--init",
-    "--user=0:0",
-    "--network=none",
-    "--log-driver=none",
-    ...owned(prepared.image, "sleep", "7200"),
-  ]);
-  try {
-    const run = (script: string, input?: Options["input"]) =>
-      docker(["exec", ...(input ? ["-i"] : []), id, "sh", "-euc", script], {
-        input,
-        seconds: 1800,
-      });
-    await run(`cp -al ${repoDir} /work/source; rm -rf /work/source/.git ${repoDir}`);
-    for (const { label, patch } of [{ label: "start", patch: null }, ...checkouts]) {
-      // Writing a tracked file replaces it, which ends its link to the shared copy.
-      await run(
-        `cp -al /work/source /work/${label}; cp -al ${base} /work/${label}/.git
-export HOME=/tmp ${cleanGit} GIT_DIR=/work/${label}/.git GIT_WORK_TREE=/work/${label}; cd /work/${label}
-git config core.bare false; git read-tree HEAD; git checkout-index -a -f
-${patch ? "git apply --binary --whitespace=nowarn -; git add -A -N" : "git add -A"}`,
-        patch ? new Blob([patch]) : undefined,
-      );
-    }
-    for (const [name, body] of Object.entries(files)) {
-      await run(`cat > '/evals/${name}'; chmod 644 '/evals/${name}'`, new Blob([body]));
-    }
-    await run(`rm -rf /work/source; chmod -R a+rX /work
+// Build real, identical repositories at their final paths. Renaming lower-layer
+// directories on overlayfs can copy every dependency into the writable layer.
+async function layout(run: ReturnType<typeof commands>, labels: Array<string>) {
+  await run(0, `cp -al ${repoDir} /work/source; rm -rf /work/source/.git ${repoDir}`);
+  for (const name of ["start", ...labels]) {
+    await run(
+      0,
+      `cp -al /work/source /work/${name}; cp -al ${base} /work/${name}/.git
+export HOME=/tmp ${cleanGit} GIT_DIR=/work/${name}/.git GIT_WORK_TREE=/work/${name}; cd /work/${name}
+git config core.bare false; git read-tree HEAD; git checkout-index -a -f; git add -A`,
+    );
+  }
+  await run(
+    0,
+    `rm -rf /work/source; chmod -R a+rX /work
 find /work -type f -links +1 -exec chown 0:0 {} + -exec chmod go-w {} +
 find /work -type f -links 1 -exec chown 1000:1000 {} +
-find /work -type d -exec chown 1000:1000 {} +`);
-    const made = await docker(["commit", "--change", `LABEL ${label}=${ownerMarker()}`, id], {
-      seconds: 1800,
-    });
-    return { image: made, dispose: () => removed(image(made)) };
-  } finally {
-    await removed(container(id));
+find /work -type d -exec chown 1000:1000 {} +`,
+  );
+}
+
+const reviewRepository = (repo: string) => `office-evals-review-${sha256(repo).slice(0, 16)}`;
+
+// Docker lists newest first. Only remove our tags, never a parent or another repository.
+async function reviewTags(repo: string) {
+  const repository = reviewRepository(repo);
+  const tags = await docker([
+    "image",
+    "ls",
+    repository,
+    "--filter",
+    `label=${label}=cache`,
+    "--format",
+    "{{.Tag}}",
+  ]);
+  return tags
+    .split("\n")
+    .filter((t) => /^[a-f0-9]{64}-[a-f0-9-]{36}$/.test(t))
+    .map((t) => `${repository}:${t}`);
+}
+
+export async function trimReviewCache(repo: string, keep: number) {
+  for (const tag of (await reviewTags(repo)).slice(keep)) {
+    await attempt(["image", "rm", "--no-prune", tag]);
   }
 }
-/** Read files as the judge first saw them, whatever happened to its own copies since. */
-export async function readPristine(
-  from: string,
-  limits: BuildSpec["limits"],
-  paths: ReadonlyArray<string>,
+
+// Bump for any change to the source, dependency or checkout preparation above.
+const layoutVersion = 1;
+export async function reviewTemplate(
+  repo: string,
+  commit: string,
+  build: BuildSpec,
+  archive: string | undefined,
+  checkouts: ReadonlyArray<Checkout>,
 ) {
-  const name = `office-evals-${crypto.randomUUID()}`;
+  const labels = checkouts.map((c) => c.label).sort();
+  if (
+    !labels.length ||
+    labels.length > maxBuilds ||
+    labels.some((name, i) => name !== "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i])
+  ) {
+    throw Error("Expected consecutive build letters");
+  }
+  const tree = sourceTree(repo, commit);
+  const key = sha256(
+    JSON.stringify([layoutVersion, build.image, commit, tree, build.dependencies?.sha256, labels]),
+  );
+  const prefix = `${reviewRepository(repo)}:${key}`;
+  const hit = (await reviewTags(repo)).find((tag) => tag.startsWith(prefix));
+  if (hit) {
+    const info = await docker([
+      "image",
+      "inspect",
+      "--format",
+      '{{.Id}} {{index .Config.Labels "office-evals.layout"}} {{index .Config.Labels "office-evals.owner"}} {{len .RootFS.Layers}}',
+      hit,
+    ]);
+    const [image, layout, owner, layers] = info.split(" ");
+    // A child image inherits labels even if someone committed a modified container.
+    const baseLayers = await docker([
+      "image",
+      "inspect",
+      "--format",
+      "{{len .RootFS.Layers}}",
+      build.image,
+    ]);
+    if (layout !== hit || owner !== "cache" || Number(layers) !== Number(baseLayers) + 1) {
+      throw Error("Unexpected review cache image");
+    }
+    return { image, versions: await imageVersions(build.image) };
+  }
+  // Concurrent misses must not overwrite each other's tags and leave dangling images.
+  const tag = `${prefix}-${crypto.randomUUID()}`;
+  const ready = await stage(repo, tree, build, archive, { labels, tag });
+  await trimReviewCache(repo, 2);
+  return ready;
+}
+
+/** Materialize the same inputs twice. Only one container ever runs the judge. */
+export async function prepareReview(
+  prepared: { image: string },
+  checkouts: ReadonlyArray<Checkout>,
+  files: Readonly<Record<string, string>>,
+  limits: BuildSpec["limits"],
+) {
+  const apply = async (id: string) => {
+    const run = commands(id);
+    for (const { label, patch } of checkouts) {
+      if (!/^[A-Z]$/.test(label)) {
+        throw Error("Invalid build letter");
+      }
+      if (patch) {
+        await run(
+          1000,
+          `cd /work/${label}; export HOME=/tmp ${cleanGit}
+git apply --binary --whitespace=nowarn -; git add -A -N`,
+          new Blob([patch]),
+        );
+      }
+    }
+    for (const [name, body] of Object.entries(files)) {
+      await run(0, `cat > '/evals/${name}'; chmod 644 '/evals/${name}'`, new Blob([body]));
+    }
+  };
+  const proof = await docker([
+    "run",
+    "-d",
+    ...confined(limits, "none"),
+    ...owned(prepared.image, "sleep", String(limits.timeoutSeconds + 600)),
+  ]);
+  const dispose = () => removed(container(proof));
+  try {
+    await apply(proof);
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+  return {
+    async open(route: Route) {
+      const agent = await openAgent(prepared.image, limits, route, reviewDir);
+      try {
+        await apply(agent.id);
+        return agent;
+      } catch (error) {
+        await agent.dispose();
+        throw error;
+      }
+    },
+    read: (paths: ReadonlyArray<string>) => readPristine(proof, paths),
+    dispose,
+  };
+}
+
+async function readPristine(id: string, paths: ReadonlyArray<string>) {
   const script = `const out = {};
 for (const path of await Bun.stdin.json()) {
   try { const f = Bun.file("/work/" + path); if (f.size < 5e6) out[path] = await f.text(); } catch {}
 }
 console.log(JSON.stringify(out));`;
-  try {
-    const { stdout, exitCode } = await attempt(
-      [
-        "run",
-        "-i",
-        `--name=${name}`,
-        ...confined(limits, "none"),
-        ...owned(from, "bun", "--no-install", "--no-env-file", "-e", script),
-      ],
-      { input: new Blob([JSON.stringify(paths)]) },
-    );
-    if (exitCode !== 0) {
-      throw Error("Could not read the reviewed code");
-    }
-    return new Map(
-      Object.entries(object(JSON.parse(stdout.toString()))).map(([k, v]) => [k, String(v)]),
-    );
-  } finally {
-    await removed(container(name));
-  }
+  const output = await docker(
+    ["exec", "-i", id, "bun", "--no-install", "--no-env-file", "-e", script],
+    { input: new Blob([JSON.stringify(paths)]) },
+  );
+  return new Map(Object.entries(object(JSON.parse(output))).map(([k, v]) => [k, String(v)]));
 }
