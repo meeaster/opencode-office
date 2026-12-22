@@ -11,7 +11,8 @@ import { answeredBy, buildMethod, checksMethod, checksRevision } from "../src/co
 import type { BuildRecord } from "../src/core/builds.ts";
 import { spendingLimit } from "../src/core/budget.ts";
 import { caseRevision, sha256 } from "../src/core/identity.ts";
-import type { ProofReason } from "../src/core/lens-proof.ts";
+import { judgeProof } from "../src/core/lens-proof.ts";
+import type { ProofReason, ProofRun } from "../src/core/lens-proof.ts";
 import type { Asked } from "../src/core/lens-reply.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import { trialKey } from "../src/core/matrix.ts";
@@ -339,7 +340,7 @@ export function lensOffice() {
   /** Run every pending session with a scripted judge in place of a container. */
   async function judge(answer: (session: Session) => Reply, only?: Array<string>) {
     const sessions: Array<Session> = [];
-    const outcomes: Array<boolean | undefined> = [];
+    const outcomes: Array<boolean | "stopped" | undefined> = [];
     const warnings: Array<string> = [];
     const limits = providerLimits();
     const limit = spendingLimit(50);
@@ -351,7 +352,8 @@ export function lensOffice() {
     for (const request of plan(only).requests) {
       let said: Reply = {};
       const runner: Parameters<typeof judgeBuilds>[0] = {
-        review: (_dir, _case, { model }, _launch, { prompt, checkouts, files }) => {
+        review: (_dir, _case, { model }, _launch, { prompt, checkouts, files }, begin) => {
+          begin();
           const asked: Asked = JSON.parse(files["asked.json"]);
           const session = {
             model,
@@ -363,10 +365,14 @@ export function lensOffice() {
           };
           sessions.push(session);
           said = answer(session);
+          const metrics = usage(model, 0.05, 12);
           const base = {
             sessionId: "judge-session",
             wallMs: 2000,
-            metrics: usage(model, 0.05, 12),
+            // OpenCode can't say what the last request of a cut-off session cost.
+            metrics: said.end
+              ? { ...metrics, partial: true, partialReasons: ["Interrupted request"] }
+              : metrics,
           };
           if (said.end === "quota_exhausted") {
             limits.block(model);
@@ -436,40 +442,54 @@ export function lensOffice() {
           if (said.unprovable) {
             return Promise.reject(Error("No container today"));
           }
+          // Where the symptom shows, for the verdict this answer asks for.
+          const seen: Partial<Record<ProofReason, Array<ProofRun["on"]>>> = {
+            not_reproduced: [],
+            also_on_start: ["build", "start"],
+            not_caused_by_cited_file: ["build", "emptied"],
+          };
+          const shownOn = seen[said.proof ?? "proven"] ?? ["build"];
           return Promise.resolve(
             new Map(
-              claims.map((c) => [
-                c.id,
-                {
-                  reason: said.proof ?? "proven",
-                  runs: [
-                    {
-                      on: "build" as const,
-                      showed: said.proof !== "not_reproduced",
-                      exitCode: 1,
-                      timedOut: false,
-                      wallMs: 210,
-                      output: "TypeError: undefined is not iterable",
-                    },
-                  ],
-                },
-              ]),
+              claims.map(({ id, shows }) => {
+                const runs: Array<ProofRun> = [];
+                let next = judgeProof(shows, runs);
+                while (next === "build" || next === "start" || next === "emptied") {
+                  const shown = shownOn.includes(next);
+                  runs.push({
+                    on: next,
+                    showed: shown,
+                    exitCode: shown ? 1 : 0,
+                    timedOut: false,
+                    wallMs: 210,
+                    output: shown ? "TypeError: undefined is not iterable" : "HELLO, WORLD",
+                  });
+                  next = judgeProof(shows, runs);
+                }
+                return [id, { reason: next, runs }];
+              }),
             ),
           );
         },
       };
-      outcomes.push(
-        await judgeBuilds(
-          runner,
-          root,
-          { ...request, reservedUsd: 0.2 },
-          launch,
-          10,
-          limits,
-          limit,
-          { rate: () => {}, cancelled: () => false, warn: (text) => warnings.push(text) },
-        ),
-      );
+      try {
+        outcomes.push(
+          await judgeBuilds(
+            runner,
+            root,
+            { ...request, reservedUsd: 0.2 },
+            launch,
+            10,
+            limits,
+            limit,
+            { rate: () => {}, cancelled: () => false, warn: (text) => warnings.push(text) },
+          ),
+        );
+      } catch (error) {
+        // The real dispatcher ends here. Going on stands for the owner's next command.
+        outcomes.push("stopped");
+        warnings.push(String(error));
+      }
     }
     return { sessions, outcomes, warnings };
   }

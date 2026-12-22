@@ -133,3 +133,40 @@ test("the answer reads from saved files, judging counts as cost, and review comm
   // Rule records are written before live work, so a profile question has to survive them.
   expect(f.cli("evidence-check", "--record-rules", "--format", "json").code).toBe(0);
 });
+
+test("a resumed run refuses check files that differ from the plan it was approved under", () => {
+  using f = fixture();
+  const resume = () =>
+    f.cli(
+      ..."run --resume 1797800000000-builds --case yell --variants terra --bootstrap-usd 1 --budget 50 --dry-run".split(
+        " ",
+      ),
+    );
+  // The fixture's builders are real models, which need a sign-in this machine doesn't have.
+  expect(resume().stderr).toContain("subscription sign-in");
+  f.o.write("evals/definitions/features/checks/yell/check.test.ts", "// corrected\n");
+  const refused = resume();
+  expect(refused.code).toBe(6);
+  expect(refused.stderr).toContain("The checks of yell changed since this run was approved");
+  expect(refused.stderr).not.toContain("Plan ID:");
+});
+
+test("a preview refuses a sign-in that can't enter a container, before giving a plan", () => {
+  using f = fixture();
+  f.o.write(
+    "evals/panels/pair.yaml",
+    JSON.stringify({
+      id: "pair",
+      judges: [
+        { id: "gpt", model: "openai/gpt-6.3-astra#medium" },
+        { id: "opus", model: "claude-agent/opus#medium" },
+      ],
+    }),
+  );
+  const refused = f.review("--budget", "1", "--dry-run");
+  expect(refused.code).toBe(1);
+  expect(refused.stderr).toContain(
+    "Containers need an active subscription sign-in. Connect openai first",
+  );
+  expect(refused.stderr).not.toContain("Plan ID:");
+});

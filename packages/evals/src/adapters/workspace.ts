@@ -72,6 +72,8 @@ export function sealCase(c: Case): Case {
     },
   });
 }
+export const checksDigest = (definitionDir: string, c: Pick<Case, "id">) =>
+  packetDigest(packet(join(definitionDir, "checks"), c.id));
 export function pinCase(office: string, definitionDir: string, c: Case): Case {
   return parseCase({
     ...c,
@@ -81,7 +83,7 @@ export function pinCase(office: string, definitionDir: string, c: Case): Case {
     })),
     build: c.build && {
       ...c.build,
-      checksSha256: packetDigest(packet(join(definitionDir, "checks"), c.id)),
+      checksSha256: checksDigest(definitionDir, c),
     },
     workspace: c.workspace.map(({ repo, ref }) => ({
       repo,

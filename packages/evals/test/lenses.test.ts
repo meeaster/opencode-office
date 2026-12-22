@@ -1,13 +1,17 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openAttempt, recordKilled } from "../src/adapters/attempts.ts";
 import { killedBuild } from "../src/adapters/builds.ts";
+import { dispatcher } from "../src/adapters/dispatch.ts";
 import {
   acceptMentions,
   buildDetail,
+  judgeBuilds,
   keeper,
   killedSession,
+  lensSessions,
+  proveSession,
   sessionRecord,
   sessionQuote,
   stillNeeded,
@@ -16,16 +20,19 @@ import { buildJudges, questionDetails } from "../src/adapters/questions.ts";
 import { store } from "../src/adapters/store.ts";
 import { buildResults, formatBuildResults, withBuildResults } from "../src/core/build-results.ts";
 import { promptVersion } from "../src/core/blind.ts";
-import { judgeProof, reproductionFault, showed } from "../src/core/lens-proof.ts";
+import { spendingLimit } from "../src/core/budget.ts";
+import { judgeProof, proofStatus, reproductionFault, showed } from "../src/core/lens-proof.ts";
 import type { ProofRun } from "../src/core/lens-proof.ts";
 import { parseReply, quoted } from "../src/core/lens-reply.ts";
 import type { Shows } from "../src/core/lens-reply.ts";
-import { lensOrder } from "../src/core/lens-sessions.ts";
+import { counts, lensOrder } from "../src/core/lens-sessions.ts";
 import { lenses } from "../src/core/lenses.ts";
+import { pendingCells, trialKey } from "../src/core/matrix.ts";
 import { pairVersion } from "../src/core/pairs.ts";
 import { id, parseCase, parsePanel } from "../src/core/parse.ts";
 import { maskIdentity, parsePatch } from "../src/core/patch.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
+import { providerLimits } from "../src/core/quota.ts";
 import { evaluateQuestion } from "../src/core/questions.ts";
 import { createEvalApi } from "../src/core/web-api.ts";
 import { clumsy, demoOffice, good, lensOffice, lensReply } from "./lenses.fixture.ts";
@@ -219,6 +226,34 @@ test("a reply is read whole or not at all", () => {
   expect(quoted("const a = 1;", "a")).toBe(false);
 });
 
+test("a control that didn't run properly proves nothing", () => {
+  const crash: Shows = { output: "TypeError: x" };
+  const run = (on: ProofRun["on"], change: Partial<ProofRun> = {}): ProofRun => ({
+    on,
+    showed: false,
+    exitCode: 0,
+    timedOut: false,
+    wallMs: 5,
+    output: "",
+    ...change,
+  });
+  const shown = run("build", { showed: true, exitCode: 1, output: "TypeError: x" });
+  for (const bad of [
+    { timedOut: true, exitCode: null },
+    { exitCode: null },
+    { exitCode: 125 },
+    { exitCode: 127 },
+    { exitCode: 137 },
+  ]) {
+    expect(judgeProof(crash, [run("build", bad)])).toBe("rerun_failed");
+    expect(judgeProof(crash, [shown, run("start", bad)])).toBe("rerun_failed");
+    expect(judgeProof(crash, [shown, run("start"), run("emptied", bad)])).toBe("rerun_failed");
+  }
+  // Code that isn't there ends with an ordinary error, which is what a control should do.
+  const absent = { exitCode: 1, output: "Module not found" };
+  expect(judgeProof(crash, [shown, run("start", absent), run("emptied", absent)])).toBe("proven");
+  expect(proofStatus("rerun_failed")).toBe("not_proven");
+});
 test("a problem is proven only by what the runner saw, on this build alone", () => {
   const crash: Shows = { output: "TypeError: x" };
   const slow: Shows = { slowerThanMs: 1000, size: "10,000 files" };
@@ -369,7 +404,11 @@ test("scores stay the judge's own, and one lowered by an unproven problem says s
     expect(page?.reviews[0].problems[0].reproduction).toMatchObject({
       command: "sh run.sh",
       files: [{ path: "run.sh" }],
-      runs: [{ on: "build" }],
+      runs: {
+        proven: ["build", "start", "emptied"],
+        not_reproduced: ["build"],
+        also_on_start: ["build", "start"],
+      }[proof].map((on) => ({ on })),
     });
     expect(JSON.stringify(builds)).not.toContain("run.sh");
   }
@@ -474,6 +513,15 @@ test("a build that names the checks is flagged, not judged and not counted until
   expect(results(o).builds.checks).toMatchObject({ passed: 2, unresolved: 0 });
   expect(() => acceptMentions(store(o.root, run.runId), "shout__terra__rep-1")).toThrow("Nothing");
 });
+/** Make every open attempt look like it belongs to a runner that is gone. */
+function orphan(o: Office, run: string) {
+  const dir = join(o.root, "runs", run, "open");
+  for (const file of readdirSync(dir)) {
+    const path = join(dir, file);
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...saved, owner: "999999999:1" }));
+  }
+}
 test("a killed runner leaves an interrupted attempt with unknown cost, and only once", async () => {
   using o = lensOffice();
   pairOf(o);
@@ -484,15 +532,7 @@ test("a killed runner leaves an interrupted attempt with unknown cost, and only 
   // Its owner is this process, which is alive.
   expect(recordKilled(o.root)).toEqual([]);
   expect(o.plan().failed).toEqual([]);
-  const dir = join(o.root, "runs", run, "open");
-  const orphan = () => {
-    for (const file of readdirSync(dir)) {
-      const path = join(dir, file);
-      const saved = JSON.parse(readFileSync(path, "utf8"));
-      writeFileSync(path, JSON.stringify({ ...saved, owner: "999999999:1" }));
-    }
-  };
-  orphan();
+  orphan(o, run);
   expect(recordKilled(o.root)).toHaveLength(1);
   expect(recordKilled(o.root)).toEqual([]);
   expect(o.plan().failed).toEqual([
@@ -508,7 +548,7 @@ test("a killed runner leaves an interrupted attempt with unknown cost, and only 
   // A session saved before the kill stands on its own.
   openAttempt(o.root, run, { session: sessionRecord(request, killedSession()) });
   await o.judge(content, [request.lens.key]);
-  orphan();
+  orphan(o, run);
   recordKilled(o.root);
   expect(results(o).builds.judging.requests).toBe(2);
 
@@ -517,7 +557,7 @@ test("a killed runner leaves an interrupted attempt with unknown cost, and only 
   const killed = killedBuild({ ...build, trialKey: "yell__opus__rep-2", createdAt: 5 });
   const cell = { caseId: id("yell"), variantId: id("opus"), rep: 2 };
   openAttempt(o.root, run, { ...killed, trial: { ...cell, ...killed.trial } });
-  orphan();
+  orphan(o, run);
   recordKilled(o.root);
   expect(storage.trials().find((t) => t.caseId === "yell")?.outcome).toMatchObject({
     status: "failed",
@@ -528,6 +568,232 @@ test("a killed runner leaves an interrupted attempt with unknown cost, and only 
   // It would drag the averages down as if it had been instant and free.
   expect(entry?.wallMs).toBeNull();
   expect(model(o, "opus")).toMatchObject({ wallMsPerBuild: 60_000, cost: { usdPerBuild: 0.5 } });
+});
+test("a judge whose cost was lost keeps its reservation, and no other session starts", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  const { requests } = o.plan();
+  expect(requests).toHaveLength(2);
+  const attempt = async (begins: boolean) => {
+    const limits = providerLimits(),
+      limit = spendingLimit(0.5);
+    let started = 0;
+    const runner: Parameters<typeof judgeBuilds>[0] = {
+      review: (_dir, _case, _judge, _launch, _session, begin) => {
+        started++;
+        if (begins) {
+          begin();
+        }
+        return Promise.reject(Error("docker restart failed"));
+      },
+      reproduce: () => Promise.resolve(new Map()),
+    };
+    const { run } = dispatcher(limit, {
+      limits: { byKind: { review: 1, judge: 1 }, byProvider: { openai: 1, "claude-agent": 1 } },
+      stopped: () => limits.stops.size > 0,
+      pressure: () => [],
+      event: () => {},
+    });
+    const launch = {
+      settings: {},
+      command: "",
+      inputs: { skills: [], instructions: [], servers: {} },
+    };
+    const signals = { rate: () => {}, cancelled: () => false, warn: () => {} };
+    const tasks = requests.map((request) => ({
+      model: request.plan.judge.model,
+      reservedUsd: 0.2,
+      start: async () => {
+        const priced = { ...request, reservedUsd: 0.2 };
+        await judgeBuilds(runner, o.root, priced, launch, 5, limits, limit, signals);
+      },
+    }));
+    const stopped = await run(tasks, "judge").then(
+      () => "",
+      (error: unknown) => String(error),
+    );
+    return { started, stopped, spent: limit.balance().spent };
+  };
+  // Nothing was asked of a model, so nothing was spent and the next judge may try.
+  expect(await attempt(false)).toEqual({ started: 2, stopped: "", spent: 0 });
+  expect(await attempt(true)).toEqual({
+    started: 1,
+    stopped: expect.stringContaining("cost isn't fully known"),
+    spent: 0.2,
+  });
+  expect(results(o).builds.judging).toMatchObject({ failed: 3, cost: { usd: null } });
+});
+
+test("an interruption, a quota stop or a broken runner never counts against the model", () => {
+  using o = lensOffice();
+  o.build({ variant: "terra", files: good });
+  o.build({ variant: "opus", rep: 1, files: clumsy });
+  o.build({ variant: "opus", rep: 2, files: {}, end: "interrupted" });
+  o.build({ variant: "opus", rep: 3, files: clumsy, end: "failed", essential: "failed" });
+  o.build({ variant: "opus", caseId: "yell", rep: 1, files: {}, end: "quota_exhausted" });
+  expect(model(o, "opus").builds).toMatchObject({ passed: 1, failed: 0, unresolved: 3 });
+  expect(model(o, "opus").builds.passShare).toBe(1);
+  // Running out of time is the model's own, whatever happened to the checks since.
+  const old = "f".repeat(64);
+  o.build({ variant: "opus", caseId: "yell", rep: 2, end: "timed_out", checksRevision: old });
+  expect(model(o, "opus").builds).toMatchObject({ failed: 1, passShare: 0.5 });
+});
+
+test("a build that finished before the runner was killed is never built again", () => {
+  using o = lensOffice();
+  o.build({ variant: "opus", files: clumsy });
+  const [run] = o.runs();
+  const storage = store(o.root, run.runId);
+  const [{ build }] = storage.builds();
+  const file = join(o.root, "runs", run.runId, "trials/shout__opus__rep-1.json");
+  const before = storage.trials()[0].outcome;
+  for (const [end, status] of [
+    [{ status: "finished" }, "completed"],
+    [{ status: "timed_out" }, "timed_out"],
+    [{ status: "failed", reason: "provider_error" }, "failed"],
+  ] as const) {
+    storage.saveBuild({ ...build, end });
+    rmSync(file);
+    const { trial, build: killed } = killedBuild(build);
+    const cell = { caseId: id("shout"), variantId: id("opus"), rep: 1 };
+    openAttempt(o.root, run.runId, { trial: { ...cell, ...trial }, build: killed });
+    orphan(o, run.runId);
+    expect(recordKilled(o.root)).toHaveLength(1);
+    const [trial1] = storage.trials();
+    expect(trial1.outcome.status).toBe(status);
+    expect(trial1.outcome.metrics).toEqual(build.metrics ?? undefined);
+    const pending = pendingCells(storage.spec(), storage.trials(), {}).map(trialKey);
+    expect(pending).not.toContain("shout__opus__rep-1");
+    if (status === "completed") {
+      const diffPath = build.patch.status === "saved" ? build.patch.path : undefined;
+      expect<object>(trial1.outcome).toEqual({ ...before, sessionId: "unknown", diffPath });
+    }
+  }
+});
+
+test("renaming a judge keeps its scores", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  await o.judge(content);
+  const file = join(o.root, "panels/pair.yaml");
+  writeFileSync(file, readFileSync(file, "utf8").replace('"astra"', '"gpt"'));
+  const { builds } = results(o);
+  expect(o.plan().requests).toEqual([]);
+  expect(builds.judges.map((j) => String(j.id))).toEqual(["gpt", "opus"]);
+  expect(model(o, "opus").lenses[0].judges).toMatchObject([
+    { judge: "gpt", mean: 3 },
+    { judge: "opus", mean: 3 },
+  ]);
+  expect(model(o, "terra").mergePicks.map((p) => p.picked)).toEqual([1, 1]);
+  const [run] = o.runs();
+  const judges = buildJudges(o.root, run.spec.eval, o.cases());
+  const page = buildDetail(o.root, run, "shout__opus__rep-1", o.cases(), judges);
+  expect(page?.reviews.map((r) => String(r.judge.id)).sort()).toEqual(["gpt", "opus"]);
+  expect(page?.judges.map((j) => j.current)).toEqual([true, true]);
+});
+
+test("a saved verdict counts only while its own reruns support it", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  await o.judge((s) =>
+    lensReply(s, (patch) =>
+      isClumsy(patch)
+        ? { scores: { "edge-cases": 2 }, problem: { lens: "edge-cases", reproduced: true } }
+        : {},
+    ),
+  );
+  expect(model(o, "opus").problems.proven).toBe(2);
+  const dir = join(o.root, "runs/1797800000000-builds/lens-proofs");
+  const files = readdirSync(dir).map((name) => join(dir, name));
+  const saved = files.map((path) => readFileSync(path, "utf8"));
+  const edit = (change: (runs: Array<Record<string, unknown>>) => Array<Record<string, unknown>>) =>
+    files.forEach((path, i) => {
+      const record = JSON.parse(saved[i]);
+      for (const proof of Object.values<{ runs: Array<Record<string, unknown>> }>(record.proofs)) {
+        proof.runs = change(proof.runs);
+      }
+      writeFileSync(path, JSON.stringify(record));
+    });
+  for (const change of [
+    () => [],
+    (runs: Array<Record<string, unknown>>) => runs.slice(0, 2),
+    (runs: Array<Record<string, unknown>>) =>
+      runs.map((r, i) => (i ? { ...r, timedOut: true } : r)),
+    (runs: Array<Record<string, unknown>>) =>
+      runs.map((r, i) => (i ? r : { ...r, output: "nothing here" })),
+  ]) {
+    edit(change);
+    expect(model(o, "opus").problems).toEqual({ proven: 0, not_reproduced: 0, not_proven: 2 });
+    expect(model(o, "opus").lenses.find((l) => l.lens === "edge-cases")?.judges[0].mean).toBeNull();
+  }
+  edit((runs) => runs);
+  expect(model(o, "opus").problems.proven).toBe(2);
+});
+
+test("a rerun starts from the revision the builds started from, or not at all", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  await o.judge((s) => ({
+    ...lensReply(s, () => ({
+      scores: { "edge-cases": 2 },
+      problem: { lens: "edge-cases", reproduced: true },
+    })),
+    unprovable: true,
+  }));
+  o.define("shout", {
+    prompt: "Something else.",
+    workspace: [{ repo: "greeter", ref: "0".repeat(40) }],
+  });
+  const started: Array<string> = [];
+  const warnings: Array<string> = [];
+  const rerun = async () => {
+    for (const s of lensSessions(o.root, id("1797800000000-builds")).filter(counts)) {
+      await proveSession(
+        {
+          reproduce: (_dir, c) => {
+            started.push(c.workspace[0].ref);
+            return Promise.resolve(new Map());
+          },
+        },
+        o.root,
+        s,
+        (text) => warnings.push(text),
+      );
+    }
+  };
+  await rerun();
+  expect(started).toEqual([o.ref, o.ref, o.ref, o.ref]);
+  expect(warnings).toEqual([]);
+  // A build record that no longer matches what the judge saw can't settle anything.
+  const dir = join(o.root, "runs/1797800000000-builds/builds");
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    writeFileSync(path, readFileSync(path, "utf8").replaceAll(o.ref, "1".repeat(40)));
+  }
+  await rerun();
+  expect(started).toHaveLength(4);
+  expect(warnings.join()).toContain("started from");
+});
+
+test("a build page says why a judge has no score", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  const why = () => {
+    const [run] = o.runs();
+    const judges = buildJudges(o.root, run.spec.eval, o.cases());
+    return buildDetail(o.root, run, "shout__opus__rep-1", o.cases(), judges)?.judges.map(
+      (j) => j.noScore,
+    );
+  };
+  expect(why()).toEqual(["waiting", "waiting"]);
+  await o.judge((s) => (s.model.startsWith("openai") ? { end: "timed_out" } : { reply: "Fine." }));
+  expect(why()).toEqual(["timed_out", "invalid"]);
+  const [first] = o.plan().failed;
+  await o.judge((s) => ({ ...content(s), answered: ["gpt-else"] }), [first.key]);
+  expect(why()).toEqual(["wrong_model", "invalid"]);
+  await o.judge(content, [first.key]);
+  // A later success leaves nothing to explain.
+  expect(why()).toEqual([null, "invalid"]);
 });
 test("a failed session is kept, counts nothing and is repeated only when named", async () => {
   using o = lensOffice();

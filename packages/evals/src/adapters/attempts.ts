@@ -6,11 +6,13 @@ import { parseLensSession } from "../core/lens-sessions.ts";
 import { trialKey } from "../core/matrix.ts";
 import { object, parseTrial, text } from "../core/parse.ts";
 import type { Id, Trial } from "../core/types.ts";
+import { finishedTrial } from "./builds.ts";
 import { saveSessionRecord } from "./lenses.ts";
 import type { SessionRecord } from "./lenses.ts";
 import { ownerGone, ownerMarker } from "./lifecycle.ts";
 import { atomic, files, listRuns, store } from "./store.ts";
 
+const interrupted = "Killed earlier, recorded as interrupted, cost unknown";
 const folder = (root: string, run: Id) => join(root, "runs", run, "open");
 
 /**
@@ -27,7 +29,10 @@ export function openAttempt(
   return () => rmSync(path, { force: true });
 }
 
-/** Turn the attempts of killed runners into ordinary interrupted ones. Live runs keep theirs. */
+/**
+ * Turn the attempts of killed runners into ordinary interrupted ones, or into finished ones when
+ * the build was already saved. Live runs keep theirs. Says what it did, one line each.
+ */
 export function recordKilled(root: string) {
   const found: Array<string> = [];
   for (const run of listRuns(root)) {
@@ -51,21 +56,28 @@ export function recordKilled(root: string) {
           build = parseBuildRecord(saved.build);
         const later = <T extends { createdAt?: number | null }>(row: T) =>
           (row.createdAt ?? 0) >= build.createdAt;
-        // A runner killed just after saving left both.
-        if (!storage.builds().some((b) => b.build.trialKey === build.trialKey && later(b.build))) {
+        // A runner killed just after saving left the build, and maybe the trial too.
+        const finished = storage
+          .builds()
+          .find((b) => b.build.trialKey === build.trialKey && later(b.build))?.build;
+        if (!finished) {
           storage.saveBuild(build);
         }
         const same = storage.trials().find((t) => trialKey(t) === build.trialKey);
         if (!same || !later(same)) {
-          storage.saveTrial(trial, []);
+          storage.saveTrial(finished ? { ...trial, outcome: finishedTrial(finished) } : trial, []);
         }
-        found.push(`${run} ${build.trialKey}`);
+        found.push(
+          finished
+            ? `Runner killed after this build ended, so nothing is built again: ${run} ${build.trialKey}. Check it with: office-eval check ${run}`
+            : `${interrupted}: ${run} ${build.trialKey}`,
+        );
       } else {
         const { key, data } = object(saved.session, "key data");
         const body = text(data, "session");
         const session = parseLensSession(JSON.parse(body));
         saveSessionRecord(root, run, { key: text(key, "key"), data: body });
-        found.push(`${run} ${session.judge.model}`);
+        found.push(`${interrupted}: ${run} ${session.judge.model}`);
       }
       rmSync(path, { force: true });
     }

@@ -326,19 +326,24 @@ test("the gateway forwards TLS for its provider and nothing else", async () => {
   }
 });
 
-test("a build gets a sign-in it cannot refresh", () => {
+type Credential = { provider: string; active?: number; value: object };
+const inAnHour = () => Date.now() + 3_600_000;
+const oauth = (n = 1) => ({
+  type: "oauth",
+  access: `fixture-access-${n}`,
+  refresh: `fixture-refresh-${n}`,
+  expires: inAnHour(),
+});
+const claudeLogin = { type: "external", methodID: "claude-login" };
+/** What a container would be given on a machine with these saved sign-ins. */
+function signIns(credentials: Array<Credential>) {
   const root = mkdtempSync(join(tmpdir(), "build-login-"));
   try {
     const db = new Database(join(root, "host.db"), { create: true });
-    const hour = 3_600_000;
-    const insert = "INSERT INTO credential VALUES (?,1,1,?)";
     db.run("CREATE TABLE credential(integration_id,active,time_created,value)");
-    db.run(insert, [
-      "claude-agent",
-      JSON.stringify({ type: "external", methodID: "claude-login" }),
-    ]);
-    const login = { type: "oauth", access: "fixture-access-1", refresh: "fixture-refresh-1" };
-    db.run(insert, ["openai", JSON.stringify({ ...login, expires: Date.now() + hour })]);
+    for (const { provider, active = 1, value } of credentials) {
+      db.run("INSERT INTO credential VALUES (?,?,1,?)", [provider, active, JSON.stringify(value)]);
+    }
     db.close();
     mkdirSync(join(root, "claude"));
     writeFileSync(
@@ -347,7 +352,7 @@ test("a build gets a sign-in it cannot refresh", () => {
         claudeAiOauth: {
           accessToken: "fixture-access-2",
           refreshToken: "fixture-refresh-2",
-          expiresAt: Date.now() + hour,
+          expiresAt: inAnHour(),
         },
         other: "private",
       }),
@@ -367,14 +372,59 @@ test("a build gets a sign-in it cannot refresh", () => {
     );
     expect(result.stderr.toString()).toBe("");
     const output = result.stdout.toString();
-    expect(output).not.toContain("fixture-refresh");
-    expect(output).not.toContain("private");
-    expect(JSON.parse(output)).toEqual({
-      claude: expect.stringContaining("fixture-access-2"),
-      openai: expect.stringContaining("fixture-access-1"),
-      expired: "The sign-in expires before this build could finish. Refresh it, then retry",
-    });
+    expect(output).not.toMatch(/fixture-refresh|fixture-key|private/);
+    const found: Record<"claude" | "openai" | "expired" | "buildConfig" | "judgeConfig", string> =
+      JSON.parse(output);
+    return found;
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+}
+test("a container gets an active subscription sign-in it cannot refresh", () => {
+  const found = signIns([
+    { provider: "claude-agent", value: claudeLogin },
+    { provider: "openai", value: oauth() },
+  ]);
+  expect(found).toMatchObject({
+    claude: expect.stringContaining("fixture-access-2"),
+    openai: expect.stringContaining("fixture-access-1"),
+    expired: "The sign-in expires before this work could finish. Refresh it, then retry",
+  });
+});
+
+test("an API key or an inactive sign-in never enters a container", () => {
+  const key = { type: "key", key: "fixture-key" };
+  const keys = signIns([
+    { provider: "claude-agent", value: key },
+    { provider: "openai", value: key },
+  ]);
+  for (const provider of ["claude-agent", "openai"]) {
+    expect(keys[provider === "openai" ? "openai" : "claude"]).toBe(
+      `Containers can't use an API key. Connect ${provider} with its subscription sign-in first`,
+    );
+  }
+  const inactive = signIns([
+    { provider: "claude-agent", active: 0, value: claudeLogin },
+    { provider: "openai", active: 0, value: oauth() },
+    // The active record decides, even with a usable sign-in next to it.
+    { provider: "claude-agent", active: 1, value: key },
+  ]);
+  expect(inactive.openai).toBe(
+    "Containers need an active subscription sign-in. Connect openai first",
+  );
+  expect(inactive.claude).toContain("can't use an API key");
+});
+
+test("the web tools stay blocked in the configuration a launch writes", () => {
+  const found = signIns([{ provider: "openai", value: oauth() }]);
+  for (const written of [found.buildConfig, found.judgeConfig]) {
+    expect(JSON.parse(written)).toMatchObject({
+      websearch: false,
+      permissions: [
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "websearch", resource: "*", effect: "deny" },
+        { action: "webfetch", resource: "*", effect: "deny" },
+      ],
+    });
   }
 });

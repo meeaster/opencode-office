@@ -132,7 +132,8 @@ spending more. `match` is right. A `mismatch` never counts, and can also mean th
 provider writes the name differently.
 
 `office-eval check RUN_ID` reruns the current checks on saved builds. An
-interrupted build is rebuilt on resume; an interrupted check is not, so rerun it.
+interrupted build is rebuilt on resume; an interrupted check is not, so rerun it. A run
+can't be resumed after its check files changed. Preview a new run instead.
 
 If a patch mentions the checks (`/checks` or `EVAL_`), its passes don't count until
 someone has read it:
@@ -146,9 +147,10 @@ removes what it left behind and records its build or judge session as interrupte
 unknown cost. The preview shows it, because you may already have paid for it.
 
 Builders and judges get no web search or fetch. The agent can read its own provider
-sign-in inside the container. Only that provider is reachable. Refresh the sign-in
-beforehand if the preview is refused because it would expire. Builds support Claude
-Agent, ChatGPT and OpenCode Go.
+sign-in inside the container, so only an active subscription sign-in may enter. Only that
+provider is reachable. Refresh the sign-in if the preview is refused because it would
+expire. Builds support Claude Agent, ChatGPT and OpenCode Go. A provider connected with an
+API key can't be used in containers for now, and the preview says so.
 
 ## Historical audits
 
@@ -524,7 +526,8 @@ One session is one judge looking at every passing build of one feature and repet
 Sessions run one at a time and need Docker, the build image and room for a copy of the
 repository per build. Each may take 45 minutes; change that with `--timeout`. The time
 limit is the only thing that ends a session early, so an unusual one can cost more than
-its reservation.
+its reservation. If a session fails and its cost isn't fully known, its whole reservation
+counts as spent and no other session starts. Preview again to continue.
 
 The preview's `notRequested` lists ineligible builds, refused sessions, those stopped by
 the budget or a hold, and those that failed before. To repeat a failed one, name it with

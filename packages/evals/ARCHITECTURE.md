@@ -47,6 +47,8 @@ Each invocation has a budget. The dispatcher reserves a guarded estimate before
 starting each request. Provider limits, subscription reserves and machine pressure
 can further restrict dispatch. A quota hold blocks new work for that provider
 across experiments. An in-flight request can exceed its reservation and the budget.
+A failed judge whose cost isn't fully known keeps its whole reservation as spent. If its
+usage was lost altogether, or if it was a judge session in a container, nothing else starts.
 
 Usage includes descendant sessions. [Cost accounting](src/core/costs.ts) separates
 workflow and judging costs. A judge request can yield multiple votes; reports
@@ -103,10 +105,12 @@ gone. It never touches a live run's. A killed runner can't record anything, so e
 and judge session leaves [what to record](src/adapters/attempts.ts) in `runs/<id>/open/`
 before anything is paid for and withdraws it once the real result is saved. The next
 command turns what a killed runner left there into an interrupted attempt with unknown
-cost, and the previews list it.
+cost, and the previews list it. A build that was already saved keeps its result instead and
+is never built again.
 
 **No web.** The real solution may be public. `websearch` and `webfetch` are denied and web
-search is off, which also keeps OpenCode from asking Claude to search. A managed setting
+search is off, which also keeps OpenCode from asking Claude to search. `agentConfig()` in
+[opencode](src/adapters/opencode.ts) is the one place that writes these rules. A managed setting
 denies Claude Code's own web tools, in case the agent starts it. The gateway sees only
 encrypted traffic, so an agent that wrote its own request with its sign-in could still ask
 the provider to search. On a live run, check that no saved session holds a `websearch`
@@ -130,12 +134,16 @@ its session. A review in the `personal` environment has no isolated home to read
 version is unknown. [Versions](src/core/versions.ts) owns what the reports show and which
 reviews count when an alias has moved; question selection applies it, so answers, plans and
 rankings agree. A judge that was a different model, or a mix, never counts: one
-[rule](src/core/builds.ts), `wrongModel()`, covers builds, lens reviews, scores, pair votes
-and rankings. Records from before answers were saved are left as they were.
+[rule](src/core/builds.ts), `wrongModel()`, covers builds, lens reviews, scores, pair votes,
+rankings and ordinary reviews. Records from before answers were saved are left as they were.
 
-**Limits.** The builder can read its own provider sign-in. It receives an
-access token without the refresh token, and a build is refused if that token
-would expire first. Usage, sessions and the answering model come from files
+**Sign-in.** The builder can read its own provider sign-in, so only an active subscription
+sign-in may enter a container. It gets the access token without the refresh token. An API
+key, an inactive sign-in or a token that would expire first is refused in the preview and
+again before a container starts. Providers that only offer API keys therefore can't be used
+for builds or lens reviews for now.
+
+**Limits.** Usage, sessions and the answering model come from files
 the builder could alter; the patch, time, ending and check results do not. A
 check that loads patched code into its own process can be deceived by it.
 Prefer checks that run the product as a separate process.
@@ -250,7 +258,9 @@ review votes, prompts and digests don't pass through it.
   network. [The rules](src/core/lens-proof.ts) use only what the runner sees. The symptom
   is text in the output, or the time the container ran. It has to show on the build, not on
   the start, and not on the build with the blamed file emptied. A reproduction that
-  contains its own symptom is not run. Slow claims must be slow three times out of three.
+  contains its own symptom is not run. A control that times out, can't start or is killed
+  settles nothing. A saved verdict counts only while its saved runs support it. Later reruns
+  use the commit, image and dependencies the build started from. Slow claims must be slow three times out of three.
 - **Records.** `runs/<id>/lens-sessions/` holds one file per attempt, named by its key and
   digest, and `runs/<id>/lens-proofs/` the reruns. The judge's session is an artifact. A
   changed guide, rubric or patch stops a session counting without making it unreadable.

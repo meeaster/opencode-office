@@ -85,7 +85,8 @@ patch does what was asked; an **essential** check must pass. Three outcomes foll
 - **Failed**: the model is responsible, for example a failed essential check, no
   change or running out of time. A failed build is shown as failed and gets no scores.
 - **No result**: nobody can say, for example a check that didn't run, checks that
-  changed since, a provider error or a different model answering. A patch that names the
+  changed since, a provider error, an interruption, a used-up quota or a different model
+  answering. None of these lowers a model's share of passed builds. A patch that names the
   checks also has no result until someone has looked at it and accepted it.
 
 A **lens review** is what one judge says about a finished build. The judge gets the
@@ -100,13 +101,15 @@ Simplicity or Tests, or says it can't tell.
 - A **problem** is something that would matter in real use: who hits it, how likely it is
   and what it costs. A judge reports at most three per build.
 - A problem is **proven** when the runner repeats it on that build and not on the
-  unmodified start. It is **not reproduced** when a rerun doesn't show it, and **not
-  proven** when there is nothing that could settle it.
+  unmodified start or without the blamed file, and all of those runs worked properly. It is
+  **not reproduced** when a rerun doesn't show it, and **not proven** when there is nothing
+  that could settle it.
 - A score lowered for a problem that isn't proven keeps the judge's number and its reason,
   and is marked. It isn't **counted**: no average, disagreement or summary uses it.
 - A review counts only for the judge that gave it. One answered by another model, or by a
   mix, is kept with its reason and cost, and that judge is still missing. The same holds
-  for scores, pair votes and rankings.
+  for scores, pair votes, rankings and ordinary reviews.
+- A judge is its model and agent. Renaming its ID keeps its scores.
 - A **merge pick** is the one build a judge would merge, or none.
 - A GPT and a Claude judge are always asked and see the builds in opposite orders. A
   judge's score for its own family is labelled.

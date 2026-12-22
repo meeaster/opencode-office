@@ -23,6 +23,8 @@ type Request = {
   prompt: string;
   seconds: number;
   observe?: (data: Snapshot) => void;
+  /** Called just before anything is spent. */
+  begin?: () => void;
 };
 // Another judge transport need not know which model answered.
 type Settled = {
@@ -188,7 +190,7 @@ async function open(
     const provider = providerOf(judge.model);
     const [id, variant] = judge.model.slice(provider.length + 1).split("#");
     const model = { providerID: provider, id, variant };
-    async function run({ prompt, seconds, observe }: Request) {
+    async function run({ prompt, seconds, observe, begin }: Request) {
       stop.throwIfAborted();
       const started = Date.now(),
         deadline = AbortSignal.timeout(seconds * 1000);
@@ -320,6 +322,7 @@ async function open(
         throw Error("Judge packet changed during credential setup");
       }
       try {
+        begin?.();
         await (await api(path + "/prompt", { text: prompt, delivery: "steer" }, signal)).text();
         status = await ended.promise;
       } catch {

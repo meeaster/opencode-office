@@ -15,7 +15,7 @@ import {
 } from "../core/builds.ts";
 import type { BuildChecks, BuildRecord, CheckResult } from "../core/builds.ts";
 import { caseRevision, sha256 } from "../core/identity.ts";
-import { judgeProof, proofSides, runSeconds, showed } from "../core/lens-proof.ts";
+import { judgeProof, proofSides, runSeconds, savedOutput, showed } from "../core/lens-proof.ts";
 import type { ProofRun, ReproductionFile } from "../core/lens-proof.ts";
 import { plainPath } from "../core/lens-reply.ts";
 import type { Shows } from "../core/lens-reply.ts";
@@ -39,12 +39,13 @@ import {
 } from "./container.ts";
 import type { Agent, Builder, Checkout, Prepared, Route } from "./container.ts";
 import { evalTemp, temporaryRoot } from "./lifecycle.ts";
-import { capture, invoke, resolveLaunch } from "./opencode.ts";
+import { capture, containerSignIn, invoke, resolveLaunch } from "./opencode.ts";
 import type { Launch, Remote } from "./opencode.ts";
 import { within } from "./paths.ts";
 import { execute } from "./process.ts";
 import { evidence, leaks, safeJson } from "./redaction.ts";
 import type { Store } from "./store.ts";
+import { checksDigest } from "./workspace.ts";
 
 export type BuildCase = Case & { build: BuildSpec };
 export function isBuild(c: Case): c is BuildCase {
@@ -75,6 +76,15 @@ export function providerRoute(provider: string): Route {
     env: `EVALS_GATEWAY_HOSTS=${host}`,
     egress: true,
   };
+}
+// Leave time for a slow start and the last request.
+const signInMs = (seconds: number) => (seconds + 300) * 1000;
+/** Refuse work whose sign-in can't enter a container, before anything starts or is spent. */
+export function requireSignIn(model: string, seconds: number) {
+  const provider = providerOf(model);
+  if (provider !== simulated) {
+    containerSignIn(provider, signInMs(seconds));
+  }
 }
 // The real solution may be public, so no web tools. The later rules win.
 const permissions = [
@@ -281,8 +291,7 @@ function remote(
 ): Remote {
   return {
     cwd,
-    // Leave time for a slow start and the last request.
-    shortLivedMs: (seconds + 300) * 1000,
+    shortLivedMs: providerOf(model) === simulated ? undefined : signInMs(seconds),
     async enter(home, env) {
       if (providerOf(model) === "claude-agent") {
         const host = await execute(launch.command, ["--version"], home, process.env, 30);
@@ -346,6 +355,45 @@ export function killedBuild(
   return { trial: { createdAt, outcome }, build };
 }
 
+/** The trial of a build that finished just before its runner was killed. */
+export function finishedTrial(build: BuildRecord): TrialOutcome {
+  const { end, wallMs, outputPath, patch } = build;
+  const metrics = build.metrics ?? undefined;
+  switch (end.status) {
+    case "finished":
+      if (!outputPath || !metrics) {
+        throw Error("Incomplete build record");
+      }
+      return {
+        status: "completed",
+        sessionId: "unknown",
+        wallMs,
+        outputPath,
+        metrics,
+        ...(patch.status === "saved" ? { diffPath: patch.path } : {}),
+      };
+    case "timed_out":
+      return { status: end.status, wallMs, metrics, partialOutputPath: outputPath ?? undefined };
+    case "quota_exhausted":
+      return {
+        status: end.status,
+        provider: providerOf(build.model.requested),
+        model: build.model.requested,
+        message: "Provider quota exhausted",
+        wallMs,
+        metrics,
+      };
+    case "failed":
+    case "interrupted":
+      return {
+        status: "failed",
+        exitCode: null,
+        reason: end.status === "interrupted" ? end.status : (end.reason ?? "runner_error"),
+        wallMs,
+        metrics,
+      };
+  }
+}
 /** Owns the per-case images for one invocation. */ export function buildRunner(
   office: string,
   signal?: AbortSignal,
@@ -379,6 +427,7 @@ export function killedBuild(
       onRate: (model: string) => void,
       observe?: Parameters<typeof invoke>[6],
     ): Promise<{ outcome: TrialOutcome; build: BuildRecord }> {
+      requireSignIn(variant.model, c.build.limits.timeoutSeconds);
       const source = await prepared(definitionDir, c);
       signal?.throwIfAborted();
       const createdAt = Date.now();
@@ -426,7 +475,10 @@ export function killedBuild(
             },
           ),
         );
-        changed = await builder.patch();
+        // The build is paid for by now, so a lost patch must not lose its cost as well.
+        changed = await builder
+          .patch()
+          .catch(() => ({ status: "unavailable" as const, reason: "capture_failed" as const }));
       } finally {
         cleanup = await builder.dispose();
       }
@@ -488,10 +540,13 @@ export function killedBuild(
         /** Reproduction folders to collect, one per possible problem. */
         problems: ReadonlyArray<string>;
       },
+      /** Called just before anything is spent. */
+      begin: () => void,
       onQuota: (model: string) => void,
       onRate: (model: string) => void,
       observe?: Parameters<typeof invoke>[6],
     ) {
+      requireSignIn(judge.model, session.seconds);
       const source = await prepared(definitionDir, c);
       signal?.throwIfAborted();
       const route = providerRoute(providerOf(judge.model));
@@ -504,6 +559,21 @@ export function killedBuild(
           reply: null,
         };
         const reproductions: Record<string, Array<ReproductionFile> | null> = {};
+        const inside = remote(
+          agent,
+          source,
+          launch,
+          judge.model,
+          session.seconds,
+          reviewDir,
+          async (home) => {
+            Object.assign(kept, await collect(agent, home, judge.model));
+            kept.reply = (await agent.text(`cat ${reviewDir}/reply.json`, 1_048_576)) || null;
+            for (const problem of session.problems) {
+              reproductions[problem] = await reproductionFiles(agent, problem);
+            }
+          },
+        );
         let result: Awaited<ReturnType<typeof invoke>>;
         try {
           result = await invoke(
@@ -517,13 +587,14 @@ export function killedBuild(
             onRate,
             signal,
             launch,
-            remote(agent, source, launch, judge.model, session.seconds, reviewDir, async (home) => {
-              Object.assign(kept, await collect(agent, home, judge.model));
-              kept.reply = (await agent.text(`cat ${reviewDir}/reply.json`, 1_048_576)) || null;
-              for (const problem of session.problems) {
-                reproductions[problem] = await reproductionFiles(agent, problem);
-              }
-            }),
+            {
+              ...inside,
+              async enter(home, env) {
+                const command = await inside.enter(home, env);
+                begin();
+                return command;
+              },
+            },
           );
         } finally {
           await agent.dispose();
@@ -610,7 +681,7 @@ export function killedBuild(
                 (_, chunk) => (size += chunk.length) > 16 * 1_048_576,
               );
               signal?.throwIfAborted();
-              const output = `${run.stdout}\n${run.stderr}`.trim();
+              const output = evidence(`${run.stdout}\n${run.stderr}`.trim());
               const wallMs = (run.timedOut ? null : await box.ranMs()) ?? run.wallMs;
               const seen = { timedOut: run.timedOut, wallMs, output };
               runs.push({
@@ -618,7 +689,7 @@ export function killedBuild(
                 showed: showed(shows, seen),
                 exitCode: run.exitCode,
                 ...seen,
-                output: evidence(output).slice(-4096),
+                output: savedOutput(shows, output),
               });
             } finally {
               await box.stop();
@@ -645,6 +716,12 @@ export function killedBuild(
       const none = (reason: NonNullable<CheckResult["reason"]>) =>
         build.checks.map((d) => notRun(d, reason));
       const dir = join(definitionDir, "checks", c.id);
+      if (
+        build.checksSha256 !== undefined &&
+        checksDigest(definitionDir, c) !== build.checksSha256
+      ) {
+        throw Error(`The checks of ${c.id} changed since they were pinned`);
+      }
       const mentions = patch
         ? checkMentions(Buffer.from(patch).toString("utf8")).map((m) => ({
             ...m,

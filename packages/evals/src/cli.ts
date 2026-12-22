@@ -52,7 +52,7 @@ import { forecast, wallTime } from "./core/timing.ts";
 import type { TimedItem } from "./core/timing.ts";
 import { loadAuditRuns, startJob, listRuns, loadRuns, store } from "./adapters/store.ts";
 import type { JobWriter, Store } from "./adapters/store.ts";
-import { pinCase, sealCase, workspace } from "./adapters/workspace.ts";
+import { checksDigest, pinCase, sealCase, workspace } from "./adapters/workspace.ts";
 import type { Launch } from "./adapters/opencode.ts";
 import type { Variant } from "./core/types.ts";
 import { capture, invoke, resolveLaunch, validateEnvironment } from "./adapters/opencode.ts";
@@ -77,6 +77,7 @@ import {
   buildRunner,
   isBuild,
   judgeLaunch,
+  requireSignIn,
   validateBuild,
 } from "./adapters/builds.ts";
 import type { BuildCase, BuildRunner } from "./adapters/builds.ts";
@@ -227,7 +228,7 @@ async function afterKill() {
     diagnostic(`${left} containers, networks or images of a killed run couldn't be removed.\n`);
   }
   for (const attempt of recordKilled(root)) {
-    diagnostic(`Killed earlier, recorded as interrupted, cost unknown: ${attempt}\n`);
+    diagnostic(attempt + "\n");
   }
 }
 async function run(
@@ -557,6 +558,20 @@ async function execute(
       inContainer.get(model) ?? resolveLaunch(office, model),
     ]),
   );
+  for (const { spec, pending } of batches) {
+    for (const { caseId, variantId } of spec.cells) {
+      const c = spec.cases.find((v) => v.id === caseId);
+      const variant = spec.variants.find((v) => v.id === variantId);
+      if (c && variant && isBuild(c)) {
+        requireSignIn(variant.model, c.build.limits.timeoutSeconds);
+      }
+    }
+    for (const r of pending ?? []) {
+      if ("lens" in r) {
+        requireSignIn(r.plan.judge.model, spec.timeout);
+      }
+    }
+  }
   const planId = checkPlan(
     {
       command: action.kind,
@@ -919,13 +934,11 @@ async function checkBuilds(
       throw Error("Use --reproductions on its own");
     }
     const results = [];
-    const current = tasks(store(root, target).spec().eval);
     for (const s of lensSessions(root, target)) {
-      const c = counts(s) ? current.find((c) => c.id === s.caseId) : undefined;
-      if (counts(s) && c && !lifetime?.signal.aborted) {
+      if (counts(s) && (!only || s.caseId === only) && !lifetime?.signal.aborted) {
         results.push({
           session: s.session,
-          proofs: await proveSession(runner, root, s, c, diagnostic),
+          proofs: await proveSession(runner, root, s, diagnostic),
         });
       }
     }
@@ -1800,6 +1813,18 @@ async function main() {
     throw Error("Expected --variants");
   }
   const cells = work.matrix(spec, saved?.trials());
+  if (saved) {
+    for (const c of spec.cases.filter(isBuild)) {
+      if (
+        cells.some((v) => v.caseId === c.id) &&
+        checksDigest(evalDir(spec.eval), c) !== c.build.checksSha256
+      ) {
+        throw new PlanMismatch(
+          `The checks of ${c.id} changed since this run was approved. Preview a new run instead of resuming this one.`,
+        );
+      }
+    }
+  }
   // Someone may have paid for these already, so say so before asking for them again.
   const interrupted = history.flatMap((r) =>
     (r.builds ?? []).flatMap(({ build }) => {

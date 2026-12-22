@@ -19,7 +19,7 @@ import { lensRevision, lenses } from "./lenses.ts";
 import type { Lens } from "./lenses.ts";
 import { maxProblems, parseReply } from "./lens-reply.ts";
 import type { Asked, Cite } from "./lens-reply.ts";
-import { proofReasons, proofSides } from "./lens-proof.ts";
+import { proofHolds, proofReasons, proofSides } from "./lens-proof.ts";
 import type { ProofReason, ProofRun, ReproductionFile } from "./lens-proof.ts";
 import type { Case, Cell, Id, Judge } from "./types.ts";
 import { judgeKey } from "./votes.ts";
@@ -417,6 +417,20 @@ export function parseProofs(value: unknown): ProofRecord {
       }),
     ),
   };
+}
+/** The verdicts that their own runs support. Any other problem shows as not rerun. */
+export function supportedProofs(session: CompletedSession, proofs: ProofRecord["proofs"]) {
+  const shows = new Map(
+    session.result.builds.flatMap((b) =>
+      b.problems.flatMap((p) => (p.reproduction ? [[p.id, p.reproduction.shows] as const] : [])),
+    ),
+  );
+  return Object.fromEntries(
+    Object.entries(proofs).filter(([problem, proof]) => {
+      const expected = shows.get(problem);
+      return expected && proofHolds(expected, proof);
+    }),
+  );
 }
 const isReason = (value: string): value is ProofReason => Object.hasOwn(proofReasons, value);
 

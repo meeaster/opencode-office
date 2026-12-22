@@ -18,6 +18,7 @@ import { questionDetails } from "../src/adapters/questions.ts";
 import { listRuns, store } from "../src/adapters/store.ts";
 import { buildLaunch } from "../src/adapters/builds.ts";
 import { prepare } from "../src/adapters/container.ts";
+import { agentConfig } from "../src/adapters/opencode.ts";
 import { claudeModelsKey } from "../src/adapters/pricing.ts";
 import { eligibility } from "../src/core/builds.ts";
 import { parseCase, parseVariant } from "../src/core/parse.ts";
@@ -446,7 +447,14 @@ test(
         status: "failed",
         lastFailure: "The judge ran out of time",
       });
-      const probe = limited.builds.entries[0].reviews[0].scores[0];
+      // Nobody knows what the cut-off session cost, so the next one waits for a new preview.
+      expect(limited.stderr).toContain("cost isn't fully known");
+      expect(limited.builds.sessions.find((s) => s.judge === "claude-probe")).toMatchObject({
+        status: "waiting",
+      });
+      const next = await review("--timeout", "25");
+      expect(next.code, next.stderr).toBe(0);
+      const probe = next.builds.entries[0].reviews[0].scores[0];
       expect(probe.cites[0].verified).toBe(true);
       expect(JSON.parse(probe.reason)).toEqual({
         work: ["A", "B", "start"],
@@ -572,7 +580,8 @@ test(
             projectConfig: "inherit",
           },
         });
-        const { settings } = buildLaunch(root, variant);
+        // What a launch really writes, which once dropped the restrictions.
+        const settings: unknown = JSON.parse(agentConfig(buildLaunch(root, variant), []));
         const { opencode, direct } = await offered(prepared.image, model, settings);
         expect(opencode, opencode.log).toMatchObject({
           mentions: false,

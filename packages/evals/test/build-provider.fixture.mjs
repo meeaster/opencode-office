@@ -208,6 +208,10 @@ serve({
     if (new URL(request.url).pathname !== "/v1/chat/completions" || !body.stream || !script) {
       return new Response("Unexpected request", { status: 400 });
     }
+    // Whatever a real launch writes, no scenario may be offered the web.
+    if (/web[ _-]?(search|fetch)/i.test(JSON.stringify(body.tools ?? ""))) {
+      return new Response("The web tools were offered", { status: 400 });
+    }
     const child = body.messages.some(
       (m) => m.role === "user" && JSON.stringify(m.content).includes("Confirm the flag exists."),
     );

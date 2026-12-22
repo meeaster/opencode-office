@@ -98,14 +98,14 @@ export function validateEnvironment(office: string, e: Environment) {
 }
 
 // OpenCode imports auth.json on first database creation. Never copy the host's history or whole auth file.
-function providerAuth(provider: string) {
+function providerAuth(provider: string, activeOnly = false) {
   if (existsSync(hostDb)) {
     const db = new Database(hostDb, { readonly: true });
     try {
       if (db.query("SELECT 1 FROM sqlite_master WHERE name='credential'").get()) {
         const row = db
           .query<{ value: string }, [string]>(
-            "SELECT value FROM credential WHERE integration_id=? ORDER BY active DESC,time_created DESC LIMIT 1",
+            `SELECT value FROM credential WHERE integration_id=? ${activeOnly ? "AND active=1" : ""} ORDER BY active DESC,time_created DESC LIMIT 1`,
           )
           .get(provider);
         if (row) {
@@ -141,11 +141,60 @@ function providerAuth(provider: string) {
     }
   }
 }
-// A build container gets a sign-in that works for one trial. Without the refresh
-// token it cannot rotate the login the owner is using.
+// OpenCode Go and Zen share the console integration and device login.
+const integrationOf = (provider: string) => (provider === "opencode-go" ? "opencode" : provider);
+function claudeCredentials() {
+  const source = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  const credentials = readFileSync(join(source, ".credentials.json"), "utf8");
+  try {
+    protectCredentials(JSON.parse(credentials));
+  } catch {
+    protect(credentials.trim());
+  }
+  return credentials;
+}
+/**
+ * The only sign-in an agent in a container may get, because it can read it: active, from a
+ * subscription, and usable for this work alone. Without the refresh token it can't rotate the
+ * login the owner is using. Throws when there is none.
+ */
+export function containerSignIn(provider: string, neededMs: number) {
+  let auth: ReturnType<typeof providerAuth>;
+  try {
+    auth = providerAuth(integrationOf(provider), true);
+  } catch {
+    throw Error(`Could not provision credentials for ${provider}`);
+  }
+  if (auth?.type === "api") {
+    throw Error(
+      `Containers can't use an API key. Connect ${provider} with its subscription sign-in first`,
+    );
+  }
+  if (!auth || (provider === "claude-agent" && auth.type !== "external")) {
+    throw Error(`Containers need an active subscription sign-in. Connect ${provider} first`);
+  }
+  if (auth.type === "oauth") {
+    return { auth: shortLived({ ...auth, refresh: "" }, auth.expires, neededMs) };
+  }
+  if (provider !== "claude-agent" || auth.methodID !== "claude-login") {
+    throw Error(`Unsupported external login for ${provider}`);
+  }
+  const credentials = claudeCredentials();
+  let claude: Record<string, Json>;
+  try {
+    claude = object(object(JSON.parse(credentials)).claudeAiOauth);
+  } catch {
+    throw Error("Could not read the Claude subscription login");
+  }
+  const { refreshToken: _, ...login } = claude;
+  return {
+    auth,
+    claude: JSON.stringify({ claudeAiOauth: shortLived(login, login.expiresAt, neededMs) }),
+  };
+}
 function shortLived(value: Record<string, Json>, expires: Json | undefined, neededMs: number) {
   if (typeof expires !== "number" || expires < Date.now() + neededMs) {
-    throw Error("The sign-in expires before this build could finish. Refresh it, then retry");
+    throw Error("The sign-in expires before this work could finish. Refresh it, then retry");
   }
   return value;
 }
@@ -317,6 +366,16 @@ export function resolveLaunch(office: string, modelRef: string, environment?: En
 }
 export type Launch = ReturnType<typeof resolveLaunch>;
 
+/** The configuration an agent runs with. A builder or lens judge brings its own permissions. */
+export function agentConfig(launch: Launch, instructions: Array<string>, restricted?: boolean) {
+  return JSON.stringify({
+    instructions,
+    mcp: { servers: launch.inputs.servers },
+    ...launch.settings,
+    ...(restricted ? { permissions: [{ action: "*", resource: "*", effect: "deny" }] } : {}),
+  });
+}
+
 async function isolated(
   home: string,
   launch: Launch,
@@ -352,26 +411,15 @@ async function isolated(
     writeFileSync(file, body);
     return file;
   });
-  writeFileSync(
-    join(dir, "opencode.json"),
-    JSON.stringify({
-      instructions: files,
-      mcp: { servers },
-      ...launch.settings,
-      permissions: e.judge ? [{ action: "*", resource: "*", effect: "deny" }] : undefined,
-    }),
-    { mode: 0o600 },
-  );
-  // OpenCode Go and Zen share the console integration and device login.
-  const integration = provider === "opencode-go" ? "opencode" : provider;
-  let auth;
+  writeFileSync(join(dir, "opencode.json"), agentConfig(launch, files, e.judge), { mode: 0o600 });
+  const integration = integrationOf(provider);
+  const contained =
+    shortLivedMs === undefined ? undefined : containerSignIn(provider, shortLivedMs);
+  let auth: Record<string, Json> | undefined;
   try {
-    auth = providerAuth(integration);
+    auth = contained ? contained.auth : providerAuth(integration);
   } catch {
     throw Error(`Could not provision credentials for ${provider}`);
-  }
-  if (shortLivedMs !== undefined && auth?.type === "oauth") {
-    auth = shortLived({ ...auth, refresh: "" }, auth.expires, shortLivedMs);
   }
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
@@ -396,21 +444,9 @@ async function isolated(
     if (integration !== "claude-agent" || auth.methodID !== "claude-login") {
       throw Error(`Unsupported external login for ${provider}`);
     }
-    const source = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
     const target = join(home, ".claude");
     mkdirSync(target, { mode: 0o700 });
-    let credentials = readFileSync(join(source, ".credentials.json"), "utf8");
-    try {
-      protectCredentials(JSON.parse(credentials));
-    } catch {
-      protect(credentials.trim());
-    }
-    if (shortLivedMs !== undefined) {
-      const { refreshToken, ...login } = object(object(JSON.parse(credentials)).claudeAiOauth);
-      credentials = JSON.stringify({
-        claudeAiOauth: shortLived(login, login.expiresAt, shortLivedMs),
-      });
-    }
+    const credentials = contained?.claude ?? claudeCredentials();
     writeFileSync(join(target, ".credentials.json"), credentials, { mode: 0o600, flag: "wx" });
     // External subscription methods require the standalone login flow.
     const login = await execute(
@@ -555,7 +591,8 @@ export function judgeEnvironment(
 /** Run the agent somewhere other than this host, from a home prepared here. */
 export type Remote = {
   cwd: string;
-  shortLivedMs: number;
+  /** How long the sign-in has to last. Undefined when the provider needs none. */
+  shortLivedMs?: number;
   enter(home: string, env: NodeJS.ProcessEnv): Promise<(args: Array<string>) => Array<string>>;
   /** End the agent, then copy its session database back into the home. */
   leave(home: string): Promise<void>;

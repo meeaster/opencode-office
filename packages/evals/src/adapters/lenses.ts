@@ -10,6 +10,8 @@ import {
   pendingSessions,
   reviewsOf,
   roundProblem,
+  startOf,
+  whyNoScore,
 } from "../core/build-results.ts";
 import type { BuildEntry, BuildSnapshot, LensTarget } from "../core/build-results.ts";
 import type { spendingLimit } from "../core/budget.ts";
@@ -31,6 +33,7 @@ import {
   lensPrompt,
   parseLensSession,
   parseProofs,
+  supportedProofs,
 } from "../core/lens-sessions.ts";
 import type {
   CompletedSession,
@@ -80,7 +83,10 @@ export function lensSessions(root: string, run: Id): Array<SavedSession> {
       const session = parseLensSession(JSON.parse(data));
       if (file === `${lensKey(session)}-${sha256(data)}.json`) {
         const own = proofs.filter((p) => p.session === session.session).map((p) => p.proofs);
-        return { ...session, proofs: Object.assign({}, ...own) };
+        const saved: ProofRecord["proofs"] = Object.assign({}, ...own);
+        return session.status === "completed"
+          ? { ...session, proofs: supportedProofs(session, saved) }
+          : session;
       }
     } catch {
       // Report it as unreadable. It must not hide the other sessions.
@@ -441,7 +447,8 @@ export async function judgeBuilds(
   const settled = openAttempt(root, keeper(plan), {
     session: sessionRecord(request, killedSession()),
   });
-  let review: Awaited<ReturnType<BuildRunner["review"]>>;
+  let review: Awaited<ReturnType<BuildRunner["review"]>>,
+    began = false;
   try {
     checker ??= replyChecker();
     review = await runner.review(
@@ -461,6 +468,7 @@ export async function judgeBuilds(
           Array.from({ length: 9 }, (_, i) => `${label}${i + 1}`),
         ),
       },
+      () => (began = true),
       limits.block,
       signals.rate,
       finish?.observe,
@@ -474,6 +482,9 @@ export async function judgeBuilds(
     saveSession(root, request, { status, wallMs: Date.now() - started, metrics });
     settled();
     finish?.("failed", metrics);
+    if (began) {
+      limit.stopUncertain(metrics, request.reservedUsd);
+    }
     return signals.cancelled() ? undefined : false;
   }
   const { result, answered, network } = review;
@@ -504,18 +515,19 @@ export async function judgeBuilds(
       signals.warn(`Judge session not counted. ${failureText(session)}\n`);
       return false;
     }
-    await proveSession(runner, root, session, c, signals.warn);
+    await proveSession(runner, root, session, signals.warn);
     return true;
   }
   if (session.status === "quota_exhausted") {
     finish?.("quota_stopped", metrics);
-    limit.record(metrics);
+    limit.recordFailure(metrics, request.reservedUsd);
     return;
   }
   finish?.("failed", metrics, session.sessionId);
-  if (session.sessionId) {
-    limit.recordFailure(metrics, request.reservedUsd);
+  if (metrics.partial) {
+    limit.stopUncertain(metrics, request.reservedUsd);
   }
+  limit.record(metrics);
   return signals.cancelled() ? undefined : false;
 }
 /** Someone looked at the lines that name the checks and found them harmless. */
@@ -586,24 +598,39 @@ async function readEnding(
   }
 }
 
+/** The build as it started, even if its case has changed since. */
+function original(root: string, session: CompletedSession, label: string) {
+  const [run, key] = session.unblind[label].split("/");
+  const storage = store(root, id(run));
+  const inputs = storage.builds().find((b) => b.build.trialKey === key)?.build.inputs;
+  const c = storage.spec().cases.find((v) => v.id === session.caseId);
+  if (
+    !c ||
+    !isBuildCase(c) ||
+    startOf(inputs) !== session.start ||
+    c.workspace[0].ref !== inputs?.commit ||
+    c.build.image !== inputs.image ||
+    (c.build.dependencies?.sha256 ?? null) !== inputs.dependenciesSha256
+  ) {
+    throw new InputError("The saved build started from something else than the judge saw");
+  }
+  return c;
+}
 /** Rerun a session's reproductions. Problems that can't be rerun now stay open for another try. */
 export async function proveSession(
   runner: Pick<BuildRunner, "reproduce">,
   root: string,
   session: CompletedSession,
-  c: Case,
   warn: (text: string) => void,
 ) {
-  if (!isBuildCase(c)) {
-    throw Error("Expected a build case");
-  }
   const run = keeper(session);
   const definition = join(root, "definitions", store(root, run).spec().eval);
   const proofs: Record<string, Proof> = {};
   let open = false;
   for (const { label, problems } of session.result.builds) {
     const claims = problems.flatMap((p) => {
-      if (!p.reproduction || session.proofs?.[p.id]) {
+      const saved = session.proofs?.[p.id];
+      if (!p.reproduction || (saved && saved.reason !== "rerun_failed")) {
         return [];
       }
       open = true;
@@ -620,6 +647,7 @@ export async function proveSession(
       continue;
     }
     try {
+      const c = original(root, session, label);
       const patch = savedPatch(root, session.unblind[label], session.patches[label]);
       for (const [problem, proof] of await runner.reproduce(definition, c, patch, claims)) {
         proofs[problem] = proof;
@@ -685,7 +713,8 @@ export function buildDetail(
   const { checks: _, ...view } = entryView(entry);
   // Another run can keep the session that covers this build.
   const sessions = listRuns(root).flatMap((r) => lensSessions(root, r));
-  const reviews = entry.outcome === "passed" ? reviewsOf(sessions, entry) : [];
+  const readable = sessions.filter((s) => s.status !== "corrupt");
+  const reviews = entry.outcome === "passed" ? reviewsOf(sessions, entry, current) : [];
   const asked = new Set(current.map(judgeKey));
   const others = judgeSeats(
     sessions
@@ -725,10 +754,11 @@ export function buildDetail(
       anchors,
     })),
     judges: [...current, ...others].map((j) => ({
-      ...namedJudge(
-        j,
-        sessions.filter((s) => s.status !== "corrupt"),
-      ),
+      ...namedJudge(j, readable),
+      noScore:
+        entry.outcome === "passed" && asked.has(judgeKey(j))
+          ? whyNoScore(readable, entry, j)
+          : null,
       // Without a question about these builds, nobody has replaced anyone.
       current: !current.length || asked.has(judgeKey(j)),
     })),

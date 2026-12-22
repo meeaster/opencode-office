@@ -53,7 +53,6 @@ export function isBuildQuestion(q: Question, cases: ReadonlyArray<Case>) {
 // A model answers for its code and for running out of time. Provider trouble,
 // missing or stale checks and a substituted model say nothing about it.
 const modelFailures: ReadonlySet<Reason> = new Set([
-  "build_timed_out",
   "no_change",
   "patch_invalid",
   "essential_failed",
@@ -62,13 +61,22 @@ const excused: ReadonlySet<Reason> = new Set([
   "wrong_model",
   "mixed_models",
   "changed_request",
-  "stale_checks",
+  "build_failed",
+  "build_interrupted",
+  "quota_exhausted",
 ]);
 export function buildOutcome(reasons: ReadonlyArray<Reason>): Outcome {
   if (!reasons.length) {
     return "passed";
   }
-  return reasons.some((r) => modelFailures.has(r)) && !reasons.some((r) => excused.has(r))
+  if (reasons.some((r) => excused.has(r))) {
+    return "unresolved";
+  }
+  // Running out of time needs no check to prove it.
+  if (reasons.includes("build_timed_out")) {
+    return "failed";
+  }
+  return !reasons.includes("stale_checks") && reasons.some((r) => modelFailures.has(r))
     ? "failed"
     : "unresolved";
 }
@@ -109,6 +117,15 @@ export type BuildEntry = {
   start: string;
   models: Array<string>;
 };
+export const startOf = (inputs?: SavedBuild["build"]["inputs"]) =>
+  digest([
+    inputs?.commit,
+    inputs?.tree,
+    inputs?.image,
+    inputs?.dependenciesSha256,
+    inputs?.opencode,
+    inputs?.promptSha256,
+  ]);
 /** One trial of a build case, judged against the current case and its current checks. */
 export function buildEntry(
   run: BuildSnapshot,
@@ -155,14 +172,7 @@ export function buildEntry(
     outcome: buildOutcome(reasons),
     patchSha256: patch?.status === "saved" ? patch.sha256 : "",
     patchPath: patch?.status === "saved" ? patch.path : "",
-    start: digest([
-      record?.build.inputs.commit,
-      record?.build.inputs.tree,
-      record?.build.inputs.image,
-      record?.build.inputs.dependenciesSha256,
-      record?.build.inputs.opencode,
-      record?.build.inputs.promptSha256,
-    ]),
+    start: startOf(record?.build.inputs),
     models: [
       variant.model,
       ...[...(identity?.answered ?? []), ...(identity?.auxiliary ?? [])].map((a) => a.model),
@@ -341,6 +351,7 @@ function buildReview(
   label: string,
   entry: BuildEntry,
   counted: ReadonlySet<string>,
+  judges: ReadonlyArray<Judge>,
 ) {
   const said = s.result.builds.find((b) => b.label === label);
   if (!said) {
@@ -364,7 +375,8 @@ function buildReview(
   return {
     session: s.session,
     label,
-    judge: judgeView(s.judge, s),
+    // A judge is its model and agent. A new ID only renames it.
+    judge: judgeView(judges.find((j) => judgeKey(j) === judgeKey(s.judge)) ?? s.judge, s),
     modelUnknown: modelUnknown(s),
     sameFamily: relatives(s.judge, entry),
     wouldMerge: s.result.merge.build === label,
@@ -392,6 +404,7 @@ type BuildReview = NonNullable<ReturnType<typeof buildReview>>;
 export function reviewsOf(
   sessions: ReadonlyArray<SavedSession>,
   entry: BuildEntry,
+  judges: ReadonlyArray<Judge>,
   lenses: ReadonlyArray<Lens> = currentLenses,
 ): Array<BuildReview> {
   return [...Map.groupBy(sessions.filter(counts), (s) => judgeKey(s.judge)).values()].flatMap(
@@ -403,12 +416,28 @@ export function reviewsOf(
         asked.forEach((l) => open.delete(l));
         const review =
           label && asked.length
-            ? buildReview(s, label, entry, new Set(asked.map((l) => l.id)))
+            ? buildReview(s, label, entry, new Set(asked.map((l) => l.id)), judges)
             : null;
         return review ? [review] : [];
       });
     },
   );
+}
+/** Why this judge has no score on some lens of a build that can be reviewed, or null. */
+export function whyNoScore(
+  sessions: ReadonlyArray<LensSession>,
+  entry: BuildEntry,
+  judge: Judge,
+  lenses: ReadonlyArray<Lens> = currentLenses,
+) {
+  const own = newest(
+    sessions.filter((s) => judgeKey(s.judge) === judgeKey(judge) && speaksFor(s, entry)),
+  );
+  if (lenses.every((l) => own.some((s) => counts(s) && asksLens(s, l)))) {
+    return null;
+  }
+  const last = own.at(0);
+  return !last || counts(last) ? "waiting" : (wrongModel(last.answered) ?? last.status);
 }
 /** Named by the version that last answered for this judge. */
 export const namedJudge = (judge: Judge, sessions: ReadonlyArray<LensSession>) =>
@@ -489,7 +518,7 @@ export function buildResults(
       reviewed.has(e)
         ? seats
             .filter((s) => s.round.builds.includes(e))
-            .flatMap((s) => reviewsOf(s.usable, e, found.lenses))
+            .flatMap((s) => reviewsOf(s.usable, e, judges, found.lenses))
         : [],
     ]),
   );
