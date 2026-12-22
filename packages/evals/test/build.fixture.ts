@@ -21,6 +21,23 @@ const run = (...args: string[]) =>
 test("shouts", () => expect(run("Ann", "--shout")).toBe("HELLO, ANN\\n"));
 test("stays quiet", () => expect(run("Ann")).toBe("Hello, Ann\\n"));
 `;
+/**
+ * Docker as it behaves on a bad day. FAULT names one failure and the calls it hits, counted from 1:
+ * `never-starts 2,3`, `loses-connection 1`, `cannot-stop` or `cannot-copy-sessions`.
+ */
+const faulty = (docker: string, count: string) => `#!/bin/sh
+hit() {
+  n=$(( $(cat '${count}' 2>/dev/null || echo 0) + 1 )); echo $n > '${count}'
+  case ",\${FAULT#* }," in *",$n,"*) return 0 ;; *) return 1 ;; esac
+}
+case "$FAULT|$1 $2" in
+  "never-starts "*"|start --attach") if hit; then echo "Error response from daemon: TypeError" >&2; exit 1; fi ;;
+  "loses-connection "*"|start --attach") if hit; then '${docker}' "$@"; exit 1; fi ;;
+  "cannot-stop|restart "*) echo "Error response from daemon: injected" >&2; exit 1 ;;
+  "cannot-copy-sessions|cp "*opencode.db*) exit 1 ;;
+esac
+exec '${docker}' "$@"
+`;
 const report = `--reporter=junit --reporter-outfile="$EVAL_REPORT"`;
 
 export function buildOffice(root: string, image: string) {
@@ -107,6 +124,17 @@ export function buildOffice(root: string, image: string) {
     OFFICE_DIR: root,
     OFFICE_EVALS_SIMULATED_PROVIDER: join(import.meta.dir, "build-provider.fixture.mjs"),
   };
+  /** The environment of a command that meets this fault, with its calls counted afresh. */
+  const failing = (fault?: string) => {
+    if (!fault) {
+      return env;
+    }
+    const bin = mkdtempSync(join(root, "bin-"));
+    writeFileSync(join(bin, "docker"), faulty(Bun.which("docker") ?? "", join(bin, "count")), {
+      mode: 0o755,
+    });
+    return { ...env, PATH: `${bin}:${env.PATH}`, FAULT: fault };
+  };
   const command = (...args: Array<string>) => [
     "bun",
     "--no-install",
@@ -120,8 +148,18 @@ export function buildOffice(root: string, image: string) {
     ref,
     write,
     experiment,
-    async cli(...args: Array<string>) {
-      const child = Bun.spawn(command(...args), { cwd: root, env, stdout: "pipe", stderr: "pipe" });
+    env,
+    cli(...args: Array<string>) {
+      return this.cliWith({}, ...args);
+    },
+    async cliWith(change: { fault?: string; path?: string }, ...args: Array<string>) {
+      const own = failing(change.fault);
+      const child = Bun.spawn(command(...args), {
+        cwd: root,
+        env: change.path ? { ...own, PATH: `${change.path}:${own.PATH}` } : own,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
       const [stdout, stderr, code] = await Promise.all([
         new Response(child.stdout).text(),
         new Response(child.stderr).text(),
@@ -156,8 +194,8 @@ export function buildOffice(root: string, image: string) {
     },
     spawn: (...args: Array<string>) =>
       Bun.spawn(command(...args), { cwd: root, env, stdout: "ignore", stderr: "ignore" }),
-    /** Scripted builds in one run. The model name selects what the scripted provider does. */
-    start(scenarios: string, caseId = "greeting") {
+    /** Setups whose model name selects what the scripted provider does. */
+    setups(scenarios: string) {
       for (const scenario of scenarios.split(",")) {
         write(
           `evals/variants/${scenario}.yaml`,
@@ -174,6 +212,10 @@ export function buildOffice(root: string, image: string) {
           }),
         );
       }
+    },
+    /** Scripted builds in one run. */
+    start(scenarios: string, caseId = "greeting", fault?: string) {
+      this.setups(scenarios);
       return startFixture(
         command(
           ..."run greeter --bootstrap-usd 1 --budget 5".split(" "),
@@ -182,7 +224,7 @@ export function buildOffice(root: string, image: string) {
           "--variants",
           scenarios,
         ),
-        { cwd: root, env, stderr: "pipe" },
+        { cwd: root, env: failing(fault), stderr: "pipe" },
       );
     },
   };

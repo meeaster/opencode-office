@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdtempSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { BuildSpec } from "../core/types.ts";
 import { ownerGone, ownerMarker, temporaryRoot } from "./lifecycle.ts";
@@ -8,7 +8,27 @@ import { redact } from "./redaction.ts";
 
 const label = "office-evals.owner";
 export const repoDir = "/work/repo";
-export const homeDir = "/home/builder";
+const homeDir = "/home/builder";
+/** OpenCode's own home. The commands it runs get the other one, so theirs can't be mistaken for it. */
+export const sessionHome = "/home/session";
+const commandHook = `import { Plugin } from "@opencode/plugin";
+export default Plugin.define({ id: "eval-commands", async setup(ctx) {
+  await ctx.shell.hook("create.before", ({ env }) => {
+    for (const name of Object.keys(env)) if (/^(OPENCODE|XDG|CLAUDE|ANTHROPIC)_/.test(name)) delete env[name];
+    Object.assign(env, { HOME: "${homeDir}", OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1" });
+  });
+} });
+`;
+/**
+ * Give an agent's commands an environment without the paths of the OpenCode that runs them. A
+ * feature under test can start OpenCode itself. With the session's own database that second server
+ * would take over the live session, and even a careful agent moves only the folders it knows of.
+ */
+export function separateCommands(home: string) {
+  const dir = join(home, "config/opencode/plugins/eval-commands");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "index.js"), commandHook);
+}
 const base = "/evals/base.git";
 const patchLimit = 20 * 1_048_576;
 
@@ -113,6 +133,33 @@ function confined(limits: BuildSpec["limits"], network: string) {
 }
 const cleanGit = "GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null";
 
+export type Versions = { opencode: string; claude: string | null };
+const askVersions = `export HOME=/tmp/version; echo "opencode $(opencode --version)"
+if command -v claude > /dev/null; then echo "claude $(claude --version)"; fi; rm -rf /tmp/version`;
+export const versionIn = (text: string) => /\d+\.\d+\.\d+[\w.-]*/.exec(text)?.[0] ?? null;
+function readVersions(text: string): Versions {
+  const of = (name: string) =>
+    versionIn(text.split("\n").find((l) => l.startsWith(name + " ")) ?? "");
+  const opencode = of("opencode");
+  if (!opencode) {
+    throw Error("The build image has no working OpenCode");
+  }
+  return { opencode, claude: of("claude") };
+}
+/** The agent versions in an image, before anything is prepared from it. */
+export async function imageVersions(id: string) {
+  await requireImage(id);
+  return readVersions(
+    await docker([
+      "run",
+      "--rm",
+      "--pull=never",
+      "--network=none",
+      "--user=1000:1000",
+      ...owned(id, "sh", "-c", askVersions),
+    ]),
+  );
+}
 export async function requireImage(id: string) {
   if ((await attempt(["image", "inspect", id])).exitCode !== 0) {
     throw Error(`Missing local build image ${id}`);
@@ -168,7 +215,7 @@ export async function prepare(repo: string, commit: string, build: BuildSpec, ar
       );
     await run(
       0,
-      `mkdir -p ${repoDir} ${homeDir} /evals; chown 1000:1000 /work ${repoDir} ${homeDir}; chmod 1777 /tmp`,
+      `mkdir -p ${repoDir} ${homeDir} ${sessionHome} /evals; chown 1000:1000 /work ${repoDir} ${homeDir} ${sessionHome}; chmod 1777 /tmp`,
     );
     await run(1000, `tar -xf - -C ${repoDir}`, pack(source.dir, 1000));
     const who = "Office Evals <evals@example.invalid>";
@@ -199,15 +246,11 @@ git update-ref refs/heads/main "$commit"; echo "$tree"`,
         throw Error(`Dependencies must be ignored by the repository: ${changed}`);
       }
     }
-    const version = await run(1000, "HOME=/tmp/version opencode --version; rm -rf /tmp/version");
-    const opencode = /\d+\.\d+\.\d+[\w.-]*/.exec(version)?.[0];
-    if (!opencode) {
-      throw Error("The build image has no working OpenCode");
-    }
+    const versions = readVersions(await run(1000, askVersions));
     prepared = await docker(["commit", "--change", `LABEL ${label}=${ownerMarker()}`, id], {
       seconds: 1800,
     });
-    return { image: prepared, tree, opencode, dispose: () => removed(image(prepared ?? "")) };
+    return { image: prepared, tree, versions, dispose: () => removed(image(prepared ?? "")) };
   } finally {
     await removed(container(id));
   }
@@ -305,7 +348,7 @@ export async function openAgent(
   return {
     exec,
     async load(home: string) {
-      const { exitCode } = await exec(`tar -xf - -C ${homeDir}`, { input: pack(home, 1000) });
+      const { exitCode } = await exec(`tar -xf - -C ${sessionHome}`, { input: pack(home, 1000) });
       if (exitCode !== 0) {
         throw Error("Could not prepare the builder's home");
       }
@@ -471,16 +514,26 @@ export async function openChecks(
             ? stdout.toString("utf8", 512, 512 + size)
             : null;
         },
-        /** How long the container itself ran, without Docker's own overhead. */
-        async ranMs() {
-          const times = await docker([
+        /**
+         * What became of the container itself. Docker's client also exits with 1 when it can't
+         * start one or loses the connection, which looks like an ordinary failure of the command.
+         */
+        async ending() {
+          const state = await docker([
             "inspect",
             "--format",
-            "{{.State.StartedAt}} {{.State.FinishedAt}}",
+            "{{.State.StartedAt}} {{.State.FinishedAt}} {{.State.Status}} {{.State.ExitCode}}",
             check,
           ]);
-          const [from, to] = times.split(" ").map((t) => Date.parse(t));
-          return to > from ? to - from : null;
+          const [started, finished, status, code] = state.split(" ");
+          const [from, to] = [started, finished].map((t) => Date.parse(t));
+          return {
+            // Docker writes the year 1 for a time that never came.
+            started: from > 0,
+            exitCode: from > 0 && status === "exited" ? Number(code) : null,
+            /** Without Docker's own overhead. */
+            ranMs: from > 0 && to > from ? to - from : null,
+          };
         },
         stop: () => removed(container(check)),
       };
@@ -488,6 +541,9 @@ export async function openChecks(
     dispose: () => removed(...targets),
   };
 }
+
+type Checks = Extract<Awaited<ReturnType<typeof openChecks>>, { invalid: undefined }>;
+export type CheckBox = Awaited<ReturnType<Checks["create"]>>;
 
 export type Checkout = { label: string; patch: Uint8Array<ArrayBuffer> | null };
 /**

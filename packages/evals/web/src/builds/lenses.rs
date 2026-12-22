@@ -121,6 +121,18 @@ impl Builds {
             .iter()
             .any(|e| !e.reviews.items.is_empty())
     }
+    fn failed(&self) -> u64 {
+        let failed =
+            |x: &&data::Session| matches!(x.status.as_deref(), Some("failed" | "excluded"));
+        self.sessions.items.iter().filter(failed).count() as u64
+    }
+    /// Why there is nothing to show yet. A failed session isn't one that never ran.
+    fn unreviewed(&self) -> String {
+        match self.failed() {
+            0 => "Not judged yet".into(),
+            n => format!("{} failed", plural(n, "review")),
+        }
+    }
     /// Models down the columns, in the order of the rows above.
     pub(super) fn profile(&self, a: &Answer, w: f32, dark: bool) -> El {
         let judges = &self.judges.items;
@@ -131,7 +143,17 @@ impl Builds {
             .map(|m| self.model_tag(&m.display_name, m.key.as_deref()))
             .collect();
         if !self.reviewed() {
-            return note("Not judged yet", dark).py(10.);
+            return if self.failed() == 0 {
+                note(self.unreviewed(), dark).py(10.)
+            } else {
+                // The reason and what was written before it are one tap away.
+                link(&self.unreviewed(), format!("picks/{}", a.question.id)).child(
+                    line()
+                        .min_h(46.)
+                        .child(badge("wrong", &self.unreviewed(), dark))
+                        .child(arrow(dark)),
+                )
+            };
         }
         let related: Vec<Vec<bool>> = self
             .models
@@ -189,31 +211,36 @@ impl Builds {
                 route: format!("lens/{}/{}", a.question.id, encode(id)),
             });
         }
-        let figure = |value: String| label(value, 13., 560., oc::kit(dark).c.text_strong);
-        let mut extra = |name: &str, route: &str, values: Vec<String>| {
+        let mut extra = |name: &str, route: &str, values: Vec<(El, String)>| {
+            let (cells, said): (Vec<_>, Vec<_>) = values.into_iter().unzip();
             let spoken = tags
                 .iter()
-                .zip(&values)
-                .map(|(tag, v)| format!("{} {v}", tag.short()))
+                .zip(&said)
+                .map(|(tag, v)| format!("{}: {v}", tag.short()))
                 .collect::<Vec<_>>()
-                .join(", ");
+                .join(". ");
             lines.push(profile::Line {
                 name: name.into(),
-                cells: values.into_iter().map(figure).collect(),
+                cells,
                 spoken: format!("{name}. {spoken}"),
                 route: format!("{route}/{}", a.question.id),
             });
         };
         let models = &self.models.items;
+        let mut absent = shown.iter().any(|o| o.score == Score::Missing);
         // A model nobody reviewed has no clean record to show.
         let judged = |m: &Model| {
             let mut own = self.of(m.key.as_deref());
             own.any(|e| !e.reviews.items.is_empty())
         };
         if models.iter().any(|m| m.problems.is_some()) {
-            let proven = |m: &Model| match m.problems.as_ref() {
-                Some(p) if judged(m) => count(&p.proven),
-                _ => "–".into(),
+            let proven = |m: &Model| {
+                let text = match m.problems.as_ref() {
+                    Some(p) if judged(m) => count(&p.proven),
+                    _ => "–".into(),
+                };
+                let ink = oc::kit(dark).c.text_strong;
+                (label(text.clone(), 13., 560., ink), text)
             };
             extra(
                 "Proven problems",
@@ -223,25 +250,34 @@ impl Builds {
         }
         if models.iter().any(|m| !m.merge_picks.items.is_empty()) {
             let picks = |m: &Model| {
-                if !judged(m) {
-                    return "–".into();
-                }
-                let of = judges.iter().map(|j| {
+                let of = |j: &data::Judge| {
                     let mut picks = m.merge_picks.items.iter();
-                    let own = picks.find(|p| p.judge.is_some() && *p.judge == *j.id);
-                    match own {
-                        Some(p) if *p.sessions != Some(0) => count(&p.picked),
-                        _ => "–".into(),
-                    }
-                });
-                of.collect::<Vec<_>>().join(" · ")
+                    let own = picks.find(|p| p.judge.is_some() && *p.judge == *j.id)?;
+                    let asked = own.sessions.filter(|n| *n > 0)?;
+                    Some((own.picked.unwrap_or_default(), asked))
+                };
+                let picks: Vec<_> = judges.iter().map(of).collect();
+                let said: Vec<_> = judges
+                    .iter()
+                    .zip(&picks)
+                    .map(|(j, p)| {
+                        let tag = judge_tag(j);
+                        let who = tag.short();
+                        match p {
+                            None => format!("{who} no review"),
+                            Some((n, of)) => format!("{who} {n} of {of}"),
+                        }
+                    })
+                    .collect();
+                absent |= picks.iter().any(Option::is_none);
+                (profile::picks(&picks, dark), said.join("; "))
             };
             extra("Would merge", "picks", models.iter().map(picks).collect());
         }
         let judges: Vec<_> = judges.iter().map(judge_tag).collect();
         col()
             .w_full()
-            .child(profile::key(&judges, &shown, differ, dark))
+            .child(profile::key(&judges, &shown, differ, absent, dark))
             .child(profile::grid(&tags, &related, lines, w, dark))
     }
 }
@@ -318,7 +354,7 @@ pub fn lens(mut page: El, a: &Answer, id: &str, s: &State, dark: bool) -> El {
         }
     }
     if !any {
-        page = page.child(note("Not judged yet", dark).py(10.));
+        page = page.child(note(b.unreviewed(), dark).py(10.));
     }
     page
 }
@@ -482,8 +518,10 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
             }
             (None, Some(m), _) if m.build.is_none() => (strong("None", dark), "None".into()),
             (_, _, Some("waiting")) => (badge("awaiting", "Waiting", dark), "Waiting".into()),
-            (_, _, Some("failed")) => (badge("wrong", "No review", dark), "No review".into()),
-            (_, _, Some("excluded")) => (
+            (_, _, Some("failed")) if x.unused.is_none() => {
+                (badge("wrong", "No review", dark), "No review".into())
+            }
+            (_, _, Some("failed" | "excluded")) => (
                 badge("overstated", "Not counted", dark),
                 "Not counted".into(),
             ),
@@ -523,11 +561,12 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
                 ),
         );
         if open {
-            if let Some(m) = merge {
-                let mut labels = row().w_full().flex_wrap().center_y().gap(10.);
+            // A judge only knew the builds by letter, so its words need the key.
+            let letters = || {
+                let mut all = row().w_full().flex_wrap().center_y().gap(10.);
                 for c in &x.builds.items {
                     if let Some(letter) = c.label.as_deref() {
-                        labels = labels.child(
+                        all = all.child(
                             row()
                                 .center_y()
                                 .gap(5.)
@@ -537,8 +576,11 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
                         );
                     }
                 }
+                all
+            };
+            if let Some(m) = merge {
                 page = page
-                    .child(labels)
+                    .child(letters())
                     .child(prose(text(&m.reason, "No reason recorded."), dark));
                 if x.model_unknown.unwrap_or_default() {
                     page = page.child(note("Model unknown", dark));
@@ -553,6 +595,32 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
                         usd => dollars(usd, cost.partial.unwrap_or_default()),
                     };
                     page = page.child(note(format!("Cost {price}"), dark));
+                    for text in cost_notes(&[cost]) {
+                        page = page.child(note(text, dark).w_full().wrap().pt(3.));
+                    }
+                }
+                if let Some(reply) = x.unused.as_ref() {
+                    page = page.child(strong("Reply before it ended · not counted", dark).pt(12.));
+                    page = match reply.merge.as_ref() {
+                        Some(m) => {
+                            let mut all = x.builds.items.iter();
+                            let pick = all.find(|c| m.build.is_some() && *c.build == *m.build);
+                            let pick = pick.map_or_else(
+                                || strong("None", dark),
+                                |c| tag(&c.build, &c.display_name).button(dark),
+                            );
+                            page.child(
+                                line()
+                                    .gap(8.)
+                                    .pt(6.)
+                                    .child(note("Would merge", dark))
+                                    .child(pick),
+                            )
+                            .child(letters().pt(8.))
+                            .child(prose(text(&m.reason, "No reason recorded."), dark))
+                        }
+                        None => page.child(code(text(&reply.text, "Unreadable"), dark)),
+                    };
                 }
             }
             page = page.child(row().h(10.));
@@ -562,7 +630,8 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
     let judging = b.judging.as_ref();
     if let Some(cost) = judging.and_then(|j| j.cost.as_ref()) {
         let price = dollars(*cost.usd, cost.partial.unwrap_or_default());
-        page = page.child(note(format!("Judging {price}"), dark).pt(10.));
+        let text = format!("Judging {price} · {}", basis([cost].into_iter()));
+        page = priced(page, "cost", &text, &[cost], s, dark);
     }
     page
 }
@@ -664,7 +733,13 @@ pub fn problems(mut page: El, a: &Answer, dark: bool) -> El {
         }
     }
     if !any {
-        page = page.child(note("None reported", dark).py(10.));
+        // Nobody looked, which isn't the same as finding nothing.
+        let none = if b.reviewed() {
+            "None reported".into()
+        } else {
+            b.unreviewed()
+        };
+        page = page.child(note(none, dark).py(10.));
     }
     page
 }
@@ -726,7 +801,7 @@ fn by_judges(
     // The family shows under each score that is opened.
     shown.iter_mut().for_each(|o| o.same_family = false);
     page = page
-        .child(profile::key(&tags, &shown, false, dark))
+        .child(profile::key(&tags, &shown, false, false, dark))
         .child(rule(dark));
     for judge in judges {
         if let Some(why) = no_score(judge) {
@@ -926,6 +1001,17 @@ mod tests {
         assert_eq!(view("a"), Score::CantTell);
         assert_eq!(view("b"), Score::Given(4.));
         assert_eq!(view("c"), Score::Missing);
+    }
+    #[test]
+    fn a_failed_review_never_reads_as_one_that_has_yet_to_run() {
+        let why = |statuses: &[&str]| {
+            let sessions: Vec<_> = statuses.iter().map(|s| json!({ "status": s })).collect();
+            let b: Builds = from_value(json!({ "sessions": sessions })).unwrap();
+            b.unreviewed()
+        };
+        assert_eq!(why(&["waiting", "waiting"]), "Not judged yet");
+        assert_eq!(why(&["failed", "waiting"]), "1 review failed");
+        assert_eq!(why(&["failed", "excluded"]), "2 reviews failed");
     }
     #[test]
     fn a_missing_score_says_why() {

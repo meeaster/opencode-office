@@ -48,7 +48,8 @@ starting each request. Provider limits, subscription reserves and machine pressu
 can further restrict dispatch. A quota hold blocks new work for that provider
 across experiments. An in-flight request can exceed its reservation and the budget.
 A failed judge whose cost isn't fully known keeps its whole reservation as spent. If its
-usage was lost altogether, or if it was a judge session in a container, nothing else starts.
+usage was lost altogether, or if it was a build or a judge session in a container, nothing
+else starts.
 
 Usage includes descendant sessions. [Cost accounting](src/core/costs.ts) separates
 workflow and judging costs. A judge request can yield multiple votes; reports
@@ -99,6 +100,13 @@ in Docker through [the container boundary](src/adapters/container.ts):
    the result. A pass needs a zero exit and a JUnit report showing exactly the
    declared number of tests. Anything unproven is recorded as `did_not_run`.
 
+Whether a check or reproduction ran, and how it ended, comes from the container's own state.
+Docker's client also exits with 1 when it can't start a container or loses the connection.
+
+**Same versions.** A Claude alias means whatever the installed Claude Code says it means. The
+preview, and again the start of a build or judge session, compares OpenCode and Claude Code in
+the image with this machine's and refuses a difference. `check` runs no model and accepts any image.
+
 Containers, networks, images and temporary homes carry the runner's process identity.
 Every `run`, `grade` and `check`, previews included, first removes those whose owner is
 gone. It never touches a live run's. A killed runner can't record anything, so each build
@@ -106,7 +114,10 @@ and judge session leaves [what to record](src/adapters/attempts.ts) in `runs/<id
 before anything is paid for and withdraws it once the real result is saved. The next
 command turns what a killed runner left there into an interrupted attempt with unknown
 cost, and the previews list it. A build that was already saved keeps its result instead and
-is never built again.
+is never built again. A build whose usage couldn't be collected is recorded the same way, as
+a runner error with unknown cost, or as finished if only its sessions couldn't be read. A
+runner error is tried again on resume. The previews list every attempt behind an open trial,
+and a question counts all attempts in what a build cost.
 
 **No web.** The real solution may be public. `websearch` and `webfetch` are denied and web
 search is off, which also keeps OpenCode from asking Claude to search. `agentConfig()` in
@@ -119,6 +130,15 @@ call, `web_search_call` or `server_tool_use`.
 [Build records](src/core/builds.ts) hold every attempt separately from its
 checks, so corrected checks can be rerun without another build. One function
 decides whether a build is eligible for review.
+
+**The session and its commands.** The feature being built is OpenCode itself, so builders and
+judges run OpenCode inside the session that OpenCode is running. One command that inherited
+`OPENCODE_DB` started a second server on the live database, which resumed the live session and
+ended it. A [plugin](src/adapters/container.ts), `separateCommands`, therefore takes every
+`OPENCODE_`, `XDG_`, `CLAUDE_` and `ANTHROPIC_` variable out of the agent's commands and gives
+them `/home/builder`, while the session keeps its database, settings and sign-in in
+`/home/session`. This prevents accidents, not intent: both run as one user, so a command that
+names `/home/session` can still open it.
 
 **Who answered.** OpenCode records the model requested. For Claude the runner
 reads the responding model from Claude Code's transcripts, which OpenCode
@@ -136,6 +156,12 @@ reviews count when an alias has moved; question selection applies it, so answers
 rankings agree. A judge that was a different model, or a mix, never counts: one
 [rule](src/core/builds.ts), `wrongModel()`, covers builds, lens reviews, scores, pair votes,
 rankings and ordinary reviews. Records from before answers were saved are left as they were.
+
+**Claude's price.** OpenCode prices every Claude cache write at the five-minute rate, but Claude
+Code usually keeps its cache for an hour, which costs 60% more. Container sessions save the
+lifetimes from Claude Code's transcripts. Where a record has none, [metrics](src/core/metrics.ts)
+uses the one-hour rate when it is read and the results say so. Saved records are never
+rewritten. A price that no known rate explains is left alone and marked partial.
 
 **Sign-in.** The builder can read its own provider sign-in, so only an active subscription
 sign-in may enter a container. It gets the access token without the refresh token. An API
@@ -237,8 +263,9 @@ review votes, prompts and digests don't pass through it.
   stand until then.
 - **Judges.** The panel's required judges must include a GPT and a Claude judge. Saved
   sessions from `alsoCount` judges are shown and counted without being asked for.
-- **Order** is computed, not drawn. The GPT and Claude judges get opposite orders, and the
-  first build rotates across features and repetitions.
+- **Order** is computed, not drawn. The digest of each patch decides its place, so a repeated
+  preview gives the same order and a model's name has no say in it. The GPT and Claude judges
+  get opposite orders.
 - **Container.** [The runner](src/adapters/builds.ts) puts the start and every build in one
   image, each as its own folder with a one-commit repository. Dependencies are shared,
   owned by root and read-only. The judge runs in the same kind of container as a builder:
@@ -252,14 +279,16 @@ review votes, prompts and digests don't pass through it.
 - **Reply.** The judge writes one JSON file and can check it with the runner's own
   [validator](src/core/lens-reply.ts). The runner checks it again after the session. A
   reply with any fault, such as a fourth problem or a missing score, is saved as invalid
-  and counts for nothing. Quotes are compared with an untouched copy of the image; a quote
+  and counts for nothing. What the judge had written is saved with every ending, even when
+  the session itself failed, and shown as not counted. Only a killed runner loses it. Quotes are compared with an untouched copy of the image; a quote
   that isn't there is marked.
 - **Proof.** Each reproduction is rerun from the exact saved patch in containers without
   network. [The rules](src/core/lens-proof.ts) use only what the runner sees. The symptom
   is text in the output, or the time the container ran. It has to show on the build, not on
   the start, and not on the build with the blamed file emptied. A reproduction that
-  contains its own symptom is not run. A control that times out, can't start or is killed
-  settles nothing. A saved verdict counts only while its saved runs support it. Later reruns
+  contains its own symptom is not run. A run that times out, never started or is
+  killed settles nothing, on the build as on the controls, and `check --reproductions` tries
+  it again. A saved verdict counts only while its saved runs support it. Later reruns
   use the commit, image and dependencies the build started from. Slow claims must be slow three times out of three.
 - **Records.** `runs/<id>/lens-sessions/` holds one file per attempt, named by its key and
   digest, and `runs/<id>/lens-proofs/` the reruns. The judge's session is an artifact. A
@@ -268,7 +297,8 @@ review votes, prompts and digests don't pass through it.
   since judges never saw the checks. Damaged files are reported and block new sessions.
 - **No automatic retry.** A session that failed, timed out, was invalid or was answered by
   another model is listed, and repeated
-  only when its key is named with `--only-keys` in a new plan.
+  only when its key is named with `--only-keys` in a new plan. A changed guide or patch asks
+  a new question with a new key, so an old failure stays listed but holds nothing back.
 - **Price.** A session is priced from patch sizes, the number of builds and an assumed
   number of turns, or from earlier sessions if those cost more, and reserved at double.
 

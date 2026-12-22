@@ -22,7 +22,8 @@ export const proofReasons = {
     "It still happens with the blamed file taken out, so that code doesn't cause it.",
   unusable_reproduction:
     "The reproduction's files are missing, too large, not plain text or tied to the judge's own folders.",
-  rerun_failed: "A rerun crashed or ran out of time without an answer, so it settles nothing.",
+  rerun_failed:
+    "A rerun didn't start, crashed or ran out of time without an answer, so it settles nothing.",
   not_rerun: "The reproduction hasn't been rerun yet.",
 } as const;
 export type ProofReason = keyof typeof proofReasons;

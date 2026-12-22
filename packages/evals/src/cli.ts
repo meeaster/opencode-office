@@ -44,7 +44,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { id, parseCase, parsePanel, parseVariant, positive, unique, yaml } from "./core/parse.ts";
 import { pendingCells, trialKey } from "./core/matrix.ts";
-import type { RunSpec, Trial, TrialOutcome, Check, Id } from "./core/types.ts";
+import type { Case, RunSpec, Trial, TrialOutcome, Check, Id } from "./core/types.ts";
 import { aggregateRun, formatMarkdownReport, formatJsonReport } from "./core/report.ts";
 import { questionVotes, audit, formatAuditJson, formatAuditMarkdown } from "./core/audit.ts";
 import { startEvalServer } from "./adapters/server.ts";
@@ -76,6 +76,7 @@ import {
   buildLaunch,
   buildRunner,
   isBuild,
+  requireImageVersions,
   judgeLaunch,
   requireSignIn,
   validateBuild,
@@ -294,6 +295,9 @@ async function run(
             );
             outcome = result.outcome;
             built = { task: c, build: result.build };
+            if (result.fault) {
+              diagnostic(`${key}: ${result.fault}\n`);
+            }
           } else {
             const w = workspace(office, definitionDir, runId, "cell", c);
             try {
@@ -333,6 +337,8 @@ async function run(
         } catch (error) {
           if (isBuild(c)) {
             diagnostic(`${key}: ${error instanceof Error ? error.message : String(error)}\n`);
+            // What it was opened with stays, so the next command records what may have been paid.
+            settled = () => {};
           }
           outcome = {
             status: "failed",
@@ -373,6 +379,13 @@ async function run(
           outcome.metrics,
         );
         print(`${key}: ${outcome.status}`);
+        if (built && outcome.metrics?.partial !== false) {
+          process.exitCode = 1;
+          limit.stopUncertain(
+            outcome.metrics ?? summarizeSessionTree([], {}),
+            prices.get(key) ?? null,
+          );
+        }
         if (outcome.metrics) {
           limit.record(outcome.metrics);
         }
@@ -558,19 +571,32 @@ async function execute(
       inContainer.get(model) ?? resolveLaunch(office, model),
     ]),
   );
+  const images = new Map<string, () => Promise<void>>();
+  const checkImage = (c: Case, launch: Launch | undefined, model: string) => {
+    if (isBuild(c) && launch) {
+      images.set(JSON.stringify([c.build.image, model]), () =>
+        requireImageVersions(c.build.image, launch, model),
+      );
+    }
+  };
   for (const { spec, pending } of batches) {
     for (const { caseId, variantId } of spec.cells) {
       const c = spec.cases.find((v) => v.id === caseId);
       const variant = spec.variants.find((v) => v.id === variantId);
       if (c && variant && isBuild(c)) {
         requireSignIn(variant.model, c.build.limits.timeoutSeconds);
+        checkImage(c, reviews.get(variant), variant.model);
       }
     }
     for (const r of pending ?? []) {
       if ("lens" in r) {
         requireSignIn(r.plan.judge.model, spec.timeout);
+        checkImage(r.c, judges.get(r.plan.judge.model), r.plan.judge.model);
       }
     }
+  }
+  for (const check of images.values()) {
+    await check();
   }
   const planId = checkPlan(
     {
@@ -1826,41 +1852,52 @@ async function main() {
     }
   }
   // Someone may have paid for these already, so say so before asking for them again.
-  const interrupted = history.flatMap((r) =>
-    (r.builds ?? []).flatMap(({ build }) => {
+  const attempts = history.flatMap((r) =>
+    (r.builds ?? []).flatMap(({ build, earlier }) => {
       const trial = r.trials.find((t) => trialKey(t) === build.trialKey);
       const model = r.spec.variants.find((v) => v.id === trial?.variantId)?.model;
-      return build.end.status === "interrupted" && trial
-        ? [
-            {
+      const costUsd = (b: typeof build) => rollup([{ metrics: b.metrics, fraction: 1 }]).usd;
+      const open =
+        build.end.status === "interrupted" ||
+        build.end.reason === "runner_error" ||
+        costUsd(build) === null;
+      return trial && open
+        ? [build, ...earlier].map((b) => ({
+            key: build.trialKey,
+            caseId: trial.caseId,
+            model,
+            shown: {
               run: r.runId,
-              caseId: trial.caseId,
-              model,
-              at: build.createdAt,
-              metrics: build.metrics,
+              at: new Date(b.createdAt).toISOString(),
+              end: b.end.status,
+              costUsd: costUsd(b),
             },
-          ]
+          }))
         : [];
     }),
   );
-  const earlier = (c: (typeof cells)[number]) =>
-    interrupted
-      .filter((b) => b.caseId === c.caseId && b.model === c.model)
-      .map(({ run, at, metrics }) => ({
-        run,
-        at: new Date(at).toISOString(),
-        costUsd: rollup([{ metrics, fraction: 1 }]).usd,
-      }));
   print(
     JSON.stringify(
       cells.map((c) => {
-        const interruptedBefore = earlier(c);
-        return interruptedBefore.length ? { ...c, interruptedBefore } : c;
+        const attemptsBefore = attempts
+          .filter((b) => b.caseId === c.caseId && b.model === c.model)
+          .map((b) => b.shown);
+        return attemptsBefore.length ? { ...c, attemptsBefore } : c;
       }),
       null,
       2,
     ),
   );
+  // A finished build isn't built again on resume, so no cell above can show its missing cost.
+  for (const { key, shown } of attempts) {
+    if (
+      shown.run === existing &&
+      shown.costUsd === null &&
+      !cells.some((c) => trialKey(c) === key)
+    ) {
+      diagnostic(`Cost unknown: ${shown.run} ${key}\n`);
+    }
+  }
   if (!cells.length) {
     if (!dry) {
       print("0 pending");

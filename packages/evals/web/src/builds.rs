@@ -379,12 +379,8 @@ pub fn question(mut page: El, a: &Answer, b: &Soft<Builds>, s: &State, w: f32, d
         .filter_map(|m| m.cost.as_ref())
         .collect();
     if !costs.is_empty() {
-        page = page.child(
-            note(format!("Per build · {}", basis(costs.into_iter())), dark)
-                .w_full()
-                .wrap()
-                .pt(8.),
-        );
+        let text = format!("Per build · {}", basis(costs.iter().copied()));
+        page = priced(page, "cost", &text, &costs, s, dark);
     }
     if !b.lenses.readable || !b.judges.readable {
         page = page.child(unreadable("the reviews", dark));
@@ -445,6 +441,51 @@ pub fn question(mut page: El, a: &Answer, b: &Soft<Builds>, s: &State, w: f32, d
         }
         for id in a.runs.iter().rev() {
             page = page.child(run_link(id, None, dark));
+        }
+    }
+    page
+}
+fn cost_notes<'a>(costs: &[&'a Cost]) -> Vec<&'a str> {
+    let mut all = vec![];
+    for text in costs
+        .iter()
+        .flat_map(|c| &c.notes.items)
+        .filter_map(|n| n.as_deref())
+    {
+        if !all.contains(&text) {
+            all.push(text);
+        }
+    }
+    all
+}
+/// How prices are meant. What they leave out or assume is one tap away.
+fn priced(mut page: El, key: &str, text: &str, costs: &[&Cost], s: &State, dark: bool) -> El {
+    let notes = cost_notes(costs);
+    let words = note(text, dark).wrap();
+    if notes.is_empty() {
+        return page.child(words.w_full().pt(8.));
+    }
+    let open = s.build.section.as_deref() == Some(key);
+    let key = key.to_owned();
+    page = page.child(
+        col()
+            .role("button")
+            .focusable(true)
+            .label(text)
+            .expanded(open)
+            .w_full()
+            .on_press(move |s: &mut State| s.build.section = (!open).then(|| key.clone()))
+            .child(
+                line()
+                    .min_h(44.)
+                    .gap(6.)
+                    .child(words.shrink())
+                    .child(chevron(open, dark)),
+            ),
+    );
+    if open {
+        for text in notes {
+            page = page.child(prose(text, dark));
         }
     }
     page
@@ -551,7 +592,7 @@ fn model_row(a: &Answer, b: &Builds, m: &Model, dark: bool) -> El {
 }
 
 /// Every build of one model, grouped by request.
-pub fn list(mut page: El, a: &Answer, key: &str, dark: bool) -> El {
+pub fn list(mut page: El, a: &Answer, key: &str, s: &State, dark: bool) -> El {
     let Some(b) = a.builds.as_ref().and_then(|b| b.as_ref()) else {
         return page.child(heading("Builds unavailable", dark));
     };
@@ -603,7 +644,8 @@ pub fn list(mut page: El, a: &Answer, key: &str, dark: bool) -> El {
     }
     let costs: Vec<_> = b.of(key).filter_map(|e| e.cost.as_ref()).collect();
     if !costs.is_empty() {
-        page = page.child(note(basis(costs.into_iter()), dark).pt(8.));
+        let text = basis(costs.iter().copied());
+        page = priced(page, "cost", &text, &costs, s, dark);
     }
     page
 }
@@ -632,6 +674,15 @@ mod tests {
         assert_eq!(duration(*e.wall_ms), "—");
         assert!(b.entries.items[1].route().is_none());
         assert!(b.checks.is_none());
+    }
+    #[test]
+    fn what_prices_leave_out_is_said_once() {
+        let costs: Vec<Cost> = from_value(json!([
+            {"usd": 1, "partial": true, "notes": ["Cut off.", "Assumed."]},
+            {"usd": 2, "notes": ["Assumed.", 7]}, {"usd": 3}]))
+        .unwrap();
+        let all: Vec<_> = costs.iter().collect();
+        assert_eq!(cost_notes(&all), ["Cut off.", "Assumed."]);
     }
     #[test]
     fn builds_without_a_listed_model_are_still_reachable() {

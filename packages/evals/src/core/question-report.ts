@@ -30,7 +30,7 @@ export function verdict(
   result: "met" | "not_met" | "mixed" | "insufficient",
   state: string,
   direction: string | null = null,
-) {
+): { result: typeof result; status: string; lean: string | null } {
   return result === "insufficient"
     ? { result, status: "Too early", lean: direction ?? "No lean" }
     : { result, status: state, lean: null };
@@ -62,7 +62,7 @@ function measureRow(
 
 export function measureRows(
   m: ReturnType<typeof measures>,
-  judging: ReturnType<typeof pairJudging>,
+  judging: Omit<ReturnType<typeof pairJudging>, "judgeNotes">,
   alarms: number | null,
   count: number,
   ordinary: { value: number | null; n: number } | null,

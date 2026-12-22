@@ -252,7 +252,7 @@ right from the left gutter also goes back. **Refresh** updates the current page
 without reloading WASM. Changing panels requests a fresh run report.
 A failed refresh keeps the previous results visible.
 
-Costs for subscription usage are API-equivalent estimates. Review and judging time and cost are separate. A judge request is split across its scores or equally across the two reviews of a pair. Open definitions for sample sizes and billing. Partial estimates can omit unmeasured reviews. Matchups show paired averages; profiles
+Costs for subscription usage are API-equivalent estimates. Review and judging time and cost are separate. A judge request is split across its scores or equally across the two reviews of a pair. Open definitions for sample sizes and billing. On builds, tap **Per build** for what a price leaves out or assumes. Partial estimates can omit unmeasured reviews. Matchups show paired averages; profiles
 use all observed reviews. An
 asterisk marks partial estimates. Bugs caught uses the threshold’s judge calls, averaging repeat draws first. Majority recall averages strict-majority results across scored defect reviews. An unscored required target prevents an overall lean. Each target shows its own review and observation counts; false alarms are counted per clean case. A dash means the
 measure was not recorded.
@@ -268,8 +268,10 @@ billing basis and the models requested and answering. **Model unknown** means
 the answering model wasn't recorded.
 
 **Reviews** compares the models on each lens, with every judge's own score.
-Tap a lens for reasons and quoted code. **Would merge** counts the sessions in
-which each judge picked that model. **Proven problems** opens every reported
+Tap a lens for reasons and quoted code. **Would merge** shows
+which judges picked that model: a check, an empty tile if not, a count once a judge
+has reviewed it several times, and a dash if it has no review. Tap it for the reasons,
+and for what a failed session had written, marked **Not counted**. **Proven problems** opens every reported
 problem. Tap one for who it affects and what the rerun showed.
 
 A run of builds links to the same pages from **Experiments → History**.

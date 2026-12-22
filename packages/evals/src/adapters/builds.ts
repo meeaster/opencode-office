@@ -5,6 +5,7 @@ import {
   answeredBy,
   buildEnd,
   buildMethod,
+  cacheLifetimes,
   checksMethod,
   checkResult,
   checksRevision,
@@ -21,12 +22,14 @@ import { plainPath } from "../core/lens-reply.ts";
 import type { Shows } from "../core/lens-reply.ts";
 import { reviewDir } from "../core/lens-sessions.ts";
 import type { Proof } from "../core/lens-sessions.ts";
+import { withCacheLifetimes } from "../core/metrics.ts";
+import type { CacheLifetimes } from "../core/metrics.ts";
 import { object } from "../core/parse.ts";
 import { checkMentions } from "../core/patch.ts";
 import { providerOf } from "../core/quota.ts";
 import type { Answered, BuildSpec, Case, Judge, TrialOutcome, Variant } from "../core/types.ts";
 import {
-  homeDir,
+  imageVersions,
   openAgent,
   openBuilder,
   openChecks,
@@ -35,9 +38,12 @@ import {
   readPristine,
   repoDir,
   requireImage,
+  separateCommands,
+  sessionHome,
   sweepContainers,
+  versionIn,
 } from "./container.ts";
-import type { Agent, Builder, Checkout, Prepared, Route } from "./container.ts";
+import type { Agent, Builder, CheckBox, Checkout, Prepared, Route, Versions } from "./container.ts";
 import { evalTemp, temporaryRoot } from "./lifecycle.ts";
 import { capture, containerSignIn, invoke, resolveLaunch } from "./opencode.ts";
 import type { Launch, Remote } from "./opencode.ts";
@@ -84,6 +90,39 @@ export function requireSignIn(model: string, seconds: number) {
   const provider = providerOf(model);
   if (provider !== simulated) {
     containerSignIn(provider, signInMs(seconds));
+  }
+}
+const installed = async (program: string) =>
+  versionIn((await execute(program, ["--version"], evalTemp, process.env, 30)).stdout);
+/**
+ * A Claude alias means what the installed Claude Code says it means, so work in another version
+ * would describe models and tools that the owner doesn't use.
+ */
+async function requireVersions(image: Versions, command: string, model: string) {
+  const [opencode, claude] = await Promise.all([
+    installed(command),
+    installed(process.env.OPENCODE_CLAUDE_PATH || "claude"),
+  ]);
+  // Work that doesn't use Claude Code can do without it, but not with another version.
+  const needed = providerOf(model) === "claude-agent" || (image.claude && claude);
+  const differences = [
+    ["OpenCode", image.opencode, opencode] as const,
+    ...(needed ? [["Claude Code", image.claude, claude] as const] : []),
+  ].flatMap(([name, inside, outside]) =>
+    inside && inside === outside
+      ? []
+      : [`${name} is ${inside ?? "missing"} in the build image and ${outside ?? "missing"} here`],
+  );
+  if (differences.length) {
+    throw Error(
+      `${differences.join("; ")}. Rebuild the image with this machine's versions and put its ID in the case.`,
+    );
+  }
+}
+/** Refuse an image with other versions in the preview. The simulated provider is checked later. */
+export async function requireImageVersions(image: string, launch: Launch, model: string) {
+  if (providerOf(model) !== simulated) {
+    await requireVersions(await imageVersions(image), launch.command, model);
   }
 }
 // The real solution may be public, so no web tools. The later rules win.
@@ -202,26 +241,26 @@ function sessionTree(path: string) {
 }
 
 async function collect(builder: Agent, home: string, model: string) {
-  await builder.stop();
   // The write-ahead log holds the last steps of a build that was cut off.
   for (const suffix of ["", "-wal", "-shm"]) {
-    await builder.file(`${homeDir}/opencode.db${suffix}`, join(home, "opencode.db" + suffix));
+    await builder.file(`${sessionHome}/opencode.db${suffix}`, join(home, "opencode.db" + suffix));
   }
-  const room = await builder.text(`cat ${homeDir}/codex-room`, 1_048_576);
+  const room = await builder.text(`cat ${sessionHome}/codex-room`, 1_048_576);
   if (room) {
     writeFileSync(join(home, "codex-room"), room);
   }
   let answered: Answered;
+  let cache: CacheLifetimes = { short: 0, hour: 0 };
   if (providerOf(model) === "claude-agent") {
-    const responses = transcriptModels(
-      await builder.text(
-        `cd ${homeDir}/.claude/projects; find . -type f -name '*.jsonl' -exec grep -hF '"assistant"' {} +`,
-      ),
+    const transcript = await builder.text(
+      `cd ${sessionHome}/.claude/projects; find . -type f -name '*.jsonl' -exec grep -hF '"assistant"' {} +`,
     );
-    const state = await builder.text(`cat ${homeDir}/.claude.json`, 8 * 1_048_576);
+    const responses = transcriptModels(transcript);
+    cache = cacheLifetimes(transcript);
+    const state = await builder.text(`cat ${sessionHome}/.claude.json`, 8 * 1_048_576);
     answered = answeredBy(model, responses, "claude-transcript", sideModels(state, responses));
   } else {
-    const log = loggedModels(await builder.text(`cat ${homeDir}/answered-models`, 8 * 1_048_576));
+    const log = loggedModels(await builder.text(`cat ${sessionHome}/answered-models`, 8 * 1_048_576));
     answered = answeredBy(model, log.responses, "provider-response", log.auxiliary);
   }
   let sessions: string | null = null;
@@ -230,7 +269,7 @@ async function collect(builder: Agent, home: string, model: string) {
   } catch {
     // The build stopped before it created a session.
   }
-  return { answered, sessions };
+  return { answered, sessions, cache };
 }
 
 const judgeVariant = (judge: Judge): Variant => ({
@@ -279,11 +318,33 @@ async function reproductionFiles(agent: Agent, problem: string) {
   return files;
 }
 
+/** Run one command of a container to its end. Null when the container never started. */
+async function runBox(box: CheckBox, seconds: number, signal?: AbortSignal) {
+  let size = 0;
+  const run = await execute(
+    "docker",
+    ["start", "--attach", box.id],
+    evalTemp,
+    process.env,
+    seconds,
+    signal,
+    "",
+    (_, chunk) => (size += chunk.length) > 16 * 1_048_576,
+  );
+  const { started, exitCode, ranMs } = await box.ending();
+  return started
+    ? {
+        timedOut: run.timedOut,
+        exitCode: run.timedOut ? null : exitCode,
+        wallMs: (run.timedOut ? null : ranMs) ?? run.wallMs,
+        output: evidence(`${run.stdout}\n${run.stderr}`.trim()),
+      }
+    : null;
+}
+
 /** Sends an ordinary launch into a container instead of running it here. */
 function remote(
   agent: Agent,
-  source: Prepared,
-  launch: Launch,
   model: string,
   seconds: number,
   cwd: string,
@@ -293,20 +354,13 @@ function remote(
     cwd,
     shortLivedMs: providerOf(model) === simulated ? undefined : signInMs(seconds),
     async enter(home, env) {
-      if (providerOf(model) === "claude-agent") {
-        const host = await execute(launch.command, ["--version"], home, process.env, 30);
-        if (!host.stdout.includes(source.opencode)) {
-          throw Error(
-            `Claude sign-in needs the same OpenCode here and in the build image (${source.opencode})`,
-          );
-        }
-      }
       const settings = join(home, "config/opencode/opencode.json");
-      writeFileSync(settings, readFileSync(settings, "utf8").replaceAll(home, homeDir));
+      writeFileSync(settings, readFileSync(settings, "utf8").replaceAll(home, sessionHome));
+      separateCommands(home);
       await agent.load(home);
       const inside = Object.fromEntries(
         Object.entries(env).flatMap(([name, value]) =>
-          value?.startsWith(home) ? [[name, value.replace(home, homeDir)]] : [],
+          value?.startsWith(home) ? [[name, value.replace(home, sessionHome)]] : [],
         ),
       );
       return (args) =>
@@ -322,7 +376,10 @@ function remote(
           ["opencode", ...args],
         );
     },
-    leave,
+    async leave(home) {
+      await agent.stop();
+      await leave(home);
+    },
   };
 }
 
@@ -426,9 +483,10 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
       onQuota: (model: string) => void,
       onRate: (model: string) => void,
       observe?: Parameters<typeof invoke>[6],
-    ): Promise<{ outcome: TrialOutcome; build: BuildRecord }> {
+    ): Promise<{ outcome: TrialOutcome; build: BuildRecord; fault?: string }> {
       requireSignIn(variant.model, c.build.limits.timeoutSeconds);
       const source = await prepared(definitionDir, c);
+      await requireVersions(source.versions, launch.command, variant.model);
       signal?.throwIfAborted();
       const createdAt = Date.now();
       const { limits } = c.build;
@@ -441,16 +499,32 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
         tree: source.tree,
         image: c.build.image,
         dependenciesSha256: c.build.dependencies?.sha256 ?? null,
-        opencode: source.opencode,
+        opencode: source.versions.opencode,
       };
       const network = provider === simulated ? [] : route.hosts;
       const unknown = answeredBy(variant.model, [], "provider-response");
       const builder = await openBuilder(source, limits, route);
-      begin(killedBuild({ trialKey: key, createdAt, model: unknown, inputs, network }));
       let cleanup: BuildRecord["cleanup"] = "failed";
       let evidenceFiles: Awaited<ReturnType<typeof collect>> | undefined;
-      let result: Awaited<ReturnType<typeof invoke>>;
-      let changed: Awaited<ReturnType<Builder["patch"]>>;
+      let result: Awaited<ReturnType<typeof invoke>> | undefined;
+      let changed: Awaited<ReturnType<Builder["patch"]>> = {
+        status: "unavailable",
+        reason: "capture_failed",
+      };
+      let paid = false,
+        stopped = false,
+        fault: string | undefined;
+      const start = performance.now();
+      const inside = remote(
+        builder,
+        variant.model,
+        limits.timeoutSeconds,
+        repoDir,
+        async (home) => {
+          stopped = true;
+          evidenceFiles = await collect(builder, home, variant.model);
+        },
+      );
       try {
         result = await invoke(
           office,
@@ -463,22 +537,30 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
           onRate,
           signal,
           launch,
-          remote(
-            builder,
-            source,
-            launch,
-            variant.model,
-            limits.timeoutSeconds,
-            repoDir,
-            async (home) => {
-              evidenceFiles = await collect(builder, home, variant.model);
+          {
+            ...inside,
+            async enter(home, env) {
+              const command = await inside.enter(home, env);
+              begin(killedBuild({ trialKey: key, createdAt, model: unknown, inputs, network }));
+              paid = true;
+              return command;
             },
-          ),
-        );
-        // The build is paid for by now, so a lost patch must not lose its cost as well.
-        changed = await builder
-          .patch()
-          .catch(() => ({ status: "unavailable" as const, reason: "capture_failed" as const }));
+          },
+        ).catch((error: unknown) => {
+          // Once the build is paid for, whatever is left of it has to be recorded.
+          if (!paid) {
+            throw error;
+          }
+          fault = Error.isError(error) ? error.message : String(error);
+          return undefined;
+        });
+        if (result?.metrics && evidenceFiles) {
+          result.metrics = withCacheLifetimes(result.metrics, evidenceFiles.cache);
+        }
+        // An agent that couldn't be stopped may still be writing.
+        if (stopped) {
+          changed = await builder.patch().catch(() => changed);
+        }
       } finally {
         cleanup = await builder.dispose();
       }
@@ -498,7 +580,14 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
           ...size,
         };
       })();
-      const outcome = capture(result, (body) => storage.artifact(key, "output", body));
+      const outcome: TrialOutcome = result
+        ? capture(result, (body) => storage.artifact(key, "output", body))
+        : {
+            status: "failed",
+            exitCode: null,
+            reason: signal?.aborted ? "interrupted" : "runner_error",
+            wallMs: Math.round(performance.now() - start),
+          };
       if (outcome.status === "completed" && patch.status === "saved") {
         outcome.diffPath = patch.path;
       }
@@ -523,7 +612,7 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
         cleanup,
       };
       storage.saveBuild(build);
-      return { outcome, build };
+      return { outcome, build, fault };
     },
 
     /** One judge session over several builds at once. It decides nothing about its own reply. */
@@ -548,32 +637,27 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
     ) {
       requireSignIn(judge.model, session.seconds);
       const source = await prepared(definitionDir, c);
+      await requireVersions(source.versions, launch.command, judge.model);
       signal?.throwIfAborted();
       const route = providerRoute(providerOf(judge.model));
       const room = await prepareReview(source, session.checkouts, session.files);
       const limits = { ...c.build.limits, timeoutSeconds: session.seconds };
       try {
         const agent = await openAgent(room.image, limits, route, reviewDir);
-        const kept: { answered?: Answered; sessions: string | null; reply: string | null } = {
-          sessions: null,
+        const kept: Partial<Awaited<ReturnType<typeof collect>>> & { reply: string | null } = {
           reply: null,
         };
+        const readReply = async () =>
+          (await agent.text(`cat ${reviewDir}/reply.json`, 1_048_576)) || null;
+        let begun = false;
         const reproductions: Record<string, Array<ReproductionFile> | null> = {};
-        const inside = remote(
-          agent,
-          source,
-          launch,
-          judge.model,
-          session.seconds,
-          reviewDir,
-          async (home) => {
-            Object.assign(kept, await collect(agent, home, judge.model));
-            kept.reply = (await agent.text(`cat ${reviewDir}/reply.json`, 1_048_576)) || null;
-            for (const problem of session.problems) {
-              reproductions[problem] = await reproductionFiles(agent, problem);
-            }
-          },
-        );
+        const inside = remote(agent, judge.model, session.seconds, reviewDir, async (home) => {
+          kept.reply = await readReply();
+          Object.assign(kept, await collect(agent, home, judge.model));
+          for (const problem of session.problems) {
+            reproductions[problem] = await reproductionFiles(agent, problem);
+          }
+        });
         let result: Awaited<ReturnType<typeof invoke>>;
         try {
           result = await invoke(
@@ -591,17 +675,30 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
               ...inside,
               async enter(home, env) {
                 const command = await inside.enter(home, env);
+                begun = true;
                 begin();
                 return command;
               },
             },
           );
+        } catch (error) {
+          // A fault on this side still leaves what the judge had written.
+          if (begun && Error.isError(error)) {
+            Object.assign(error, { reply: kept.reply ?? (await readReply()) });
+          }
+          throw error;
         } finally {
           await agent.dispose();
         }
+        const { answered, sessions = null, reply, cache } = kept;
+        if (cache) {
+          result.metrics = withCacheLifetimes(result.metrics, cache);
+        }
         return {
           result,
-          ...kept,
+          answered,
+          sessions,
+          reply,
           reproductions,
           network: route.hosts,
           read: (paths: ReadonlyArray<string>) => readPristine(room.image, limits, paths),
@@ -669,27 +766,15 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
               `${without}cd '/reproduction/${id}' || exit 125\n${command}`,
             );
             try {
-              let size = 0;
-              const run = await execute(
-                "docker",
-                ["start", "--attach", box.id],
-                evalTemp,
-                process.env,
-                runSeconds,
-                signal,
-                "",
-                (_, chunk) => (size += chunk.length) > 16 * 1_048_576,
-              );
+              const run = await runBox(box, runSeconds, signal);
               signal?.throwIfAborted();
-              const output = evidence(`${run.stdout}\n${run.stderr}`.trim());
-              const wallMs = (run.timedOut ? null : await box.ranMs()) ?? run.wallMs;
-              const seen = { timedOut: run.timedOut, wallMs, output };
+              // Docker's own error is no output of the reproduction, whatever words it holds.
+              const seen = run ?? { timedOut: false, exitCode: null, wallMs: 0, output: "" };
               runs.push({
                 on: next,
                 showed: showed(shows, seen),
-                exitCode: run.exitCode,
                 ...seen,
-                output: savedOutput(shows, output),
+                output: savedOutput(shows, seen.output),
               });
             } finally {
               await box.stop();
@@ -751,26 +836,14 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
           try {
             const box = await opened.create(definition.command);
             try {
-              let size = 0;
-              const result = await execute(
-                "docker",
-                ["start", "--attach", box.id],
-                evalTemp,
-                process.env,
-                definition.timeoutSeconds,
-                signal,
-                "",
-                (_, chunk) => (size += chunk.length) > 16 * 1_048_576,
-              );
-              const report = result.timedOut || signal?.aborted ? null : await box.report();
+              const run = await runBox(box, definition.timeoutSeconds, signal);
+              const report = !run || run.timedOut || signal?.aborted ? null : await box.report();
               checks.push(
                 signal?.aborted
                   ? notRun(definition, "interrupted")
-                  : checkResult(definition, {
-                      ...result,
-                      report,
-                      output: evidence(`${result.stdout}\n${result.stderr}`.trim()).slice(-4096),
-                    }),
+                  : !run || (run.exitCode === null && !run.timedOut)
+                    ? notRun(definition, "runner_error")
+                    : checkResult(definition, { ...run, report, output: run.output.slice(-4096) }),
               );
             } finally {
               await box.stop();

@@ -690,7 +690,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 questions::evidence(page, answer, Some((case, definition)), dark)
             }
             Some(Page::Question(answer)) => questions::detail(page, answer, dark, s, w),
-            Some(Page::Builds(answer, key)) => builds::list(page, answer, key, dark),
+            Some(Page::Builds(answer, key)) => builds::list(page, answer, key, s, dark),
             Some(Page::Build(build)) => builds::detail(page, build, s, dark),
             Some(Page::Patch(patch)) => patch.view(page, dark),
             Some(Page::Lens(answer, id)) => builds::lens(page, answer, id, s, dark),

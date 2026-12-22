@@ -122,6 +122,9 @@ fn details(mut page: El, b: &Build, dark: bool) -> El {
     page = page.child(fact("Ended", words(&ended(b.end.as_deref()))));
     if let Some(cost) = b.cost.as_ref().filter(|c| c.usd.is_some()) {
         page = page.child(fact("Cost", words(&basis([cost].into_iter()))));
+        for text in cost_notes(&[cost]) {
+            page = page.child(prose(text, dark));
+        }
     }
     if let Some(m) = b.model.as_ref() {
         if let Some(r) = m.requested.as_ref() {

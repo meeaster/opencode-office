@@ -30,12 +30,14 @@ import {
   parseCase,
   parseVariant,
   parseGrade,
+  parseMetrics,
   parseSpec,
   parseTrial,
 } from "../src/core/parse.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { evaluateQuestion, summary } from "../src/core/questions.ts";
 import { trialKey } from "../src/core/matrix.ts";
+import { cacheNote } from "../src/core/costs.ts";
 import { summarizeSessionTree } from "../src/core/metrics.ts";
 import type { RunSnapshot } from "../src/core/audit.ts";
 
@@ -1257,4 +1259,31 @@ test("reverse links use selected rows, distinguish eligible grades and omit cali
     { id: id("ungraded"), title: q.title, reviews: 4, eligibleGrades: 0, pairVotes: null },
   ]);
   expect(runQuestions(id("absent"), [d])).toEqual([]);
+});
+
+test("an answer says when Claude's cache writes were priced for an assumed hour", () => {
+  const costNotes = (model: string) => {
+    const r = run();
+    for (const t of r.trials) {
+      const saved = metrics(0.5);
+      const [used] = saved.byModel;
+      t.outcome.metrics = parseMetrics({
+        ...saved,
+        reportedCost: 0,
+        estimatedCost: 0.5,
+        byModel: [
+          {
+            ...used,
+            model,
+            reportedCost: 0,
+            estimatedCost: 0.5,
+            tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 100_000 },
+          },
+        ],
+      });
+    }
+    return evaluateQuestion(parseQuestion(raw), [r], catalog).costNotes;
+  };
+  expect(costNotes("claude-agent/opus")).toEqual([cacheNote]);
+  expect(costNotes("paid/model")).toEqual([]);
 });

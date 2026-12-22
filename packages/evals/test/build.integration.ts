@@ -55,11 +55,16 @@ function leftovers() {
       .filter(Boolean),
   );
 }
-async function build(scenario: string, caseId?: string, during?: (pid: number) => Promise<void>) {
+async function build(
+  scenario: string,
+  caseId?: string,
+  during?: (pid: number) => Promise<void>,
+  fault?: string,
+) {
   const library = join(root, "evals");
   const before = new Set(listRuns(library));
   const files = new Set(temporary());
-  const child = office.start(scenario, caseId);
+  const child = office.start(scenario, caseId, fault);
   await during?.(child.pid);
   const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
   expect(leftovers()).toEqual([]);
@@ -235,7 +240,7 @@ test(
       "+CapBnd:\t0000000000000000",
       "+CapEff:\t0000000000000000",
       "+commits 1 remotes 0",
-      "+homes builder ",
+      "+homes builder session ",
       "+libstdc++ loads",
       "+reachable nothing",
     ]);
@@ -478,6 +483,207 @@ test(
 );
 
 test(
+  "a feature that starts OpenCode can't reach the OpenCode that runs its builder or judge",
+  async () => {
+    const main = { root, office };
+    root = mkdtempSync(join(tmpdir(), "eval-serve-"));
+    office = buildOffice(root, image);
+    try {
+      const built = await build("serves");
+      expect(built.verdict.eligible).toBe(true);
+      office.ask(["serves"], ["gpt-serves", "claude-serves"]);
+      const { code, stderr, builds, sessions } = await review();
+      expect({ code, stderr }).toMatchObject({ code: 0 });
+      expect(builds.judging).toMatchObject({ requests: 2, counted: 2, failed: 0 });
+      const paths = [
+        built.build.sessionsPath,
+        ...sessions.map((s) => (s.status === "corrupt" ? null : s.transcriptPath)),
+      ];
+      for (const path of paths) {
+        const saved: { sessions: Array<{ messages: Array<{ parts: Array<object> }> }> } = JSON.parse(
+          readFileSync(built.storage.path(path ?? ""), "utf8"),
+        );
+        const messages = saved.sessions.flatMap((s) => s.messages);
+        expect(JSON.stringify(messages)).not.toContain("The server restarted");
+        const said = JSON.stringify(
+          messages.flatMap((m) => m.parts.map((p) => ("state" in p ? p.state : null))),
+        );
+        // Its own server did run, on folders of its own.
+        expect(said).toContain("No MCP servers configured");
+        expect(said).toMatch(/db +\/(home\/builder|tmp)\//);
+        expect(said).not.toMatch(/\/home\/session|OPENCODE_DB|OPENCODE_CONFIG|credentials/);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      ({ root, office } = main);
+    }
+  },
+  3 * minutes,
+);
+
+test(
+  "a judge's reply is kept when its session breaks, and never counts",
+  async () => {
+    const main = { root, office };
+    root = mkdtempSync(join(tmpdir(), "eval-kept-"));
+    office = buildOffice(root, image);
+    try {
+      await build("success");
+      const kept = (r: Awaited<ReturnType<typeof review>>) => {
+        expect(r.code).toBe(1);
+        expect(r.builds.judging).toMatchObject({ counted: 0 });
+        const [first] = r.builds.sessions;
+        expect(first.unused?.merge?.reason).toBe("It does the job without the extra file.");
+        return first.lastFailure;
+      };
+      office.ask(["success"], ["gpt-breaks", "claude-single"]);
+      expect(kept(await review())).toBe(
+        "The judge's session failed: provider error",
+      );
+      // The container itself can't be stopped, so the session is never read back.
+      office.ask(["success"], ["gpt-single", "claude-single"]);
+      const preview = await office.cli(...plain, "--dry-run");
+      const planId = /Plan ID: (\w+)/.exec(preview.stderr)?.[1] ?? "";
+      const stuck = await office.cliWith({ fault: "cannot-stop" }, ...plain, "--plan", planId);
+      expect(stuck.code).toBe(1);
+      const library = join(root, "evals");
+      const [saved] = listRuns(library)
+        .flatMap((r) => lensSessions(library, r))
+        .filter((s) => s.status === "failed" && s.judge.id === "gpt-single");
+      expect(saved).toMatchObject({ rawResponse: expect.stringContaining('"merge"') });
+      expect(leftovers()).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      ({ root, office } = main);
+    }
+  },
+  3 * minutes,
+);
+
+test(
+  "a container that never started settles nothing and is tried again",
+  async () => {
+    const main = { root, office };
+    root = mkdtempSync(join(tmpdir(), "eval-start-"));
+    office = buildOffice(root, image);
+    try {
+      const { run, storage } = await build("crashy");
+      const check = async (fault: string) => {
+        const { stdout } = await office.cliWith({ fault }, "check", run);
+        const [{ checks }] = JSON.parse(stdout);
+        return `${checks[0].status} ${checks[0].reason}`;
+      };
+      expect(await check("never-starts 1")).toBe("did_not_run runner_error");
+      // The tests passed. Docker's client lost the container before it could say so.
+      expect(await check("loses-connection 1")).toBe("passed null");
+      expect(storage.builds()[0].checks?.checks[0].exitCode).toBe(0);
+
+      office.ask(["crashy"], ["gpt-proofs", "claude-single"]);
+      const library = join(root, "evals");
+      const verdicts = () =>
+        questionDetails(library)[0]
+          .builds?.entries[0].reviews.find((r) => r.judge.id === "gpt-proofs")
+          ?.problems.map((p) => p.statusReason);
+      const preview = await office.cli(...plain, "--dry-run");
+      const planId = /Plan ID: (\w+)/.exec(preview.stderr)?.[1] ?? "";
+      // First the build itself, whose Docker error even holds the claimed symptom. Then the start,
+      // after three slow runs of the build.
+      await office.cliWith({ fault: "never-starts 1,5" }, ...plain, "--plan", planId);
+      expect(verdicts()).toEqual(["rerun_failed", "rerun_failed", "not_reproduced"]);
+      // Now the first problem's last control.
+      const again = ["check", run, "--reproductions"];
+      await office.cliWith({ fault: "never-starts 3" }, ...again);
+      expect(verdicts()).toEqual(["rerun_failed", "proven", "not_reproduced"]);
+      expect((await office.cli(...again)).code).toBe(0);
+      expect(verdicts()).toEqual(["proven", "proven", "not_reproduced"]);
+      expect(leftovers()).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      ({ root, office } = main);
+    }
+  },
+  4 * minutes,
+);
+
+test(
+  "a build whose usage was lost is saved, charged, shown again and part of what a build cost",
+  async () => {
+    const main = { root, office };
+    root = mkdtempSync(join(tmpdir(), "eval-usage-"));
+    office = buildOffice(root, image);
+    try {
+      const library = join(root, "evals");
+      const command = (first: string) =>
+        `${first} --case greeting --bootstrap-usd 1 --budget 5`.split(" ");
+      const lost = await build("success,unchanged", undefined, undefined, "cannot-stop");
+      expect(lost.code).toBe(1);
+      expect(lost.stderr).toContain("its whole reservation counts as spent");
+      expect(lost.build).toMatchObject({
+        end: { status: "failed", reason: "runner_error" },
+        metrics: null,
+        patch: { status: "unavailable" },
+      });
+      // Nothing starts after a cost nobody knows.
+      expect(lost.storage.trials()).toHaveLength(1);
+      const shown = [{ run: lost.run, costUsd: null, end: "failed" }];
+      const fresh = await office.cli(...command("run greeter --variants success"), "--dry-run");
+      expect(JSON.parse(fresh.stdout)).toMatchObject([{ rep: 2, attemptsBefore: shown }]);
+      const resume = command(`run --resume ${lost.run} --variants success`);
+      const preview = await office.cli(...resume, "--dry-run");
+      expect(JSON.parse(preview.stdout)).toMatchObject([{ rep: 1, attemptsBefore: shown }]);
+      const planId = /Plan ID: (\w+)/.exec(preview.stderr)?.[1] ?? "";
+      expect((await office.cli(...resume, "--plan", planId)).code).toBe(0);
+      const [saved] = lost.storage.builds();
+      expect(saved.build.end).toEqual({ status: "finished" });
+      expect(saved.earlier).toEqual([lost.build]);
+      office.ask(["success"], ["gpt-single", "claude-single"]);
+      expect(questionDetails(library)[0].builds?.entries[0]).toMatchObject({
+        outcome: "passed",
+        cost: { usd: expect.any(Number), partial: true },
+      });
+
+      // The build itself survives when only its sessions can't be read.
+      const unread = await build("crashy", undefined, undefined, "cannot-copy-sessions");
+      expect(unread.build).toMatchObject({ end: { status: "finished" }, patch: { files: 2 } });
+      expect(unread.stderr).toContain("its whole reservation counts as spent");
+      const next = await office.cli(...command("run greeter --variants crashy"), "--dry-run");
+      expect(JSON.parse(next.stdout)).toMatchObject([
+        { attemptsBefore: [{ run: unread.run, costUsd: null, end: "finished" }] },
+      ]);
+      const done = await office.cli(...command(`run --resume ${unread.run}`), "--dry-run");
+      expect(JSON.parse(done.stdout)).toEqual([]);
+      expect(done.stderr).toContain(`Cost unknown: ${unread.run} greeting__crashy__rep-1`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      ({ root, office } = main);
+    }
+  },
+  4 * minutes,
+);
+
+test(
+  "a build doesn't start with other versions than this machine's",
+  async () => {
+    const bin = mkdtempSync(join(root, "versions-"));
+    writeFileSync(join(bin, "claude"), "#!/bin/sh\necho '1.0.0 (Claude Code)'\n", { mode: 0o755 });
+    office.setups("success");
+    const args = "run greeter --case greeting --variants success --bootstrap-usd 1 --budget 5";
+    const preview = await office.cli(...args.split(" "), "--dry-run");
+    const planId = /Plan ID: (\w+)/.exec(preview.stderr)?.[1] ?? "";
+    const before = listRuns(join(root, "evals"));
+    const refused = await office.cliWith({ path: bin }, ...args.split(" "), "--plan", planId);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toMatch(/Claude Code is [\d.]+ in the build image and 1\.0\.0 here/);
+    expect(refused.stderr).not.toContain("OpenCode is");
+    const [run] = listRuns(join(root, "evals")).filter((r) => !before.includes(r));
+    // Nothing was asked of a model, so there is no build and no unknown cost.
+    expect(store(join(root, "evals"), run).builds()).toEqual([]);
+    expect(leftovers()).toEqual([]);
+  },
+  minutes,
+);
+
+test(
   "a session needs one passing build, and interrupting it leaves nothing behind",
   async () => {
     const main = { root, office };
@@ -643,9 +849,7 @@ test(
       const running = [leftovers(), added()];
       expect(running.every((list) => list.length > 0)).toBe(true);
       // Another command leaves a live run alone.
-      expect(
-        JSON.parse((await office.cli(...preview)).stdout)[0].interruptedBefore,
-      ).toBeUndefined();
+      expect(JSON.parse((await office.cli(...preview)).stdout)[0].attemptsBefore).toBeUndefined();
       expect([leftovers(), added()]).toEqual(running);
       builder.kill("SIGKILL");
       await builder.exited;
@@ -656,16 +860,31 @@ test(
       expect(next.stderr).toContain(`cost unknown: ${run} greeting__slow__rep-1`);
       expect([leftovers(), added()]).toEqual([[], []]);
       expect(JSON.parse(next.stdout)).toMatchObject([
-        { interruptedBefore: [{ run, costUsd: null }] },
+        { attemptsBefore: [{ run, costUsd: null, end: "interrupted" }] },
       ]);
       expect(store(library, run).trials()[0].outcome).toMatchObject({
         status: "failed",
         reason: "interrupted",
       });
-      const resume = await office.cli(
-        ...`run --resume ${run} --case greeting --bootstrap-usd 1 --budget 5 --dry-run`.split(" "),
+      // Killed again on resume: both may have been paid for, so both are shown.
+      const args = `run --resume ${run} --case greeting --bootstrap-usd 1 --budget 5`.split(" ");
+      const resume = await office.cli(...args, "--dry-run");
+      expect(JSON.parse(resume.stdout)[0].attemptsBefore).toHaveLength(1);
+      const second = office.spawn(
+        ...args,
+        "--plan",
+        /Plan ID: (\w+)/.exec(resume.stderr)?.[1] ?? "",
       );
-      expect(resume.stdout, resume.stderr).toContain("interruptedBefore");
+      await sleeping();
+      second.kill("SIGKILL");
+      await second.exited;
+      for (const command of [preview, [...args, "--dry-run"]]) {
+        const [cell] = JSON.parse((await office.cli(...command)).stdout);
+        expect(cell.attemptsBefore).toMatchObject([
+          { run, costUsd: null, end: "interrupted" },
+          { run, costUsd: null, end: "interrupted" },
+        ]);
+      }
 
       await build("success");
       office.ask(["success"], ["gpt-slow", "claude-slow"]);

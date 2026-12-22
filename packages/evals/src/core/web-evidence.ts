@@ -260,6 +260,7 @@ export function publicQuestion(
     gaps: d.gaps,
     olderVersions: d.olderVersions,
     versionNotes: d.versionNotes,
+    costNotes: d.costNotes,
     gapCounts: d.gapCounts,
     pairedGrades: d.pairedGrades,
     comparisons: publicComparisons(d, calibration),

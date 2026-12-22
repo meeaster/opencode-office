@@ -724,9 +724,13 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
                 );
             }
         }
-        return page
+        page = page
             .child(table.view("judge-numbers"))
             .child(prose(&a.headline, dark));
+        for text in a.cost_notes.items.iter().filter_map(|n| n.as_deref()) {
+            page = page.child(prose(text, dark));
+        }
+        return page;
     }
     let mut setups = vec![];
     let mut headers = vec![];
@@ -868,6 +872,9 @@ fn numbers(mut page: El, a: &Answer, group: Option<&Matchup>, s: &State, w: f32,
                 });
                 page = page.child(prose(&format!("{name}: {sample}{basis}"), dark));
             }
+        }
+        for text in a.cost_notes.items.iter().filter_map(|n| n.as_deref()) {
+            page = page.child(prose(text, dark));
         }
     }
     page

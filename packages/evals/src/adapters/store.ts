@@ -165,7 +165,11 @@ export function store(root: string, run: Id, sharedRoot?: string) {
       const previous = join(dir, "trials", key + ".json");
       if (existsSync(previous)) {
         const prior = parseTrial(JSON.parse(readFileSync(previous, "utf8")));
-        if (prior.outcome.status === "failed" && prior.outcome.reason === "interrupted") {
+        // Only these are ever tried again.
+        if (
+          prior.outcome.status === "failed" &&
+          (prior.outcome.reason === "interrupted" || prior.outcome.reason === "runner_error")
+        ) {
           save(`review-attempts/${key}-${prior.createdAt}`, prior);
         }
       }
@@ -316,14 +320,14 @@ export function store(root: string, run: Id, sharedRoot?: string) {
     builds(): Array<SavedBuild> {
       const checks = records("build-checks", parseBuildChecks);
       const newest = <T extends { createdAt: number }>(rows: Array<T>) =>
-        rows.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
+        rows.toSorted((a, b) => b.createdAt - a.createdAt);
       return [...Map.groupBy(records("builds", parseBuildRecord), (b) => b.trialKey).values()].map(
         (attempts) => {
-          const build = newest(attempts);
+          const [build, ...earlier] = newest(attempts);
           const own = checks.filter(
             (c) => c.trialKey === build.trialKey && c.buildCreatedAt === build.createdAt,
           );
-          return { build, checks: own.length ? newest(own) : null };
+          return { build, checks: newest(own).at(0) ?? null, earlier };
         },
       );
     },

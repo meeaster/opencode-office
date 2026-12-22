@@ -33,7 +33,7 @@ import { splitVersions, versionNames, versionOf, versionReport } from "./version
 import type { VersionNames } from "./versions.ts";
 import { trialKey } from "./matrix.ts";
 import { link } from "./pairs.ts";
-import { subjectCosts, judgeCosts } from "./costs.ts";
+import { cacheNote, judgeCosts, subjectCosts } from "./costs.ts";
 import type { RunSnapshot } from "./audit.ts";
 import type { Question } from "./question-schema.ts";
 import type { Case, Variant, Id, Panel, Score, Trial } from "./types.ts";
@@ -1019,6 +1019,13 @@ export function evaluateQuestion(
       link,
       snapshots.flatMap((r) => r.pairs ?? []),
     ),
+    costNotes: [
+      judgeCost.notes,
+      subjectCost.notes,
+      ...(quality?.groups ?? []).map((g) => g.judging.judgeNotes),
+    ].some((notes) => notes.includes(cacheNote))
+      ? [cacheNote]
+      : [],
     optionalGrades: work?.optionalGrades,
     evidence: evidence(rows),
     leaning,
@@ -1166,7 +1173,7 @@ export function formatQuestions(details: Array<QuestionDetail>, single: boolean)
         ]
       : []),
     ...d.gaps.map((g) => `- Gap: ${g.text} (${usd(g.estUsd, g.billing)})`),
-    ...d.versionNotes.map((n) => `- ${n}`),
+    ...[...d.costNotes, ...d.versionNotes].map((n) => `- ${n}`),
     `Runs: ${d.runs.join(", ")}`,
   ].join("\n");
 }

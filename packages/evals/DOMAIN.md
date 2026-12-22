@@ -109,6 +109,8 @@ Simplicity or Tests, or says it can't tell.
 - A review counts only for the judge that gave it. One answered by another model, or by a
   mix, is kept with its reason and cost, and that judge is still missing. The same holds
   for scores, pair votes, rankings and ordinary reviews.
+- A session that ended badly counts for nothing. A reply it had already written is kept to
+  read and marked **Not counted**.
 - A judge is its model and agent. Renaming its ID keeps its scores.
 - A **merge pick** is the one build a judge would merge, or none.
 - A GPT and a Claude judge are always asked and see the builds in opposite orders. A

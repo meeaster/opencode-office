@@ -25,7 +25,8 @@ import { judgeProof, proofStatus, reproductionFault, showed } from "../src/core/
 import type { ProofRun } from "../src/core/lens-proof.ts";
 import { parseReply, quoted } from "../src/core/lens-reply.ts";
 import type { Shows } from "../src/core/lens-reply.ts";
-import { counts, lensOrder } from "../src/core/lens-sessions.ts";
+import { sha256 } from "../src/core/identity.ts";
+import { counts, lensKey, lensOrder } from "../src/core/lens-sessions.ts";
 import { lenses } from "../src/core/lenses.ts";
 import { pendingCells, trialKey } from "../src/core/matrix.ts";
 import { pairVersion } from "../src/core/pairs.ts";
@@ -358,13 +359,35 @@ test("an extra judge's saved reviews count, but no session is asked of it", asyn
   expect(results(o).builds.problem).toContain("a GPT judge and a Claude judge");
 });
 
-test("the first build shown rotates across features, rounds and judges", () => {
-  const five = ["a", "b", "c", "d", "e"];
-  expect(lensOrder(five, 1, 3)).toEqual(lensOrder(five, 0, 3).reverse());
-  const firsts = (seat: number) => five.map((_, turn) => lensOrder(five, seat, turn)[0]).sort();
-  expect(firsts(0)).toEqual(five);
-  expect(firsts(1)).toEqual(five);
-  expect(lensOrder(["a"], 1, 4)).toEqual(["a"]);
+test("the order of the builds follows from their patches, so no judge keeps meeting its own model last", () => {
+  const names = ["astra", "opus", "sol", "sonnet", "terra"];
+  const rounds = Array.from({ length: 400 }, (_, i) =>
+    names.map((name) => ({ name, patchSha256: sha256(`${name} ${i}`) })),
+  );
+  const last = (seat: number, name: string) =>
+    rounds.filter((builds) => lensOrder(builds, seat).at(-1)?.name === name).length / 400;
+  for (const name of names) {
+    for (const seat of [0, 1, 2]) {
+      expect(last(seat, name)).toBeGreaterThan(0.13);
+      expect(last(seat, name)).toBeLessThan(0.27);
+    }
+  }
+  const [builds] = rounds;
+  const order = (seat: number, rows = builds) => lensOrder(rows, seat).map((b) => b.patchSha256);
+  expect(order(1)).toEqual(order(0).reverse());
+  // Neither the names nor the order they arrive in matter.
+  expect(order(0, builds.map((b) => ({ ...b, name: "x" })).reverse())).toEqual(order(0));
+});
+
+test("a judge is told that passing builds can still fall short, and to hold all to one standard", () => {
+  using o = lensOffice();
+  pairOf(o);
+  const [{ lens }] = o.plan().requests;
+  expect(lens.prompt).not.toContain("already does what was asked");
+  expect(lens.prompt).toContain(
+    "Every build passed a minimum set of checks. It may still miss behavior that was asked for.",
+  );
+  expect(lens.prompt).toContain("When you find a fault in one build, look for it in the others too.");
 });
 
 test("scores stay the judge's own, and one lowered by an unproven problem says so", async () => {
@@ -569,6 +592,26 @@ test("a killed runner leaves an interrupted attempt with unknown cost, and only 
   expect(entry?.wallMs).toBeNull();
   expect(model(o, "opus")).toMatchObject({ wallMsPerBuild: 60_000, cost: { usdPerBuild: 0.5 } });
 });
+test("what a build cost includes the attempts it replaced", () => {
+  using o = lensOffice();
+  o.build({ variant: "terra", files: good });
+  o.build({ variant: "opus", files: {}, end: "interrupted" });
+  o.build({ variant: "opus", files: clumsy });
+  const cost = (key: string) => ({
+    model: model(o, key).cost,
+    build: results(o).builds.entries.find((e) => String(e.key) === key)?.cost,
+  });
+  const whole = { usd: 1, partial: false };
+  expect(cost("opus")).toMatchObject({ model: { ...whole, usdPerBuild: 1 }, build: whole });
+  expect(cost("terra")).toMatchObject({ model: { usd: 0.5 }, build: { usd: 0.5 } });
+  // A replaced attempt nobody can price leaves the total incomplete, not lower.
+  const [run] = o.runs();
+  const storage = store(o.root, run.runId);
+  const [{ build }] = storage.builds().filter((b) => b.build.trialKey.includes("opus"));
+  storage.saveBuild(killedBuild({ ...build, createdAt: 5 }).build);
+  expect(cost("opus")).toMatchObject({ build: { usd: 1, partial: true } });
+  expect(model(o, "opus").builds).toMatchObject({ total: 1, passed: 1 });
+});
 test("a judge whose cost was lost keeps its reservation, and no other session starts", async () => {
   using o = lensOffice();
   pairOf(o);
@@ -584,7 +627,11 @@ test("a judge whose cost was lost keeps its reservation, and no other session st
         if (begins) {
           begin();
         }
-        return Promise.reject(Error("docker restart failed"));
+        return Promise.reject(
+          begins
+            ? Object.assign(Error("docker restart failed"), { reply: "Written before the fault" })
+            : Error("docker restart failed"),
+        );
       },
       reproduce: () => Promise.resolve(new Map()),
     };
@@ -622,6 +669,7 @@ test("a judge whose cost was lost keeps its reservation, and no other session st
     spent: 0.2,
   });
   expect(results(o).builds.judging).toMatchObject({ failed: 3, cost: { usd: null } });
+  expect(results(o).builds.sessions[0].unused?.text).toBe("Written before the fault");
 });
 
 test("an interruption, a quota stop or a broken runner never counts against the model", () => {
@@ -818,6 +866,94 @@ test("a failed session is kept, counts nothing and is repeated only when named",
   expect(o.plan().failed).toHaveLength(1);
 });
 
+test("a failed session keeps the reply the judge had written, says why and never counts it", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  const ends = await o.judge((s) => ({
+    ...content(s),
+    end: s.model.startsWith("openai") ? "failed" : "timed_out",
+  }));
+  expect(ends.outcomes).not.toContain(true);
+  const { builds } = results(o);
+  expect(builds.judging).toMatchObject({ requests: 2, counted: 0, failed: 2 });
+  expect(builds.entries.flatMap((e) => e.reviews)).toEqual([]);
+  const [astra] = builds.sessions;
+  expect(astra).toMatchObject({
+    status: "failed",
+    merge: null,
+    lastFailure: "The judge's session failed: provider error",
+    unused: {
+      merge: {
+        build: expect.stringContaining("terra"),
+        reason: expect.stringContaining("reuses the existing helper"),
+      },
+      text: null,
+    },
+  });
+  expect(builds.sessions.map((s) => !!s.unused?.merge)).toEqual([true, true]);
+  expect(formatBuildResults(builds).join("\n")).toContain("Its reply was kept but not counted");
+  expect(o.plan()).toMatchObject({ requests: [], failed: [{}, {}] });
+
+  // A reply that can't be read is shown as it is. Without one there is nothing to show.
+  const [first, second] = o.plan().failed;
+  await o.judge(() => ({ reply: "Mine is best.", end: "quota_exhausted" }), [first.key]);
+  await o.judge(() => ({ reply: "Mine is best." }), [first.key]);
+  await o.judge(() => ({ end: "failed" }), [second.key]);
+  expect(results(o).builds.sessions.map((s) => s.unused)).toEqual([
+    { merge: null, text: "Mine is best." },
+    null,
+  ]);
+  const quota = o.runs().flatMap((r) => r.lensSessions ?? []);
+  expect(quota).toContainEqual(
+    expect.objectContaining({ status: "quota_exhausted", rawResponse: "Mine is best." }),
+  );
+});
+
+test("a session that failed under an older prompt still reads as failed, and can be asked again", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  await o.judge(() => ({ end: "failed" }));
+  const [run] = o.runs();
+  const dir = join(o.root, "runs", run.runId, "lens-sessions");
+  let was: Array<unknown> = [];
+  for (const file of readdirSync(dir)) {
+    const old = JSON.parse(readFileSync(join(dir, file), "utf8"));
+    old.promptVersion = "0".repeat(64);
+    // The builds were in another order then, so the letters in its words meant others.
+    for (const byLabel of [old.unblind, old.patches]) {
+      [byLabel.A, byLabel.B] = [byLabel.B, byLabel.A];
+    }
+    rmSync(join(dir, file));
+    if (!old.judge.model.startsWith("openai")) {
+      continue;
+    }
+    was = Object.values(old.unblind);
+    const data = JSON.stringify(old, null, 2);
+    writeFileSync(join(dir, `${lensKey(old)}-${sha256(data)}.json`), data);
+  }
+  const { builds, missing } = results(o);
+  expect(builds.sessions.map((s) => s.status)).toEqual(["failed", "waiting"]);
+  expect(builds.sessions[0].builds.map((b) => b.build)).toEqual(was.map(String));
+  expect(builds.sessions[0].builds.map((b) => b.label)).toEqual(["A", "B"]);
+  expect(missing).toContain("1 judge session failed");
+  const judges = buildJudges(o.root, run.spec.eval, o.cases());
+  const page = buildDetail(o.root, o.runs()[0], "shout__opus__rep-1", o.cases(), judges);
+  expect(page?.judges.map((j) => j.noScore)).toEqual(["failed", "waiting"]);
+  // It answered another question, so asking this one is no repeat.
+  expect(o.plan()).toMatchObject({ requests: [{}, {}], failed: [] });
+});
+
+test("a cost that isn't whole says why, in words", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  await o.judge(() => ({ end: "timed_out" }));
+  expect(results(o).builds.sessions[0].cost).toMatchObject({
+    partial: true,
+    notes: ["A session was cut off, so its last request isn't included."],
+  });
+  expect(results(o).builds.models[0].cost.notes).toEqual([]);
+});
+
 test("a session answered by another model or a mix counts nothing, and says so with its cost", async () => {
   using o = lensOffice();
   pairOf(o);
@@ -934,7 +1070,8 @@ test("a profile stays too early until every model has two judged builds, and nev
   expect(results(o)).toMatchObject({
     state: "Too early",
     status: "insufficient",
-    verdict: { status: "Too early", lean: "No lean" },
+    // It never picks a winner, so there is nothing to lean towards.
+    verdict: { status: "Too early", lean: null },
     criteria: [],
     quality: null,
   });
