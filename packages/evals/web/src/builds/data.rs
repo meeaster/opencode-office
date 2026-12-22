@@ -116,7 +116,7 @@ model! {
     Version { display_name: Text, builds: Soft<Standing>, }
     Lens { id: Text, name: Text, asks: Text, anchors: Rows<Text>, }
     #[derive(Clone)]
-    Judge { id: Text, model: Text, display_name: Text, current: Flag, }
+    Judge { id: Text, model: Text, display_name: Text, current: Flag, no_score: Text, }
     LensScores { lens: Text, judges: Rows<JudgeScores>, disagreements: Count, }
     JudgeScores {
         judge: Text,

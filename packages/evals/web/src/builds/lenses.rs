@@ -24,6 +24,19 @@ fn judge_tag(j: &data::Judge) -> Tag {
         j.model.as_deref().unwrap_or_default(),
     )
 }
+/// Why a judge has no score, in the fewest words that tell the cases apart.
+fn no_score(j: &data::Judge) -> Option<&'static str> {
+    Some(match j.no_score.as_deref()? {
+        "waiting" => "Not judged yet",
+        "timed_out" => "Ran out of time",
+        "invalid" => "Unusable reply",
+        "wrong_model" => "Wrong model",
+        "mixed_models" => "Mixed models",
+        "interrupted" => "Interrupted",
+        "quota_exhausted" => "Usage limit",
+        _ => "Review failed",
+    })
+}
 /// A Claude alias keeps its bare name when nothing recorded which version answered.
 fn versionless(j: &data::Judge) -> bool {
     crate::identity::unversioned(j.model.as_deref().unwrap_or_default())
@@ -357,7 +370,7 @@ fn opinions(
                         match view.score {
                             Score::Given(_) | Score::Unproven(_) => view.text(),
                             Score::CantTell => "Can’t tell".into(),
-                            Score::Missing => "No score".into(),
+                            Score::Missing => no_score(judge).unwrap_or("No score").into(),
                         },
                         dark,
                     )),
@@ -672,7 +685,8 @@ fn file(run: &Soft<String>, trial: &Soft<String>, path: &str, quote: &str) -> Op
 }
 /// The judges' view of one build, for its own page.
 pub(super) fn of_build(mut page: El, b: &Build, s: &State, dark: bool) -> El {
-    if b.reviews.items.is_empty() {
+    let explained = b.judges.items.iter().any(|j| no_score(j).is_some());
+    if b.reviews.items.is_empty() && !explained {
         return page;
     }
     let (now, former): (Vec<_>, Vec<_>) = b
@@ -714,6 +728,20 @@ fn by_judges(
     page = page
         .child(profile::key(&tags, &shown, false, dark))
         .child(rule(dark));
+    for judge in judges {
+        if let Some(why) = no_score(judge) {
+            page = page.child(
+                line()
+                    .gap(8.)
+                    .py(6.)
+                    .child(judge_tag(judge).button(dark))
+                    .child(note(why, dark)),
+            );
+        }
+    }
+    if reviews.is_empty() {
+        return page;
+    }
     let route = |path: &str, quote: &str| file(&b.run_id, &b.trial_key, path, quote);
     for lens in &b.lenses.items {
         let Some(id) = lens.id.as_deref() else {
@@ -898,6 +926,21 @@ mod tests {
         assert_eq!(view("a"), Score::CantTell);
         assert_eq!(view("b"), Score::Given(4.));
         assert_eq!(view("c"), Score::Missing);
+    }
+    #[test]
+    fn a_missing_score_says_why() {
+        let why = |v: serde_json::Value| no_score(&from_value(v).unwrap());
+        assert_eq!(
+            why(json!({"noScore": "timed_out"})),
+            Some("Ran out of time")
+        );
+        assert_eq!(why(json!({"noScore": "wrong_model"})), Some("Wrong model"));
+        assert_eq!(
+            why(json!({"noScore": "something new"})),
+            Some("Review failed")
+        );
+        assert_eq!(why(json!({"noScore": null})), None);
+        assert_eq!(why(json!({})), None);
     }
     #[test]
     fn only_a_gap_between_given_scores_counts_as_disagreement() {
