@@ -125,7 +125,7 @@ model! {
         cant_tell: Count,
         resting_on_unproven: Count,
     }
-    Pick { judge: Text, picked: Count, }
+    Pick { judge: Text, picked: Count, sessions: Count, }
     Problems { proven: Count, }
     Judging { cost: Soft<Cost>, }
     Session {

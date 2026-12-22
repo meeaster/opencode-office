@@ -405,6 +405,12 @@ pub struct Contribution {
     pair_votes: Option<usize>,
 }
 
+impl Contribution {
+    pub fn voted(&self) -> bool {
+        self.pair_votes.is_some()
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Simulation {
     task: String,

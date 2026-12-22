@@ -17,7 +17,7 @@ use rune_theme_opencode as oc;
 use serde::Deserialize;
 
 mod assessments;
-pub use assessments::{Assessments, Diagnostic};
+pub use assessments::Assessments;
 mod decision;
 pub use decision::Explanation;
 
@@ -25,9 +25,6 @@ pub use decision::Explanation;
 pub struct Disclosure {
     pub versions: bool,
     support: bool,
-    snapshot: bool,
-    snapshot_judge: Option<usize>,
-    preference: Option<usize>,
     assessment: Option<String>,
     why: bool,
     flag: Option<(String, usize)>,

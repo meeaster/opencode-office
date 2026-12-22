@@ -174,11 +174,15 @@ impl Builds {
             });
         };
         let models = &self.models.items;
+        // A model nobody reviewed has no clean record to show.
+        let judged = |m: &Model| {
+            let mut own = self.of(m.key.as_deref());
+            own.any(|e| !e.reviews.items.is_empty())
+        };
         if models.iter().any(|m| m.problems.is_some()) {
-            let proven = |m: &Model| {
-                m.problems
-                    .as_ref()
-                    .map_or_else(|| "—".into(), |p| count(&p.proven))
+            let proven = |m: &Model| match m.problems.as_ref() {
+                Some(p) if judged(m) => count(&p.proven),
+                _ => "–".into(),
             };
             extra(
                 "Proven problems",
@@ -188,10 +192,16 @@ impl Builds {
         }
         if models.iter().any(|m| !m.merge_picks.items.is_empty()) {
             let picks = |m: &Model| {
+                if !judged(m) {
+                    return "–".into();
+                }
                 let of = judges.iter().map(|j| {
                     let mut picks = m.merge_picks.items.iter();
                     let own = picks.find(|p| p.judge.is_some() && *p.judge == *j.id);
-                    own.map_or_else(|| "–".into(), |p| count(&p.picked))
+                    match own {
+                        Some(p) if *p.sessions != Some(0) => count(&p.picked),
+                        _ => "–".into(),
+                    }
                 });
                 of.collect::<Vec<_>>().join(" · ")
             };
@@ -460,7 +470,11 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
                     line()
                         .gap(6.)
                         .min_h(48.)
-                        .child(who.mark(dark).max_w(150.))
+                        .child(
+                            row()
+                                .min_w(who.width().min(140.))
+                                .child(who.mark(dark).max_w(150.)),
+                        )
                         .child(
                             row()
                                 .center_y()

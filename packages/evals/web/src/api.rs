@@ -338,7 +338,6 @@ pub struct Answer {
     #[serde(default)]
     pub older_versions: crate::builds::Rows<serde::de::IgnoredAny>,
     pub builds: Option<crate::builds::Soft<crate::builds::Builds>>,
-    pub diagnostic: Option<crate::quality::Diagnostic>,
     pub assessments: Option<crate::quality::Assessments>,
     pub explanation: Option<crate::quality::Explanation>,
     pub rule_history: Vec<PriorRule>,
@@ -426,21 +425,18 @@ fn decode(text: &str) -> Result<String, String> {
         .map(String::from)
         .map_err(|_| "Unknown file".into())
 }
-/// Run reports don't say what kind of work they hold. Only a run without checks
-/// or grades can be builds, so an ordinary graded run costs no extra request.
-async fn run_page(report: Report, unavailable: bool) -> Page {
-    let mut builds = false;
-    if report.trials.iter().all(crate::review::Trial::bare)
-        && let Some(trial) = report.trials.first()
-    {
-        let url = build_url(&report.summary.run_id, trial.key());
-        builds = matches!(request::<serde::de::IgnoredAny>(&url).await, Ok(Some(_)));
+pub async fn is_build(url: &str) -> bool {
+    matches!(request::<serde::de::IgnoredAny>(url).await, Ok(Some(_)))
+}
+impl Results {
+    /// Run reports don't say what kind of work they hold. Builds have no checks,
+    /// grades or pair votes here, so only a run without them is worth asking about.
+    pub fn build_url(&self, run: &str) -> Option<String> {
+        let voted = self.questions.iter().flatten().any(|q| q.voted());
+        let bare = self.trials.iter().all(crate::review::Trial::bare);
+        let first = self.trials.first().filter(|_| bare && !voted)?;
+        Some(build_url(run, first.key()))
     }
-    let mut page = report.page(unavailable);
-    if let Page::Run(_, results) = &mut page {
-        results.builds = builds;
-    }
-    page
 }
 
 async fn judge_audit(role: &str) -> Result<Option<Audit>, String> {
@@ -559,12 +555,12 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
         Some(("run", id)) => {
             let url = format!("./api/runs/{}", js_sys::encode_uri_component(id));
             if matches!(panel, "" | "all") {
-                return Ok(run_page(get(&url).await?, false).await);
+                return Ok(get::<Report>(&url).await?.page(false));
             }
             let filtered = format!("{url}?panel={}", js_sys::encode_uri_component(panel));
             match request::<Report>(&filtered).await? {
-                Some(report) => Ok(run_page(report, false).await),
-                None => Ok(run_page(get(&url).await?, true).await),
+                Some(report) => Ok(report.page(false)),
+                None => Ok(get::<Report>(&url).await?.page(true)),
             }
         }
         _ => match route {
