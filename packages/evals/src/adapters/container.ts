@@ -183,6 +183,12 @@ git update-ref refs/heads/main "$commit"; echo "$tree"`,
       throw Error("The exported source does not match the pinned commit (submodules or filters?)");
     }
     await run(0, `cp -r ${repoDir}/.git ${base}; chown -R 0:0 ${base}`);
+    // An agent can start Claude Code itself, which has its own web tools.
+    await run(
+      0,
+      "mkdir -p /etc/claude-code; cat > /etc/claude-code/managed-settings.json; chmod -R a+rX /etc/claude-code",
+      new Blob([JSON.stringify({ permissions: { deny: ["WebSearch", "WebFetch"] } })]),
+    );
     if (archive) {
       await run(1000, `tar -xf - -C ${repoDir}`, Bun.file(archive));
       const changed = await run(

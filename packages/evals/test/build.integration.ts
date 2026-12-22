@@ -16,7 +16,11 @@ import { join } from "node:path";
 import { lensSessions } from "../src/adapters/lenses.ts";
 import { questionDetails } from "../src/adapters/questions.ts";
 import { listRuns, store } from "../src/adapters/store.ts";
+import { buildLaunch } from "../src/adapters/builds.ts";
+import { prepare } from "../src/adapters/container.ts";
+import { claudeModelsKey } from "../src/adapters/pricing.ts";
 import { eligibility } from "../src/core/builds.ts";
+import { parseCase, parseVariant } from "../src/core/parse.ts";
 import { evalTemp } from "../src/adapters/lifecycle.ts";
 import { buildOffice } from "./build.fixture.ts";
 
@@ -523,6 +527,73 @@ test(
     } finally {
       rmSync(root, { recursive: true, force: true });
       ({ root, office } = main);
+    }
+  },
+  3 * minutes,
+);
+
+test(
+  "no model is offered web search or fetch",
+  async () => {
+    const check = { id: "any", behavior: "x", essential: true, tests: 1, command: "true" };
+    const spec = parseCase({
+      id: "web",
+      prompt: "x",
+      workspace: [{ repo: "greeter", ref: office.ref }],
+      build: { image, limits: { timeoutSeconds: 60, memoryMiB: 2048, cpus: 2 }, checks: [check] },
+    }).build;
+    if (!spec) {
+      throw Error("Expected a build case");
+    }
+    const prepared = await prepare(join(root, "repos/greeter"), office.ref, spec);
+    const offered = async (from: string, model: string, settings: unknown) => {
+      const args = ["_", model, JSON.stringify(settings), claudeModelsKey];
+      const child = Bun.spawn(
+        [
+          ..."docker run --rm -i --network=none --user=1000:1000 -e HOME=/tmp -w /tmp".split(" "),
+          ...["--tmpfs", "/work/repo:uid=1000", from, "sh", "-c"],
+          'cat > web.mjs; exec bun web.mjs "$@"',
+          ...args,
+        ],
+        { stdin: Bun.file(join(import.meta.dir, "web-tools.fixture.mjs")), stdout: "pipe" },
+      );
+      return JSON.parse(await new Response(child.stdout).text());
+    };
+    try {
+      for (const model of ["openai/gpt-6.1-terra#medium", "claude-agent/opus#medium"]) {
+        const variant = parseVariant({
+          id: "web",
+          model,
+          environment: {
+            kind: "minimal",
+            skills: [],
+            instructions: [],
+            mcps: [],
+            projectConfig: "inherit",
+          },
+        });
+        const { settings } = buildLaunch(root, variant);
+        const { opencode, direct } = await offered(prepared.image, model, settings);
+        expect(opencode, opencode.log).toMatchObject({
+          mentions: false,
+          answered: true,
+          fetched: false,
+        });
+        // A search the provider runs itself would be a tool of another type.
+        expect(["function", "custom"]).toEqual(expect.arrayContaining(opencode.types));
+        expect(opencode.tools.join()).toContain("execute");
+        // The same capture does see them in an unrestricted container.
+        const open = await offered(image, model, {
+          permissions: [{ action: "*", resource: "*", effect: "allow" }],
+        });
+        expect(open.opencode, open.opencode.log).toMatchObject({ mentions: true, fetched: true });
+        if (direct) {
+          expect(direct.tools.length, direct.log).toBeGreaterThan(0);
+          expect([direct.mentions, open.direct.mentions]).toEqual([false, true]);
+        }
+      }
+    } finally {
+      await prepared.dispose();
     }
   },
   3 * minutes,

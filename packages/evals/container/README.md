@@ -26,4 +26,6 @@ env -i HOME="$(mktemp -d)" PATH="$PATH" BUILD_IMAGE=sha256:... \
   bun --no-install --no-env-file --config=/dev/null test ./packages/evals/test/build.integration.ts
 ```
 
-It takes about six minutes and leaves no containers, networks or images behind.
+It takes about ten minutes and leaves no containers, networks or images behind. One test
+plays OpenAI and Claude to the real OpenCode and Claude Code in the image and checks that
+neither is offered web search or fetch. Run it again after building a new image.

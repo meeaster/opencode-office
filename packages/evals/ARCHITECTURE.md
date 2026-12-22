@@ -105,6 +105,13 @@ before anything is paid for and withdraws it once the real result is saved. The 
 command turns what a killed runner left there into an interrupted attempt with unknown
 cost, and the previews list it.
 
+**No web.** The real solution may be public. `websearch` and `webfetch` are denied and web
+search is off, which also keeps OpenCode from asking Claude to search. A managed setting
+denies Claude Code's own web tools, in case the agent starts it. The gateway sees only
+encrypted traffic, so an agent that wrote its own request with its sign-in could still ask
+the provider to search. On a live run, check that no saved session holds a `websearch`
+call, `web_search_call` or `server_tool_use`.
+
 [Build records](src/core/builds.ts) hold every attempt separately from its
 checks, so corrected checks can be rerun without another build. One function
 decides whether a build is eligible for review.

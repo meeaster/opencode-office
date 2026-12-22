@@ -76,7 +76,12 @@ export function providerRoute(provider: string): Route {
     egress: true,
   };
 }
-const allow = [{ action: "*", resource: "*", effect: "allow" }];
+// The real solution may be public, so no web tools. The later rules win.
+const permissions = [
+  { action: "*", resource: "*", effect: "allow" },
+  { action: "websearch", resource: "*", effect: "deny" },
+  { action: "webfetch", resource: "*", effect: "deny" },
+];
 /** The ordinary launch, adjusted for an unattended container. Part of the plan ID. */
 export function buildLaunch(office: string, variant: Variant) {
   const provider = providerOf(variant.model);
@@ -110,7 +115,8 @@ export function buildLaunch(office: string, variant: Variant) {
   }
   const settings = {
     ...(providers ? { providers } : {}),
-    permissions: allow,
+    permissions,
+    websearch: false,
     agents: { title: { disabled: true }, summary: { disabled: true } },
   };
   return { ...launch, settings } as Launch;
