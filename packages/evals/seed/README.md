@@ -115,14 +115,41 @@ office-eval check features --case greeting-flag --unmodified   # must fail
 office-eval check features --case greeting-flag --patch known-good.patch
 ```
 
-Then preview and run it like any other matrix, with the same approval, budget
-and plan ID. Builds run one at a time unless you pass `--concurrency`.
+Then preview the first build. A fresh library has no prices, so supply an approved
+USD estimate per build. That works for one case and one repetition at a time:
+
+```sh
+office-eval run features --case greeting-flag --variants terra,opus --bootstrap-usd 3 --budget 15 --dry-run
+```
+
+The same command with `--plan ID` in place of `--dry-run` runs it. Builds run one at a
+time unless you pass `--concurrency`. Once each setup has a recorded price, leave out
+`--bootstrap-usd`; you can then ask for more cases, and for more new
+repetitions with `--reps`.
+
+On the first run with a provider, check `model.status` in `runs/RUN_ID/builds/` before
+spending more. `match` is right. A `mismatch` never counts, and can also mean that the
+provider writes the name differently.
+
 `office-eval check RUN_ID` reruns the current checks on saved builds. An
 interrupted build is rebuilt on resume; an interrupted check is not, so rerun it.
 
-The agent can read its own provider sign-in inside the container. Only that
-provider is reachable. Refresh the sign-in beforehand if the preview is refused
-because it would expire. Builds support Claude Agent, ChatGPT and OpenCode Go.
+If a patch mentions the checks (`/checks` or `EVAL_`), its passes don't count until
+someone has read it:
+
+```sh
+office-eval check RUN_ID --accept TRIAL_KEY
+```
+
+If a command is killed outright, the next `run`, `grade` or `check`, previews included,
+removes what it left behind and records its build or judge session as interrupted with
+unknown cost. The preview shows it, because you may already have paid for it.
+
+Builders and judges get no web search or fetch. The agent can read its own provider
+sign-in inside the container. Only that provider is reachable. Refresh the sign-in
+beforehand if the preview is refused because it would expire. Builds support Claude
+Agent, ChatGPT and OpenCode Go.
+
 ## Historical audits
 
 `office-eval audit` reads recorded attempts across all runs without launching
@@ -453,23 +480,46 @@ for reasons, timings and costs, including failed attempts.
 
 ### Reviewing feature builds
 
-For an experiment whose cases ask for a patch, register a question with
-`compare: {by: model}`, a panel holding a GPT judge and a Claude judge, and
-`profile: true` instead of criteria:
+For an experiment whose cases ask for a patch, use a panel holding a GPT judge and a
+Claude judge, `compare: {by: model}`, and `profile: true` instead of criteria. For
+example, `panels/builders.yaml`:
 
 ```yaml
-selector: { eval: features, cases: all, variants: [terra, opus], panel: builders }
-compare: { by: model }
-settle: { minCases: 2, minReps: 2, profile: true }
+id: builders
+judges:
+  - { id: sol, model: openai/gpt-6.1-sol#medium }
+  - { id: opus, model: claude-agent/opus#medium }
 ```
 
-Run the builds, then preview the reviews:
+And `questions/best-builder.md`:
+
+```yaml
+---
+id: best-builder
+title: What is each model like as a builder?
+area: building
+purpose: learn
+decision: Choose who builds what.
+selector: { eval: features, cases: all, variants: [terra, opus], panel: builders }
+compare: { by: model }
+ruleVersion: 1
+measures: [total_cost]
+settle: { minCases: 2, minReps: 2, profile: true }
+---
+```
+
+Run the builds, then preview the reviews. The first time, estimate the price of a session:
+
+```sh
+office-eval grade --lenses --question best-builder --case greeting-flag --bootstrap-usd 3 --budget 15 --dry-run
+```
+
+Once sessions have prices:
 
 ```sh
 office-eval run features --variants terra,opus --reps 2 --budget 20 --dry-run
 office-eval grade --lenses --question best-builder --budget 20 --dry-run
 ```
-
 One session is one judge looking at every passing build of one feature and repetition.
 Sessions run one at a time and need Docker, the build image and room for a copy of the
 repository per build. Each may take 45 minutes; change that with `--timeout`. The time
@@ -491,7 +541,7 @@ office-eval check RUN_ID --reproductions
 The answer shows each lens on its own, per judge, with the number of builds behind it. A
 score marked `*` was lowered for a problem that isn't proven. The question stays **Too
 early** until each model has at least two judged repetitions per case. See
-[Lens reviews](../ARCHITECTURE.md#lens-reviews).
+[Lens reviews](https://github.com/meeaster/opencode-office/blob/main/packages/evals/ARCHITECTURE.md#lens-reviews).
 
 ### Reviewer effort
 
