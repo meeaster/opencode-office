@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 use std::ops::Deref;
 
+#[derive(Clone)]
 pub struct Soft<T>(Option<T>);
 impl<T> Default for Soft<T> {
     fn default() -> Self {
@@ -67,7 +68,11 @@ model! {
     Builds {
         problem: Text,
         checks: Soft<Standing>,
+        lenses: Rows<Lens>,
+        judges: Rows<Judge>,
         models: Rows<Model>,
+        sessions: Rows<Session>,
+        judging: Soft<Judging>,
         entries: Rows<Entry>,
     }
     Standing { total: Count, passed: Count, failed: Count, unresolved: Count, }
@@ -78,6 +83,9 @@ model! {
         older_versions: Rows<Version>,
         cost: Soft<Cost>,
         wall_ms_per_build: Number,
+        lenses: Rows<LensScores>,
+        merge_picks: Rows<Pick>,
+        problems: Soft<Problems>,
     }
     Cost { usd: Number, usd_per_build: Number, billing: Soft<crate::api::Billing>, partial: Flag, }
     Entry {
@@ -95,6 +103,7 @@ model! {
         model: Soft<Answering>,
         cost: Soft<Cost>,
         wall_ms: Number,
+        reviews: Rows<Review>,
     }
     Answering {
         requested: Soft<Identity>,
@@ -105,6 +114,59 @@ model! {
     Identity { model: Text, display_name: Text, }
     Answered { model: Text, responses: Count, purpose: Text, }
     Version { display_name: Text, builds: Soft<Standing>, }
+    Lens { id: Text, name: Text, asks: Text, anchors: Rows<Text>, }
+    #[derive(Clone)]
+    Judge { id: Text, model: Text, display_name: Text, }
+    LensScores { lens: Text, judges: Rows<JudgeScores>, disagreements: Count, }
+    JudgeScores {
+        judge: Text,
+        same_family: Flag,
+        mean: Number,
+        cant_tell: Count,
+        resting_on_unproven: Count,
+    }
+    Pick { judge: Text, picked: Count, }
+    Problems { proven: Count, }
+    Judging { cost: Soft<Cost>, }
+    Session {
+        case_id: Text,
+        round: Text,
+        judge: Text,
+        status: Text,
+        builds: Rows<Candidate>,
+        merge: Soft<Merge>,
+        last_failure: Text,
+        refused: Soft<Refusal>,
+    }
+    Candidate { label: Text, build: Text, display_name: Text, }
+    Merge { build: Text, reason: Text, }
+    Refusal { detail: Text, }
+    Review {
+        session: Text,
+        judge: Soft<Judge>,
+        same_family: Flag,
+        scores: Rows<LensScore>,
+        problems: Rows<Problem>,
+    }
+    LensScore { lens: Text, score: Number, reason: Text, cites: Rows<Cite>, support: Text, }
+    Problem {
+        id: Text,
+        lens: Text,
+        title: Text,
+        who: Text,
+        likelihood: Text,
+        cost: Text,
+        path: Text,
+        quote: Text,
+        quote_found: Flag,
+        status: Text,
+        detail: Text,
+        reproduction: Soft<Reproduction>,
+    }
+    Reproduction { command: Text, files: Rows<File>, shows: Soft<Shows>, runs: Rows<Rerun>, }
+    Shows { output: Text, slower_than_ms: Number, size: Text, }
+    Rerun { on: Text, showed: Flag, timed_out: Flag, output: Text, }
+
     /// `GET /api/runs/<run>/builds/<trial>`
     Build {
         run_id: Text,
@@ -122,6 +184,8 @@ model! {
         checks: Rows<Check>,
         files: Rows<File>,
         patch_unavailable: Text,
+        lenses: Rows<Lens>,
+        reviews: Rows<Review>,
     }
     Check {
         id: Text,
@@ -142,4 +206,15 @@ model! {
         binary: Flag,
         text: Text,
     }
+}
+
+/// Code a judge quoted, from the build or from the unmodified start.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Cite {
+    #[serde(rename = "in")]
+    pub at: Text,
+    pub path: Text,
+    pub quote: Text,
+    pub verified: Flag,
 }

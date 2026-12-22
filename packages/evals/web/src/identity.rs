@@ -96,6 +96,26 @@ impl Tag {
         (46. + (self.name.chars().count() + level(&self.effort).chars().count()) as f32 * 7.4)
             .clamp(88., 170.)
     }
+    pub fn short(&self) -> &str {
+        &self.name
+    }
+    /// A narrow column header: provider mark, then name, then version and effort.
+    pub fn column(&self, w: f32, dark: bool) -> El {
+        let found = brand(&self.id, &self.name);
+        let ink = found.map_or(oc::kit(dark).c.text_strong, |(_, hue)| {
+            rune::oklch_mapped(if dark { 0.84 } else { 0.42 }, 0.105, hue)
+        });
+        let (first, rest) = self.name.split_once(' ').unwrap_or((&self.name, ""));
+        let rest = format!("{rest} {}", level(&self.effort));
+        let mut out = rune::col().w(w).center().gap(1.);
+        if let Some(mark) = found.and_then(|(provider, _)| oc::provider_icons::named(provider)) {
+            out = out.child(icon(mark, 15.).color(ink));
+        }
+        for (text, weight) in [(first, 620.), (rest.trim(), 500.)] {
+            out = out.child(label(text, 11.5, weight, ink).max_w(w).truncate_fade());
+        }
+        out
+    }
     // Inside another control its action owns the detail; never nest buttons.
     pub fn mark(&self, dark: bool) -> El {
         let c = &oc::kit(dark).c;

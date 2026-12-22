@@ -398,6 +398,10 @@ pub enum Page {
     Builds(Answer, String),
     Build(crate::builds::Build),
     Patch(crate::builds::Patch),
+    Lens(Answer, String),
+    Picks(Answer),
+    Problems(Answer),
+    Problem(crate::builds::Build, String, String),
     Models(crate::models::Index, Option<Audit>, Vec<Summary>),
     Profile(crate::models::Profile, Option<Audit>),
 }
@@ -508,6 +512,23 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
         Some(("build", path)) => {
             let (run, key) = path.split_once('/').ok_or("Unknown build")?;
             build(run, key).await.map(Page::Build)
+        }
+        Some(("lens", path)) => {
+            let (id, lens) = path.split_once('/').ok_or("Unknown lens")?;
+            Ok(Page::Lens(answer(id).await?, decode(lens)?))
+        }
+        Some(("picks", id)) => answer(id).await.map(Page::Picks),
+        Some(("problems", id)) => answer(id).await.map(Page::Problems),
+        Some(("problem", path)) => {
+            let parts: Vec<_> = path.split('/').collect();
+            let [run, key, session, id] = parts[..] else {
+                return Err("Unknown problem".into());
+            };
+            Ok(Page::Problem(
+                build(run, key).await?,
+                decode(session)?,
+                decode(id)?,
+            ))
         }
         Some(("patch", path)) => {
             let mut parts = path.split('/');

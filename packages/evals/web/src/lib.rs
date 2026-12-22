@@ -10,6 +10,7 @@ use identity::Tag;
 mod machine;
 mod marks;
 mod models;
+mod profile;
 mod quality;
 mod review;
 mod room;
@@ -472,6 +473,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             | "build"
             | "builds"
             | "patch"
+            | "lens"
+            | "picks"
+            | "problems"
+            | "problem"
             | "job"
             | "model"
             | "eval"
@@ -688,6 +693,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             Some(Page::Builds(answer, key)) => builds::list(page, answer, key, dark),
             Some(Page::Build(build)) => builds::detail(page, build, s, dark),
             Some(Page::Patch(patch)) => patch.view(page, dark),
+            Some(Page::Lens(answer, id)) => builds::lens(page, answer, id, s, dark),
+            Some(Page::Picks(answer)) => builds::picks(page, answer, s, dark),
+            Some(Page::Problems(answer)) => builds::problems(page, answer, dark),
+            Some(Page::Problem(build, session, id)) => {
+                builds::problem(page, build, session, id, s, dark)
+            }
             Some(Page::Matchup(answer, id)) => quality::evidence(page, answer, id, s, w, dark),
             Some(Page::Report(answer, id)) => quality::ordinary(page, answer, id, s, w, dark),
             Some(Page::Models(index, audit, questions)) => {

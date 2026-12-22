@@ -428,10 +428,23 @@ pub fn detail(mut page: El, a: &Answer, dark: bool, s: &State, w: f32) -> El {
                 .pt(18.)
                 .pb(10.),
         )
-        .child(score(&a.verdict, a.confidence.value, dark).py(10.))
+        .child(
+            if a.builds.is_some() {
+                // A profile has no winner to lean towards.
+                let plain = Verdict {
+                    result: a.verdict.result.clone(),
+                    status: a.verdict.status.clone(),
+                    lean: None,
+                };
+                score(&plain, a.confidence.value, dark)
+            } else {
+                score(&a.verdict, a.confidence.value, dark)
+            }
+            .py(10.),
+        )
         .child(rule(dark));
     if let Some(builds) = &a.builds {
-        return crate::builds::question(page, a, builds, s, dark);
+        return crate::builds::question(page, a, builds, s, w, dark);
     }
     let observed_judges = a
         .comparisons

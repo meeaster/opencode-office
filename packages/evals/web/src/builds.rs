@@ -17,13 +17,15 @@ pub use data::{Build, Builds, Rows, Soft};
 mod build;
 use build::change;
 pub use build::detail;
+mod lenses;
+pub use lenses::{lens, picks, problem, problems};
 mod patch;
 pub use patch::Patch;
 
 #[derive(Default)]
 pub struct Open {
-    /// The open check on a build, or the open part of a vote.
-    section: Option<usize>,
+    /// The one open check, lens or judge.
+    section: Option<String>,
     files: bool,
     request: bool,
     details: bool,
@@ -336,7 +338,7 @@ fn unreadable(what: &str, dark: bool) -> El {
         .child(badge("overstated", &format!("Couldn’t read {what}"), dark))
 }
 
-pub fn question(mut page: El, a: &Answer, b: &Soft<Builds>, s: &State, dark: bool) -> El {
+pub fn question(mut page: El, a: &Answer, b: &Soft<Builds>, s: &State, w: f32, dark: bool) -> El {
     let Some(b) = b.as_ref() else {
         return page
             .child(prose(&a.headline, dark).pt(12.))
@@ -381,6 +383,13 @@ pub fn question(mut page: El, a: &Answer, b: &Soft<Builds>, s: &State, dark: boo
                 .wrap()
                 .pt(8.),
         );
+    }
+    if !b.lenses.readable || !b.judges.readable {
+        page = page.child(unreadable("the reviews", dark));
+    } else if b.checks.as_ref().is_none_or(|c| *c.passed != Some(0)) {
+        page = page
+            .child(heading("Reviews", dark).pb(0.))
+            .child(b.profile(a, w, dark));
     }
     page = page.child(row().h(14.));
     if let Some(missing) = a.missing.as_deref().filter(|m| !m.is_empty()) {

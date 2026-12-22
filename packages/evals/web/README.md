@@ -267,6 +267,11 @@ for failed tests and output. Under **Patch**, tap a file to read its changes.
 billing basis and the models requested and answering. **Model unknown** means
 the answering model wasn't recorded.
 
+**Reviews** compares the models on each lens, with every judge's own score.
+Tap a lens for reasons and quoted code. **Would merge** counts the sessions in
+which each judge picked that model. **Proven problems** opens every reported
+problem. Tap one for who it affects and what the rerun showed.
+
 A run of builds links to the same pages from **Experiments → History**. The
 run report doesn't say what kind of work it holds, so for a run without checks
 or grades the viewer asks for its first build.

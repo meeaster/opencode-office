@@ -67,6 +67,7 @@ pub fn detail(mut page: El, b: &Build, s: &State, dark: bool) -> El {
             page = page.child(check.view(i, s, dark)).child(rule(dark));
         }
     }
+    page = lenses::of_build(page, b, s, dark);
     page = files(page, b, s, dark);
     if !b.files.readable || b.files.items.len() > FILES {
         page = page.child(spaced_rule(14., dark));
@@ -132,7 +133,7 @@ fn details(mut page: El, b: &Build, dark: bool) -> El {
 impl Check {
     fn view(&self, i: usize, s: &State, dark: bool) -> El {
         let c = &oc::kit(dark).c;
-        let open = s.build.section == Some(i);
+        let open = s.build.section == Some(format!("check-{i}"));
         let (key, word) = match self.status.as_deref() {
             Some("passed") => ("verified", "Passed"),
             Some("failed") => ("wrong", "Failed"),
@@ -160,7 +161,9 @@ impl Check {
                 .min_h(46.)
                 .w_full()
                 .expanded(open)
-                .on_press(move |s: &mut State| s.build.section = (!open).then_some(i))
+                .on_press(move |s: &mut State| {
+                    s.build.section = (!open).then(|| format!("check-{i}"))
+                })
                 .child(
                     row()
                         .w_full()

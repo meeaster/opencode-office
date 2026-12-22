@@ -226,6 +226,33 @@ When reviews or votes stopped counting because a model moved to a new version,
 show one closed line. Say **version not recorded** only inside the detail of
 that review or vote.
 
+### Score profile
+
+The [profile](web/src/profile.rs) compares subjects over several measures when
+more than one judge scored them. Measures run down the side, subjects across
+the top. Any number of either works: past the width of the screen, each name
+moves above its row. Use it wherever judges score the same work.
+
+| Mark | Meaning |
+| --- | --- |
+| Number in a filled bar | One judge's score, filled to its height |
+| Outline around a cell | Judges differ by two or more on a build |
+| Empty box with **?** | The judge couldn't tell |
+| Dash without a box | No score yet |
+| Dot in a corner | The score rests on an unproven concern |
+| Line under a column heading | That judge shares the model's family |
+
+- Keep each judge in one place in every cell. The key names the places and
+  lists only marks that appear.
+- Use one hue. Height and number carry the score, so nothing reads as a pass
+  or a failure.
+- Never add or average across measures or judges, and never rank subjects.
+- Tap a measure for each judge's score, reason and quoted code. Show the
+  scale and its anchors there.
+- Mark a reported problem **Proven**, **Not reproduced** or **Unproven**.
+  The profile counts proven ones only. Who it affects, how often, the cost and
+  the rerun are on tap.
+
 ### Coverage, cost and uncertainty
 
 - In **All-run audit**, keep response validity, development checks and peer
