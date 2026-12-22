@@ -102,6 +102,7 @@ export function pairJudging(
     judgeCostPerTrial: average(cost, judged.length),
     judgeBilling: cost.billing,
     judgePartial: cost.partial || partial,
+    judgeNotes: cost.notes,
     judgeCostReviews: judged.length,
     judgeTimePerTrial: judged.length
       ? votes.reduce((n, v) => n + v.wallMs, 0) / (2 * judged.length)

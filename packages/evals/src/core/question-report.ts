@@ -62,7 +62,7 @@ function measureRow(
 
 export function measureRows(
   m: ReturnType<typeof measures>,
-  judging: ReturnType<typeof pairJudging>,
+  judging: Omit<ReturnType<typeof pairJudging>, "judgeNotes">,
   alarms: number | null,
   count: number,
   ordinary: { value: number | null; n: number } | null,

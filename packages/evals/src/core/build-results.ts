@@ -860,6 +860,8 @@ export function withBuildResults(
     assessments: undefined,
     olderVersions: [],
     versionNotes: [],
+    // Builds carry these with each of their prices.
+    costNotes: [],
     comparisons: [],
     optionalGrades: undefined,
     status,
