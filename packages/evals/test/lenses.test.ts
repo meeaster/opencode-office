@@ -340,7 +340,7 @@ test("only the report receives the build roles", async () => {
     builder: "claude-agent/sonnet#low",
     files: {
       "src/text.ts":
-        "// Implemented by Sonnet for the orchestrator\nexport const upper = (s: string) => s.toUpperCase();\n",
+        "// Implemented by Sonnet for the orchestrator\n// Requested by the orchestrator during review.\nexport const upper = (s: string) => s.toUpperCase();\n",
     },
   });
   o.build({ variant: "opus", files: clumsy });
@@ -352,6 +352,26 @@ test("only the report receives the build roles", async () => {
     );
   }
   expect(model(o, "terra").displayName).toBe("Terra 6.1 · medium → Sonnet 5.6 · low");
+});
+
+test("role attribution in executable code holds a patch but an orchestrator identifier is ordinary code", () => {
+  using o = lensOffice();
+  o.build({
+    variant: "terra",
+    builder: "claude-agent/sonnet#low",
+    files: { "src/text.ts": 'export const orchestrator = "requested by the orchestrator";\n' },
+  });
+  o.build({ variant: "opus", files: clumsy });
+  expect(o.plan()).toMatchObject({
+    requests: [],
+    refused: [
+      { detail: expect.stringContaining("Role attribution") },
+      { detail: expect.stringContaining("Role attribution") },
+    ],
+  });
+  const patch =
+    "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1 @@\n+const orchestrator = start();\n";
+  expect(maskIdentity(patch, [], true)).toMatchObject({ text: patch, leaks: [], hold: false });
 });
 
 test("an extra judge's saved reviews count, but no session is asked of it", async () => {

@@ -54,10 +54,19 @@ const violations = [
   "wrong_builder",
   "no_delegation",
   "unverified_roles",
-  "orchestrator_shell_change",
+  "orchestrator_shell_change", // Historical v1 records.
+  "orchestrator_edit",
 ] as const;
 type Violation = (typeof violations)[number];
+function shellChange(value: unknown) {
+  const row = object(value);
+  return {
+    command: text(row.command, "shell command"),
+    paths: list(row.paths, (p) => text(p, "changed path")),
+  };
+}
 export type Roles = {
+  shellChanges?: Array<ReturnType<typeof shellChange>>;
   builder: Answered;
   usage: { orchestrator: SessionTreeMetrics; builder: SessionTreeMetrics };
   violation: Violation | null;
@@ -85,6 +94,20 @@ export function checkRoles(
     );
   const answered = answer(main, roots),
     builder = answer(worker, children);
+  const checks = shell.trim().split("\n");
+  const shellChanges: NonNullable<Roles["shellChanges"]> = [];
+  let incomplete = false;
+  for (const line of checks) {
+    if (["ready", "start", "clean", "edit"].includes(line)) {
+      continue;
+    }
+    try {
+      shellChanges.push(shellChange(JSON.parse(line)));
+    } catch {
+      // A partial log must not discard the session tree and its usage.
+      incomplete = true;
+    }
+  }
   function violation(): Violation | null {
     if (roots.length !== 1) {
       return "unverified_roles";
@@ -108,26 +131,28 @@ export function checkRoles(
     ) {
       return "wrong_builder";
     }
-    const checks = shell.trim().split("\n");
-    if (checks.includes("changed")) {
-      return "orchestrator_shell_change";
+    if (checks.includes("edit")) {
+      return "orchestrator_edit";
     }
     if (
+      incomplete ||
       checks[0] !== "ready" ||
-      checks.filter((x) => x === "start").length !== checks.filter((x) => x === "clean").length ||
+      checks.filter((x) => x === "start").length !==
+        checks.filter((x) => x === "clean").length + shellChanges.length ||
       sessions.some((s) => !s.models.length || !s.responses.length)
     ) {
       return "unverified_roles";
     }
     return null;
   }
-  return { answered, builder, violation: violation() };
+  return { answered, builder, violation: violation(), shellChanges };
 }
 function parseRoles(x: unknown): Roles {
   const r = object(x),
     usage = object(r.usage);
   return {
     builder: parseAnswered(r.builder),
+    shellChanges: r.shellChanges === undefined ? undefined : list(r.shellChanges, shellChange),
     usage: { orchestrator: parseMetrics(usage.orchestrator), builder: parseMetrics(usage.builder) },
     violation: optional(r.violation, (v) => choice(violations, v, "role violation")),
   };

@@ -54,7 +54,7 @@ import { capture, containerSignIn, invoke, resolveLaunch } from "./opencode.ts";
 import type { Launch, Remote } from "./opencode.ts";
 import { within } from "./paths.ts";
 import { execute } from "./process.ts";
-import { evidence, leaks, safeJson } from "./redaction.ts";
+import { evidence, leaks, safeJson, redact } from "./redaction.ts";
 import type { Store } from "./store.ts";
 import { checksDigest } from "./workspace.ts";
 
@@ -138,6 +138,7 @@ export async function requireImageVersions(image: string, launch: Launch, model:
     await requireVersions(await imageVersions(image), launch.command, model);
   }
 }
+const deny = (action: string) => ({ action, resource: "*", effect: "deny" });
 const allow = (action: string, resource = "*") => ({ action, resource, effect: "allow" });
 // The real solution may be public, so no web tools. The later rules win.
 const permissions = [
@@ -184,9 +185,6 @@ export function buildLaunch(office: string, variant: Variant) {
     ) {
       throw Error("Orchestration requires OpenAI or Claude Agent subscriptions");
     }
-    if (e.projectConfig !== "disable") {
-      throw Error("Orchestrated builds require projectConfig: disable");
-    }
     const worker = buildLaunch(office, { id: variant.id, model: variant.builder, environment: e });
     const combined: NonNullable<Launch["settings"]["providers"]> = { ...launch.settings.providers };
     if (provider === simulated) {
@@ -196,21 +194,32 @@ export function buildLaunch(office: string, variant: Variant) {
       combined[key] = { ...item, models: { ...combined[key]?.models, ...item.models } };
     }
 
-    const tools = ["read", "glob", "grep", "shell", "external_directory"].map((a) => allow(a));
     const settings = {
       providers: combined,
       websearch: false,
-      experimental: { full_codemode: false, codemode_agents: false, subagent_depth: 1 },
-      permissions: [{ action: "*", resource: "*", effect: "deny" }],
+      experimental: { codemode_agents: false, subagent_depth: 1 },
+      permissions,
       agents: {
         title: { disabled: true },
         summary: { disabled: true },
-        orchestrator: { mode: "primary", permissions: [...tools, allow("subagent", "builder")] },
+        orchestrator: {
+          disabled: false,
+          mode: "primary",
+          permissions: [
+            ...permissions,
+            deny("edit"),
+            deny("write"),
+            deny("patch"),
+            deny("subagent"),
+            allow("subagent", "builder"),
+          ],
+        },
         builder: {
+          disabled: false,
           mode: "subagent",
           description: "Implement the requested changes.",
           model: variant.builder,
-          permissions: [...tools, allow("edit"), allow("write"), allow("patch")],
+          permissions: [...permissions, deny("subagent")],
         },
       },
     };
@@ -348,23 +357,36 @@ async function collectRoles(agent: Agent, home: string, model: string, worker: s
       responses: claude ? transcriptModels(transcript) : loggedModels(log, s.id).responses,
     });
   }
-  const { answered, builder, violation } = checkRoles(model, worker, sessions, shell);
-  function summary(child: boolean) {
-    const group = sessions.filter((s) => !!s.parent === child);
+  const { answered, builder, violation, shellChanges } = checkRoles(model, worker, sessions, shell);
+  const parent = sessions.filter((s) => !s.parent);
+  const children = sessions.filter((s) => s.parent);
+  const cache = new Map([
+    [model, cacheLifetimes(parent.map((s) => s.transcript).join("\n"))],
+    [worker, cacheLifetimes(children.map((s) => s.transcript).join("\n"))],
+  ]);
+  function summary(group: typeof sessions) {
     return withCacheLifetimes(
       summarizeSessionTree(
         group.flatMap((s) => s.rows),
         pricing,
         subscriptions,
       ),
-      cacheLifetimes(group.map((s) => s.transcript).join("\n")),
+      cache,
     );
   }
   return {
     answered,
-    roles: { builder, violation, usage: { orchestrator: summary(false), builder: summary(true) } },
+    roles: {
+      builder,
+      violation,
+      shellChanges: shellChanges.map((change) => ({
+        command: redact(change.command),
+        paths: change.paths.map((path) => redact(path)),
+      })),
+      usage: { orchestrator: summary(parent), builder: summary(children) },
+    },
     sessions: safeJson({ sessions: tree }, 1),
-    cache: cacheLifetimes(sessions.map((s) => s.transcript).join("\n")),
+    cache,
   };
 }
 
@@ -482,7 +504,7 @@ function remote(
   seconds: number,
   cwd: string,
   leave: (home: string) => Promise<void>,
-  orchestrated = false,
+  roles?: { guidance: string; config: string },
 ): Remote {
   return {
     cwd,
@@ -490,13 +512,17 @@ function remote(
     async enter(home, env) {
       const settings = join(home, "config/opencode/opencode.json");
       writeFileSync(settings, readFileSync(settings, "utf8").replaceAll(home, sessionHome));
-      separateCommands(home, orchestrated);
+      separateCommands(home, roles?.guidance);
       await agent.load(home);
       const inside = Object.fromEntries(
         Object.entries(env).flatMap(([name, value]) =>
           value?.startsWith(home) ? [[name, value.replace(home, sessionHome)]] : [],
         ),
       );
+      // Inline config loads after project files without disabling instruction or skill discovery.
+      if (roles) {
+        inside.OPENCODE_CONFIG_CONTENT = roles.config;
+      }
       return (args) =>
         agent.command(
           {
@@ -668,7 +694,9 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
           stopped = true;
           evidenceFiles = await collect(builder, home, variant.model, variant.builder);
         },
-        !!variant.builder,
+        variant.builder
+          ? { guidance: guidance(limits), config: JSON.stringify(launch.settings) }
+          : undefined,
       );
       try {
         result = await invoke(

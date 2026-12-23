@@ -128,7 +128,10 @@ function shownPatch(root: string, build: BuildEntry) {
   const text = body.toString("utf8");
   // Odd bytes wouldn't survive an edit, so such a patch is shown as it is.
   const whole = Buffer.from(text).equals(body);
-  const masked = maskIdentity(text, builderNames(build.models));
+  const masked = maskIdentity(text, builderNames(build.models), !!build.builder);
+  if (masked.hold || (build.builder && !whole && masked.leaks.some((l) => l.action === "masked"))) {
+    throw Error("Role attribution cannot safely be removed. Review the patch before judging.");
+  }
   return {
     patch:
       whole && masked.leaks.some((l) => l.action === "masked") ? Buffer.from(masked.text) : body,

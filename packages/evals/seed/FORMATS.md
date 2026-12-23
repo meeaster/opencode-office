@@ -239,21 +239,25 @@ model: openai/gpt-6.3-astra#medium
 builder: claude-agent/sonnet#low
 environment:
   kind: minimal
-  projectConfig: disable
+  projectConfig: inherit
   skills: []
   instructions: []
   mcps: []
 ```
 
 Use two distinct models with explicit efforts, no agent override and no MCPs.
-Omit `builder` for a solo build. The runner records `orchestrator-v1` and
+Omit `builder` for a solo build. The runner records `orchestrator-v2` and
 appends this instruction to the task and resource guidance:
 
-> Plan the work and brief the builder subagent. Leave all source changes to the builder. Review and test the result, and send it back to the builder if needed.
+> Plan the work and brief the builder subagent. Leave all source changes to the builder. Review and test the result, and send it back to the builder if needed. Wait for the builder to finish before running tests or changing anything through the shell.
 
 Both roles share one checkout and deadline. The report names the orchestrator
 first and the builder second. The saved build's `model` identifies the
 orchestrator; `roles` records the builder, usage for each role and any violation.
+The CLI prints the responding model IDs for both roles. Check them on every
+build: Claude subscription aliases can resolve to a different version.
+`roles.shellChanges` lists commands and changed paths for review. These changes
+do not disqualify a patch: a builder might have written the files concurrently.
 Judge inputs exclude the delegation instructions, sessions and usage.
 
 A build case asks for a patch and checks it out of the agent's sight. Keep

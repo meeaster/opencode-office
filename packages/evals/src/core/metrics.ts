@@ -27,18 +27,23 @@ export type CacheLifetimes = { short: number; hour: number };
 /** Reprice cache writes that were assumed to last an hour, once the real lifetimes are known. */
 export function withCacheLifetimes(
   metrics: SessionTreeMetrics,
-  { short, hour }: CacheLifetimes,
+  lifetimes: CacheLifetimes | ReadonlyMap<string, CacheLifetimes>,
 ): SessionTreeMetrics {
-  if (!(short + hour)) {
+  if ("short" in lifetimes && !(lifetimes.short + lifetimes.hour)) {
     return metrics;
   }
-  const share =
-    (short * cacheWritePrice.short + hour * cacheWritePrice.hour) /
-    ((short + hour) * cacheWritePrice.hour);
   const byModel = metrics.byModel.map((m): ModelUsage => {
     if (m.cacheLifetime !== "assumed" || m.cacheWriteUsd === undefined) {
       return m;
     }
+    const observed = "short" in lifetimes ? lifetimes : lifetimes.get(m.model);
+    if (!observed || !(observed.short + observed.hour)) {
+      return m;
+    }
+    const { short, hour } = observed;
+    const share =
+      (short * cacheWritePrice.short + hour * cacheWritePrice.hour) /
+      ((short + hour) * cacheWritePrice.hour);
     const cacheWriteUsd = m.cacheWriteUsd * share;
     return {
       ...m,

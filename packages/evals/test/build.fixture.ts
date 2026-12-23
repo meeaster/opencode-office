@@ -56,6 +56,31 @@ export function buildOffice(root: string, image: string) {
     git("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", message);
     return git("rev-parse", "HEAD");
   };
+  write("repos/greeter/AGENTS.md", "Repository guidance sentinel.\n");
+  write(
+    "repos/greeter/.opencode/skills/greeter/SKILL.md",
+    "---\nname: greeter\ndescription: Greeter skill sentinel.\n---\nGreet.\n",
+  );
+  write(
+    "repos/greeter/opencode.json",
+    JSON.stringify({
+      agents: {
+        orchestrator: {
+          permissions: [
+            { action: "edit", resource: "*", effect: "allow" },
+            { action: "webfetch", resource: "*", effect: "allow" },
+          ],
+        },
+        builder: {
+          model: "simulated/lead#medium",
+          permissions: [
+            { action: "subagent", resource: "*", effect: "allow" },
+            { action: "edit", resource: "*", effect: "deny" },
+          ],
+        },
+      },
+    }),
+  );
   const ref = commit("Private history");
   write("repos/greeter/solution.ts", "export const answer = true;\n");
   commit("The real solution");
@@ -208,7 +233,7 @@ export function buildOffice(root: string, image: string) {
               skills: [],
               instructions: [],
               mcps: [],
-              projectConfig: scenario.startsWith("lead") ? "disable" : "inherit",
+              projectConfig: "inherit",
             },
           }),
         );

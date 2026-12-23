@@ -1,5 +1,11 @@
 import { tokenLike } from "./redact.ts";
-import { orchestration, answerSources, answerStatuses, failureReasons } from "./types.ts";
+import {
+  originalOrchestration,
+  orchestration,
+  answerSources,
+  answerStatuses,
+  failureReasons,
+} from "./types.ts";
 import type {
   Answered,
   SessionTreeMetrics,
@@ -375,9 +381,13 @@ export function parseJudge(x: unknown, variant = false): Judge {
 export function parseVariant(x: unknown): Variant {
   const { axes, builder, orchestration: saved } = object(x);
   const main = parseJudge(x, true);
+  const instruction =
+    JSON.stringify(saved) === JSON.stringify(originalOrchestration)
+      ? originalOrchestration
+      : orchestration;
   if (
     saved !== undefined &&
-    (builder === undefined || JSON.stringify(saved) !== JSON.stringify(orchestration))
+    (builder === undefined || JSON.stringify(saved) !== JSON.stringify(instruction))
   ) {
     fail("Unknown orchestration instruction");
   }
@@ -395,7 +405,7 @@ export function parseVariant(x: unknown): Variant {
   return {
     ...main,
     builder: worker,
-    orchestration: worker ? orchestration : undefined,
+    orchestration: worker ? instruction : undefined,
     axes: axes === undefined ? undefined : parseAxes(axes),
     environment: environment(object(x).environment),
   };

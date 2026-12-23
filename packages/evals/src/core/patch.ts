@@ -171,7 +171,10 @@ export function identityWords(names: ReadonlyArray<string>) {
  * Replace comments that say who wrote the patch. A model name can also be ordinary
  * product code or a file name, so other mentions stay and are reported.
  */
-export function maskIdentity(patch: string, names: ReadonlyArray<string>) {
+export function maskIdentity(patch: string, names: ReadonlyArray<string>, orchestrated = false) {
+  const roleCredit =
+    /\b(?:(?:requested|suggested|reviewed|implemented|written|delegated|approved|assigned|authored|generated) by (?:the )?(?:orchestrator|builder subagent|subagent)|(?:the )?orchestrator (?:asked|requested|suggested|delegated))\b/i;
+  let hold = false;
   const { any, voice } = identityWords(names);
   const leaks: Array<Leak> = [];
   const text = parsePatch(patch).map((file) => {
@@ -191,13 +194,20 @@ export function maskIdentity(patch: string, names: ReadonlyArray<string>) {
         const lead = (
           prose ? /^\+\s*(?:#+|<!--)?\s*/ : /^\+\s*(?:\/\/+|\/\*+|\*|#+|<!--|--|;+)\s*/
         ).exec(row)?.[0];
+        const role = orchestrated && roleCredit.test(row);
         const signed =
+          role ||
           voice.test(row) ||
           attribution.some(
             (p, k) => p.test(row) && (named || k > 0 || /<[^>\s]+@[^>]+>/.test(row)),
           );
         // Judges run this code, so only comments and prose can be rewritten safely.
-        const masked = signed && lead !== undefined;
+        // A leading block comment can end before executable code on the same line.
+        const mixed = role && /(?:\*\/|-->)\s*\S/.test(row);
+        const masked = signed && lead !== undefined && !mixed;
+        if (role && !masked) {
+          hold = true;
+        }
         if (signed || named) {
           leaks.push({
             path: file.path,
@@ -214,5 +224,5 @@ export function maskIdentity(patch: string, names: ReadonlyArray<string>) {
       })
       .join("\n");
   });
-  return { text: text.length ? text.join("\n") + "\n" : "", leaks };
+  return { text: text.length ? text.join("\n") + "\n" : "", leaks, hold };
 }

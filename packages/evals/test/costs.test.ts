@@ -11,17 +11,33 @@ import { metrics } from "../src/adapters/session-db.ts";
 import { formatAuditMarkdown } from "../src/core/audit.ts";
 import { trialKey } from "../src/core/matrix.ts";
 import { cacheLifetimes } from "../src/core/builds.ts";
-import {
-  billingMode,
-  summarizeSessionTree,
-  withCacheLifetimes,
-} from "../src/core/metrics.ts";
+import { billingMode, summarizeSessionTree, withCacheLifetimes } from "../src/core/metrics.ts";
 import { id, parseGrade, parseMetrics, parseTrial, parseSpec } from "../src/core/parse.ts";
 import { aggregateRun, formatMarkdownReport } from "../src/core/report.ts";
 import type { Trial, GradeRecord } from "../src/core/types.ts";
 
 const tokens = { input: 100, output: 10, reasoning: 5, cacheRead: 50, cacheWrite: 1 };
 const row = { session: "s", model: "paid/lead", toolCalls: 0, errors: 0, tokens };
+
+test("cache lifetimes are priced separately for each role before summing", () => {
+  const main = "claude-agent/opus#medium",
+    worker = "claude-agent/sonnet#low";
+  const rows = [main, worker].map((model) => ({
+    ...row,
+    model,
+    tokens: { input: 0, output: 0, reasoning: 0, cacheWrite: 100_000, cacheRead: 0 },
+  }));
+  const rates = { "claude-agent/opus": { input: 5 }, "claude-agent/sonnet": { input: 3 } };
+  const times = new Map([
+    [main, { short: 0, hour: 100_000 }],
+    [worker, { short: 100_000, hour: 0 }],
+  ]);
+  const all = withCacheLifetimes(summarizeSessionTree(rows, rates), times);
+  expect(all.estimatedCost).toBe(1.375);
+  expect(all.byModel.map((m) => m.estimatedCost)).toEqual(
+    rows.map((r) => withCacheLifetimes(summarizeSessionTree([r], rates), times).estimatedCost),
+  );
+});
 
 test("session tree prices each message and model once, including cache and reasoning", () => {
   const dir = mkdtempSync(join(tmpdir(), "eval-cost-"));
@@ -120,11 +136,7 @@ test("current OpenCode models.dev cache, subscription aliases and missing prices
       ["google/fixture#high", 284],
       ["claude-agent/alias", 282],
     ] as const) {
-      const usage = summarizeSessionTree(
-        [{ ...row, model }],
-        pricing,
-        new Set(["google"]),
-      );
+      const usage = summarizeSessionTree([{ ...row, model }], pricing, new Set(["google"]));
       expect(usage.partial).toBe(false);
       expect(usage.byModel?.[0].billing).toBe("subscription");
       expect(usage.estimatedCost).toBeCloseTo(cost / 1e6, 9);
@@ -165,9 +177,12 @@ test("Claude Code's cache writes cost what their lifetime costs, an hour unless 
     });
   // Each content block repeats its message's usage, and the last line can be cut off.
   const seen = cacheLifetimes(
-    [line("1", 100, 200), line("1", 100, 200), line("2", 0, 100), line("3", 9, 9).slice(0, -4)].join(
-      "\n",
-    ),
+    [
+      line("1", 100, 200),
+      line("1", 100, 200),
+      line("2", 0, 100),
+      line("3", 9, 9).slice(0, -4),
+    ].join("\n"),
   );
   expect(seen).toEqual({ short: 100, hour: 300 });
   const known = withCacheLifetimes(opusUsage("claude-agent/opus#medium"), seen);

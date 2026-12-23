@@ -210,6 +210,10 @@ test(
       "simulated/lead#medium",
       "simulated/worker#low",
     ]);
+    expect(b.stderr).toContain("orchestrator lead; builder worker");
+    expect(b.storage.spec().variants[0].environment).toMatchObject({ projectConfig: "inherit" });
+    expect(b.build.roles?.shellChanges).toEqual([]);
+    expect(b.patch).not.toContain("forbidden.ts");
     expect(b.verdict.reasons).toEqual([]);
     const roles = b.build.roles;
     if (!roles) {
@@ -233,7 +237,10 @@ test(
   "orchestrated build detects an untracked file written by the parent shell",
   async () => {
     const b = await build("leadwrite");
-    expect(b.verdict.reasons).toEqual(["orchestrator_shell_change"]);
+    expect(b.build.roles?.shellChanges).toEqual([
+      { command: "touch other.ts", paths: ["other.ts"] },
+    ]);
+    expect(b.verdict.reasons).toEqual([]);
   },
   minutes,
 );
@@ -961,9 +968,7 @@ test(
         expect(team.opencode.tools.join()).not.toMatch(
           /write|edit|patch|websearch|webfetch|\bAgent\b|\bTask\b/i,
         );
-        expect(team.opencode.child.join(), JSON.stringify(team.opencode)).toMatch(
-          /write|edit|patch/,
-        );
+        expect(team.opencode.child.join(), JSON.stringify(team.opencode)).toMatch(/execute/);
         expect(team.opencode.child.join()).not.toMatch(
           /subagent|websearch|webfetch|\bAgent\b|\bTask\b/i,
         );

@@ -470,6 +470,20 @@ test("each role must answer at its own effort and all children must be direct bu
   const verify = (sessions: Parameters<typeof checkRoles>[2]) =>
     checkRoles(main, worker, sessions, "ready").violation;
   expect(verify([lead, child])).toBeNull();
+  const change = { command: "bun test", paths: ["report.xml", "file with spaces.ts"] };
+  expect(
+    checkRoles(main, worker, [lead, child], "ready\nstart\n" + JSON.stringify(change)),
+  ).toMatchObject({ violation: null, shellChanges: [change] });
+  expect(checkRoles(main, worker, [lead, child], "ready\nedit").violation).toBe(
+    "orchestrator_edit",
+  );
+  expect(checkRoles(main, worker, [lead, child], "ready\nstart\n{").violation).toBe(
+    "unverified_roles",
+  );
+  expect(
+    checkRoles(main, worker, [{ ...lead, responses: ["claude-opus-5-5"] }, child], "ready").answered
+      .answered,
+  ).toEqual([{ model: "claude-opus-5-5", responses: 1 }]);
   expect(verify([lead])).toBe("no_delegation");
   expect(
     verify([
@@ -515,7 +529,7 @@ test("orchestration is saved, priced and admitted as one build with two roles", 
   }
   expect(JSON.stringify(parseVariant(solo))).not.toContain("orchestration");
   expect(parseVariant(structuredClone(variant))).toEqual(variant);
-  expect(variant.orchestration?.version).toBe("orchestrator-v1");
+  expect(variant.orchestration?.version).toBe("orchestrator-v2");
   expect(() => parseVariant({ ...pair, builder: "claude-agent/sonnet" })).toThrow();
   const c = parseCase(task);
   const spec = {

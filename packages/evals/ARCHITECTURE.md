@@ -122,20 +122,26 @@ and a question counts all attempts in what a build cost.
 **Orchestrated builds.** An optional [builder](seed/FORMATS.md#feature-builds)
 pins a direct OpenCode subagent. The parent can read, search, run commands and
 delegate. The plugin removes model overrides on delegation, including follow-ups.
-Only the child has editing tools. Both use a shared isolated home with one checked
+Only the child has editing tools. With `projectConfig: inherit`, both discover
+project instructions and skills. The runner applies the role rules again through
+`OPENCODE_CONFIG_CONTENT` after project configuration. Both keep Code Mode,
+including its permission checks on file writes. Its alternate agent and model
+helpers are disabled. The plugin appends the resource guidance to every brief.
+Both use a shared isolated home with one checked
 subscription per provider. Forecasts and reservations sum the two solo estimates.
 Each distinct provider needs capacity; the build holds one machine allocation.
 An unattributed quota error can stop work on both providers.
 
 The runner checks each session's agent, parent and requested model with effort,
 then associates responses by session ID or Claude transcript ID. Missing evidence,
-no child, unexpected models and parent shell changes prevent comparison. This
+no child, unexpected models and parent editing-tool use prevent comparison. This
 verifies the effort OpenCode recorded; a provider may not expose the effort it used.
 
 Around each parent shell command the plugin compares Git trees made with a
 temporary index. This includes untracked source and ignores ordinary ignored
-caches. Wait for the child before testing: concurrent edits can look like parent
-writes. Reverted or delayed writes can escape detection. Both roles run as the
+caches. The build saves the command and changed paths for review and stays
+eligible because concurrent edits can look like parent writes. Reverted or delayed
+writes can escape detection. Both roles run as the
 same user and can tamper with Git or logs. This check catches mistakes and does
 not isolate the two roles from one another.
 
@@ -179,7 +185,9 @@ rankings and ordinary reviews. Records from before answers were saved are left a
 
 **Claude's price.** OpenCode prices every Claude cache write at the five-minute rate, but Claude
 Code usually keeps its cache for an hour, which costs 60% more. Container sessions save the
-lifetimes from Claude Code's transcripts. Where a record has none, [metrics](src/core/metrics.ts)
+lifetimes from Claude Code's transcripts. For orchestrated builds each model's
+cache cost uses its own transcript mix before the runner sums the two costs.
+Where a record has none, [metrics](src/core/metrics.ts)
 uses the one-hour rate when it is read and the results say so. Saved records are never
 rewritten. A price that no known rate explains is left alone and marked partial.
 

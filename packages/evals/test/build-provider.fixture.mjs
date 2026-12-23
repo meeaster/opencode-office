@@ -159,9 +159,19 @@ const delegate = [
   },
 ];
 const scenarios = {
-  lead: [["shell", { command: "touch node_modules/cache" }], delegate],
-  leadwrite: [["shell", { command: "touch other.ts" }], delegate],
-  worker: [["write", { path: "/work/repo/greet.ts", content: shout }]],
+  lead: [
+    [
+      "execute",
+      `let denied=false;
+    try { await Bun.write("/work/repo/forbidden.ts","no"); } catch { denied=true; }
+    if (!denied) throw Error("Write succeeded");
+    await tools.shell({command:"touch node_modules/cache"});
+    return "parent restrictions verified";`,
+    ],
+    delegate,
+  ],
+  leadwrite: [["execute", shell("touch other.ts")], delegate],
+  worker: [["execute", write("/work/repo/greet.ts", shout)]],
   serves: [
     ["execute", write("/work/repo/greet.ts", shout) + write("/work/repo/status.ts", status)],
     serves("/work/repo"),
@@ -247,6 +257,24 @@ serve({
       (m) => m.role === "user" && JSON.stringify(m.content).includes("Confirm the flag exists."),
     );
     const turn = body.messages.filter((m) => m.role === "tool").length;
+    if (["lead", "leadwrite", "worker"].includes(body.model)) {
+      const context = JSON.stringify(body.messages);
+      const tools = new Set(body.tools.map((t) => t.function.name));
+      if (
+        !context.includes("Repository guidance sentinel") ||
+        !context.includes("Greeter skill sentinel") ||
+        !context.includes("Container budget:") ||
+        !tools.has("execute") ||
+        tools.has("subagent") === (body.model === "worker") ||
+        (body.model === "lead" &&
+          turn === 1 &&
+          !body.messages.some(
+            (m) => m.role === "tool" && m.content.includes("parent restrictions verified"),
+          ))
+      ) {
+        return new Response("Unexpected role context", { status: 400 });
+      }
+    }
     const step = child ? undefined : script[turn];
     if (typeof step === "number") {
       const message = step === 402 ? "insufficient_quota" : "scripted failure";

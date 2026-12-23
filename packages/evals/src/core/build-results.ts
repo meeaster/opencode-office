@@ -58,6 +58,7 @@ export function isBuildQuestion(q: Question, cases: ReadonlyArray<Case>) {
 const modelFailures: ReadonlySet<Reason> = new Set([
   "no_change",
   "no_delegation",
+  "orchestrator_edit",
   "patch_invalid",
   "essential_failed",
 ]);
@@ -195,12 +196,7 @@ export function buildEntry(
     models: [
       variant.model,
       ...(variant.builder
-        ? [
-            variant.builder,
-            ...(record?.build.roles?.builder.answered ?? []).map((a) => a.model),
-            "orchestrator",
-            "subagent",
-          ]
+        ? [variant.builder, ...(record?.build.roles?.builder.answered ?? []).map((a) => a.model)]
         : []),
       ...[...(identity?.answered ?? []), ...(identity?.auxiliary ?? [])].map((a) => a.model),
     ],

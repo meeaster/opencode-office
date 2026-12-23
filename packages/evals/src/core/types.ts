@@ -61,10 +61,16 @@ export type Environment =
       projectConfig: "inherit" | "disable";
     };
 export type Judge = { id: Id; model: string; agent?: string };
-export const orchestration = {
+export const originalOrchestration = {
   version: "orchestrator-v1",
   instruction:
     "Plan the work and brief the builder subagent. Leave all source changes to the builder. Review and test the result, and send it back to the builder if needed.",
+};
+export const orchestration = {
+  version: "orchestrator-v2",
+  instruction:
+    originalOrchestration.instruction +
+    " Wait for the builder to finish before running tests or changing anything through the shell.",
 };
 export type Variant = Judge & {
   builder?: string;

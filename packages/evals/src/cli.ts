@@ -314,6 +314,19 @@ async function run(
             );
             outcome = result.outcome;
             built = { task: withResources(c, resources), build: result.build };
+            if (variant.builder) {
+              const roles = result.build.roles;
+              const versions = (answer: typeof result.build.model | undefined) =>
+                answer?.answered.map((a) => a.model).join(", ") || "unknown";
+              diagnostic(
+                `${key}: orchestrator ${versions(result.build.model)}; builder ${versions(roles?.builder)}; ${roles?.violation ?? (roles ? "roles verified" : "roles unverified")}\n`,
+              );
+              if (roles?.shellChanges?.length) {
+                diagnostic(
+                  `${key}: review ${roles.shellChanges.length} shell change(s) in the saved build\n`,
+                );
+              }
+            }
             if (result.fault) {
               diagnostic(`${key}: ${result.fault}\n`);
             }

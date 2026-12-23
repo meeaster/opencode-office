@@ -26,14 +26,14 @@ export default Plugin.define({ id: "eval-commands", async setup(ctx) {${hooks}
  * feature under test can start OpenCode itself. With the session's own database that second server
  * would take over the live session, and even a careful agent moves only the folders it knows of.
  */
-export function separateCommands(home: string, orchestrated = false) {
+export function separateCommands(home: string, guidance?: string) {
   const dir = join(home, "config/opencode/plugins/eval-commands");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "index.js"), commandHook(orchestrated ? roleHooks : ""));
+  writeFileSync(join(dir, "index.js"), commandHook(guidance ? roleHooks(guidance) : ""));
 }
 // The child runs asynchronously. Compare actual worktree contents around each
 // parent shell, including new files, without disturbing the builder's index.
-const roleHooks = `
+const roleHooks = (guidance: string) => `
   const {execFileSync}=await import("node:child_process");
   const {appendFileSync}=await import("node:fs");
   const log=process.env.HOME+"/shell-checks";
@@ -50,6 +50,11 @@ const roleHooks = `
     if(event.tool==="subagent"){
       if(event.agent!=="orchestrator"||event.input.agent!=="builder")throw Error("Only the orchestrator may brief the builder");
       delete event.input.model;
+      event.input.prompt += "\\n\\n"+${JSON.stringify(guidance)};
+    }
+    if(event.agent==="orchestrator"&&["edit","patch","write"].includes(event.tool)){
+      appendFileSync(log,"edit\\n");
+      throw Error("Only the builder may edit files");
     }
     if(event.agent==="orchestrator"&&event.tool==="shell"){
       appendFileSync(log,"start\\n");
@@ -58,7 +63,9 @@ const roleHooks = `
   });
   await ctx.tool.hook("execute.after",event=>{
     if(event.agent==="orchestrator"&&event.tool==="shell"){
-      appendFileSync(log,active.get(event.id)===tree()?"clean\\n":"changed\\n");
+      const before=active.get(event.id),after=tree();
+      const paths=before===after?[]:execFileSync("git",["diff","--no-renames","--name-only","-z",before,after],{cwd:"${repoDir}",encoding:"utf8",maxBuffer:16*1024*1024}).split("\\0").filter(Boolean);
+      appendFileSync(log,(paths.length?JSON.stringify({command:event.input.command,paths}):"clean")+"\\n");
       active.delete(event.id);
     }
   });
