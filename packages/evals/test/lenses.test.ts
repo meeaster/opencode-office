@@ -333,6 +333,27 @@ test("judges get the request, the lenses and the builds in opposite orders, and 
   expect(o.plan().requests).toEqual([]);
 });
 
+test("only the report receives the build roles", async () => {
+  using o = lensOffice();
+  o.build({
+    variant: "terra",
+    builder: "claude-agent/sonnet#low",
+    files: {
+      "src/text.ts":
+        "// Implemented by Sonnet for the orchestrator\nexport const upper = (s: string) => s.toUpperCase();\n",
+    },
+  });
+  o.build({ variant: "opus", files: clumsy });
+  const { sessions } = await o.judge(content);
+  expect(sessions).toHaveLength(2);
+  for (const { prompt, asked, patches } of sessions) {
+    expect(JSON.stringify({ prompt, asked, patches })).not.toMatch(
+      /orchestrat|subagent|terra|sonnet|claude-agent|private-session|brief the builder/i,
+    );
+  }
+  expect(model(o, "terra").displayName).toBe("Terra 6.1 · medium → Sonnet 5.6 · low");
+});
+
 test("an extra judge's saved reviews count, but no session is asked of it", async () => {
   using o = lensOffice();
   const file = join(o.root, "panels/pair.yaml");
@@ -389,7 +410,9 @@ test("a judge is told that passing builds can still fall short, and to hold all 
   expect(lens.prompt).toContain(
     "Every build passed a minimum set of checks. It may still miss behavior that was asked for.",
   );
-  expect(lens.prompt).toContain("When you find a fault in one build, look for it in the others too.");
+  expect(lens.prompt).toContain(
+    "When you find a fault in one build, look for it in the others too.",
+  );
 });
 
 test("scores stay the judge's own, and one lowered by an unproven problem says so", async () => {

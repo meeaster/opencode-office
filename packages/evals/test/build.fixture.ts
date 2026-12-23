@@ -202,12 +202,13 @@ export function buildOffice(root: string, image: string) {
           JSON.stringify({
             id: scenario,
             model: `simulated/${scenario}#medium`,
+            builder: scenario.startsWith("lead") ? "simulated/worker#low" : undefined,
             environment: {
               kind: "minimal",
               skills: [],
               instructions: [],
               mcps: [],
-              projectConfig: "inherit",
+              projectConfig: scenario.startsWith("lead") ? "disable" : "inherit",
             },
           }),
         );

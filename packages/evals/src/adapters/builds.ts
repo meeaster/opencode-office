@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync 
 import { dirname, join, resolve } from "node:path";
 import {
   answeredBy,
+  checkRoles,
   buildEnd,
   buildMethod,
   cacheLifetimes,
@@ -14,7 +15,7 @@ import {
   sideModels,
   transcriptModels,
 } from "../core/builds.ts";
-import type { BuildChecks, BuildRecord, CheckResult } from "../core/builds.ts";
+import type { BuildChecks, BuildRecord, CheckResult, RoleSession } from "../core/builds.ts";
 import { guidance } from "./resources.ts";
 import type { Resources } from "./resources.ts";
 import { caseRevision, sha256 } from "../core/identity.ts";
@@ -24,7 +25,10 @@ import { plainPath } from "../core/lens-reply.ts";
 import type { Shows } from "../core/lens-reply.ts";
 import { reviewDir } from "../core/lens-sessions.ts";
 import type { Proof } from "../core/lens-sessions.ts";
-import { withCacheLifetimes } from "../core/metrics.ts";
+import { usage } from "./session-db.ts";
+import { pricingContext } from "./pricing.ts";
+import { claudeSession } from "./answered.ts";
+import { summarizeSessionTree, withCacheLifetimes } from "../core/metrics.ts";
 import type { CacheLifetimes } from "../core/metrics.ts";
 import { object } from "../core/parse.ts";
 import { checkMentions } from "../core/patch.ts";
@@ -65,7 +69,15 @@ const inference: Record<string, string> = {
   openai: "chatgpt.com",
   "opencode-go": "opencode.ai",
 };
-export function providerRoute(provider: string): Route {
+export function providerRoute(provider: string, builder?: string): Route {
+  if (builder && builder !== provider) {
+    if ([provider, builder].includes(simulated)) {
+      throw Error("Cannot mix simulated and real providers");
+    }
+    const route = providerRoute(provider);
+    const hosts = [...route.hosts, ...providerRoute(builder).hosts];
+    return { ...route, hosts, env: `EVALS_GATEWAY_HOSTS=${hosts.join(",")}` };
+  }
   if (provider === simulated) {
     const script = process.env.OFFICE_EVALS_SIMULATED_PROVIDER;
     if (!script) {
@@ -74,7 +86,7 @@ export function providerRoute(provider: string): Route {
     return { hosts: ["provider.test"], script: resolve(script), egress: false };
   }
   const host = inference[provider];
-  if (!host) {
+  if (!Object.hasOwn(inference, provider) || !host) {
     throw Error(`Isolated builds do not support ${provider}`);
   }
   return {
@@ -126,6 +138,7 @@ export async function requireImageVersions(image: string, launch: Launch, model:
     await requireVersions(await imageVersions(image), launch.command, model);
   }
 }
+const allow = (action: string, resource = "*") => ({ action, resource, effect: "allow" });
 // The real solution may be public, so no web tools. The later rules win.
 const permissions = [
   { action: "*", resource: "*", effect: "allow" },
@@ -139,7 +152,7 @@ export function buildLaunch(office: string, variant: Variant) {
   if (e.kind !== "minimal" || e.mcps.length) {
     throw Error(`${variant.id}: an isolated build needs a minimal environment without MCP servers`);
   }
-  providerRoute(provider);
+  providerRoute(provider, variant.builder && providerOf(variant.builder));
   const launch = resolveLaunch(office, variant.model, e);
   const name = variant.model.slice(provider.length + 1).split("#")[0];
   const providers =
@@ -162,6 +175,46 @@ export function buildLaunch(office: string, variant: Variant) {
       : launch.settings.providers;
   if (provider !== simulated && launch.settings.providers?.[provider]?.settings?.baseURL) {
     throw Error(`Isolated builds do not support a custom endpoint for ${provider}`);
+  }
+  if (variant.builder) {
+    if (
+      [provider, providerOf(variant.builder)].some(
+        (p) => !["openai", "claude-agent", simulated].includes(p),
+      )
+    ) {
+      throw Error("Orchestration requires OpenAI or Claude Agent subscriptions");
+    }
+    if (e.projectConfig !== "disable") {
+      throw Error("Orchestrated builds require projectConfig: disable");
+    }
+    const worker = buildLaunch(office, { id: variant.id, model: variant.builder, environment: e });
+    const combined: NonNullable<Launch["settings"]["providers"]> = { ...launch.settings.providers };
+    if (provider === simulated) {
+      Object.assign(combined, providers);
+    }
+    for (const [key, item] of Object.entries(worker.settings.providers ?? {})) {
+      combined[key] = { ...item, models: { ...combined[key]?.models, ...item.models } };
+    }
+
+    const tools = ["read", "glob", "grep", "shell", "external_directory"].map((a) => allow(a));
+    const settings = {
+      providers: combined,
+      websearch: false,
+      experimental: { full_codemode: false, codemode_agents: false, subagent_depth: 1 },
+      permissions: [{ action: "*", resource: "*", effect: "deny" }],
+      agents: {
+        title: { disabled: true },
+        summary: { disabled: true },
+        orchestrator: { mode: "primary", permissions: [...tools, allow("subagent", "builder")] },
+        builder: {
+          mode: "subagent",
+          description: "Implement the requested changes.",
+          model: variant.builder,
+          permissions: [...tools, allow("edit"), allow("write"), allow("patch")],
+        },
+      },
+    };
+    return { ...launch, settings } as Launch;
   }
   const settings = {
     ...(providers ? { providers } : {}),
@@ -199,7 +252,7 @@ export async function validateBuild(definitionDir: string, c: BuildCase) {
   return archive;
 }
 
-function sessionTree(path: string) {
+function sessionTree(path: string, roles = false) {
   const db = new Database(path, { readonly: true });
   try {
     const parse = (data: string): unknown => JSON.parse(data);
@@ -221,10 +274,17 @@ function sessionTree(path: string) {
     );
     const sessions = db
       .query<
-        { id: string; parent: string | null; title: string; created: number; idle: number },
+        {
+          id: string;
+          agent: string;
+          parent: string | null;
+          title: string;
+          created: number;
+          idle: number;
+        },
         []
       >(
-        "SELECT id,parent_id parent,title,time_created created,time_idle idle FROM session_v2 ORDER BY parent_id IS NOT NULL,time_created,id",
+        `SELECT id,${roles ? "agent," : ""}parent_id parent,title,time_created created,time_idle idle FROM session_v2 ORDER BY parent_id IS NOT NULL,time_created,id`,
       )
       .all();
     return sessions.map((s) => ({
@@ -241,7 +301,74 @@ function sessionTree(path: string) {
   }
 }
 
-async function collect(builder: Agent, home: string, model: string) {
+async function collectRoles(agent: Agent, home: string, model: string, worker: string) {
+  const tree = sessionTree(join(home, "opencode.db"), true);
+  const log = await agent.text(`cat ${sessionHome}/answered-models`, 8 * 1_048_576);
+  const shell = await agent.text(`cat ${sessionHome}/shell-checks`);
+  const { pricing, subscriptions } = pricingContext();
+
+  const sessions: Array<
+    RoleSession & { rows: Array<ReturnType<typeof usage>>; transcript: string }
+  > = [];
+  for (const s of tree) {
+    const requested = s.parent ? worker : model;
+    const claude = providerOf(requested) === "claude-agent";
+    const id = claude ? claudeSession(home, s.id) : undefined;
+    const transcript =
+      typeof id === "string" && /^[a-f0-9-]+$/i.test(id)
+        ? await agent.text(
+            `cd ${sessionHome}/.claude/projects; find . -type f -name '${id}.jsonl' -exec grep -hF '"assistant"' {} +`,
+          )
+        : "";
+
+    const rows = s.messages
+      .values()
+      .filter((m) => m.type === "assistant")
+      .map((m) => {
+        const tools = m.parts
+          .values()
+          .filter((p) => p.type === "tool")
+          .map((p) => object(object(p).state).status)
+          .toArray();
+        return usage(
+          s.id,
+          JSON.stringify(m.data),
+          tools.filter((t) => t === "completed" || t === "error").length,
+          tools.filter((t) => t === "error").length,
+        );
+      })
+      .toArray();
+    sessions.push({
+      id: s.id,
+      parent: s.parent,
+      agent: s.agent,
+      models: rows.map((r) => r.model ?? ""),
+      rows,
+      transcript,
+      responses: claude ? transcriptModels(transcript) : loggedModels(log, s.id).responses,
+    });
+  }
+  const { answered, builder, violation } = checkRoles(model, worker, sessions, shell);
+  function summary(child: boolean) {
+    const group = sessions.filter((s) => !!s.parent === child);
+    return withCacheLifetimes(
+      summarizeSessionTree(
+        group.flatMap((s) => s.rows),
+        pricing,
+        subscriptions,
+      ),
+      cacheLifetimes(group.map((s) => s.transcript).join("\n")),
+    );
+  }
+  return {
+    answered,
+    roles: { builder, violation, usage: { orchestrator: summary(false), builder: summary(true) } },
+    sessions: safeJson({ sessions: tree }, 1),
+    cache: cacheLifetimes(sessions.map((s) => s.transcript).join("\n")),
+  };
+}
+
+async function collect(builder: Agent, home: string, model: string, worker?: string) {
   // The write-ahead log holds the last steps of a build that was cut off.
   for (const suffix of ["", "-wal", "-shm"]) {
     await builder.file(`${sessionHome}/opencode.db${suffix}`, join(home, "opencode.db" + suffix));
@@ -249,6 +376,9 @@ async function collect(builder: Agent, home: string, model: string) {
   const room = await builder.text(`cat ${sessionHome}/codex-room`, 1_048_576);
   if (room) {
     writeFileSync(join(home, "codex-room"), room);
+  }
+  if (worker) {
+    return collectRoles(builder, home, model, worker);
   }
   let answered: Answered;
   let cache: CacheLifetimes = { short: 0, hour: 0 };
@@ -261,7 +391,9 @@ async function collect(builder: Agent, home: string, model: string) {
     const state = await builder.text(`cat ${sessionHome}/.claude.json`, 8 * 1_048_576);
     answered = answeredBy(model, responses, "claude-transcript", sideModels(state, responses));
   } else {
-    const log = loggedModels(await builder.text(`cat ${sessionHome}/answered-models`, 8 * 1_048_576));
+    const log = loggedModels(
+      await builder.text(`cat ${sessionHome}/answered-models`, 8 * 1_048_576),
+    );
     answered = answeredBy(model, log.responses, "provider-response", log.auxiliary);
   }
   let sessions: string | null = null;
@@ -270,7 +402,7 @@ async function collect(builder: Agent, home: string, model: string) {
   } catch {
     // The build stopped before it created a session.
   }
-  return { answered, sessions, cache };
+  return { answered, sessions, cache, roles: undefined };
 }
 
 const judgeVariant = (judge: Judge): Variant => ({
@@ -350,6 +482,7 @@ function remote(
   seconds: number,
   cwd: string,
   leave: (home: string) => Promise<void>,
+  orchestrated = false,
 ): Remote {
   return {
     cwd,
@@ -357,7 +490,7 @@ function remote(
     async enter(home, env) {
       const settings = join(home, "config/opencode/opencode.json");
       writeFileSync(settings, readFileSync(settings, "utf8").replaceAll(home, sessionHome));
-      separateCommands(home);
+      separateCommands(home, orchestrated);
       await agent.load(home);
       const inside = Object.fromEntries(
         Object.entries(env).flatMap(([name, value]) =>
@@ -486,15 +619,22 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
       observe?: Parameters<typeof invoke>[6],
       resources?: Resources,
     ): Promise<{ outcome: TrialOutcome; build: BuildRecord; fault?: string }> {
-      requireSignIn(variant.model, c.build.limits.timeoutSeconds);
+      const models = variant.builder ? [variant.model, variant.builder] : [variant.model];
+      for (const model of models) {
+        requireSignIn(model, c.build.limits.timeoutSeconds);
+      }
       const source = await prepared(definitionDir, c);
-      await requireVersions(source.versions, launch.command, variant.model);
+      for (const model of models) {
+        await requireVersions(source.versions, launch.command, model);
+      }
       signal?.throwIfAborted();
       const createdAt = Date.now();
       const limits = { ...c.build.limits, ...resources };
-      const prompt = `${c.prompt}\n\n${guidance(limits)}`;
+      const prompt = [c.prompt, guidance(limits), variant.orchestration?.instruction]
+        .filter(Boolean)
+        .join("\n\n");
       const provider = providerOf(variant.model);
-      const route = providerRoute(provider);
+      const route = providerRoute(provider, variant.builder && providerOf(variant.builder));
       const inputs = {
         caseRevision: caseRevision(c),
         promptSha256: sha256(c.prompt),
@@ -526,8 +666,9 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
         repoDir,
         async (home) => {
           stopped = true;
-          evidenceFiles = await collect(builder, home, variant.model);
+          evidenceFiles = await collect(builder, home, variant.model, variant.builder);
         },
+        !!variant.builder,
       );
       try {
         result = await invoke(
@@ -602,6 +743,7 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
         end: buildEnd(outcome),
         wallMs: outcome.wallMs,
         model: evidenceFiles?.answered ?? unknown,
+        roles: evidenceFiles?.roles,
         patch,
         sessionsPath: evidenceFiles?.sessions
           ? storage.buildArtifact(key, createdAt, "sessions.json", evidenceFiles.sessions)

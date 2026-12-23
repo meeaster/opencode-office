@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildLaunch, judgeLaunch } from "../src/adapters/builds.ts";
 import { invoke } from "../src/adapters/opencode.ts";
+import { leaks } from "../src/adapters/redaction.ts";
 import { parseJudge, parseVariant } from "../src/core/parse.ts";
 
 const [root] = process.argv.slice(2);
@@ -24,6 +25,7 @@ async function staged(
   file: string,
   shortLivedMs = 60_000,
   launch = buildLaunch(root, variant(model)),
+  builder?: string,
 ) {
   let found = "";
   try {
@@ -32,12 +34,27 @@ async function staged(
       cwd: "/work/repo",
       shortLivedMs,
       enter(home: string): Promise<never> {
+        if (builder && (!leaks("fixture-access-1") || !leaks("fixture-access-2"))) {
+          throw Error("Missing leak protection for one of the roles");
+        }
         found = readFileSync(join(home, file), "utf8");
         return Promise.reject(Error("captured"));
       },
       leave: () => Promise.resolve(),
     };
-    await invoke(root, root, variant(model), "x", 5, none, none, none, none, launch, remote);
+    await invoke(
+      root,
+      root,
+      { ...variant(model), builder },
+      "x",
+      5,
+      none,
+      none,
+      none,
+      none,
+      launch,
+      remote,
+    );
   } catch (error) {
     return found || (error instanceof Error ? error.message : String(error));
   }
@@ -50,6 +67,20 @@ const auth = "data/opencode/auth.json",
 const judge = judgeLaunch(root, parseJudge({ id: "one", model: openai }));
 process.stdout.write(
   JSON.stringify({
+    pair: await staged(
+      openai,
+      ".claude/.credentials.json",
+      60_000,
+      buildLaunch(root, { ...variant(openai), builder: claude }),
+      claude,
+    ),
+    reverse: await staged(
+      claude,
+      auth,
+      60_000,
+      buildLaunch(root, { ...variant(claude), builder: openai }),
+      openai,
+    ),
     claude: await staged(claude, ".claude/.credentials.json"),
     openai: await staged(openai, auth),
     expired: await staged(openai, auth, 7_200_000),

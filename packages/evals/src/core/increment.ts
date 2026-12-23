@@ -30,7 +30,7 @@ export type EvalInput = {
   catalog: Catalog;
   details?: ReadonlyMap<Id, QuestionDetail>;
 };
-type PlannedCell = Cell & { model: string; questions: Array<Id>; subject: Quote };
+type PlannedCell = Cell & { builder?: string; model: string; questions: Array<Id>; subject: Quote };
 type Bundle = {
   eval: Id;
   caseId: Id;
@@ -101,7 +101,9 @@ export function planner(
     return true;
   }
   const reviewer = (v: Variant) =>
-    (!filters.variants || filters.variants.includes(v.id)) && available(v.model);
+    (!filters.variants || filters.variants.includes(v.id)) &&
+    available(v.model) &&
+    (!v.builder || available(v.builder));
   const judge = (j: { model: string }) =>
     (!filters.judges || filters.judges.includes(j.model)) && available(j.model);
   const task = (key: Id) => !filters.caseId || filters.caseId === key;
@@ -145,8 +147,27 @@ export function planner(
       grade = judgePrices(runs, "usd", allowPeakPrice ? pricing : undefined);
     return {
       runs,
-      review: (v: Variant, task: RunSpec["cases"][number]) =>
-        seal.review(v.model, task, review(v, task) ?? bootstrap),
+      review: (v: Variant, task: RunSpec["cases"][number]): Quote | undefined => {
+        const role = (model: string) =>
+          seal.review(model, task, review({ ...v, model, builder: undefined }, task) ?? bootstrap);
+        const main = role(v.model);
+        if (!v.builder) {
+          return main;
+        }
+        const worker = role(v.builder);
+        if (!main || !worker) {
+          return;
+        }
+        const usd = main.usd + worker.usd,
+          reservedUsd = main.reservedUsd + worker.reservedUsd;
+        return {
+          usd,
+          reservedUsd,
+          factor: reservedUsd / usd,
+          source: "unobserved",
+          basis: [main, worker].some((q) => q.basis === "bootstrap") ? "bootstrap" : "orchestrated",
+        };
+      },
       grade: (model: string, count: number, version: string, pair = false) =>
         seal.judge(
           model,
@@ -231,9 +252,23 @@ export function planner(
       const subject = review(v, c) ?? null;
       const charge = subject ? { kind: "review" as const, model: v.model, quote: subject } : null;
       return withinBudget(charge, `${cell.caseId} ${cell.variantId} rep ${cell.rep}`) &&
-        admit([{ model: v.model, role: "review", count: 1 }]) &&
+        admit(
+          [v.model, ...(v.builder ? [v.builder] : [])].map((model) => ({
+            model,
+            role: "review",
+            count: 1,
+          })),
+        ) &&
         reserve(charge ? [charge] : null)
-        ? [{ ...cell, subject, model: v.model, questions: spec.questions }]
+        ? [
+            {
+              ...cell,
+              subject,
+              model: v.model,
+              builder: v.builder,
+              questions: spec.questions,
+            },
+          ]
         : [];
     });
   }
@@ -441,6 +476,7 @@ function opportunities(input: EvalInput, work: Planner) {
           caseId: task.id,
           variantId: variant.id,
           model: variant.model,
+          builder: variant.builder,
           rep: next(task.id, variant.id) + (planned.get(variant.id) ?? 0),
           questions: targets.flatMap((a) => (needs(a, variant) ? [a.q.id] : [])),
           subject,
@@ -626,7 +662,13 @@ export function questionPlan(inputs: Array<EvalInput>, work: Planner) {
     const { bundle, depth, targets } = best;
     if (
       !work.admit([
-        ...bundle.cells.map((c) => ({ model: c.model, role: "review" as const, count: 1 })),
+        ...bundle.cells.flatMap((c) =>
+          (c.builder ? [c.model, c.builder] : [c.model]).map((model) => ({
+            model,
+            role: "review" as const,
+            count: 1,
+          })),
+        ),
         ...bundle.judges.map((j) => ({
           model: j.model,
           role: "vote" as const,

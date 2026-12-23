@@ -17,6 +17,7 @@ export type Estimate = {
   ratios?: Array<{ model: string; factor: number }>;
   repriced?: boolean;
   basis?:
+    | "orchestrated"
     | "bootstrap"
     | "same-case"
     | "case-effort"
@@ -269,7 +270,7 @@ export function reviewerPrices(
     run.trials.flatMap((t) => {
       const v = run.spec.variants.find((v) => v.id === t.variantId),
         c = run.spec.cases.find((c) => c.id === t.caseId);
-      if (!v || !c || t.outcome.status !== "completed") {
+      if (!v || v.builder || !c || t.outcome.status !== "completed") {
         return [];
       }
       const m = t.outcome.metrics;
@@ -297,6 +298,14 @@ export function reviewerPrices(
     return same.length ? same : rows;
   }
   return function subject(v: Variant, task?: Pick<Case, "id" | "size">): Estimate | undefined {
+    if (v.builder) {
+      const solo = { ...v, builder: undefined };
+      const a = subject(solo, task),
+        b = subject({ ...solo, model: v.builder }, task);
+      return a && b
+        ? { usd: a.usd + b.usd, source: "unobserved", basis: "orchestrated" }
+        : undefined;
+    }
     const size = task?.size;
     const known = history.filter((h) => h.model === v.model);
     const local = history.filter((h) => h.caseId === task?.id);

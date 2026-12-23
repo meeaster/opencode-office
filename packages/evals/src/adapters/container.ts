@@ -13,8 +13,8 @@ export const repoDir = "/work/repo";
 const homeDir = "/home/builder";
 /** OpenCode's own home. The commands it runs get the other one, so theirs can't be mistaken for it. */
 export const sessionHome = "/home/session";
-const commandHook = `import { Plugin } from "@opencode/plugin";
-export default Plugin.define({ id: "eval-commands", async setup(ctx) {
+const commandHook = (hooks: string) => `import { Plugin } from "@opencode/plugin";
+export default Plugin.define({ id: "eval-commands", async setup(ctx) {${hooks}
   await ctx.shell.hook("create.before", ({ env }) => {
     for (const name of Object.keys(env)) if (/^(OPENCODE|XDG|CLAUDE|ANTHROPIC)_/.test(name)) delete env[name];
     Object.assign(env, { HOME: "${homeDir}", OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1" });
@@ -26,11 +26,43 @@ export default Plugin.define({ id: "eval-commands", async setup(ctx) {
  * feature under test can start OpenCode itself. With the session's own database that second server
  * would take over the live session, and even a careful agent moves only the folders it knows of.
  */
-export function separateCommands(home: string) {
+export function separateCommands(home: string, orchestrated = false) {
   const dir = join(home, "config/opencode/plugins/eval-commands");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "index.js"), commandHook);
+  writeFileSync(join(dir, "index.js"), commandHook(orchestrated ? roleHooks : ""));
 }
+// The child runs asynchronously. Compare actual worktree contents around each
+// parent shell, including new files, without disturbing the builder's index.
+const roleHooks = `
+  const {execFileSync}=await import("node:child_process");
+  const {appendFileSync}=await import("node:fs");
+  const log=process.env.HOME+"/shell-checks";
+  const tree=()=>execFileSync("sh",["-ec",[
+    "export GIT_INDEX_FILE=$(mktemp -d)/index",
+    "trap 'rm -f \\"$GIT_INDEX_FILE\\"; rmdir \\"$(dirname \\"$GIT_INDEX_FILE\\")\\"' EXIT",
+    "git read-tree HEAD",
+    "git add -A",
+    "git write-tree"
+  ].join("; ")],{cwd:"${repoDir}",encoding:"utf8"}).trim();
+  const active=new Map();
+  appendFileSync(log,"ready\\n");
+  await ctx.tool.hook("execute.before",event=>{
+    if(event.tool==="subagent"){
+      if(event.agent!=="orchestrator"||event.input.agent!=="builder")throw Error("Only the orchestrator may brief the builder");
+      delete event.input.model;
+    }
+    if(event.agent==="orchestrator"&&event.tool==="shell"){
+      appendFileSync(log,"start\\n");
+      active.set(event.id,tree());
+    }
+  });
+  await ctx.tool.hook("execute.after",event=>{
+    if(event.agent==="orchestrator"&&event.tool==="shell"){
+      appendFileSync(log,active.get(event.id)===tree()?"clean\\n":"changed\\n");
+      active.delete(event.id);
+    }
+  });
+`;
 const base = "/evals/base.git";
 const patchLimit = 20 * 1_048_576;
 

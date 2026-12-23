@@ -43,13 +43,16 @@ export function installAnsweredHook(dir: string, provider: string) {
 }
 
 // OpenCode stores which Claude transcript belongs to each of its sessions.
-function claudeSession(home: string, session: string) {
+export function claudeSession(home: string, session: string) {
   const db = new Database(join(home, "opencode.db"), { readonly: true });
   try {
     const row = db
       .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key=?")
       .get(`${claudePluginKey}:sessions/${session}`);
     return row ? object(JSON.parse(row.value)).claudeSessionID : undefined;
+  } catch {
+    // Interrupted logins may leave the transcript mapping unavailable.
+    return undefined;
   } finally {
     db.close();
   }

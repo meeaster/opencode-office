@@ -266,9 +266,16 @@ async function run(
     return {
       resources,
       model: variant.model,
+      builder: variant.builder,
       reservedUsd: prices.get(key) ?? null,
       start: async () => {
         using _reservation = await tracker?.start(variant.model, "review", 1);
+        using _builderReservation = variant.builder
+          ? await tracker?.start(variant.builder, "review", 1)
+          : undefined;
+        if (variant.builder && !dispatchHistory(variant.builder)) {
+          return;
+        }
         const current = dispatchHistory(variant.model)?.find((r) => r.runId === runId);
         if (
           !current ||
@@ -438,7 +445,9 @@ function schedule(
   workers: number,
   requirements: (spec: RunSpec) => ReturnType<typeof experiment>["resources"],
 ) {
-  const items: Array<TimedItem & { resources: Resources; instructions?: string }> = [];
+  const items: Array<
+    TimedItem & { builder?: string; resources: Resources; instructions?: string }
+  > = [];
   for (const [index, b] of batches.entries()) {
     const stage = index * 2;
     const need = requirements(b.spec);
@@ -456,6 +465,7 @@ function schedule(
         workers,
         role: "review",
         model: variant.model,
+        builder: variant.builder,
         case: task.id,
         ...estimateTime({ kind: "review", variant, task }),
       });
@@ -572,10 +582,12 @@ async function execute(
           : [...new Set(items.filter((i) => i.role === "judge").map((i) => providerOf(i.model)))],
     },
     byProvider: Object.fromEntries(
-      items.map((i) => {
-        const p = providerOf(i.model);
-        return [p, providerLimit(p)];
-      }),
+      items
+        .flatMap((i) => (i.builder ? [i.model, i.builder] : [i.model]))
+        .map((model) => {
+          const p = providerOf(model);
+          return [p, providerLimit(p)];
+        }),
     ),
   };
   const preview = resourcePreview(sampler()(), items, config);
@@ -583,6 +595,9 @@ async function execute(
   for (const { spec } of batches) {
     for (const variant of spec.variants) {
       if (spec.cells.some((c) => c.variantId === variant.id) && !reviews.has(variant)) {
+        if (variant.builder && !spec.cases.every(isBuild)) {
+          throw Error("A builder requires a feature build");
+        }
         reviews.set(
           variant,
           spec.cases.some(isBuild)
@@ -618,8 +633,10 @@ async function execute(
       const c = spec.cases.find((v) => v.id === caseId);
       const variant = spec.variants.find((v) => v.id === variantId);
       if (c && variant && isBuild(c)) {
-        requireSignIn(variant.model, c.build.limits.timeoutSeconds);
-        checkImage(c, reviews.get(variant), variant.model);
+        for (const model of variant.builder ? [variant.model, variant.builder] : [variant.model]) {
+          requireSignIn(model, c.build.limits.timeoutSeconds);
+          checkImage(c, reviews.get(variant), model);
+        }
       }
     }
     for (const r of pending ?? []) {
@@ -1875,6 +1892,9 @@ async function main() {
     };
   }
   const spec = saved?.spec() ?? evalSpec();
+  if (spec.variants.some((v) => v.builder) && !spec.cases.every(isBuild)) {
+    throw Error("A builder requires a feature build");
+  }
   if (command === "validate") {
     experiment(evalDir(spec.eval));
     for (const v of spec.variants) {

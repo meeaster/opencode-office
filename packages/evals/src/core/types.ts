@@ -61,7 +61,17 @@ export type Environment =
       projectConfig: "inherit" | "disable";
     };
 export type Judge = { id: Id; model: string; agent?: string };
-export type Variant = Judge & { axes?: Record<string, Id>; environment: Environment };
+export const orchestration = {
+  version: "orchestrator-v1",
+  instruction:
+    "Plan the work and brief the builder subagent. Leave all source changes to the builder. Review and test the result, and send it back to the builder if needed.",
+};
+export type Variant = Judge & {
+  builder?: string;
+  orchestration?: typeof orchestration;
+  axes?: Record<string, Id>;
+  environment: Environment;
+};
 export type Panel = {
   id: Id;
   /** The judges asked for new votes. Work is complete when each of them has voted. */

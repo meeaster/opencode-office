@@ -41,7 +41,8 @@ export function quotes(runs: ReadonlyArray<RunSnapshot>, cases: ReadonlyArray<Ca
       if (t.reviewDigest) {
         local.set(trialKey(t), t.reviewDigest);
       }
-      const model = r.spec.variants.find((v) => v.id === t.variantId)?.model;
+      const variant = r.spec.variants.find((v) => v.id === t.variantId);
+      const model = variant?.builder ? undefined : variant?.model;
       const usd = cost(t.outcome.metrics);
       if (model && usd > 0 && t.outcome.status === "completed") {
         reviews.push({ model, group: t.caseId, usd, current: true, at: t.createdAt ?? 0 });

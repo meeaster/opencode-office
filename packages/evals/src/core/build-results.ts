@@ -57,12 +57,17 @@ export function isBuildQuestion(q: Question, cases: ReadonlyArray<Case>) {
 // missing or stale checks and a substituted model say nothing about it.
 const modelFailures: ReadonlySet<Reason> = new Set([
   "no_change",
+  "no_delegation",
   "patch_invalid",
   "essential_failed",
 ]);
 const excused: ReadonlySet<Reason> = new Set([
   "wrong_model",
   "mixed_models",
+  "wrong_orchestrator",
+  "wrong_builder",
+  "unverified_roles",
+  "orchestrator_shell_change",
   "changed_request",
   "build_failed",
   "build_interrupted",
@@ -107,6 +112,7 @@ export type BuildEntry = {
   key: Id;
   /** The model requested, which can be an alias. */
   model: string;
+  builder?: string;
   /** The one version that answered, with the requested effort. Null when unknown or not as requested. */
   answered: string | null;
   /** A newer version answered the same request elsewhere, so this build can't speak for the model. */
@@ -155,6 +161,15 @@ export function buildEntry(
       )
     : { reasons: ["no_build_record" as const], flags: [] };
   const reasons: Array<Reason> = [...(same ? [] : ["changed_request" as const]), ...rule.reasons];
+  if (
+    variant.builder &&
+    record?.build.end.status === "finished" &&
+    (!record.build.roles ||
+      record.build.roles.builder.requested !== variant.builder ||
+      record.build.model.requested !== variant.model)
+  ) {
+    reasons.push("unverified_roles");
+  }
   const patch = record?.build.patch;
   const identity = record?.build.model;
   const [, effort] = variant.model.split("#");
@@ -164,6 +179,7 @@ export function buildEntry(
     task: current ?? original,
     key: key ? key(variant) : variant.id,
     model: variant.model,
+    builder: variant.builder,
     answered:
       identity?.status === "match"
         ? version(identity.answered[0].model) + (effort ? "#" + effort : "")
@@ -178,11 +194,31 @@ export function buildEntry(
     start: startOf(record?.build.inputs),
     models: [
       variant.model,
+      ...(variant.builder
+        ? [
+            variant.builder,
+            ...(record?.build.roles?.builder.answered ?? []).map((a) => a.model),
+            "orchestrator",
+            "subagent",
+          ]
+        : []),
       ...[...(identity?.answered ?? []), ...(identity?.auxiliary ?? [])].map((a) => a.model),
     ],
   };
 }
-export const entryName = (e: BuildEntry) => modelName(e.answered ?? e.model);
+function builderVersion(e: BuildEntry) {
+  const answer = e.saved?.build.roles?.builder;
+  return answer?.status === "match" ? version(answer.answered[0].model) : undefined;
+}
+export function entryName(e: BuildEntry) {
+  const main = modelName(e.answered ?? e.model);
+  if (!e.builder) {
+    return main;
+  }
+  const name = builderVersion(e) ?? e.builder.split("#")[0];
+  return main + " → " + modelName(name + "#" + e.builder.split("#")[1]);
+}
+const setupKey = (v: Variant, by: string) => (v.builder ? v.id : axis(v, by));
 const requested = (e: BuildEntry) => e.model.split("#")[0];
 /** An alias can move to a new version between builds. Only the newest one answers for the model. */
 function markOlder(entries: Array<BuildEntry>) {
@@ -195,9 +231,26 @@ function markOlder(entries: Array<BuildEntry>) {
         .at(-1),
     ]),
   );
+  for (const e of entries) {
+    const actual = builderVersion(e);
+    if (!e.builder || !actual) {
+      continue;
+    }
+    const key = e.builder.split("#")[0],
+      prior = newest.get(key);
+    if (!prior || byVersion(prior, actual) < 0) {
+      newest.set(key, actual);
+    }
+  }
   return entries.map((e) => ({
     ...e,
-    older: e.answered !== null && e.answered.split("#")[0] !== newest.get(requested(e)),
+    older:
+      (e.answered !== null && e.answered.split("#")[0] !== newest.get(requested(e))) ||
+      !!(
+        e.builder &&
+        builderVersion(e) &&
+        builderVersion(e) !== newest.get(e.builder.split("#")[0])
+      ),
   }));
 }
 /** Every build the question selects, including those that can't be compared. */
@@ -212,7 +265,7 @@ export function buildEntries(
       .flatMap((run) =>
         run.trials.flatMap((trial) => {
           const variant = run.spec.variants.find((v) => v.id === trial.variantId);
-          const entry = buildEntry(run, trial, cases, (v) => axis(v, q.compare.by));
+          const entry = buildEntry(run, trial, cases, (v) => setupKey(v, q.compare.by));
           return entry && variant && matches(q, variant) && includesCase(q, entry.task)
             ? [entry]
             : [];
@@ -466,9 +519,11 @@ function judgeView(judge: Judge, s?: LensSession) {
 function relatives(judge: Judge, entry: BuildEntry) {
   // The answering model counts too, when it is known.
   const known = entry.saved?.build.model.answered[0]?.model;
-  return [entry.model, ...(known ? [`answered/${known}`] : [])].some(
-    (m) => family(m) === family(judge.model),
-  );
+  return [
+    entry.model,
+    ...(entry.builder ? [entry.builder] : []),
+    ...(known ? [`answered/${known}`] : []),
+  ].some((m) => family(m) === family(judge.model));
 }
 
 /** Every attempt was paid for, whichever one counts. */
@@ -514,16 +569,20 @@ export function buildResults(
   const current = entries.filter((e) => !e.older);
   const keys = [
     ...new Set([
-      ...catalog.variants.filter((v) => matches(q, v)).map((v) => axis(v, q.compare.by)),
+      ...catalog.variants.filter((v) => matches(q, v)).map((v) => setupKey(v, q.compare.by)),
       ...entries.map((e) => e.key),
     ]),
   ];
   const display = (key: Id) => {
     const own = current.filter((e) => e.key === key);
-    const model =
-      own.find((e) => e.answered)?.answered ??
-      own[0]?.model ??
-      catalog.variants.find((v) => matches(q, v) && axis(v, q.compare.by) === key)?.model;
+    const setup = catalog.variants.find((v) => matches(q, v) && setupKey(v, q.compare.by) === key);
+    if (own[0]?.builder) {
+      return entryName(own.find((e) => e.answered) ?? own[0]);
+    }
+    if (setup?.builder) {
+      return modelName(setup.model) + " → " + modelName(setup.builder);
+    }
+    const model = own.find((e) => e.answered)?.answered ?? own[0]?.model ?? setup?.model;
     return model && q.compare.by === "model" ? modelName(model) : key;
   };
   const reviewed = new Set(found.rounds.flatMap((r) => r.builds));
@@ -655,7 +714,10 @@ export function buildResults(
     const reply = s && unusedReply(s);
     const label = reply?.merge?.label;
     return reply
-      ? { ...reply, merge: reply.merge && { ...reply.merge, build: label ? s.unblind[label] : null } }
+      ? {
+          ...reply,
+          merge: reply.merge && { ...reply.merge, build: label ? s.unblind[label] : null },
+        }
       : null;
   };
   const sessions = seats.flatMap((seat) => {
@@ -780,6 +842,7 @@ export function entryView(e: BuildEntry) {
     checks: checkCounts(checks),
     mentions: checks?.mentions ?? [],
     model: modelView(e),
+    roles: build?.roles,
     patch:
       build?.patch.status === "saved"
         ? { files: build.patch.files, added: build.patch.added, removed: build.patch.removed }
@@ -819,7 +882,13 @@ export function withBuildResults(
     sessions.filter((v) => v.status === s).length;
   const current = builds.entries.filter((e) => !e.olderVersion && e.outcome === "unresolved");
   const isOther = (e: (typeof current)[number]) =>
-    e.reasons.includes("wrong_model") || e.reasons.includes("mixed_models");
+    e.reasons.some(
+      (r) =>
+        r === "wrong_model" ||
+        r === "mixed_models" ||
+        r === "wrong_builder" ||
+        r === "wrong_orchestrator",
+    );
   const other = current.filter(isOther).length;
   const naming = current.filter((e) => !isOther(e) && e.reasons.includes("mentions_checks")).length;
   const gap = (text: string) => ({ text, estUsd: null, billing: "unknown" });

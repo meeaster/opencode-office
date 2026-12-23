@@ -55,8 +55,13 @@ export function dispatcher(
           if (!need) {
             throw Error("Missing resource requirements");
           }
-          const { provider } = choice.reservation;
-          const result = options.reserve(need, provider, state.limits.byProvider[provider]);
+          const { provider, second } = choice.reservation;
+          const result = options.reserve(
+            need,
+            provider,
+            state.limits.byProvider[provider],
+            second ? { provider: second, limit: state.limits.byProvider[second] } : undefined,
+          );
           if (typeof result === "string") {
             choice = { action: "pause", reason: result };
           } else {

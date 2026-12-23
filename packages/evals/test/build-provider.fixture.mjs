@@ -149,7 +149,19 @@ const serves = (folder, before = "") => [
 // What a careful judge did in a real session: move every folder it knew of.
 const moved =
   "export HOME=$(mktemp -d); export XDG_CONFIG_HOME=$HOME/c XDG_DATA_HOME=$HOME/d XDG_STATE_HOME=$HOME/s XDG_CACHE_HOME=$HOME/k; ";
+const delegate = [
+  "subagent",
+  {
+    agent: "builder",
+    description: "Build feature",
+    prompt: "Implement shout",
+    model: "simulated/lead#medium",
+  },
+];
 const scenarios = {
+  lead: [["shell", { command: "touch node_modules/cache" }], delegate],
+  leadwrite: [["shell", { command: "touch other.ts" }], delegate],
+  worker: [["write", { path: "/work/repo/greet.ts", content: shout }]],
   serves: [
     ["execute", write("/work/repo/greet.ts", shout) + write("/work/repo/status.ts", status)],
     serves("/work/repo"),

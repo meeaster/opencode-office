@@ -1,5 +1,5 @@
 import { tokenLike } from "./redact.ts";
-import { answerSources, answerStatuses, failureReasons } from "./types.ts";
+import { orchestration, answerSources, answerStatuses, failureReasons } from "./types.ts";
 import type {
   Answered,
   SessionTreeMetrics,
@@ -358,7 +358,10 @@ function environment(x: unknown): Environment {
   };
 }
 export function parseJudge(x: unknown, variant = false): Judge {
-  const j = object(x, variant ? "id model agent environment axes" : "id model agent");
+  const j = object(
+    x,
+    variant ? "id model agent environment axes builder orchestration" : "id model agent",
+  );
   const model = text(j.model, "model");
   if (tokenLike(model) || !/^[\w.-]+\/[^\s#]+(#[^\s#]+)?$/.test(model)) {
     fail("Expected provider/model");
@@ -370,9 +373,29 @@ export function parseJudge(x: unknown, variant = false): Judge {
   return { id: id(j.id), model, agent };
 }
 export function parseVariant(x: unknown): Variant {
-  const { axes } = object(x);
+  const { axes, builder, orchestration: saved } = object(x);
+  const main = parseJudge(x, true);
+  if (
+    saved !== undefined &&
+    (builder === undefined || JSON.stringify(saved) !== JSON.stringify(orchestration))
+  ) {
+    fail("Unknown orchestration instruction");
+  }
+  const worker =
+    builder === undefined ? undefined : parseJudge({ id: main.id, model: builder }).model;
+  if (
+    worker &&
+    (main.agent ||
+      !worker.includes("#") ||
+      !main.model.includes("#") ||
+      worker.split("#")[0] === main.model.split("#")[0])
+  ) {
+    fail("Orchestration requires distinct models with explicit efforts and no agent override");
+  }
   return {
-    ...parseJudge(x, true),
+    ...main,
+    builder: worker,
+    orchestration: worker ? orchestration : undefined,
     axes: axes === undefined ? undefined : parseAxes(axes),
     environment: environment(object(x).environment),
   };
@@ -409,6 +432,9 @@ export function parseSpec(value: unknown): RunSpec {
   }
   if (cases.some((c) => c.build && !c.build.checksSha256)) {
     fail("Expected pinned build checks");
+  }
+  if (variants.some((v) => v.builder) && cases.some((c) => !c.build)) {
+    fail("A builder requires a feature build");
   }
   if (new Set(cases.map((c) => !c.build)).size > 1) {
     fail("An experiment cannot mix build and review cases");

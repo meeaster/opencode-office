@@ -35,7 +35,9 @@ test("Go selects only allowance counters; Claude selects latest native window pe
   try {
     const db = new Database(path);
     db.run("CREATE TABLE session_message(session_id,type,data,time_updated)");
-    for (const [i, session] of ["eval", "eval", "other"].entries()) {
+    db.run("CREATE TABLE session_v2(id,parent_id)");
+    db.run("INSERT INTO session_v2 VALUES ('eval',NULL),('child','eval'),('other',NULL)");
+    for (const [i, session] of ["eval", "child", "other"].entries()) {
       db.run("INSERT INTO session_message VALUES (?,'assistant',?,?)", [
         session,
         JSON.stringify({

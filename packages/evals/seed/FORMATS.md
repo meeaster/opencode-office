@@ -231,6 +231,31 @@ meet this threshold even on a sweep (p = .125). Keep the baseline.
 
 ## Feature builds
 
+For an orchestrated build, give the setup its own variant ID and add `builder`:
+
+```yaml
+id: astra-with-sonnet
+model: openai/gpt-6.3-astra#medium
+builder: claude-agent/sonnet#low
+environment:
+  kind: minimal
+  projectConfig: disable
+  skills: []
+  instructions: []
+  mcps: []
+```
+
+Use two distinct models with explicit efforts, no agent override and no MCPs.
+Omit `builder` for a solo build. The runner records `orchestrator-v1` and
+appends this instruction to the task and resource guidance:
+
+> Plan the work and brief the builder subagent. Leave all source changes to the builder. Review and test the result, and send it back to the builder if needed.
+
+Both roles share one checkout and deadline. The report names the orchestrator
+first and the builder second. The saved build's `model` identifies the
+orchestrator; `roles` records the builder, usage for each role and any violation.
+Judge inputs exclude the delegation instructions, sessions and usage.
+
 A build case asks for a patch and checks it out of the agent's sight. Keep
 build cases and review cases in separate experiments. Example:
 

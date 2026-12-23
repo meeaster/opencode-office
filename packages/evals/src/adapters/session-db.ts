@@ -9,7 +9,7 @@ import type { Pricing, UsageRow } from "../core/metrics.ts";
 function numeric(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
-function usage(session: string, data: string, toolCalls: number, errors: number): UsageRow {
+export function usage(session: string, data: string, toolCalls: number, errors: number): UsageRow {
   const m = object(JSON.parse(data)),
     model = object(m.model ?? {}),
     t = object(m.tokens ?? {}),

@@ -7,9 +7,11 @@ import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as secure } from "node:tls";
+import { providerRoute } from "../src/adapters/builds.ts";
 import { gateway } from "../src/adapters/gateway.ts";
 import {
   answeredBy,
+  checkRoles,
   checkResult,
   eligibility,
   junit,
@@ -22,7 +24,8 @@ import {
 } from "../src/core/builds.ts";
 import type { BuildChecks, BuildRecord } from "../src/core/builds.ts";
 import { caseRevision, sha256 } from "../src/core/identity.ts";
-import { id, parseCase, parseSpec } from "../src/core/parse.ts";
+import { planner } from "../src/core/increment.ts";
+import { id, parseVariant, parseCase, parseSpec } from "../src/core/parse.ts";
 import { checkMentions } from "../src/core/patch.ts";
 
 const digest = "a".repeat(64);
@@ -295,7 +298,11 @@ test("the gateway forwards TLS for its provider and nothing else", async () => {
     return Number(value.port);
   };
   const targets: Array<string> = [];
-  const proxy = gateway(["api.example.com"], 0, (host: string) => {
+  const route = providerRoute("openai", "claude-agent");
+  expect(route.env).toBe("EVALS_GATEWAY_HOSTS=chatgpt.com,api.anthropic.com");
+  expect(providerRoute("openai", "openai").hosts).toEqual(["chatgpt.com"]);
+  expect(() => providerRoute("openai", "simulated")).toThrow();
+  const proxy = gateway(route.hosts, 0, (host: string) => {
     targets.push(host);
     return { host: "127.0.0.1", port: address(upstream) };
   });
@@ -310,16 +317,16 @@ test("the gateway forwards TLS for its provider and nothing else", async () => {
     await closed(socket);
   };
   try {
-    await hello("api.example.com");
-    expect(targets).toEqual(["api.example.com"]);
+    await hello("chatgpt.com");
+    await hello("api.anthropic.com");
     await hello("evil.example.net");
-    await hello("api.example.com.evil.net");
+    await hello("chatgpt.com.evil.net");
     await hello("");
     const plain = connect(port, "127.0.0.1", () => {
       plain.write("CONNECT github.com:443 HTTP/1.1\r\nHost: api.example.com\r\n\r\n");
     });
     await closed(plain);
-    expect(targets).toEqual(["api.example.com"]);
+    expect(targets).toEqual(["chatgpt.com", "api.anthropic.com"]);
   } finally {
     proxy.close();
     upstream.close();
@@ -373,8 +380,10 @@ function signIns(credentials: Array<Credential>) {
     expect(result.stderr.toString()).toBe("");
     const output = result.stdout.toString();
     expect(output).not.toMatch(/fixture-refresh|fixture-key|private/);
-    const found: Record<"claude" | "openai" | "expired" | "buildConfig" | "judgeConfig", string> =
-      JSON.parse(output);
+    const found: Record<
+      "pair" | "reverse" | "claude" | "openai" | "expired" | "buildConfig" | "judgeConfig",
+      string
+    > = JSON.parse(output);
     return found;
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -388,12 +397,24 @@ test("a container gets an active subscription sign-in it cannot refresh", () => 
   expect(found).toMatchObject({
     claude: expect.stringContaining("fixture-access-2"),
     openai: expect.stringContaining("fixture-access-1"),
+    pair: expect.stringContaining("fixture-access-2"),
+    reverse: expect.stringContaining("fixture-access-1"),
     expired: "The sign-in expires before this work could finish. Refresh it, then retry",
   });
 });
 
 test("an API key or an inactive sign-in never enters a container", () => {
   const key = { type: "key", key: "fixture-key" };
+  const rejected = signIns([
+    { provider: "openai", value: oauth() },
+    { provider: "claude-agent", value: key },
+  ]);
+  expect(rejected.pair).toContain("API key");
+  const expired = signIns([
+    { provider: "openai", value: { ...oauth(), expires: Date.now() } },
+    { provider: "claude-agent", value: claudeLogin },
+  ]);
+  expect(expired.reverse).toContain("expires");
   const keys = signIns([
     { provider: "claude-agent", value: key },
     { provider: "openai", value: key },
@@ -427,4 +448,92 @@ test("the web tools stay blocked in the configuration a launch writes", () => {
       ],
     });
   }
+});
+
+test("each role must answer at its own effort and all children must be direct builders", () => {
+  const main = "claude-agent/opus#medium",
+    worker = "openai/gpt-6.1-terra#xhigh";
+  const lead = {
+    id: "p",
+    parent: null,
+    agent: "orchestrator",
+    models: [main],
+    responses: ["claude-opus-5-6"],
+  };
+  const child = {
+    id: "c",
+    parent: "p",
+    agent: "builder",
+    models: [worker],
+    responses: ["gpt-6.1-terra"],
+  };
+  const verify = (sessions: Parameters<typeof checkRoles>[2]) =>
+    checkRoles(main, worker, sessions, "ready").violation;
+  expect(verify([lead, child])).toBeNull();
+  expect(verify([lead])).toBe("no_delegation");
+  expect(
+    verify([
+      { ...lead, models: [worker] },
+      { ...child, models: [main] },
+    ]),
+  ).toBe("wrong_orchestrator");
+  expect(verify([{ ...lead, responses: ["claude-sonnet-5-6"] }, child])).toBe("wrong_orchestrator");
+  expect(verify([lead, { ...child, responses: [...child.responses, "other"] }])).toBe(
+    "wrong_builder",
+  );
+  expect(verify([lead, child, { ...child, parent: "c", id: "nested" }])).toBe("wrong_builder");
+  expect(verify([lead, { ...child, models: [worker.replace("xhigh", "low")] }])).toBe(
+    "wrong_builder",
+  );
+  expect(verify([{ ...lead, models: [main.replace("medium", "high")] }, child])).toBe(
+    "wrong_orchestrator",
+  );
+  expect(verify([lead, { ...child, responses: [] }])).toBe("unverified_roles");
+  expect(checkRoles(main, worker, [lead, child], "ready\nstart").violation).toBe(
+    "unverified_roles",
+  );
+});
+
+test("orchestration is saved, priced and admitted as one build with two roles", () => {
+  const solo = {
+    id: "solo",
+    model: "openai/gpt-6.3-astra#medium",
+    environment: {
+      kind: "minimal",
+      projectConfig: "disable",
+      skills: [],
+      mcps: [],
+      instructions: [],
+    },
+  };
+  const pair = { ...solo, id: "team", builder: "claude-agent/sonnet#low" };
+  const variant = parseVariant(pair);
+  for (const model of ["claude-agent/opus#medium", solo.model, "openai/gpt-6.2-sol#medium"]) {
+    for (const builder of ["openai/gpt-6.1-terra#xhigh", pair.builder]) {
+      expect(parseVariant({ ...pair, model, builder })).toMatchObject({ model, builder });
+    }
+  }
+  expect(JSON.stringify(parseVariant(solo))).not.toContain("orchestration");
+  expect(parseVariant(structuredClone(variant))).toEqual(variant);
+  expect(variant.orchestration?.version).toBe("orchestrator-v1");
+  expect(() => parseVariant({ ...pair, builder: "claude-agent/sonnet" })).toThrow();
+  const c = parseCase(task);
+  const spec = {
+    eval: id("greeter"),
+    cases: [c],
+    variants: [variant],
+    questions: [],
+    cells: [],
+    reps: 1,
+    timeout: 100,
+  };
+  const plan = (budget: number, blocked = false) =>
+    planner([], {}, budget, {
+      caseId: c.id,
+      bootstrapUsd: 1,
+      privateHolds: blocked ? [{ provider: "claude-agent", createdAt: 1 }] : [],
+    }).matrix(spec);
+  expect(plan(4)[0].subject).toMatchObject({ usd: 2, reservedUsd: 4 });
+  expect(plan(3)).toHaveLength(0);
+  expect(plan(4, true)).toHaveLength(0);
 });

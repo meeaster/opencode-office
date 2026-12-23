@@ -51,6 +51,9 @@ function known(runs: ReadonlyArray<RunSnapshot>, samples: Array<Sample>) {
   for (const r of runs) {
     for (const v of r.spec.variants) {
       add(v.model, "review");
+      if (v.builder) {
+        add(v.builder, "review");
+      }
     }
     for (const g of [...r.grades, ...(r.pairs ?? [])]) {
       add(g.judge.model, "vote");

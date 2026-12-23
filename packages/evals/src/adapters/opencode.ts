@@ -376,51 +376,7 @@ export function agentConfig(launch: Launch, instructions: Array<string>, restric
   });
 }
 
-async function isolated(
-  home: string,
-  launch: Launch,
-  e: Minimal & { judge?: true },
-  modelRef: string,
-  command: string,
-  cwd: string,
-  seconds: number,
-  stop?: AbortSignal,
-  shortLivedMs?: number,
-): Promise<NodeJS.ProcessEnv> {
-  const dir = join(home, "config/opencode");
-  const provider = providerOf(modelRef);
-  const { skills, instructions, servers } = launch.inputs;
-  protectCredentials(servers);
-  mkdirSync(dir, { recursive: true });
-  if (provider === "openai") {
-    installHook(dir);
-  }
-  if (provider !== "claude-agent") {
-    installAnsweredHook(dir, provider);
-  }
-  for (const skill of skills) {
-    const target = join(dir, "skills", skill.name);
-    for (const { path, data, mode } of skill.files) {
-      const dest = join(target, path);
-      mkdirSync(dirname(dest), { recursive: true });
-      writeFileSync(dest, Buffer.from(data, "base64"), { mode });
-    }
-  }
-  const files = instructions.map((body, i) => {
-    const file = join(dir, `instruction-${i}.md`);
-    writeFileSync(file, body);
-    return file;
-  });
-  writeFileSync(join(dir, "opencode.json"), agentConfig(launch, files, e.judge), { mode: 0o600 });
-  const integration = integrationOf(provider);
-  const contained =
-    shortLivedMs === undefined ? undefined : containerSignIn(provider, shortLivedMs);
-  let auth: Record<string, Json> | undefined;
-  try {
-    auth = contained ? contained.auth : providerAuth(integration);
-  } catch {
-    throw Error(`Could not provision credentials for ${provider}`);
-  }
+function isolatedEnv(home: string, dir: string, e: Minimal) {
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
@@ -437,35 +393,96 @@ async function isolated(
   if (e.projectConfig === "disable") {
     env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
   }
-  if (integration === "claude-agent" && auth?.type !== "external") {
-    throw Error("Connect Claude Agent using the Claude subscription login first");
+  return env;
+}
+
+async function isolated(
+  home: string,
+  launch: Launch,
+  e: Minimal & { judge?: true },
+  modelRef: string,
+  command: string,
+  cwd: string,
+  seconds: number,
+  stop?: AbortSignal,
+  shortLivedMs?: number,
+  builder?: string,
+): Promise<NodeJS.ProcessEnv> {
+  const dir = join(home, "config/opencode");
+  const providers = [...new Set([providerOf(modelRef), ...(builder ? [providerOf(builder)] : [])])];
+  const { skills, instructions, servers } = launch.inputs;
+  protectCredentials(servers);
+  mkdirSync(dir, { recursive: true });
+  if (providers.includes("openai")) {
+    installHook(dir);
   }
-  if (auth?.type === "external") {
-    if (integration !== "claude-agent" || auth.methodID !== "claude-login") {
-      throw Error(`Unsupported external login for ${provider}`);
+  for (const provider of providers) {
+    if (provider !== "claude-agent") {
+      installAnsweredHook(dir, provider);
     }
-    const target = join(home, ".claude");
-    mkdirSync(target, { mode: 0o700 });
-    const credentials = contained?.claude ?? claudeCredentials();
-    writeFileSync(join(target, ".credentials.json"), credentials, { mode: 0o600, flag: "wx" });
-    // External subscription methods require the standalone login flow.
-    const login = await execute(
-      command,
-      ["auth", "login", integration, "--method", "claude-login", "--standalone"],
-      cwd,
-      env,
-      Math.min(seconds, 60),
-      stop,
-    );
-    if (login.exitCode !== 0 || login.timedOut) {
-      throw Error("Claude subscription login failed in the isolated home");
+  }
+  for (const skill of skills) {
+    const target = join(dir, "skills", skill.name);
+    for (const { path, data, mode } of skill.files) {
+      const dest = join(target, path);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, Buffer.from(data, "base64"), { mode });
     }
-    seedClaudeModels(join(home, "opencode.db"));
-  } else if (auth) {
-    mkdirSync(join(home, "data/opencode"), { recursive: true });
-    writeFileSync(join(home, "data/opencode/auth.json"), JSON.stringify({ [integration]: auth }), {
-      mode: 0o600,
-    });
+  }
+  const files = instructions.map((body, i) => {
+    const file = join(dir, `instruction-${i}.md`);
+    writeFileSync(file, body);
+    return file;
+  });
+  writeFileSync(join(dir, "opencode.json"), agentConfig(launch, files, e.judge), { mode: 0o600 });
+  const env = isolatedEnv(home, dir, e);
+  // Claude login creates the database, importing auth.json on its first start.
+  for (const provider of providers.sort(
+    (a, b) => Number(a === "claude-agent") - Number(b === "claude-agent"),
+  )) {
+    const integration = integrationOf(provider);
+    const contained =
+      shortLivedMs === undefined ? undefined : containerSignIn(provider, shortLivedMs);
+    let auth: Record<string, Json> | undefined;
+    try {
+      auth = contained ? contained.auth : providerAuth(integration);
+    } catch {
+      throw Error(`Could not provision credentials for ${provider}`);
+    }
+    if (integration === "claude-agent" && auth?.type !== "external") {
+      throw Error("Connect Claude Agent using the Claude subscription login first");
+    }
+    if (auth?.type === "external") {
+      if (integration !== "claude-agent" || auth.methodID !== "claude-login") {
+        throw Error(`Unsupported external login for ${provider}`);
+      }
+      const target = join(home, ".claude");
+      mkdirSync(target, { mode: 0o700 });
+      const credentials = contained?.claude ?? claudeCredentials();
+      writeFileSync(join(target, ".credentials.json"), credentials, { mode: 0o600, flag: "wx" });
+      // External subscription methods require the standalone login flow.
+      const login = await execute(
+        command,
+        ["auth", "login", integration, "--method", "claude-login", "--standalone"],
+        cwd,
+        env,
+        Math.min(seconds, 60),
+        stop,
+      );
+      if (login.exitCode !== 0 || login.timedOut) {
+        throw Error("Claude subscription login failed in the isolated home");
+      }
+      seedClaudeModels(join(home, "opencode.db"));
+    } else if (auth) {
+      mkdirSync(join(home, "data/opencode"), { recursive: true });
+      writeFileSync(
+        join(home, "data/opencode/auth.json"),
+        JSON.stringify({ [integration]: auth }),
+        {
+          mode: 0o600,
+        },
+      );
+    }
   }
   return env;
 }
@@ -630,6 +647,7 @@ export async function invoke(
             seconds,
             stop,
             remote?.shortLivedMs,
+            v.builder,
           )
         : process.env;
     const args = [
@@ -640,7 +658,7 @@ export async function invoke(
 
       "--model",
       v.model,
-      ...(v.agent ? ["--agent", v.agent] : []),
+      ...(v.builder ? ["--agent", "orchestrator"] : v.agent ? ["--agent", v.agent] : []),
       ...(home ? ["--standalone"] : []),
     ];
     const provider = providerOf(v.model);
@@ -709,11 +727,17 @@ export async function invoke(
         const event = quotaSignal(source, line);
         if (event?.kind === "rate") {
           onRate?.(v.model);
+          if (v.builder && providerOf(v.builder) !== provider) {
+            onRate?.(v.builder);
+          }
         }
         if (event?.kind === "quota") {
           message = event.message;
           resetsAt = event.resetsAt;
           onQuota?.(v.model);
+          if (v.builder) {
+            onQuota?.(v.builder);
+          }
         }
       }
       return !!message;
@@ -776,6 +800,9 @@ export async function invoke(
       sessionId = isolatedRoot(env.OPENCODE_DB || "");
     }
     captureWindows(office, provider, home, env.OPENCODE_DB || hostDb, sessionId);
+    if (v.builder && providerOf(v.builder) !== provider) {
+      captureWindows(office, providerOf(v.builder), home, env.OPENCODE_DB || hostDb, sessionId);
+    }
     const { wallMs, exitCode } = result;
     sample(
       message

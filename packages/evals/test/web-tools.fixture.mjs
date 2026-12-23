@@ -4,6 +4,8 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, writeFileSync } from "node:fs";
 
 const [model, settings, modelsKey] = process.argv.slice(2);
+const own = JSON.parse(settings);
+const team = own.agents?.builder;
 const claude = model.startsWith("claude-agent/");
 const at = "http://127.0.0.1:8080";
 const script = `const say = async (f) => { try { return "worked " + (await f()) } catch (e) { return String(e) } };
@@ -15,12 +17,15 @@ const stream = (events) =>
     headers: { "content-type": "text/event-stream" },
   });
 function messages(body, call) {
-  const name = body.tools.find((t) => t.name.endsWith("execute"))?.name;
+  const name = body.tools.find((t) => t.name.endsWith(team ? "subagent" : "execute"))?.name;
   const [content_block, delta] =
     call && name
       ? [
           { type: "tool_use", id: "toolu_1", name, input: {} },
-          { type: "input_json_delta", partial_json: JSON.stringify({ code: script }) },
+          {
+            type: "input_json_delta",
+            partial_json: JSON.stringify(team ? brief : { code: script }),
+          },
         ]
       : [
           { type: "text", text: "" },
@@ -48,9 +53,18 @@ function messages(body, call) {
     { type: "message_stop" },
   ]);
 }
+const brief = { agent: "builder", description: "Check work", prompt: "Say done." };
 function responses(body, call) {
   const item = call
-    ? { type: "custom_tool_call", id: "ctc_1", call_id: "call_1", name: "execute", input: script }
+    ? team
+      ? {
+          type: "function_call",
+          id: "fc_1",
+          call_id: "call_1",
+          name: "subagent",
+          arguments: JSON.stringify(brief),
+        }
+      : { type: "custom_tool_call", id: "ctc_1", call_id: "call_1", name: "execute", input: script }
     : {
         type: "message",
         id: "msg_1",
@@ -121,6 +135,9 @@ async function run(command, extra) {
   const [first, second] = turns;
   return {
     // Hosted tools have a type and sometimes no name.
+    child: turns
+      .filter((t) => t.model !== first.model)
+      .flatMap((t) => t.tools.map((tool) => tool.name)),
     tools: (first?.tools ?? []).map((t) => t.name ?? t.type),
     types: [...new Set((first?.tools ?? []).map((t) => t.type ?? "function"))],
     // Claude Code can name a tool in the conversation and load it later.
@@ -131,18 +148,24 @@ async function run(command, extra) {
   };
 }
 const provider = model.split("/")[0];
-const own = JSON.parse(settings);
 mkdirSync(env.OPENCODE_CONFIG_DIR, { recursive: true });
 writeFileSync(
   `${env.OPENCODE_CONFIG_DIR}/opencode.json`,
   JSON.stringify({
     ...own,
-    providers: {
-      [provider]: { settings: claude ? { baseURL: at } : { baseURL: `${at}/v1`, apiKey: "none" } },
-    },
+    providers: team
+      ? {
+          openai: { settings: { baseURL: `${at}/v1`, apiKey: "none" } },
+          "claude-agent": { settings: { baseURL: at } },
+        }
+      : {
+          [provider]: {
+            settings: claude ? { baseURL: at } : { baseURL: `${at}/v1`, apiKey: "none" },
+          },
+        },
   }),
 );
-if (claude) {
+if (claude || team) {
   mkdirSync(`${home}/.claude`);
   const claudeAiOauth = {
     accessToken: "none",
@@ -154,7 +177,7 @@ if (claude) {
   writeFileSync(`${home}/.claude/.credentials.json`, JSON.stringify({ claudeAiOauth }));
   const login = "auth login claude-agent --method claude-login --standalone".split(" ");
   Bun.spawnSync(["opencode", ...login], { cwd: "/work/repo", env, stdin: "ignore" });
-  const name = model.split("/")[1].split("#")[0];
+  const name = (claude ? model : team.model).split("/")[1].split("#")[0];
   const models = [{ id: name, name, efforts: ["medium"], contextWindow: 200_000 }];
   const db = new Database(env.OPENCODE_DB);
   db.run("INSERT OR REPLACE INTO kv (key,value,time_created,time_updated) VALUES (?,?,1,1)", [
@@ -169,10 +192,11 @@ const opencode = await run([
   "--standalone",
   "--format",
   "json",
+  ...(team ? ["--agent", "orchestrator"] : []),
   "--model",
   model,
 ]);
 // A builder has a shell and its sign-in, so it could start Claude Code itself.
-const direct = claude ? await run(["claude", "-p"], { ANTHROPIC_BASE_URL: at }) : null;
+const direct = claude && !team ? await run(["claude", "-p"], { ANTHROPIC_BASE_URL: at }) : null;
 console.log(JSON.stringify({ opencode, direct }));
 process.exit(0);

@@ -203,6 +203,41 @@ async function build(
 }
 
 test(
+  "orchestrated build pins the child despite a model override and counts both roles",
+  async () => {
+    const b = await build("lead");
+    expect(b.build.metrics?.byModel.map((m) => m.model).sort()).toEqual([
+      "simulated/lead#medium",
+      "simulated/worker#low",
+    ]);
+    expect(b.verdict.reasons).toEqual([]);
+    const roles = b.build.roles;
+    if (!roles) {
+      throw Error("Expected role evidence");
+    }
+    expect(roles.builder.status).toBe("match");
+    expect(roles.usage.builder.tokens.input).toBeGreaterThan(0);
+    expect(roles.usage.orchestrator.tokens.input + roles.usage.builder.tokens.input).toBe(
+      b.build.metrics?.tokens.input ?? -1,
+    );
+    expect(roles.usage.orchestrator.reportedCost + roles.usage.builder.reportedCost).toBeCloseTo(
+      b.build.metrics?.reportedCost ?? -1,
+      8,
+    );
+    expect(b.storage.spec().variants[0].orchestration?.instruction).toContain("brief the builder");
+    expect(b.patch).toContain("toUpperCase");
+  },
+  minutes,
+);
+test(
+  "orchestrated build detects an untracked file written by the parent shell",
+  async () => {
+    const b = await build("leadwrite");
+    expect(b.verdict.reasons).toEqual(["orchestrator_shell_change"]);
+  },
+  minutes,
+);
+test(
   "a finished build saves its patch, sessions, usage and passing checks",
   async () => {
     const b = await build("success");
@@ -610,9 +645,8 @@ test(
         ...sessions.map((s) => (s.status === "corrupt" ? null : s.transcriptPath)),
       ];
       for (const path of paths) {
-        const saved: { sessions: Array<{ messages: Array<{ parts: Array<object> }> }> } = JSON.parse(
-          readFileSync(built.storage.path(path ?? ""), "utf8"),
-        );
+        const saved: { sessions: Array<{ messages: Array<{ parts: Array<object> }> }> } =
+          JSON.parse(readFileSync(built.storage.path(path ?? ""), "utf8"));
         const messages = saved.sessions.flatMap((s) => s.messages);
         expect(JSON.stringify(messages)).not.toContain("The server restarted");
         const said = JSON.stringify(
@@ -647,9 +681,7 @@ test(
         return first.lastFailure;
       };
       office.ask(["success"], ["gpt-breaks", "claude-single"]);
-      expect(kept(await review())).toBe(
-        "The judge's session failed: provider error",
-      );
+      expect(kept(await review())).toBe("The judge's session failed: provider error");
       // The container itself can't be stopped, so the session is never read back.
       office.ask(["success"], ["gpt-single", "claude-single"]);
       const preview = await office.cli(...plain, "--dry-run");
@@ -881,7 +913,17 @@ test(
         ],
         { stdin: Bun.file(join(import.meta.dir, "web-tools.fixture.mjs")), stdout: "pipe" },
       );
-      return JSON.parse(await new Response(child.stdout).text());
+      type Capture = {
+        tools: Array<string>;
+        child: Array<string>;
+        types: Array<string>;
+        mentions: boolean;
+        log: string;
+      };
+      const result: { opencode: Capture; direct: Capture } = JSON.parse(
+        await new Response(child.stdout).text(),
+      );
+      return result;
     };
     try {
       for (const model of ["openai/gpt-6.1-terra#medium", "claude-agent/opus#medium"]) {
@@ -907,6 +949,24 @@ test(
         // A search the provider runs itself would be a tool of another type.
         expect(["function", "custom"]).toEqual(expect.arrayContaining(opencode.types));
         expect(opencode.tools.join()).toContain("execute");
+        const pair = parseVariant({
+          ...variant,
+          builder: model.startsWith("openai/")
+            ? "claude-agent/opus#medium"
+            : "openai/gpt-6.1-terra#medium",
+          environment: { ...variant.environment, projectConfig: "disable" },
+        });
+        const team = await offered(prepared.image, model, buildLaunch(root, pair).settings);
+        expect(team.opencode.tools.join(), team.opencode.log).toContain("subagent");
+        expect(team.opencode.tools.join()).not.toMatch(
+          /write|edit|patch|websearch|webfetch|\bAgent\b|\bTask\b/i,
+        );
+        expect(team.opencode.child.join(), JSON.stringify(team.opencode)).toMatch(
+          /write|edit|patch/,
+        );
+        expect(team.opencode.child.join()).not.toMatch(
+          /subagent|websearch|webfetch|\bAgent\b|\bTask\b/i,
+        );
         // The same capture does see them in an unrestricted container.
         const open = await offered(image, model, {
           permissions: [{ action: "*", resource: "*", effect: "allow" }],

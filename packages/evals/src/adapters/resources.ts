@@ -49,7 +49,7 @@ type Sample = Pick<
   ReturnType<ReturnType<typeof sampler>>,
   "cores" | "totalMemoryBytes" | "availableMemoryBytes" | "memoryFloorBytes" | "pressure"
 >;
-type Lease = Resources & { owner: string; provider: string };
+type Lease = Resources & { owner: string; second?: string; provider: string };
 
 function capacity(
   s: Sample,
@@ -73,7 +73,10 @@ function capacity(
   const bounds = {
     memory: Math.max(0, Math.floor(memory / (need.memoryMiB * MiB))),
     CPU: Math.max(0, Math.floor(cores / need.cpus)),
-    provider: Math.max(0, limit - live.filter((v) => v.provider === provider).length),
+    provider: Math.max(
+      0,
+      limit - live.filter((v) => v.provider === provider || v.second === provider).length,
+    ),
     concurrency: workers,
   };
   const parallel = s.pressure.length ? 0 : Math.min(...Object.values(bounds));
@@ -107,6 +110,7 @@ function leases(dir: string, reap: boolean) {
       lease = {
         owner,
         provider: text(data.provider, "provider"),
+        second: data.second === undefined ? undefined : text(data.second, "second"),
         memoryMiB: positive(data.memoryMiB, "memoryMiB"),
         cpus: positive(data.cpus, "cpus"),
       };
@@ -130,27 +134,37 @@ function leases(dir: string, reap: boolean) {
 
 export function resourcePreview(
   s: Sample,
-  items: Array<{ role: Kind; model: string; resources: Resources; instructions?: string }>,
+  items: Array<{
+    role: Kind;
+    model: string;
+    builder?: string;
+    resources: Resources;
+    instructions?: string;
+  }>,
   limits: Limits,
   dir = directory(),
 ) {
   const live = existsSync(dir) ? leases(dir, false) : [];
   const lines = new Set<string>();
   for (const item of items) {
-    const provider = providerOf(item.model);
-    const ceiling = limits.byKind[item.role];
-    const { parallel, reason } = capacity(
-      s,
-      item.resources,
-      typeof ceiling === "number" ? ceiling : Infinity,
-      provider,
-      limits.byProvider[provider],
-      live,
-    );
-    const { memoryMiB, cpus } = item.resources;
-    lines.add(
-      `${item.role} ${provider}: ${memoryMiB} MiB, ${cpus} CPU(s) each; up to ${parallel} concurrent (${reason})`,
-    );
+    for (const provider of new Set([
+      providerOf(item.model),
+      ...(item.builder ? [providerOf(item.builder)] : []),
+    ])) {
+      const ceiling = limits.byKind[item.role];
+      const { parallel, reason } = capacity(
+        s,
+        item.resources,
+        typeof ceiling === "number" ? ceiling : Infinity,
+        provider,
+        limits.byProvider[provider],
+        live,
+      );
+      const { memoryMiB, cpus } = item.resources;
+      lines.add(
+        `${item.role} ${provider}: ${memoryMiB} MiB, ${cpus} CPU(s) each; up to ${parallel} concurrent (${reason})`,
+      );
+    }
   }
   const approval = [
     { memoryFloorBytes: s.memoryFloorBytes },
@@ -163,7 +177,12 @@ export function reservations(dir = directory(), sample: () => Sample = sampler()
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   checkDirectory(dir);
   const owner = ownerMarker();
-  return (need: Resources, provider: string, limit: number) => {
+  return (
+    need: Resources,
+    provider: string,
+    limit: number,
+    second?: { provider: string; limit: number },
+  ) => {
     const unlock = tryClaimCapacity(dir);
     if (!unlock) {
       return "capacity lock";
@@ -174,8 +193,14 @@ export function reservations(dir = directory(), sample: () => Sample = sampler()
       if (!fit.parallel) {
         return `${fit.reason} (${need.memoryMiB} MiB, ${need.cpus} CPU(s), ${provider})`;
       }
+      if (
+        second &&
+        !capacity(sample(), need, Infinity, second.provider, second.limit, live).parallel
+      ) {
+        return "builder provider capacity";
+      }
       const path = join(dir, crypto.randomUUID() + ".json");
-      atomic(path, JSON.stringify({ ...need, owner, provider }));
+      atomic(path, JSON.stringify({ ...need, owner, provider, second: second?.provider }));
       return () => rmSync(path, { force: true });
     } finally {
       unlock();

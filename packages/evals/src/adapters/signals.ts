@@ -73,7 +73,7 @@ export function claudeWindows(path: string, session: string): Array<WindowReadin
     try {
       const records = db
         .query<{ value: string; at: number }, [string]>(
-          `SELECT coalesce(json_extract(data,'$.native.rateLimit'),json_extract(data,'$.native."claude-agent".rateLimit')) value,time_updated at FROM session_message WHERE session_id=? AND type='assistant' AND value IS NOT NULL ORDER BY time_updated DESC`,
+          `SELECT coalesce(json_extract(data,'$.native.rateLimit'),json_extract(data,'$.native."claude-agent".rateLimit')) value,time_updated at FROM session_message WHERE session_id IN (SELECT id FROM session_v2 WHERE id=?1 OR parent_id=?1) AND type='assistant' AND value IS NOT NULL ORDER BY time_updated DESC`,
         )
         .all(session);
       const readings: Array<WindowReading> = [];

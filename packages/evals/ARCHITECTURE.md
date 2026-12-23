@@ -90,8 +90,8 @@ in Docker through [the container boundary](src/adapters/container.ts):
    ignore. Commit this as a temporary image, so each container gets its own copy.
 2. **Build.** Start a container as an ordinary user with no capabilities, no
    mounts and no Docker socket. Its private network has no route to the host or
-   the internet. The provider's host name resolves to a [gateway](src/adapters/gateway.ts)
-   that forwards TLS to that host and drops everything else.
+   the internet. The [gateway](src/adapters/gateway.ts) forwards TLS only to the
+   inference hosts of the selected providers.
 3. **Collect.** On any ending, stop every process and cut the network. Then
    copy the session database and diff the tree against the runner's own copy
    of the starting commit, whatever the agent did to its repository.
@@ -118,6 +118,26 @@ is never built again. A build whose usage couldn't be collected is recorded the 
 a runner error with unknown cost, or as finished if only its sessions couldn't be read. A
 runner error is tried again on resume. The previews list every attempt behind an open trial,
 and a question counts all attempts in what a build cost.
+
+**Orchestrated builds.** An optional [builder](seed/FORMATS.md#feature-builds)
+pins a direct OpenCode subagent. The parent can read, search, run commands and
+delegate. The plugin removes model overrides on delegation, including follow-ups.
+Only the child has editing tools. Both use a shared isolated home with one checked
+subscription per provider. Forecasts and reservations sum the two solo estimates.
+Each distinct provider needs capacity; the build holds one machine allocation.
+An unattributed quota error can stop work on both providers.
+
+The runner checks each session's agent, parent and requested model with effort,
+then associates responses by session ID or Claude transcript ID. Missing evidence,
+no child, unexpected models and parent shell changes prevent comparison. This
+verifies the effort OpenCode recorded; a provider may not expose the effort it used.
+
+Around each parent shell command the plugin compares Git trees made with a
+temporary index. This includes untracked source and ignores ordinary ignored
+caches. Wait for the child before testing: concurrent edits can look like parent
+writes. Reverted or delayed writes can escape detection. Both roles run as the
+same user and can tamper with Git or logs. This check catches mistakes and does
+not isolate the two roles from one another.
 
 **No web.** The real solution may be public. `websearch` and `webfetch` are denied and web
 search is off, which also keeps OpenCode from asking Claude to search. `agentConfig()` in

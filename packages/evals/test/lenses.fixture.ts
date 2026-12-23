@@ -81,6 +81,7 @@ export const clumsy: Files = {
 `,
 };
 type Build = {
+  builder?: string;
   run?: string;
   caseId?: string;
   variant: string;
@@ -218,6 +219,7 @@ export function lensOffice() {
           variants: Object.entries(models).map(([key, model]) => ({
             id: key,
             model,
+            builder: key === b.variant ? b.builder : undefined,
             environment: {
               kind: "minimal",
               skills: [],
@@ -264,6 +266,13 @@ export function lensOffice() {
         "provider-response",
         b.auxiliary?.map((name) => ({ model: name, purpose: "title" })) ?? null,
       ),
+      roles: b.builder
+        ? {
+            builder: answeredBy(b.builder, ["claude-sonnet-5-6"], "claude-transcript"),
+            usage: { orchestrator: usage(model, 0.3), builder: usage(b.builder, 0.2) },
+            violation: null,
+          }
+        : undefined,
       patch: body
         ? {
             status: "saved",

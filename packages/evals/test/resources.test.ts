@@ -67,6 +67,22 @@ test("experiment settings override individual fields without rewriting saved cas
   }
 });
 
+test("both providers have a slot but share the same machine reservation", () => {
+  using f = scratch();
+  const reserve = reservations(f.dir, () => machine);
+  const release = reserve(resources, "openai", 2, { provider: "claude-agent", limit: 1 });
+  if (typeof release === "string") {
+    throw Error(release);
+  }
+  expect(reserve(resources, "claude-agent", 1)).toContain("provider");
+  const other = reserve(resources, "openai", 2);
+  if (typeof other === "string") {
+    throw Error(other);
+  }
+  other();
+  release();
+});
+
 test("preview and dispatch combine memory, CPU, lane and provider ceilings", async () => {
   using f = scratch();
   for (const [cores, review, p, expected, reason] of [

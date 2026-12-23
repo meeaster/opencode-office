@@ -58,6 +58,13 @@ export function exhaustedProviders(
         continue;
       }
       observe({ ...outcome, createdAt: record.createdAt ?? 0 });
+      // CLI quota errors need not say which session made the call.
+      if ("variantId" in record) {
+        const builder = run.spec.variants.find((v) => v.id === record.variantId)?.builder;
+        if (builder) {
+          observe({ ...outcome, provider: providerOf(builder), createdAt: record.createdAt ?? 0 });
+        }
+      }
     }
   }
   return held;

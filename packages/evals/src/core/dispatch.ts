@@ -9,8 +9,8 @@ export type Limits = {
   byProvider: Record<string, number>;
 };
 export type Backoff = { at: number; reason: string; provider: string | null; limit: number | null };
-export type Request = { model: string; reservedUsd: number | null };
-type Reservation = { provider: string; amount: number };
+export type Request = { builder?: string; model: string; reservedUsd: number | null };
+type Reservation = { second?: string; provider: string; amount: number };
 export type Pool = { limits: Limits; active: ReadonlyMap<number, Reservation> };
 type Event =
   | { type: "rate"; provider: string }
@@ -68,8 +68,11 @@ export function decide(
   }
   const counts = new Map<string, number>();
   let reserved = 0;
-  for (const { provider, amount } of state.active.values()) {
+  for (const { provider, amount, second } of state.active.values()) {
     counts.set(provider, (counts.get(provider) ?? 0) + 1);
+    if (second) {
+      counts.set(second, (counts.get(second) ?? 0) + 1);
+    }
     reserved += amount;
   }
   for (const [index, task] of pending.entries()) {
@@ -78,14 +81,26 @@ export function decide(
     if (!cap) {
       throw Error("Missing provider limit");
     }
-    if ((counts.get(provider) ?? 0) >= cap) {
+    const second =
+      task.builder && providerOf(task.builder) !== provider ? providerOf(task.builder) : undefined;
+    if (second && !state.limits.byProvider[second]) {
+      throw Error("Missing builder provider limit");
+    }
+    if (
+      (counts.get(provider) ?? 0) >= cap ||
+      (second && (counts.get(second) ?? 0) >= state.limits.byProvider[second])
+    ) {
       continue;
     }
     const amount = admission(input, reserved, task.reservedUsd);
     if (typeof amount === "string") {
       return { action: amount === "budget_stopped" && state.active.size ? "wait" : amount };
     }
-    return { action: "dispatch", index, reservation: { amount, provider } };
+    return {
+      action: "dispatch",
+      index,
+      reservation: second ? { amount, provider, second } : { amount, provider },
+    };
   }
   return { action: "wait" };
 }

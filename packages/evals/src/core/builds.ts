@@ -49,7 +49,91 @@ export type BuildPatch =
     }
   | { status: "no_change" }
   | { status: "unavailable"; reason: (typeof missingPatch)[number] };
+const violations = [
+  "wrong_orchestrator",
+  "wrong_builder",
+  "no_delegation",
+  "unverified_roles",
+  "orchestrator_shell_change",
+] as const;
+type Violation = (typeof violations)[number];
+export type Roles = {
+  builder: Answered;
+  usage: { orchestrator: SessionTreeMetrics; builder: SessionTreeMetrics };
+  violation: Violation | null;
+};
+export type RoleSession = {
+  id: string;
+  parent: string | null;
+  agent: string;
+  models: Array<string>;
+  responses: Array<string>;
+};
+export function checkRoles(
+  main: string,
+  worker: string,
+  sessions: Array<RoleSession>,
+  shell: string,
+) {
+  const roots = sessions.filter((s) => !s.parent),
+    children = sessions.filter((s) => s.parent);
+  const answer = (model: string, rows: Array<RoleSession>) =>
+    answeredBy(
+      model,
+      rows.flatMap((s) => s.responses),
+      model.startsWith("claude-agent/") ? "claude-transcript" : "provider-response",
+    );
+  const answered = answer(main, roots),
+    builder = answer(worker, children);
+  function violation(): Violation | null {
+    if (roots.length !== 1) {
+      return "unverified_roles";
+    }
+    if (
+      roots[0].agent !== "orchestrator" ||
+      roots[0].models.some((m) => m !== main) ||
+      wrongModel(answered)
+    ) {
+      return "wrong_orchestrator";
+    }
+    if (!children.length) {
+      return "no_delegation";
+    }
+    if (
+      children.some(
+        (s) =>
+          s.parent !== roots[0].id || s.agent !== "builder" || s.models.some((m) => m !== worker),
+      ) ||
+      wrongModel(builder)
+    ) {
+      return "wrong_builder";
+    }
+    const checks = shell.trim().split("\n");
+    if (checks.includes("changed")) {
+      return "orchestrator_shell_change";
+    }
+    if (
+      checks[0] !== "ready" ||
+      checks.filter((x) => x === "start").length !== checks.filter((x) => x === "clean").length ||
+      sessions.some((s) => !s.models.length || !s.responses.length)
+    ) {
+      return "unverified_roles";
+    }
+    return null;
+  }
+  return { answered, builder, violation: violation() };
+}
+function parseRoles(x: unknown): Roles {
+  const r = object(x),
+    usage = object(r.usage);
+  return {
+    builder: parseAnswered(r.builder),
+    usage: { orchestrator: parseMetrics(usage.orchestrator), builder: parseMetrics(usage.builder) },
+    violation: optional(r.violation, (v) => choice(violations, v, "role violation")),
+  };
+}
 export type BuildRecord = {
+  roles?: Roles;
   method: typeof buildMethod;
   trialKey: string;
   createdAt: number;
@@ -186,6 +270,7 @@ export function parseBuildRecord(value: unknown): BuildRecord {
     },
     wallMs: count(b.wallMs),
     model: parseAnswered(b.model),
+    roles: b.roles === undefined ? undefined : parseRoles(b.roles),
     patch: patch(b.patch),
     sessionsPath: optional(b.sessionsPath, artifactPath),
     outputPath: optional(b.outputPath, artifactPath),
@@ -514,6 +599,7 @@ export type EligibilityReason =
   | "no_change"
   | "patch_unavailable"
   | "patch_invalid"
+  | Violation
   | "wrong_model"
   | "mixed_models"
   | "not_checked"
@@ -538,7 +624,7 @@ export function eligibility(build: BuildRecord, checks: BuildChecks | null, revi
   if (end) {
     found.push(end);
   }
-  const wrong = wrongModel(build.model);
+  const wrong = build.roles ? build.roles.violation : wrongModel(build.model);
   if (wrong) {
     found.push(wrong);
   }
