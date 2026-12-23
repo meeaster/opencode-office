@@ -940,10 +940,11 @@ pauses dispatch until the next healthy sample.
 Preview shows current capacity per provider and request size. These
 figures share the same machine. Before launch, CLI runs by the same user
 sharing `/tmp/opencode` reserve CPU slots, provider slots and RAM under
-a short lock. Dead owners are reclaimed by PID and start time. Free RAM
-above the floor and uncommitted headroom since launch both bound dispatch;
-a drop in available RAM can reflect existing reservations. Other programs
-can still consume that headroom. Job backoffs and stderr show waits.
+a short lock. Dead owners are reclaimed by PID and start time. Preview and
+dispatch subtract every live reservation from available RAM above the floor.
+This can count resident memory twice and delay work until RAM returns or a
+reservation ends. Other programs can still consume RAM after admission.
+Job backoffs and stderr show waits.
 Review concurrency and rate reductions remain per invocation. Lens grading
 keeps its one-session ceiling. Standalone `check` runs outside dispatch.
 

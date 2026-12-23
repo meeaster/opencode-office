@@ -49,7 +49,7 @@ type Sample = Pick<
   ReturnType<ReturnType<typeof sampler>>,
   "cores" | "totalMemoryBytes" | "availableMemoryBytes" | "memoryFloorBytes" | "pressure"
 >;
-type Lease = Resources & { owner: string; provider: string; baseline: number };
+type Lease = Resources & { owner: string; provider: string };
 
 function capacity(
   s: Sample,
@@ -66,15 +66,9 @@ function capacity(
       `Cannot fit ${need.cpus} CPU(s), ${need.memoryMiB} MiB on ${s.cores} CPU(s), ${total} MiB with ${floor} MiB reserved. Reduce resources in eval.yaml or use a larger host.`,
     );
   }
-  // MemAvailable already reflects resident work. Independently bound promises
-  // against headroom before launch, including not-yet-resident jobs.
+  // MemAvailable cannot tell us which reservations have become resident.
   const reserved = live.reduce((n, v) => n + v.memoryMiB * MiB, 0);
-  const baseline = Math.max(
-    s.availableMemoryBytes,
-    Math.min(s.availableMemoryBytes + reserved, ...live.map((v) => v.baseline)),
-  );
-  const remaining = baseline - reserved;
-  const memory = Math.min(s.availableMemoryBytes, remaining) - s.memoryFloorBytes;
+  const memory = s.availableMemoryBytes - s.memoryFloorBytes - reserved;
   const cores = s.cores - live.reduce((n, v) => n + v.cpus, 0);
   const bounds = {
     memory: Math.max(0, Math.floor(memory / (need.memoryMiB * MiB))),
@@ -89,7 +83,7 @@ function capacity(
         .filter(([, n]) => n === parallel)
         .map(([key]) => key)
         .join(", ");
-  return { parallel, reason, baseline };
+  return { parallel, reason };
 }
 
 const directory = () => join(evalTemp, `eval-resources-${process.getuid?.()}`);
@@ -106,18 +100,11 @@ function leases(dir: string, reap: boolean) {
     let lease: Lease;
     try {
       const data = object(JSON.parse(readFileSync(path, "utf8")));
-      const baseline = data.baseline;
       const owner = text(data.owner, "owner");
-      if (
-        !/^\d+:\d+$/.test(owner) ||
-        typeof baseline !== "number" ||
-        !Number.isSafeInteger(baseline) ||
-        baseline < 1
-      ) {
+      if (!/^\d+:\d+$/.test(owner)) {
         throw Error(`Invalid reservation: ${path}`);
       }
       lease = {
-        baseline,
         owner,
         provider: text(data.provider, "provider"),
         memoryMiB: positive(data.memoryMiB, "memoryMiB"),
@@ -188,7 +175,7 @@ export function reservations(dir = directory(), sample: () => Sample = sampler()
         return `${fit.reason} (${need.memoryMiB} MiB, ${need.cpus} CPU(s), ${provider})`;
       }
       const path = join(dir, crypto.randomUUID() + ".json");
-      atomic(path, JSON.stringify({ ...need, owner, provider, baseline: fit.baseline }));
+      atomic(path, JSON.stringify({ ...need, owner, provider }));
       return () => rmSync(path, { force: true });
     } finally {
       unlock();

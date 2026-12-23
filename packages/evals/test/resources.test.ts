@@ -116,12 +116,10 @@ test("approval binds requirements and guidance, independent of live pressure", (
   expect(preview(2048, "90 seconds", 9000)).not.toEqual(plan);
 });
 
-test("resident RAM counts once; pending work and provider slots are shared across dispatchers", () => {
+test("pending work and provider slots are shared across dispatchers", () => {
   using f = scratch();
-  let availableMemoryBytes = machine.availableMemoryBytes;
-  const sample = () => ({ ...machine, availableMemoryBytes });
-  const a = reservations(f.dir, sample),
-    b = reservations(f.dir, sample);
+  const a = reservations(f.dir, () => machine),
+    b = reservations(f.dir, () => machine);
   const unlock = tryClaimCapacity(f.dir);
   if (!unlock) {
     throw Error("Expected exclusive admission");
@@ -133,7 +131,6 @@ test("resident RAM counts once; pending work and provider slots are shared acros
     throw Error(release);
   }
   expect(b(resources, "p", 1)).toContain("provider");
-  availableMemoryBytes -= resources.memoryMiB * MiB;
   const next = b(resources, "q", 4);
   if (typeof next === "string") {
     throw Error(next);
@@ -143,6 +140,50 @@ test("resident RAM counts once; pending work and provider slots are shared acros
   next();
   expect(() => b({ ...resources, cpus: 9 }, "p", 1)).toThrow("eval.yaml");
   expect(() => b({ ...resources, memoryMiB: 15_000 }, "p", 1)).toThrow("1536 MiB reserved");
+});
+
+function memoryScenario(dir: string) {
+  let available = 0;
+  const sample = () => ({ ...machine, availableMemoryBytes: available * MiB });
+  const need = { memoryMiB: 1024, cpus: 1 };
+  const items = [{ ...task, role: "review" as const, resources: need }];
+  const reserve = reservations(dir, sample);
+  function check(free: number, slots: number) {
+    available = free;
+    const { lines } = resourcePreview(sample(), items, limits, dir);
+    expect([...lines][0]).toContain(`up to ${slots} concurrent (memory)`);
+    return reserve(need, "p", 8);
+  }
+  function admit(free: number, slots = 1) {
+    const release = check(free, slots);
+    if (typeof release === "string") {
+      throw Error(release);
+    }
+    return release;
+  }
+  return { admit, blocked: (free: number) => expect(check(free, 0)).toContain("memory") };
+}
+
+test("unrelated memory pressure cannot turn a pending reservation into free capacity", () => {
+  using f = scratch();
+  const pool = memoryScenario(f.dir);
+  const release = pool.admit(3584, 2);
+  pool.blocked(2560);
+  pool.blocked(3583);
+  const next = pool.admit(3584);
+  next();
+  release();
+});
+
+test("returned RAM with unknown resident usage becomes usable when the reservation ends", () => {
+  using f = scratch();
+  const pool = memoryScenario(f.dir);
+  const release = pool.admit(2560);
+  pool.blocked(1536);
+  pool.blocked(2560);
+  release();
+  const next = pool.admit(2560);
+  next();
 });
 
 test("low memory waits, recovery starts work, failure and cancellation release it", async () => {
