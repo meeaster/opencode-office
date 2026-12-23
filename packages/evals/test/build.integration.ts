@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lensSessions } from "../src/adapters/lenses.ts";
 import { questionDetails } from "../src/adapters/questions.ts";
-import { listRuns, store } from "../src/adapters/store.ts";
+import { listJobs, listRuns, store } from "../src/adapters/store.ts";
 import { buildLaunch, validateBuild } from "../src/adapters/builds.ts";
 import {
   prepare,
@@ -878,10 +878,14 @@ test(
       ) {
         await Bun.sleep(300);
       }
+      const library = join(root, "evals");
+      const [job] = listJobs(library).running;
       child.kill("SIGINT");
       expect(await child.exited).not.toBe(0);
       expect(leftovers()).toEqual([]);
-      const library = join(root, "evals");
+      expect(job.questions.map(String)).toEqual(["builders"]);
+      const planned: { requests: Array<{ key: string }> } = JSON.parse(preview.stdout);
+      expect(planned.requests.map((r) => r.key)).toContain(job.votes.running[0].lensKey ?? "");
       const stopped = listRuns(library)
         .flatMap((r) => lensSessions(library, r))
         .filter((s) => s.status !== "completed");

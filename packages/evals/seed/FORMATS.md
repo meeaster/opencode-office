@@ -305,6 +305,10 @@ known credential is not saved.
 
 Judge sessions are saved in `runs/<run>/lens-sessions/`, under the run of the first
 build they cover, and the reruns of their reproductions in `runs/<run>/lens-proofs/`.
+Each session's `question` identifies the only question that can use its scores or
+retry history. For older records without this field, `questions/legacy-lens-owners.json`
+is an optional JSON object mapping session UUIDs to question IDs. Unlisted legacy
+records stay on disk and count toward no question. Leave the original files unchanged.
 `runs/<run>/open/` holds what to record for a build or session if its runner is killed.
 It is empty when nothing is running.
 A question about builds uses `settle: {minCases, minReps, profile: true}`, one panel in

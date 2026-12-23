@@ -274,6 +274,12 @@ method, `lens-review-v1`, with their own prompt, records and evaluator.
 `grade --lenses` uses the ordinary dry run, plan ID, budget and quota checks. Ordinary
 review votes, prompts and digests don't pass through it.
 
+- **Ownership.** A question owns its lens sessions, including failed attempts. The
+  question ID enters the plan key and stays out of the judge's prompt. Use
+  `?question=<id>` on the build-detail API; without it, an experiment with multiple
+  build questions returns the patch and checks without reviews. Match a running
+  judge by the job's `questions` and `votes.running[].lensKey`. For a legacy
+  failure the report keeps its original ID; use the current preview's key to retry.
 - **Eligibility** has one owner, `eligibility()` in [builds](src/core/builds.ts). The
   [evaluator](src/core/build-results.ts) adds the current case revision and starting point.
   Builds that didn't pass keep their outcome and are never scored.

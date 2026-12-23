@@ -592,6 +592,7 @@ function parseJob(value: unknown): Job {
       ...workIdentity(v),
       case: id(v.case),
       judge: id(v.judge),
+      lensKey: v.lensKey === undefined ? undefined : fingerprint(v.lensKey),
       startedAt: nonnegative(v.startedAt),
     })),
   };
@@ -651,7 +652,7 @@ export function startJob(root: string, kind: Job["kind"]) {
       publish();
     },
     plan: (plan: JobPlan) => publish({ plan }),
-    start(item: { model: string; case: Id } & ({ variant: Id } | { judge: Id })) {
+    start(item: { model: string; case: Id } & ({ variant: Id } | { judge: Id; lensKey?: string })) {
       const active = queue.find(
         (i) =>
           i.startedAt === undefined &&

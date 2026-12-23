@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { guidance, withResources } from "./resources.ts";
 import type { Resources } from "./resources.ts";
 import { join } from "node:path";
@@ -40,6 +40,7 @@ import {
 import type {
   CompletedSession,
   LensPlan,
+  LensSession,
   Proof,
   ProofRecord,
   SavedSession,
@@ -68,6 +69,7 @@ const folder = (root: string, run: Id, kind: "lens-sessions" | "lens-proofs") =>
   join(root, "runs", run, kind);
 /** Judge sessions kept by one run, each checked against its file name and joined with its proofs. */
 export function lensSessions(root: string, run: Id): Array<SavedSession> {
+  let owners: Map<string, Id> | undefined;
   const proofs = files(folder(root, run, "lens-proofs"), ".json")
     .flatMap((file) => {
       try {
@@ -84,6 +86,20 @@ export function lensSessions(root: string, run: Id): Array<SavedSession> {
       const data = readFileSync(join(folder(root, run, "lens-sessions"), file), "utf8");
       const session = parseLensSession(JSON.parse(data));
       if (file === `${lensKey(session)}-${sha256(data)}.json`) {
+        if (session.question === undefined) {
+          const path = join(root, "questions", "legacy-lens-owners.json");
+          owners ??= new Map(
+            existsSync(path)
+              ? Object.entries(object(JSON.parse(readFileSync(path, "utf8")))).map(
+                  ([key, value]) => [key, id(value)],
+                )
+              : [],
+          );
+          const question = owners.get(session.session);
+          if (question) {
+            Object.assign(session, { legacyKey: lensKey(session), question });
+          }
+        }
         const own = proofs.filter((p) => p.session === session.session).map((p) => p.proofs);
         const saved: ProofRecord["proofs"] = Object.assign({}, ...own);
         return session.status === "completed"
@@ -455,7 +471,7 @@ export async function judgeBuilds(
   };
   request = { ...request, lens };
   const definition = join(root, "definitions", store(root, keeper(plan)).spec().eval);
-  const finish = job?.start({ case: c.id, model: judge.model, judge: judge.id });
+  const finish = job?.start({ case: c.id, model: judge.model, judge: judge.id, lensKey: lens.key });
   const started = Date.now();
   const settled = openAttempt(root, keeper(plan), {
     session: sessionRecord(request, killedSession()),
@@ -711,7 +727,7 @@ export function buildDetail(
   key: string,
   cases: ReadonlyArray<Case>,
   /** The judges now asked about these builds, in the order every page shows them. */
-  current: ReadonlyArray<Judge> = [],
+  context?: { question: Id; judges: ReadonlyArray<Judge> },
 ) {
   const trial = run.trials.find((t) => trialKey(t) === key);
   const [snapshot] = buildSnapshots(root, [run]);
@@ -744,8 +760,13 @@ export function buildDetail(
   }
   const { checks: _, ...view } = entryView(entry);
   // Another run can keep the session that covers this build.
-  const sessions = listRuns(root).flatMap((r) => lensSessions(root, r));
-  const readable = sessions.filter((s) => s.status !== "corrupt");
+  const current = context?.judges ?? [];
+  const sessions = context
+    ? listRuns(root)
+        .flatMap((r) => lensSessions(root, r))
+        .filter((s): s is LensSession => s.status !== "corrupt" && s.question === context.question)
+    : [];
+
   const reviews = entry.outcome === "passed" ? reviewsOf(sessions, entry, current) : [];
   const asked = new Set(current.map(judgeKey));
   const others = judgeSeats(
@@ -786,10 +807,10 @@ export function buildDetail(
       anchors,
     })),
     judges: [...current, ...others].map((j) => ({
-      ...namedJudge(j, readable),
+      ...namedJudge(j, sessions),
       noScore:
         entry.outcome === "passed" && asked.has(judgeKey(j))
-          ? whyNoScore(readable, entry, j)
+          ? whyNoScore(sessions, entry, j)
           : null,
       // Without a question about these builds, nobody has replaced anyone.
       current: !current.length || asked.has(judgeKey(j)),

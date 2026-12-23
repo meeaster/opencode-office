@@ -193,7 +193,8 @@ export function lensOrder<T extends Pick<LensBuild, "patchSha256">>(
   return seat % 2 ? order.reverse() : order;
 }
 
-export type LensPlan = {
+type RecordedPlan = {
+  question?: Id;
   judge: Judge;
   panel: Id;
   round: string;
@@ -203,7 +204,9 @@ export type LensPlan = {
   start: string;
   lenses: Array<{ id: string; revision: string }>;
 };
+export type LensPlan = RecordedPlan & { question: Id };
 export function lensPlan(
+  question: Id,
   round: Round<LensBuild>,
   judge: Judge,
   panel: Id,
@@ -214,6 +217,7 @@ export function lensPlan(
     (b, i) => ["ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i], b] as const,
   );
   return {
+    question,
     judge,
     panel,
     round: round.round,
@@ -224,9 +228,10 @@ export function lensPlan(
     lenses: asked.map((l) => ({ id: l.id, revision: lensRevision(l) })),
   };
 }
-export const lensKey = ({ judge, panel: _, round: __, ...p }: LensPlan) =>
+export const lensKey = ({ judge, panel: _, round: __, ...p }: RecordedPlan) =>
   digest([
     lensMethod,
+    ...(p.question === undefined ? [] : [p.question]),
     judgeKey(judge),
     p.promptVersion,
     Object.entries(p.unblind),
@@ -278,7 +283,8 @@ export function parseLensSession(value: unknown) {
   if (typeof s.wallMs !== "number" || !Number.isFinite(s.wallMs) || s.wallMs < 0) {
     throw new InputError("Expected session time");
   }
-  const plan: LensPlan = {
+  const plan: RecordedPlan = {
+    question: s.question === undefined ? undefined : id(s.question),
     judge: parseJudge(s.judge),
     panel: id(s.panel),
     round: text(s.round, "round"),
@@ -444,6 +450,7 @@ export function supportedProofs(session: CompletedSession, proofs: ProofRecord["
 const isReason = (value: string): value is ProofReason => Object.hasOwn(proofReasons, value);
 
 export type LensSession = ReturnType<typeof parseLensSession> & {
+  legacyKey?: string;
   proofs?: ProofRecord["proofs"];
 };
 export type CompletedSession = Extract<LensSession, { status: "completed" }>;

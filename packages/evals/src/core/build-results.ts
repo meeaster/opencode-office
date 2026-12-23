@@ -305,7 +305,9 @@ export function lensReviews(
   lenses: ReadonlyArray<Lens> = currentLenses,
 ) {
   const entries = buildEntries(q, runs, catalog);
-  const history = runs.flatMap((r) => r.lensSessions ?? []);
+  const history = runs
+    .flatMap((r) => r.lensSessions ?? [])
+    .filter((s) => s.status === "corrupt" || s.question === q.id);
   const sessions = history.filter((s): s is LensSession => s.status !== "corrupt");
   const { panel, required, judges, problem } = lensPanel(q, catalog);
   const rounds = lensRounds(entries.filter((e) => e.outcome === "passed" && !e.older));
@@ -324,7 +326,7 @@ export function lensReviews(
             );
             const plan =
               missing.length && seat < required.length
-                ? lensPlan(round, judge, panel.id, missing, seat)
+                ? lensPlan(q.id, round, judge, panel.id, missing, seat)
                 : null;
             const key = plan && lensKey(plan);
             const attempted = own.filter(
@@ -761,7 +763,8 @@ export function buildResults(
       ...(plan
         ? [
             {
-              id: lensKey(plan),
+              // Preserve historical report links. Dispatch always uses the owned plan key.
+              id: seat.failed.length && last?.legacyKey ? last.legacyKey : lensKey(plan),
               ...common,
               status: refused
                 ? ("refused" as const)

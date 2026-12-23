@@ -1,5 +1,4 @@
 import { isBuildQuestion, lensPanel, withBuildResults } from "../core/build-results.ts";
-import { judgeKey } from "../core/votes.ts";
 import { buildSnapshots } from "./lenses.ts";
 import { processReference } from "./paths.ts";
 import { pinCase } from "./workspace.ts";
@@ -73,13 +72,17 @@ function inputs(root: string, selected: Array<Question>) {
     catalog: { variants, panels, references, cases: evalCases(root, evalId) },
   }));
 }
-/** Whoever is now asked about the builds of an experiment, over all its questions. */
-export function buildJudges(root: string, evalId: Id, cases: ReadonlyArray<Case>) {
+/** A build alone doesn't identify a panel when questions share the experiment. */
+export function buildJudges(root: string, evalId: Id, cases: ReadonlyArray<Case>, target?: Id) {
+  const selected = questions(root, target).filter(
+    (q) => q.selector.eval === evalId && isBuildQuestion(q, cases),
+  );
+  if (selected.length !== 1) {
+    return undefined;
+  }
+  const [q] = selected;
   const panels = definitions(join(root, "panels"), parsePanel);
-  const judges = questions(root)
-    .filter((q) => q.selector.eval === evalId && isBuildQuestion(q, cases))
-    .flatMap((q) => lensPanel(q, { panels }).judges);
-  return [...new Map(judges.map((j) => [judgeKey(j), j])).values()];
+  return { question: q.id, judges: lensPanel(q, { panels }).judges };
 }
 export function questionInputs(root: string, ids: Array<Id>, evalId?: Id, pairPanel?: Id) {
   const selected = !ids.length

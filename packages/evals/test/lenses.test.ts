@@ -13,6 +13,8 @@ import {
   lensSessions,
   proveSession,
   sessionRecord,
+  sessionRequests,
+  saveSession,
   sessionQuote,
   stillNeeded,
 } from "../src/adapters/lenses.ts";
@@ -30,7 +32,7 @@ import { counts, lensKey, lensOrder } from "../src/core/lens-sessions.ts";
 import { lenses } from "../src/core/lenses.ts";
 import { pendingCells, trialKey } from "../src/core/matrix.ts";
 import { pairVersion } from "../src/core/pairs.ts";
-import { id, parseCase, parsePanel } from "../src/core/parse.ts";
+import { id, object, parseCase, parsePanel } from "../src/core/parse.ts";
 import { maskIdentity, parsePatch } from "../src/core/patch.ts";
 import { parseQuestion } from "../src/core/question-schema.ts";
 import { providerLimits } from "../src/core/quota.ts";
@@ -468,7 +470,13 @@ test("scores stay the judge's own, and one lowered by an unproven problem says s
     ]);
     expect(formatBuildResults(builds).join("\n").includes("2*")).toBe(support === "unproven");
     const [run] = o.runs();
-    const page = buildDetail(o.root, run, "shout__opus__rep-1", o.cases());
+    const page = buildDetail(
+      o.root,
+      run,
+      "shout__opus__rep-1",
+      o.cases(),
+      buildJudges(o.root, run.spec.eval, o.cases()),
+    );
     expect(page?.reviews[0].problems[0].reproduction).toMatchObject({
       command: "sh run.sh",
       files: [{ path: "run.sh" }],
@@ -1023,7 +1031,15 @@ test("a session answered by another model or a mix counts nothing, and says so w
     "Answered by a different model: gpt-else. $0.0500",
   );
   const [run] = o.runs();
-  expect(buildDetail(o.root, run, "shout__opus__rep-1", o.cases())?.reviews).toEqual([]);
+  expect(
+    buildDetail(
+      o.root,
+      run,
+      "shout__opus__rep-1",
+      o.cases(),
+      buildJudges(o.root, run.spec.eval, o.cases()),
+    )?.reviews,
+  ).toEqual([]);
   // The judge is missing, but a paid repeat still has to be asked for by name.
   const next = o.plan();
   expect(next.requests).toEqual([]);
@@ -1129,6 +1145,76 @@ test("a profile stays too early until every model has two judged builds, and nev
   expect(Object.keys(model(o, "terra")).join()).not.toMatch(/total|overall|average|rank|winner/i);
 });
 
+test("identical builds have separate question plans, reviews and retry history", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  const { q, catalog } = o.input();
+  const other = { ...q, id: id("other") };
+  const plan = () =>
+    sessionRequests(o.root, other, catalog, o.runs(), { pricing: {}, bootstrapUsd: 0.1 });
+  const [first, second] = o.plan().requests;
+  const before = plan().requests;
+  expect(before[0].lens.key).not.toBe(first.lens.key);
+  expect(stillNeeded(other, catalog, o.runs(), first)).toBe(false);
+  await o.judge(content, [first.lens.key]);
+  await o.judge(() => ({ end: "failed" }), [second.lens.key]);
+  expect(o.plan().failed).toHaveLength(1);
+  expect(plan().failed).toEqual([]);
+  expect(plan().requests).toEqual(before);
+  const [run] = o.runs();
+  const raw = readFileSync(join(o.root, "questions/best-builder.md"), "utf8");
+  o.write("evals/questions/other.md", raw.replace("best-builder", "other"));
+  const api = createEvalApi({
+    listRuns: () => [run.runId],
+    loadRun: () => run,
+    loadAllRuns: () => [run],
+    build: (_, key, target) =>
+      buildDetail(
+        o.root,
+        run,
+        key,
+        o.cases(),
+        buildJudges(o.root, run.spec.eval, o.cases(), target),
+      ),
+  });
+  const detail = async (query: string) => {
+    const url = `http://localhost/api/runs/${run.runId}/builds/shout__opus__rep-1${query}`;
+    const response = await api(new Request(url));
+    return object(await response.json()).reviews;
+  };
+  expect(await detail("?question=best-builder")).toHaveLength(1);
+  expect(await detail("?question=other")).toEqual([]);
+  expect(await detail("")).toEqual([]);
+  const original = results(o).builds;
+  saveSession(o.root, before[0], killedSession());
+  expect(plan().failed).toHaveLength(1);
+  expect(results(o).builds).toEqual(original);
+});
+
+test("only a named owner inherits a legacy score and a legacy failure", async () => {
+  using o = lensOffice();
+  pairOf(o);
+  const [first, second] = o.plan().requests;
+  await o.judge(content, [first.lens.key]);
+  await o.judge(() => ({ end: "failed" }), [second.lens.key]);
+  const dir = join(o.root, "runs", keeper(first.plan), "lens-sessions");
+  const owners: Record<string, string> = {};
+  for (const file of readdirSync(dir)) {
+    const old = JSON.parse(readFileSync(join(dir, file), "utf8"));
+    owners[old.session] = old.question;
+    delete old.question;
+    const data = JSON.stringify(old);
+    rmSync(join(dir, file));
+    writeFileSync(join(dir, `${lensKey(old)}-${sha256(data)}.json`), data);
+  }
+  expect(results(o).builds.judging.requests).toBe(0);
+  o.write("evals/questions/legacy-lens-owners.json", JSON.stringify(owners));
+  expect(results(o).builds.judging).toMatchObject({ counted: 1, failed: 1 });
+  expect(o.plan().failed.map((f) => f.key)).toEqual([second.lens.key]);
+  const { q, catalog } = o.input();
+  expect(buildResults({ ...q, id: id("other") }, o.runs(), catalog).judging.requests).toBe(0);
+});
+
 test("a new build brings the round back to the judges, and earlier scores stand until then", async () => {
   using o = lensOffice();
   o.question(2, 1, ["terra", "opus", "sonnet"]);
@@ -1143,6 +1229,7 @@ test("a new build brings the round back to the judges, and earlier scores stand 
     ["waiting", 3],
   ]);
   expect(model(o, "terra").lenses[0].judges[0].builds).toBe(1);
+  expect(model(o, "sonnet").lenses[0].judges[0].mean).toBeNull();
   await o.judge((s) => lensReply(s, () => ({ score: 4 })));
   const after = results(o).builds;
   expect(after.sessions.map((s) => s.builds.length)).toEqual([3, 3]);

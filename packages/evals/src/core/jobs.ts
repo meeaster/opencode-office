@@ -27,7 +27,7 @@ export function status(state: "running" | JobEnd, reason: string, endedAt: numbe
 }
 type Identity = { model: string; displayName: string; duration: RangeS | null; basis: string };
 type CellWork = Identity & { case: Id; variant: Id; startedAt: number };
-type VoteWork = Identity & { case: Id; judge: Id; startedAt: number };
+type VoteWork = Identity & { lensKey?: string; case: Id; judge: Id; startedAt: number };
 type Progress<T> = { planned: number; done: number; running: Array<T> };
 export type JobSession = Omit<Snapshot["sessions"][number], "tools"> & {
   footprint: Footprint | null;

@@ -72,11 +72,11 @@ function dependencies(officeDir: string): EvalApiDeps {
     questions: (target) => questionDetails(root, target, cache),
     listRuns: () => listRuns(root),
     review: (run, t) => readReview(root, run, t),
-    build: (runId, key) => {
+    build: (runId, key, question) => {
       const run = reportRun(root, runId);
-      let judges: ReturnType<typeof buildJudges> = [];
+      let judges: ReturnType<typeof buildJudges>;
       try {
-        judges = buildJudges(root, run.spec.eval, run.currentCases);
+        judges = buildJudges(root, run.spec.eval, run.currentCases, question);
       } catch {
         // A broken question must not make its builds inaccessible.
       }
