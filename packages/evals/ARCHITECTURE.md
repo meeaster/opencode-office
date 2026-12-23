@@ -127,8 +127,12 @@ project instructions and skills. The runner applies the role rules again through
 `OPENCODE_CONFIG_CONTENT` after project configuration. Both keep Code Mode,
 including its permission checks on file writes. Its alternate agent and model
 helpers are disabled. The plugin appends the resource guidance to every brief.
-Both use a shared isolated home with one checked
-subscription per provider. Forecasts and reservations sum the two solo estimates.
+OpenAI and Claude Agent can lead. Either can delegate to OpenCode Go.
+Both roles share one isolated home with one checked subscription per provider.
+OpenAI and Go (integration `opencode`) share a single auth file, written before
+any Claude login initializes the database. One plugin registers the response
+hooks for both providers; Claude answers come from its transcripts.
+Forecasts and reservations sum the two solo estimates.
 Each distinct provider needs capacity; the build holds one machine allocation.
 An unattributed quota error can stop work on both providers.
 

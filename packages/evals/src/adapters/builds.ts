@@ -178,12 +178,9 @@ export function buildLaunch(office: string, variant: Variant) {
     throw Error(`Isolated builds do not support a custom endpoint for ${provider}`);
   }
   if (variant.builder) {
-    if (
-      [provider, providerOf(variant.builder)].some(
-        (p) => !["openai", "claude-agent", simulated].includes(p),
-      )
-    ) {
-      throw Error("Orchestration requires OpenAI or Claude Agent subscriptions");
+    // providerRoute already checks both inference hosts and forbids mixing simulations.
+    if (!["openai", "claude-agent", simulated].includes(provider)) {
+      throw Error("Orchestration requires an OpenAI or Claude Agent lead");
     }
     const worker = buildLaunch(office, { id: variant.id, model: variant.builder, environment: e });
     const combined: NonNullable<Launch["settings"]["providers"]> = { ...launch.settings.providers };

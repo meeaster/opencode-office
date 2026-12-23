@@ -11,7 +11,7 @@ const answeredHook = String.raw`
 import {Plugin} from "@opencode/plugin";
 import {appendFileSync} from "node:fs";
 export default Plugin.define({id:"eval-answered",async setup(ctx){
- const providerID=PROVIDER,log=process.env.HOME+"/answered-models";
+ const log=process.env.HOME+"/answered-models";
  // An existing log tells the runner that answers will follow.
  appendFileSync(log,"",{mode:0o600});
  function save(text,kind,sessionID){
@@ -22,6 +22,7 @@ export default Plugin.define({id:"eval-answered",async setup(ctx){
  }
  if(typeof model==="string"&&model.length<200)appendFileSync(log,JSON.stringify({model,kind,sessionID})+"\n");
  }
+ for(const providerID of PROVIDERS){
  await ctx.session.hook("http.response",async (event)=>{
  try{
  if(!event.response.ok)return;
@@ -31,14 +32,18 @@ export default Plugin.define({id:"eval-answered",async setup(ctx){
  await ctx.session.hook("experimental.ws.receive",async (event)=>{
  if(typeof event.frame==="string"&&/"type"\s*:\s*"response\.(completed|incomplete|failed)"/.test(event.frame))try{save(event.frame,event.kind,event.sessionID);}catch{}
  },{providerID});
+ }
 }});
 `;
-export function installAnsweredHook(dir: string, provider: string) {
+export function installAnsweredHook(dir: string, providers: Array<string>) {
+  if (!providers.length) {
+    return;
+  }
   const folder = join(dir, "plugins", "eval-answered");
   mkdirSync(folder, { recursive: true });
   writeFileSync(
     join(folder, "index.js"),
-    answeredHook.replace("PROVIDER", JSON.stringify(provider)),
+    answeredHook.replace("PROVIDERS", JSON.stringify(providers)),
   );
 }
 

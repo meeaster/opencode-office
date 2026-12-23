@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as secure } from "node:tls";
-import { providerRoute } from "../src/adapters/builds.ts";
+import { installAnsweredHook } from "../src/adapters/answered.ts";
+import { buildLaunch, providerRoute } from "../src/adapters/builds.ts";
 import { gateway } from "../src/adapters/gateway.ts";
 import {
   answeredBy,
@@ -381,7 +382,15 @@ function signIns(credentials: Array<Credential>) {
     const output = result.stdout.toString();
     expect(output).not.toMatch(/fixture-refresh|fixture-key|private/);
     const found: Record<
-      "pair" | "reverse" | "claude" | "openai" | "expired" | "buildConfig" | "judgeConfig",
+      | "openaiGo"
+      | "claudeGo"
+      | "pair"
+      | "reverse"
+      | "claude"
+      | "openai"
+      | "expired"
+      | "buildConfig"
+      | "judgeConfig",
       string
     > = JSON.parse(output);
     return found;
@@ -401,6 +410,56 @@ test("a container gets an active subscription sign-in it cannot refresh", () => 
     reverse: expect.stringContaining("fixture-access-1"),
     expired: "The sign-in expires before this work could finish. Refresh it, then retry",
   });
+});
+
+test("one isolated plugin records responses for both providers by session", () => {
+  const dir = mkdtempSync(join(tmpdir(), "answer-hook-"));
+  try {
+    installAnsweredHook(dir, ["openai", "opencode-go"]);
+    const stub = join(dir, "node_modules/@opencode/plugin");
+    mkdirSync(stub, { recursive: true });
+    writeFileSync(join(stub, "index.js"), "export const Plugin = {define: x => x};");
+    const fixture = `
+const plugin = (await import("./plugins/eval-answered/index.js")).default;
+const handlers = {};
+await plugin.setup({session:{hook(type,fn,{providerID}){ handlers[providerID+":"+type]=fn; }}});
+await handlers["openai:experimental.ws.receive"]({sessionID:"lead",kind:"primary",frame:JSON.stringify({type:"response.completed",response:{model:"gpt-6.1-terra"}})});
+await handlers["opencode-go:http.response"]({sessionID:"child",kind:"primary",response:new Response('data: {"model":"deepseek-v4.1-flash"}')});
+`;
+    const child = Bun.spawnSync(
+      [process.execPath, "--no-install", "--no-env-file", "--config=/dev/null", "-e", fixture],
+      { cwd: dir, env: { HOME: dir } },
+    );
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    const log = readFileSync(join(dir, "answered-models"), "utf8");
+    expect(loggedModels(log, "lead").responses).toEqual(["gpt-6.1-terra"]);
+    expect(loggedModels(log, "child").responses).toEqual(["deepseek-v4.1-flash"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("both leads stage Go alongside their own subscription and protect both access tokens", () => {
+  const leads = [
+    { provider: "openai", value: oauth() },
+    { provider: "claude-agent", value: claudeLogin },
+  ];
+  const pair = (value: Credential["value"]) => signIns([...leads, { provider: "opencode", value }]);
+  const found = pair(oauth(3));
+  const go = expect.objectContaining({ access: "fixture-access-3", refresh: "" });
+  expect(JSON.parse(found.openaiGo)).toEqual({
+    openai: expect.objectContaining({ access: "fixture-access-1", refresh: "" }),
+    opencode: go,
+  });
+  expect(JSON.parse(found.claudeGo)).toEqual({ opencode: go });
+  const key = pair({ type: "key", key: "fixture-key" });
+  const expired = pair({ ...oauth(3), expires: Date.now() + 1000 });
+  const inactive = signIns([...leads, { provider: "opencode", active: 0, value: oauth(3) }]);
+  for (const name of ["openaiGo", "claudeGo"] as const) {
+    expect(key[name]).toContain("API key");
+    expect(expired[name]).toContain("expires");
+    expect(inactive[name]).toContain("active subscription");
+  }
 });
 
 test("an API key or an inactive sign-in never enters a container", () => {
@@ -470,6 +529,15 @@ test("each role must answer at its own effort and all children must be direct bu
   const verify = (sessions: Parameters<typeof checkRoles>[2]) =>
     checkRoles(main, worker, sessions, "ready").violation;
   expect(verify([lead, child])).toBeNull();
+  const go = "opencode-go/deepseek-v4.1-flash#high";
+  const flash = { ...child, models: [go], responses: ["deepseek-v4.1-flash"] };
+  for (const parent of [lead, { ...lead, models: child.models, responses: child.responses }]) {
+    const verifyGo = (builder: typeof flash) =>
+      checkRoles(parent.models[0], go, [parent, builder], "ready").violation;
+    expect(verifyGo(flash)).toBeNull();
+    expect(verifyGo({ ...flash, models: [go.replace("#high", "#low")] })).toBe("wrong_builder");
+    expect(verifyGo({ ...flash, responses: ["other"] })).toBe("wrong_builder");
+  }
   const change = { command: "bun test", paths: ["report.xml", "file with spaces.ts"] };
   expect(
     checkRoles(main, worker, [lead, child], "ready\nstart\n" + JSON.stringify(change)),
@@ -522,6 +590,12 @@ test("orchestration is saved, priced and admitted as one build with two roles", 
   };
   const pair = { ...solo, id: "team", builder: "claude-agent/sonnet#low" };
   const variant = parseVariant(pair);
+  const go = "opencode-go/deepseek-v4.1-flash#high";
+  for (const model of [solo.model, pair.builder]) {
+    const launch = buildLaunch(".", parseVariant({ ...pair, model, builder: go }));
+    expect(launch.settings).toMatchObject({ agents: { builder: { model: go } } });
+  }
+  expect(() => buildLaunch(".", parseVariant({ ...pair, model: go }))).toThrow("lead");
   for (const model of ["claude-agent/opus#medium", solo.model, "openai/gpt-6.2-sol#medium"]) {
     for (const builder of ["openai/gpt-6.1-terra#xhigh", pair.builder]) {
       expect(parseVariant({ ...pair, model, builder })).toMatchObject({ model, builder });

@@ -34,7 +34,8 @@ async function staged(
       cwd: "/work/repo",
       shortLivedMs,
       enter(home: string): Promise<never> {
-        if (builder && (!leaks("fixture-access-1") || !leaks("fixture-access-2"))) {
+        const secrets = [model, builder].map((m) => (m === go ? 3 : m === claude ? 2 : 1));
+        if (builder && secrets.some((n) => !leaks("fixture-access-" + n))) {
           throw Error("Missing leak protection for one of the roles");
         }
         found = readFileSync(join(home, file), "utf8");
@@ -60,6 +61,7 @@ async function staged(
   }
   return found;
 }
+const go = "opencode-go/deepseek-v4.1-flash#high";
 const claude = "claude-agent/sonnet#medium",
   openai = "openai/gpt-x#medium";
 const auth = "data/opencode/auth.json",
@@ -67,6 +69,20 @@ const auth = "data/opencode/auth.json",
 const judge = judgeLaunch(root, parseJudge({ id: "one", model: openai }));
 process.stdout.write(
   JSON.stringify({
+    openaiGo: await staged(
+      openai,
+      auth,
+      60_000,
+      buildLaunch(root, { ...variant(openai), builder: go }),
+      go,
+    ),
+    claudeGo: await staged(
+      claude,
+      auth,
+      60_000,
+      buildLaunch(root, { ...variant(claude), builder: go }),
+      go,
+    ),
     pair: await staged(
       openai,
       ".claude/.credentials.json",

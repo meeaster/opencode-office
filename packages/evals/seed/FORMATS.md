@@ -246,6 +246,9 @@ environment:
 ```
 
 Use two distinct models with explicit efforts, no agent override and no MCPs.
+An OpenAI or Claude Agent lead can delegate to either provider or to OpenCode Go
+(e.g. `builder: opencode-go/deepseek-v4.1-flash#high`). Both roles require active
+subscription sign-ins that last through the deadline plus five minutes.
 Omit `builder` for a solo build. The runner records `orchestrator-v2` and
 appends this instruction to the task and resource guidance:
 

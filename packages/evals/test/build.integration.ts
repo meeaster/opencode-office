@@ -25,7 +25,7 @@ import {
 } from "../src/adapters/container.ts";
 import { agentConfig } from "../src/adapters/opencode.ts";
 import { claudeModelsKey } from "../src/adapters/pricing.ts";
-import { eligibility } from "../src/core/builds.ts";
+import { eligibility, parseBuildRecord } from "../src/core/builds.ts";
 import { parseCase, parseVariant } from "../src/core/parse.ts";
 import { evalTemp, ownerMarker } from "../src/adapters/lifecycle.ts";
 import { buildOffice } from "./build.fixture.ts";
@@ -200,6 +200,69 @@ async function build(
     patch: patch.status === "saved" ? readFileSync(storage.path(patch.path), "utf8") : null,
     verdict: eligibility(saved.build, saved.checks),
   };
+}
+
+for (const provider of ["openai", "claude-agent"]) {
+  test(
+    provider + " lead with a Go builder keeps both sign-ins and records both responses",
+    async () => {
+      const dir = mkdtempSync(join(root, "go-"));
+      buildOffice(dir, image);
+      const home = join(dir, "home");
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "--no-env-file",
+          "--config=/dev/null",
+          join(import.meta.dir, "go-builder.fixture.ts"),
+          dir,
+          provider,
+        ],
+        {
+          env: {
+            PATH: process.env.PATH,
+            HOME: home,
+            CLAUDE_CONFIG_DIR: join(dir, ".claude"),
+            OPENCODE_DB: join(home, "host.db"),
+            OFFICE_EVALS_SUBSCRIPTION_PROVIDERS: "opencode-go",
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [output, err, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect(code, err).toBe(0);
+      const build = parseBuildRecord(JSON.parse(output).build);
+      expect(build, output.slice(0, 2500)).toMatchObject({
+        end: { status: "finished" },
+        model: { status: "match" },
+        roles: { violation: null, builder: { status: "match" } },
+      });
+      const usage = build.roles?.usage;
+      if (!usage || !build.metrics) {
+        throw Error("Missing role usage");
+      }
+      const cost = (row: typeof usage.builder) => row.estimatedCost + row.reportedCost;
+      for (const role of [usage.orchestrator, usage.builder]) {
+        expect(role.tokens.input).toBeGreaterThan(0);
+        expect(cost(role)).toBeGreaterThan(0);
+      }
+      expect(usage.builder.byModel.map((m) => m.model)).toEqual([
+        "opencode-go/deepseek-v4.1-flash#high",
+      ]);
+      expect(usage.orchestrator.byModel.map((m) => m.model)).toEqual([build.model.requested]);
+      expect(usage.builder.tokens.input + usage.orchestrator.tokens.input).toBe(
+        build.metrics.tokens.input,
+      );
+      expect(cost(usage.builder) + cost(usage.orchestrator)).toBeCloseTo(cost(build.metrics), 8);
+      expect(leftovers()).toEqual([]);
+    },
+    minutes,
+  );
 }
 
 test(

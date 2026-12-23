@@ -1,12 +1,14 @@
 // Runs in a build image without a network and plays both providers, to record the tools they are
 // offered and whether a script can reach the web. Prints one JSON object.
 import { Database } from "bun:sqlite";
+import { gunzipSync } from "bun";
 import { mkdirSync, writeFileSync } from "node:fs";
 
 const [model, settings, modelsKey] = process.argv.slice(2);
-const own = JSON.parse(settings);
+const gateway = !!process.env.EVALS_GATEWAY_HOSTS;
+const own = gateway ? { agents: { builder: true } } : JSON.parse(settings);
 const team = own.agents?.builder;
-const claude = model.startsWith("claude-agent/");
+const claude = model?.startsWith("claude-agent/");
 const at = "http://127.0.0.1:8080";
 const script = `const say = async (f) => { try { return "worked " + (await f()) } catch (e) { return String(e) } };
 return JSON.stringify({ listed: Object.keys(tools), search: await say(() => tools.websearch({ query: "x" })), fetch: await say(() => fetch("${at}/fetched")) });`;
@@ -93,12 +95,30 @@ function responses(body, call) {
   ]);
 }
 Bun.serve({
-  hostname: "127.0.0.1",
+  hostname: gateway ? "0.0.0.0" : "127.0.0.1",
   port: 8080,
   async fetch(request) {
     const { pathname } = new URL(request.url);
     fetched ||= pathname === "/fetched";
-    const body = await request.json().catch(() => ({}));
+    const data = new Uint8Array(await request.arrayBuffer());
+    const body = JSON.parse(
+      new TextDecoder().decode(data[0] === 31 ? gunzipSync(data) : data) || "{}",
+    );
+    if (gateway && pathname.endsWith("/chat/completions")) {
+      const chunk = {
+        id: "flash",
+        object: "chat.completion.chunk",
+        model: body.model,
+        created: 1,
+        choices: [
+          { index: 0, delta: { role: "assistant", content: "Done." }, finish_reason: "stop" },
+        ],
+        usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
+      };
+      return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", {
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
     if (!body.tools?.length) {
       return Response.json({ data: [] });
     }
@@ -108,6 +128,10 @@ Bun.serve({
   },
 });
 
+if (gateway) {
+  process.stdout.write("ready\n");
+  await new Promise(() => {});
+}
 const home = "/tmp/home";
 const env = {
   PATH: process.env.PATH,
