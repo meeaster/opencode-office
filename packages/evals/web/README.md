@@ -268,6 +268,8 @@ billing basis and the models requested and answering. **Model unknown** means
 the answering model wasn't recorded.
 
 **Reviews** compares the models on each lens, with every judge's own score.
+With many setups on a narrow screen, swipe the scores sideways. Lens names stay in
+place. Tap a heading for the full models and efforts.
 Tap a lens for reasons and quoted code. **Would merge** shows
 which judges picked that model: a check, an empty tile if not, a count once a judge
 has reviewed it several times, and a dash if it has no review. Tap it for the reasons,

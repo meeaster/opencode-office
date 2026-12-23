@@ -161,12 +161,6 @@ impl Builds {
     /// Models down the columns, in the order of the rows above.
     pub(super) fn profile(&self, a: &Answer, s: &State, w: f32, dark: bool) -> El {
         let judges = &self.judges.items;
-        let tags: Vec<_> = self
-            .models
-            .items
-            .iter()
-            .map(|m| self.model_tag(&m.display_name, m.key.as_deref()))
-            .collect();
         if !self.reviewed() {
             let why = self.unreviewed(s);
             let mark = if self.judging(s).is_empty() {
@@ -186,7 +180,7 @@ impl Builds {
                 )
             };
         }
-        let related: Vec<Vec<bool>> = self
+        let subjects: Vec<_> = self
             .models
             .items
             .iter()
@@ -199,7 +193,11 @@ impl Builds {
                             && j.same_family.unwrap_or_default()
                     })
                 };
-                judges.iter().map(own).collect()
+                profile::Subject {
+                    tag: self.model_tag(&m.display_name, m.key.as_deref()),
+                    twin: self.twin(m).map(Into::into),
+                    related: judges.iter().map(own).collect(),
+                }
             })
             .collect();
         let mut shown = vec![];
@@ -211,8 +209,7 @@ impl Builds {
             };
             let name = name(&self.lenses.items, Some(id));
             let mut cells = vec![];
-            let mut spoken = vec![name.clone()];
-            for (m, tag) in self.models.items.iter().zip(&tags) {
+            for m in &self.models.items {
                 let own = m
                     .lenses
                     .items
@@ -226,34 +223,25 @@ impl Builds {
                     .zip(&opinions)
                     .map(|(j, o)| format!("{} {}", judge_tag(j).short(), o.spoken()))
                     .collect();
-                spoken.push(format!(
-                    "{}: {}{}",
-                    tag.short(),
+                let said = format!(
+                    "{}{}",
                     said.join("; "),
                     if apart { "; judges differ" } else { "" }
-                ));
-                cells.push(profile::scores(&opinions, most(Some(lens)), apart, dark));
+                );
+                let cell = profile::scores(&opinions, most(Some(lens)), apart, dark);
+                cells.push((cell, said));
                 shown.extend(opinions);
             }
             lines.push(profile::Line {
                 name,
                 cells,
-                spoken: spoken.join(". "),
                 route: format!("lens/{}/{}", a.question.id, encode(id)),
             });
         }
-        let mut extra = |name: &str, route: &str, values: Vec<(El, String)>| {
-            let (cells, said): (Vec<_>, Vec<_>) = values.into_iter().unzip();
-            let spoken = tags
-                .iter()
-                .zip(&said)
-                .map(|(tag, v)| format!("{}: {v}", tag.short()))
-                .collect::<Vec<_>>()
-                .join(". ");
+        let mut extra = |name: &str, route: &str, cells: Vec<(El, String)>| {
             lines.push(profile::Line {
                 name: name.into(),
                 cells,
-                spoken: format!("{name}. {spoken}"),
                 route: format!("{route}/{}", a.question.id),
             });
         };
@@ -309,7 +297,7 @@ impl Builds {
         col()
             .w_full()
             .child(profile::key(&judges, &shown, differ, absent, dark))
-            .child(profile::grid(&tags, &related, lines, w, dark))
+            .child(profile::grid(&subjects, lines, w, dark))
     }
 }
 
@@ -535,17 +523,20 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
                 .find(|e| id.is_some() && *e.id == **id)
         };
         let tag = |id: &Soft<String>, name: &Soft<String>| {
-            let model = build(id).and_then(|e| requested(&e.model));
-            super::tag(name, model)
+            let build = build(id);
+            super::tag(name, build.and_then(|e| requested(&e.model)))
+                .directing(build.and_then(|e| builder(&e.roles)))
         };
         let merge = x.merge.as_ref();
         let picked = merge.and_then(|m| {
             let mut all = x.builds.items.iter();
             all.find(|c| m.build.is_some() && *c.build == *m.build)
         });
+        let mut pair = false;
         let (outcome, spoken) = match (picked, merge, x.status.as_deref()) {
             (Some(p), _, _) => {
                 let tag = tag(&p.build, &p.display_name);
+                pair = tag.directs();
                 (tag.mark(dark), tag.full())
             }
             (None, Some(m), _) if m.build.is_none() => (strong("None", dark), "None".into()),
@@ -568,6 +559,14 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
         let key = format!("session-{i}");
         let open = s.build.section.as_deref() == Some(&key);
         let press = key.clone();
+        // Two models don't fit beside the judge, so they go below it, whole.
+        let (both, outcome) = match pair {
+            true => (col(), row().w_full().justify_end().child(outcome)),
+            false => (
+                row().center_y().justify_between(),
+                row().shrink().child(outcome),
+            ),
+        };
         page = page.child(
             col()
                 .role("button")
@@ -578,21 +577,21 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
                 .on_press(move |s: &mut State| s.build.section = (!open).then(|| press.clone()))
                 .child(
                     line()
-                        .gap(6.)
+                        .gap(5.)
                         .min_h(48.)
+                        .py(5.)
                         .child(
-                            row()
-                                .min_w(who.width().min(140.))
-                                .child(who.mark(dark).max_w(150.)),
+                            both.w(0.)
+                                .grow(1.)
+                                .gap(6.)
+                                .child(
+                                    row()
+                                        .min_w(who.width().min(140.))
+                                        .child(who.mark(dark).max_w(150.)),
+                                )
+                                .child(outcome),
                         )
-                        .child(
-                            row()
-                                .center_y()
-                                .gap(5.)
-                                .shrink()
-                                .child(row().shrink().child(outcome))
-                                .child(chevron(open, dark)),
-                        ),
+                        .child(chevron(open, dark)),
                 ),
         );
         if open {
@@ -949,7 +948,7 @@ pub fn problem(mut page: El, b: &Build, session: &str, id: &str, s: &State, dark
         .child(
             line()
                 .py(6.)
-                .child(tag(&b.display_name, requested(&b.model)).button(dark))
+                .child(b.tag().button(dark))
                 .child(note("Found by", dark))
                 .child(reviewer(r).button(dark)),
         )

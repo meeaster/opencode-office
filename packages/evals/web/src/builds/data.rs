@@ -110,8 +110,12 @@ model! {
         model: Soft<Answering>,
         cost: Soft<Cost>,
         wall_ms: Number,
+        roles: Soft<Roles>,
         reviews: Rows<Review>,
     }
+    /// Who built, when another model directed.
+    Roles { builder: Soft<Role>, }
+    Role { requested: Text, }
     Answering {
         requested: Soft<Identity>,
         answered: Rows<Answered>,
@@ -196,6 +200,7 @@ model! {
         model: Soft<Answering>,
         cost: Soft<Cost>,
         wall_ms: Number,
+        roles: Soft<Roles>,
         request: Text,
         checks: Rows<Check>,
         mentions: Rows<Mention>,
