@@ -209,10 +209,12 @@ fn run_date(id: &str) -> Option<String> {
         date.get_minutes()
     ))
 }
+fn run_route(id: &str, panel: Option<&str>) -> String {
+    panel.map_or_else(|| format!("run/{id}"), |p| format!("run/{id}?panel={p}"))
+}
 fn run_link(id: &str, panel: Option<&str>, dark: bool) -> El {
     let date = run_date(id).unwrap_or_else(|| id.into());
-    let path = panel.map_or_else(|| format!("run/{id}"), |p| format!("run/{id}?panel={p}"));
-    evals::entry(&date, path, "", "", dark)
+    evals::entry(&date, run_route(id, panel), "", "", dark)
 }
 fn label(s: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
     text(s.into())

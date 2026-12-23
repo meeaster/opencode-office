@@ -1,4 +1,4 @@
-use crate::{State, button, label, link, questions::money, rule, run_link, title};
+use crate::{State, button, label, link, questions::money, rule, title};
 use rune::{El, col, el, row};
 use rune_theme_opencode as oc;
 use serde::Deserialize;
@@ -147,6 +147,22 @@ struct Finish {
     middle: f64,
     #[serde(rename = "p90S")]
     high: f64,
+}
+fn link_row(name: &str, caption: &str, route: String, dark: bool) -> El {
+    let c = &oc::kit(dark).c;
+    link(name, route).child(
+        row()
+            .w_full()
+            .center_y()
+            .min_h(48.)
+            .child(
+                label(caption, 15., 550., c.text_strong)
+                    .grow(1.)
+                    .shrink()
+                    .wrap(),
+            )
+            .child(rune::icon(&oc::icons::CHEVRON_RIGHT, 19.).color(c.text_base)),
+    )
 }
 impl Job {
     fn timer(&self, w: f32, dark: bool) -> El {
@@ -585,26 +601,24 @@ impl Job {
         }
         for id in &self.questions {
             let caption = crate::id_name(crate::api::short(self.eval.as_deref().unwrap_or(""), id));
-            page = page.child(rule(dark)).child(
-                link(&format!("Question {caption}"), format!("question/{id}")).child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .min_h(48.)
-                        .child(
-                            label(caption, 15., 550., c.text_strong)
-                                .grow(1.)
-                                .shrink()
-                                .wrap(),
-                        )
-                        .child(rune::icon(&oc::icons::CHEVRON_RIGHT, 19.).color(c.text_base)),
-                ),
-            );
+            page = page.child(rule(dark)).child(link_row(
+                &format!("Question {caption}"),
+                &caption,
+                format!("question/{id}"),
+                dark,
+            ));
         }
         for id in &self.run_ids {
-            page = page
-                .child(rule(dark))
-                .child(run_link(id, self.panel.as_deref(), dark));
+            let caption = crate::run_date(id).unwrap_or_else(|| id.clone());
+            page = page.child(rule(dark)).child(link_row(
+                &caption,
+                &caption,
+                crate::run_route(id, self.panel.as_deref()),
+                dark,
+            ));
+        }
+        if !self.run_ids.is_empty() {
+            page = page.child(rule(dark));
         }
         page
     }
