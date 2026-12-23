@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { experiment } from "./resources.ts";
 import { join } from "node:path";
-import { id, object, parsePanel, text, yaml, InputError, list } from "../core/parse.ts";
+import { id, parsePanel, text, InputError, list } from "../core/parse.ts";
 import type { RunSnapshot } from "../core/audit.ts";
 import type { Question } from "../core/question-schema.ts";
 import type { Case, Id } from "../core/types.ts";
@@ -30,10 +31,7 @@ export function evalCatalog(root: string, target?: Id) {
       return [];
     }
     const key = id(entry.name);
-    const path = join(base, key, "eval.yaml");
-    const config = existsSync(path)
-      ? yaml(readFileSync(path, "utf8"), (v) => object(v, "title defaultJudgePanel process"))
-      : {};
+    const { config } = experiment(join(base, key));
     const title = config.title === undefined ? key : text(config.title, "title");
     const defaultJudgePanel =
       config.defaultJudgePanel === undefined ? null : id(config.defaultJudgePanel);

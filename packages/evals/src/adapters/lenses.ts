@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { guidance, withResources } from "./resources.ts";
+import type { Resources } from "./resources.ts";
 import { join } from "node:path";
 import {
   buildEntry,
@@ -433,15 +435,22 @@ export async function judgeBuilds(
     warn: (text: string) => void;
   },
   job?: Pick<JobWriter, "start">,
+  resources?: Resources,
 ) {
   if (limits.stops.size) {
     return;
   }
-  const { plan, c, lens } = request;
+  const { plan, c } = request;
   const { judge } = plan;
   if (!isBuildCase(c)) {
     throw Error("Expected a build case");
   }
+  const task = withResources(c, resources);
+  const lens = {
+    ...request.lens,
+    prompt: `${request.lens.prompt}\n\n${guidance({ ...task.build.limits, timeoutSeconds: seconds })}`,
+  };
+  request = { ...request, lens };
   const definition = join(root, "definitions", store(root, keeper(plan)).spec().eval);
   const finish = job?.start({ case: c.id, model: judge.model, judge: judge.id });
   const started = Date.now();
@@ -454,7 +463,7 @@ export async function judgeBuilds(
     checker ??= replyChecker();
     review = await runner.review(
       definition,
-      c,
+      task,
       judge,
       launch,
       {
@@ -522,7 +531,7 @@ export async function judgeBuilds(
       signals.warn(`Judge session not counted. ${failureText(session)}\n`);
       return false;
     }
-    await proveSession(runner, root, session, signals.warn);
+    await proveSession(runner, root, session, signals.warn, resources);
     return true;
   }
   if (session.status === "quota_exhausted") {
@@ -636,6 +645,7 @@ export async function proveSession(
   root: string,
   session: CompletedSession,
   warn: (text: string) => void,
+  resources?: Resources,
 ) {
   const run = keeper(session);
   const definition = join(root, "definitions", store(root, run).spec().eval);
@@ -663,7 +673,12 @@ export async function proveSession(
     try {
       const c = original(root, session, label);
       const patch = savedPatch(root, session.unblind[label], session.patches[label]);
-      for (const [problem, proof] of await runner.reproduce(definition, c, patch, claims)) {
+      for (const [problem, proof] of await runner.reproduce(
+        definition,
+        withResources(c, resources),
+        patch,
+        claims,
+      )) {
         proofs[problem] = proof;
       }
     } catch (error) {

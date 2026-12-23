@@ -639,6 +639,9 @@ export function startJob(root: string, kind: Job["kind"]) {
     pressure: () => sample().pressure,
     backoff: (b: Backoff) => {
       current.backoffs.push(b);
+      if (!b.provider) {
+        current.reason = `Waiting: ${b.reason}`;
+      }
       publish();
     },
     schedule(items: Array<TimedItem>, config: Limits) {

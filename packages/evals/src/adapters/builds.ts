@@ -15,6 +15,8 @@ import {
   transcriptModels,
 } from "../core/builds.ts";
 import type { BuildChecks, BuildRecord, CheckResult } from "../core/builds.ts";
+import { guidance } from "./resources.ts";
+import type { Resources } from "./resources.ts";
 import { caseRevision, sha256 } from "../core/identity.ts";
 import { judgeProof, proofSides, runSeconds, savedOutput, showed } from "../core/lens-proof.ts";
 import type { ProofRun, ReproductionFile } from "../core/lens-proof.ts";
@@ -482,18 +484,21 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
       onQuota: (model: string) => void,
       onRate: (model: string) => void,
       observe?: Parameters<typeof invoke>[6],
+      resources?: Resources,
     ): Promise<{ outcome: TrialOutcome; build: BuildRecord; fault?: string }> {
       requireSignIn(variant.model, c.build.limits.timeoutSeconds);
       const source = await prepared(definitionDir, c);
       await requireVersions(source.versions, launch.command, variant.model);
       signal?.throwIfAborted();
       const createdAt = Date.now();
-      const { limits } = c.build;
+      const limits = { ...c.build.limits, ...resources };
+      const prompt = `${c.prompt}\n\n${guidance(limits)}`;
       const provider = providerOf(variant.model);
       const route = providerRoute(provider);
       const inputs = {
         caseRevision: caseRevision(c),
         promptSha256: sha256(c.prompt),
+        containerPromptSha256: sha256(prompt),
         commit: c.workspace[0].ref,
         tree: source.tree,
         image: c.build.image,
@@ -529,7 +534,7 @@ export function finishedTrial(build: BuildRecord): TrialOutcome {
           office,
           evalTemp,
           variant,
-          c.prompt,
+          prompt,
           limits.timeoutSeconds,
           onQuota,
           observe,

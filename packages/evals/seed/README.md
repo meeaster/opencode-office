@@ -803,9 +803,24 @@ flat or quota stops.
 
 An experiment lives in `definitions/<id>/` with `cases/`, `checks/`, optional
 `packets/` and optional `eval.yaml` (`title`, `process` list of steps,
-`defaultJudgePanel` panel ID). GET /api/evals lists definitions; append
+`defaultJudgePanel` panel ID, `resources`). GET /api/evals lists definitions; append
 /<id> for cases, process, tested setups, coverage, linked questions and
 run history. Questions select an experiment with `selector.eval`.
+
+Optional per-request reservations in `eval.yaml`:
+```yaml
+resources:
+  build: { memoryMiB: 4096, cpus: 2 }
+  judge: { memoryMiB: 8192, cpus: 4 }
+```
+`build` covers trials including ordinary reviews; `judge` covers grading.
+Each positive integer overrides that field of the case's `build.limits`
+(default 6144 MiB, 4 CPUs) independently. Ordinary host work defaults to
+1024 MiB and 1 CPU per request. Docker enforces the resolved limits;
+host reservations are estimates. Container prompts include these limits
+and the case build timeout or lens session timeout. Shell parallelism
+remains the agent's choice. Changes require a new preview for pending
+work, including resumes. Completed work stays eligible.
 
 Interrupted trials and quota grades retain partial usage. Failed and invalid judge attempts live in runs/<id>/attempts/ and do not count as votes.
 
@@ -921,6 +936,16 @@ provider retry can proceed; terminal quota signals stop new work and
 in-flight calls settle. Available memory below OFFICE_EVALS_MEMORY_FLOOR_MIB
 (default 1536) or either disk below OFFICE_EVALS_DISK_FLOOR_MIB (512)
 pauses dispatch until the next healthy sample.
+
+Preview shows current capacity per provider and request size. These
+figures share the same machine. Before launch, CLI runs by the same user
+sharing `/tmp/opencode` reserve CPU slots, provider slots and RAM under
+a short lock. Dead owners are reclaimed by PID and start time. Free RAM
+above the floor and uncommitted headroom since launch both bound dispatch;
+a drop in available RAM can reflect existing reservations. Other programs
+can still consume that headroom. Job backoffs and stderr show waits.
+Review concurrency and rate reductions remain per invocation. Lens grading
+keeps its one-session ceiling. Standalone `check` runs outside dispatch.
 
 Job state includes a reason. The jobs API derives limits.byKind and
 limits.byProvider from the job's captured configuration, rate-limit

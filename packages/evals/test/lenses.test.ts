@@ -301,6 +301,8 @@ test("judges get the request, the lenses and the builds in opposite orders, and 
   expect(isClumsy(first.patches.A)).not.toBe(isClumsy(second.patches.A));
   for (const { prompt, asked: given } of sessions) {
     expect(prompt).toContain("Add a shout command (shout)");
+    expect(prompt).toContain("4 CPU(s), 6144 MiB RAM, 10 seconds");
+    expect(prompt).toContain("heavy commands sequentially");
     for (const lens of lenses) {
       expect(prompt).toContain(lens.anchors[0]);
     }

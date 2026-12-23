@@ -63,6 +63,7 @@ export type BuildRecord = {
   inputs: {
     caseRevision: string;
     promptSha256: string;
+    containerPromptSha256?: string;
     commit: string;
     tree: string;
     image: string;
@@ -192,6 +193,10 @@ export function parseBuildRecord(value: unknown): BuildRecord {
     inputs: {
       caseRevision: fingerprint(inputs.caseRevision),
       promptSha256: fingerprint(inputs.promptSha256),
+      containerPromptSha256:
+        inputs.containerPromptSha256 === undefined
+          ? undefined
+          : fingerprint(inputs.containerPromptSha256),
       commit: hash(inputs.commit, 40),
       tree: hash(inputs.tree, 40),
       image: text(inputs.image, "image"),

@@ -34,6 +34,7 @@ export function checkPlan(
     budget: number | null;
     bootstrap: number | null;
     limits: Limits;
+    resources?: Array<object>;
     caseOrder: Array<object>;
     cases: Array<object>;
     variants: Array<object>;
@@ -127,6 +128,17 @@ function claim(dir: string, run: string, planId: string) {
     }
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function tryClaimCapacity(dir: string) {
+  try {
+    return claim(dir, "capacity", sha256(crypto.randomUUID()));
+  } catch (error) {
+    if (Error.isError(error) && error.name === "PlanMismatch") {
+      return;
+    }
     throw error;
   }
 }

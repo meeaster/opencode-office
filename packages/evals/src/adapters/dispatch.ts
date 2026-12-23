@@ -5,11 +5,18 @@ import { providerOf } from "../core/quota.ts";
 import { decide, transition } from "../core/dispatch.ts";
 import type { Backoff, Kind, Limits, Pool, Request } from "../core/dispatch.ts";
 
-export type Task = Request & { start: () => Promise<void>; onCancel?: () => void };
+import type { Resources, reservations } from "./resources.ts";
+
+export type Task = Request & {
+  resources?: Resources;
+  start: () => Promise<void>;
+  onCancel?: () => void;
+};
 export function dispatcher(
   limit: ReturnType<typeof spendingLimit>,
   options: {
     limits: Limits;
+    reserve?: ReturnType<typeof reservations>;
     stopped: () => boolean;
     signal?: AbortSignal;
     pressure: () => Array<string>;
@@ -32,26 +39,43 @@ export function dispatcher(
     const pending = [...tasks],
       active = new Set<Promise<void>>();
     let error: Error | undefined,
-      paused = false;
+      paused = "";
     try {
       while (pending.length && !error) {
-        const choice = decide(state, {
+        let choice = decide(state, {
           pending,
           kind,
           pressure: options.pressure(),
-          stopped: options.stopped(),
+          stopped: options.stopped() || !!options.signal?.aborted,
           ...limit.balance(),
         });
+        let release: (() => void) | undefined;
+        if (choice.action === "dispatch" && options.reserve) {
+          const need = pending[choice.index].resources;
+          if (!need) {
+            throw Error("Missing resource requirements");
+          }
+          const { provider } = choice.reservation;
+          const result = options.reserve(need, provider, state.limits.byProvider[provider]);
+          if (typeof result === "string") {
+            choice = { action: "pause", reason: result };
+          } else {
+            release = result;
+          }
+        }
         if (choice.action === "wait") {
           await Promise.race(active);
           continue;
         }
         if (choice.action === "pause") {
-          if (!paused) {
+          if (paused !== choice.reason) {
             options.event({ at: Date.now(), provider: null, reason: choice.reason, limit: null });
-            paused = true;
+            paused = choice.reason;
           }
-          await (options.wait?.() ?? delay(2000));
+          await Promise.race([
+            ...active,
+            options.wait?.() ?? delay(2000, undefined, { ref: !active.size }),
+          ]);
           continue;
         }
         if (choice.action === "budget_stopped") {
@@ -63,12 +87,13 @@ export function dispatcher(
         if (choice.action !== "dispatch") {
           break;
         }
-        paused = false;
+        paused = "";
         const id = pending.length;
         const [task] = pending.splice(choice.index, 1);
         state = transition(state, { type: "start", id, reservation: choice.reservation });
         const current = Promise.resolve()
           .then(task.start)
+          .finally(() => release?.())
           .catch((error_: unknown) => {
             error ??= Error.isError(error_) ? error_ : Error(String(error_));
           })

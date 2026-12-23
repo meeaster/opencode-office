@@ -18,7 +18,15 @@ import { openAttempt, recordKilled } from "./adapters/attempts.ts";
 import { sweepContainers } from "./adapters/container.ts";
 import { jobLifetime, sweepOrphans } from "./adapters/lifecycle.ts";
 import { rollup } from "./core/costs.ts";
-import { reviewLimit, providerLimit } from "./adapters/machine.ts";
+import {
+  resourcePreview,
+  experiment,
+  guidance,
+  reservations,
+  withResources,
+} from "./adapters/resources.ts";
+import type { Resources } from "./adapters/resources.ts";
+import { sampler, reviewLimit, providerLimit } from "./adapters/machine.ts";
 import type { Task } from "./adapters/dispatch.ts";
 import { dispatcher } from "./adapters/dispatch.ts";
 import { trackRoom, roomReport } from "./adapters/room.ts";
@@ -242,6 +250,7 @@ async function run(
   launches: ReadonlyMap<Variant, Launch>,
   dispatch: ReturnType<typeof dispatcher>,
   builder: BuildRunner,
+  requirements: ReturnType<typeof experiment>["resources"],
 ) {
   const { cases, variants, cells, timeout } = spec;
   print(`Run ${runId}: ${cells.length} pending`);
@@ -253,7 +262,9 @@ async function run(
     if (!c || !variant) {
       throw Error("Invalid matrix cell");
     }
+    const resources = requirements("review", c);
     return {
+      resources,
       model: variant.model,
       reservedUsd: prices.get(key) ?? null,
       start: async () => {
@@ -292,9 +303,10 @@ async function run(
               limits.block,
               dispatch.halve,
               finish?.observe,
+              resources,
             );
             outcome = result.outcome;
-            built = { task: c, build: result.build };
+            built = { task: withResources(c, resources), build: result.build };
             if (result.fault) {
               diagnostic(`${key}: ${result.fault}\n`);
             }
@@ -421,17 +433,25 @@ type Batch = {
 };
 const minutes = (s: number) => Number((s / 60).toFixed(1));
 let estimateTime: ReturnType<typeof wallTime>;
-function schedule(batches: Array<Batch>, workers: number) {
-  const items: Array<TimedItem> = [];
+function schedule(
+  batches: Array<Batch>,
+  workers: number,
+  requirements: (spec: RunSpec) => ReturnType<typeof experiment>["resources"],
+) {
+  const items: Array<TimedItem & { resources: Resources; instructions?: string }> = [];
   for (const [index, b] of batches.entries()) {
     const stage = index * 2;
+    const need = requirements(b.spec);
     for (const cell of b.spec.cells) {
       const variant = b.spec.variants.find((v) => v.id === cell.variantId),
         task = b.spec.cases.find((c) => c.id === cell.caseId);
       if (!variant || !task) {
         throw Error("Missing timed cell");
       }
+      const resources = need("review", task);
       items.push({
+        resources,
+        instructions: task.build && guidance({ ...task.build.limits, ...resources }),
         stage,
         workers,
         role: "review",
@@ -442,6 +462,7 @@ function schedule(batches: Array<Batch>, workers: number) {
     }
     function vote(model: string, caseId: Id, count: number, pair: boolean) {
       items.push({
+        resources: need("judge"),
         stage: b.pending ? 1 : stage + 1,
         workers: providerLimit(providerOf(model)),
         role: "judge",
@@ -454,7 +475,10 @@ function schedule(batches: Array<Batch>, workers: number) {
       for (const r of b.pending) {
         if ("lens" in r) {
           // Review timings say nothing about a judge that works in the code.
+          const resources = need("judge", r.c);
           items.push({
+            resources,
+            instructions: guidance({ ...resources, timeoutSeconds: b.spec.timeout }),
             stage: 1,
             workers: 1,
             role: "judge",
@@ -528,7 +552,16 @@ async function execute(
   if (guard.serial) {
     concurrency = 1;
   }
-  const items = schedule(batches, concurrency);
+  const settings = new Map<Id, ReturnType<typeof experiment>["resources"]>();
+  function requirements(spec: RunSpec) {
+    let resolve = settings.get(spec.eval);
+    if (!resolve) {
+      resolve = experiment(evalDir(spec.eval)).resources;
+      settings.set(spec.eval, resolve);
+    }
+    return resolve;
+  }
+  const items = schedule(batches, concurrency, requirements);
   const config = {
     byKind: {
       review: concurrency,
@@ -545,6 +578,7 @@ async function execute(
       }),
     ),
   };
+  const preview = resourcePreview(sampler()(), items, config);
   const reviews = new Map<Variant, Launch>();
   for (const { spec } of batches) {
     for (const variant of spec.variants) {
@@ -604,6 +638,7 @@ async function execute(
       budget,
       bootstrap: work.filters.bootstrapUsd ?? null,
       limits: config,
+      resources: preview.approval,
       caseOrder: action.caseOrder ?? [],
       cases: batches.map((b) =>
         b.spec.cases.map((c) => [caseRevision(c), c, promptVersion(c.rubric)]),
@@ -657,6 +692,9 @@ async function execute(
     action.approved,
   );
   if (action.approved === undefined) {
+    for (const line of preview.lines) {
+      diagnostic(`${line}\n`);
+    }
     process.stderr.write(`Plan ID: ${planId}\n`);
     if (!action.pilot) {
       previewTime(items);
@@ -709,7 +747,13 @@ async function execute(
   const dispatch = dispatcher(limit, {
     limits: config,
     pressure: () => job?.pressure() ?? [],
-    event: (b) => job?.backoff(b),
+    reserve: reservations(),
+    event: (b) => {
+      if (!b.provider) {
+        diagnostic(`Waiting: ${b.reason}\n`);
+      }
+      job?.backoff(b);
+    },
     signal: lifetime?.signal,
     stopped: () => limits.stops.size > 0 || executor.cancelled,
   });
@@ -751,7 +795,18 @@ async function execute(
       if (!existing) {
         storage.create(spec);
       }
-      await run(storage, runId, spec, limit, prices, !existing, reviews, dispatch, builder);
+      await run(
+        storage,
+        runId,
+        spec,
+        limit,
+        prices,
+        !existing,
+        reviews,
+        dispatch,
+        builder,
+        requirements(spec),
+      );
       if (executor.cancelled || limits.stops.size || process.exitCode) {
         return;
       }
@@ -767,7 +822,9 @@ async function execute(
           return charge ? [{ ...item, reservedUsd: charge.reservedUsd }] : [];
         });
       for (const request of requests) {
+        const resources = requirements(spec)("judge", request.c);
         votes.push({
+          resources,
           model: request.plan.judge.model,
           reservedUsd: request.reservedUsd,
           onCancel: () => {
@@ -823,6 +880,7 @@ async function execute(
                   warn: diagnostic,
                 },
                 job,
+                resources,
               );
               if (judged === false) {
                 judgeFailures++;
@@ -1818,6 +1876,7 @@ async function main() {
   }
   const spec = saved?.spec() ?? evalSpec();
   if (command === "validate") {
+    experiment(evalDir(spec.eval));
     for (const v of spec.variants) {
       validateEnvironment(office, v.environment);
       if (spec.cases.some(isBuild)) {
