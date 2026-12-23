@@ -245,7 +245,8 @@ Swipe across table values to reveal columns. Row labels stay pinned.
 
 A dash in a skill header means no skill. Coverage uses defined cases × tested setups as its denominator. A repeated combination counts once. The API supplies coverage, spend, run scores and answer-key versions.
 
-The URL fragment identifies the page and selected judge panel. Use browser Back or the **Back** button
+The URL fragment identifies the page, the selected judge panel and the question a build
+was opened from. Use browser Back or the **Back** button
 to retrace a question and its evidence. On linked detail screens, a swipe
 right from the left gutter also goes back. **Refresh** updates the current page
 without reloading WASM. Changing panels requests a fresh run report.
@@ -273,7 +274,13 @@ has reviewed it several times, and a dash if it has no review. Tap it for the re
 and for what a failed session had written, marked **Not counted**. **Proven problems** opens every reported
 problem. Tap one for who it affects and what the rerun showed.
 
-A run of builds links to the same pages from **Experiments → History**.
+Questions can share a build. Opened from a question, a build shows only that question's
+scores and problems, and Back, **Refresh** and automatic reloads keep it. A run of builds
+links to the same pages from **Experiments → History**, without a question: the page
+then shows reviews only if one question asks about that experiment's builds.
+
+A question's pages list a running judge only if its job is for that question. **Would
+merge** marks its row **Judging now**.
 
 An unexpected value in this data reads as missing. The rest of the page stays.
 

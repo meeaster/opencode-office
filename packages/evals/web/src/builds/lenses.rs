@@ -126,15 +126,40 @@ impl Builds {
             |x: &&data::Session| matches!(x.status.as_deref(), Some("failed" | "excluded"));
         self.sessions.items.iter().filter(failed).count() as u64
     }
-    /// Why there is nothing to show yet. A failed session isn't one that never ran.
-    fn unreviewed(&self) -> String {
+    /// The sessions a judge is working on now, by position.
+    fn judging(&self, s: &State) -> std::collections::BTreeSet<usize> {
+        let (Some(jobs), Some(question)) = (&s.jobs, s.question()) else {
+            return Default::default();
+        };
+        let open = |x: &data::Session| x.merge.is_none() && x.status.as_deref() != Some("excluded");
+        let sessions: Vec<_> = self
+            .sessions
+            .items
+            .iter()
+            .map(|x| match open(x) {
+                true => [x.id.as_deref(), x.judge.as_deref(), x.case_id.as_deref()],
+                false => [None; 3],
+            })
+            .collect();
+        jobs.sessions(question, &sessions)
+    }
+    /// Why there is nothing to show yet.
+    fn unreviewed(&self, s: &State) -> String {
+        if self.judging(s).is_empty() {
+            self.unjudged()
+        } else {
+            "Judging now".into()
+        }
+    }
+    /// A failed session isn't one that never ran.
+    fn unjudged(&self) -> String {
         match self.failed() {
             0 => "Not judged yet".into(),
             n => format!("{} failed", plural(n, "review")),
         }
     }
     /// Models down the columns, in the order of the rows above.
-    pub(super) fn profile(&self, a: &Answer, w: f32, dark: bool) -> El {
+    pub(super) fn profile(&self, a: &Answer, s: &State, w: f32, dark: bool) -> El {
         let judges = &self.judges.items;
         let tags: Vec<_> = self
             .models
@@ -143,14 +168,20 @@ impl Builds {
             .map(|m| self.model_tag(&m.display_name, m.key.as_deref()))
             .collect();
         if !self.reviewed() {
+            let why = self.unreviewed(s);
+            let mark = if self.judging(s).is_empty() {
+                "wrong"
+            } else {
+                "awaiting"
+            };
             return if self.failed() == 0 {
-                note(self.unreviewed(), dark).py(10.)
+                note(why, dark).py(10.)
             } else {
                 // The reason and what was written before it are one tap away.
-                link(&self.unreviewed(), format!("picks/{}", a.question.id)).child(
+                link(&why, format!("picks/{}", a.question.id)).child(
                     line()
                         .min_h(46.)
-                        .child(badge("wrong", &self.unreviewed(), dark))
+                        .child(badge(mark, &why, dark))
                         .child(arrow(dark)),
                 )
             };
@@ -338,7 +369,7 @@ pub fn lens(mut page: El, a: &Answer, id: &str, s: &State, dark: bool) -> El {
         for e in entries {
             let title = format!("{} · rep {}", e.case(), count(&e.rep));
             let key = text(&e.id, "").to_owned();
-            let route = |path: &str, quote: &str| e.file(path, quote);
+            let route = |path: &str, quote: &str| e.file(path, quote, s);
             page = opinions(
                 page,
                 &key,
@@ -354,7 +385,7 @@ pub fn lens(mut page: El, a: &Answer, id: &str, s: &State, dark: bool) -> El {
         }
     }
     if !any {
-        page = page.child(note(b.unreviewed(), dark).py(10.));
+        page = page.child(note(b.unreviewed(s), dark).py(10.));
     }
     page
 }
@@ -485,6 +516,7 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
         return page.child(note("Not judged yet", dark).py(10.));
     }
     let mut last = String::new();
+    let judging = b.judging(s);
     for (i, x) in sessions {
         if last != group(x) {
             last = group(x);
@@ -517,6 +549,9 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
                 (tag.mark(dark), tag.full())
             }
             (None, Some(m), _) if m.build.is_none() => (strong("None", dark), "None".into()),
+            _ if judging.contains(&i) => {
+                (badge("awaiting", "Judging now", dark), "Judging now".into())
+            }
             (_, _, Some("waiting")) => (badge("awaiting", "Waiting", dark), "Waiting".into()),
             (_, _, Some("failed")) if x.unused.is_none() => {
                 (badge("wrong", "No review", dark), "No review".into())
@@ -588,7 +623,14 @@ pub fn picks(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
             } else {
                 let refused = x.refused.as_ref().and_then(|r| r.detail.as_deref());
                 let why = refused.or(x.last_failure.as_deref());
-                page = page.child(prose(why.unwrap_or("Not judged yet."), dark));
+                page = page.child(prose(
+                    why.unwrap_or(if judging.contains(&i) {
+                        "No answer yet."
+                    } else {
+                        "Not judged yet."
+                    }),
+                    dark,
+                ));
                 if let Some(cost) = x.cost.as_ref().filter(|_| x.last_failure.is_some()) {
                     let price = match *cost.usd {
                         None => "unknown".into(),
@@ -686,17 +728,18 @@ fn problem_route(
     trial: &Soft<String>,
     r: &Review,
     p: &Problem,
+    s: &State,
 ) -> Option<String> {
-    Some(format!(
+    Some(s.with_question(format!(
         "problem/{}/{}/{}/{}",
         run.as_ref()?,
         trial.as_ref()?,
         encode(r.session.as_deref()?),
         encode(p.id.as_deref()?)
-    ))
+    )))
 }
 /// Every reported problem, proven ones first.
-pub fn problems(mut page: El, a: &Answer, dark: bool) -> El {
+pub fn problems(mut page: El, a: &Answer, s: &State, dark: bool) -> El {
     let Some(b) = a.builds.as_ref().and_then(|b| b.as_ref()) else {
         return unavailable(page, dark);
     };
@@ -726,7 +769,7 @@ pub fn problems(mut page: El, a: &Answer, dark: bool) -> El {
             .child(rule(dark));
         for (e, r, p) in rows {
             let at = format!("{} · rep {}", e.case(), count(&e.rep));
-            let route = problem_route(&e.run_id, &e.trial_key, r, p);
+            let route = problem_route(&e.run_id, &e.trial_key, r, p, s);
             page = page
                 .child(problem_row(p, &reviewer(r), &at, route, dark))
                 .child(rule(dark));
@@ -737,7 +780,7 @@ pub fn problems(mut page: El, a: &Answer, dark: bool) -> El {
         let none = if b.reviewed() {
             "None reported".into()
         } else {
-            b.unreviewed()
+            b.unreviewed(s)
         };
         page = page.child(note(none, dark).py(10.));
     }
@@ -745,24 +788,41 @@ pub fn problems(mut page: El, a: &Answer, dark: bool) -> El {
 }
 
 impl Entry {
-    fn file(&self, path: &str, quote: &str) -> Option<String> {
-        file(&self.run_id, &self.trial_key, path, quote)
+    fn file(&self, path: &str, quote: &str, s: &State) -> Option<String> {
+        file(&self.run_id, &self.trial_key, path, quote, s)
     }
 }
-fn file(run: &Soft<String>, trial: &Soft<String>, path: &str, quote: &str) -> Option<String> {
-    Some(format!(
+fn file(
+    run: &Soft<String>,
+    trial: &Soft<String>,
+    path: &str,
+    quote: &str,
+    s: &State,
+) -> Option<String> {
+    Some(s.with_question(format!(
         "patch/{}/{}/{}/{}",
         run.as_ref()?,
         trial.as_ref()?,
         encode(path),
         encode(&quote.chars().take(400).collect::<String>())
-    ))
+    )))
 }
 /// The judges' view of one build, for its own page.
 pub(super) fn of_build(mut page: El, b: &Build, s: &State, dark: bool) -> El {
     let explained = b.judges.items.iter().any(|j| no_score(j).is_some());
     if b.reviews.items.is_empty() && !explained {
-        return page;
+        if b.outcome.as_deref() != Some("passed") {
+            return page;
+        }
+        // Several questions can score one build, each with its own judges.
+        let why = match s.question() {
+            Some(_) => "No reviews for this question.",
+            None if b.judges.items.is_empty() => {
+                "Judges score a build separately for each question. Open it from one to see its reviews."
+            }
+            None => "No reviews.",
+        };
+        return page.child(heading("Reviews", dark)).child(prose(why, dark));
     }
     let (now, former): (Vec<_>, Vec<_>) = b
         .judges
@@ -817,7 +877,7 @@ fn by_judges(
     if reviews.is_empty() {
         return page;
     }
-    let route = |path: &str, quote: &str| file(&b.run_id, &b.trial_key, path, quote);
+    let route = |path: &str, quote: &str| file(&b.run_id, &b.trial_key, path, quote, s);
     for lens in &b.lenses.items {
         let Some(id) = lens.id.as_deref() else {
             continue;
@@ -848,7 +908,7 @@ fn by_judges(
     if !found.is_empty() {
         page = page.child(heading("Problems", dark)).child(rule(dark));
         for (r, p) in found {
-            let route = problem_route(&b.run_id, &b.trial_key, r, p);
+            let route = problem_route(&b.run_id, &b.trial_key, r, p, s);
             page = page
                 .child(problem_row(p, &reviewer(r), "", route, dark))
                 .child(rule(dark));
@@ -894,7 +954,7 @@ pub fn problem(mut page: El, b: &Build, session: &str, id: &str, s: &State, dark
                 .child(reviewer(r).button(dark)),
         )
         .child(rule(dark));
-    let route = |path: &str, quote: &str| file(&b.run_id, &b.trial_key, path, quote);
+    let route = |path: &str, quote: &str| file(&b.run_id, &b.trial_key, path, quote, s);
     let quote_found = p.quote_found.unwrap_or_default();
     page = page.child(excerpt(&p.path, &p.quote, quote_found, true, &route, dark));
     page = page
@@ -1007,7 +1067,7 @@ mod tests {
         let why = |statuses: &[&str]| {
             let sessions: Vec<_> = statuses.iter().map(|s| json!({ "status": s })).collect();
             let b: Builds = from_value(json!({ "sessions": sessions })).unwrap();
-            b.unreviewed()
+            b.unjudged()
         };
         assert_eq!(why(&["waiting", "waiting"]), "Not judged yet");
         assert_eq!(why(&["failed", "waiting"]), "1 review failed");

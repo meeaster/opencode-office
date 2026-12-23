@@ -225,12 +225,9 @@ impl Entry {
         case_name(text(&self.case_id, "unknown request"))
     }
     /// The mark carries the outcome. Words say only what it can't.
-    fn view(&self, name: &str, side: &str, detail: &str, dark: bool) -> El {
+    fn view(&self, name: &str, side: &str, s: &State, dark: bool) -> El {
         let (key, word) = outcome(text(&self.outcome, ""));
         let mut notes: Vec<String> = vec![];
-        if !detail.is_empty() {
-            notes.push(detail.into());
-        }
         let codes = &self.reasons.items;
         notes.extend(
             codes
@@ -275,7 +272,7 @@ impl Entry {
             .child(status(key, dark))
             .child(words);
         match self.route() {
-            Some(route) => link(&spoken, route).child(body.child(arrow(dark))),
+            Some(route) => link(&spoken, s.with_question(route)).child(body.child(arrow(dark))),
             None => body.child(note("No link", dark)),
         }
     }
@@ -388,7 +385,7 @@ pub fn question(mut page: El, a: &Answer, b: &Soft<Builds>, s: &State, w: f32, d
     } else if b.checks.as_ref().is_none_or(|c| *c.passed != Some(0)) {
         page = page
             .child(heading("Reviews", dark).pb(0.))
-            .child(b.profile(a, w, dark));
+            .child(b.profile(a, s, w, dark));
     }
     page = page.child(row().h(14.));
     if let Some(missing) = a.missing.as_deref().filter(|m| !m.is_empty()) {
@@ -639,9 +636,7 @@ pub fn list(mut page: El, a: &Answer, key: &str, s: &State, dark: bool) -> El {
             name = format!("{version} · {} · {name}", e.case());
         }
         let spent = format!("{price} · {}", duration(*e.wall_ms));
-        page = page
-            .child(e.view(&name, &spent, "", dark))
-            .child(rule(dark));
+        page = page.child(e.view(&name, &spent, s, dark)).child(rule(dark));
     }
     let costs: Vec<_> = b.of(key).filter_map(|e| e.cost.as_ref()).collect();
     if !costs.is_empty() {

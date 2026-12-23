@@ -238,6 +238,7 @@ moves above its row. Use it wherever judges score the same work.
 - **Would merge** keeps the same places: a check for picked, an empty tile for not
   picked, a count once there are several sessions and a dash for no review.
 - Say **1 review failed** when a session failed. **Not judged yet** means none ran.
+  **Judging now** marks a session that is running for the question on the page.
 - On a build page, fold reviews by judges no longer asked under **Former
   judges · not counted**.
 - Use one hue. Height and number carry the score, so nothing reads as a pass

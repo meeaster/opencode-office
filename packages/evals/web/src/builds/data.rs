@@ -138,6 +138,7 @@ model! {
     Problems { proven: Count, }
     Judging { cost: Soft<Cost>, }
     Session {
+        id: Text,
         case_id: Text,
         round: Text,
         judge: Text,

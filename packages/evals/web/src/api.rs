@@ -414,13 +414,43 @@ async fn answer(id: &str) -> Result<Answer, String> {
     get(&format!("./api/questions/{id_path}")).await
 }
 
-async fn build(run: &str, key: &str) -> Result<crate::builds::Build, String> {
-    get(&format!(
+/// The question a page is about. Judges score a build separately for each question.
+pub fn question(route: &str) -> Option<&str> {
+    let (path, query) = route.split_once('?').unwrap_or((route, ""));
+    let id = query.strip_prefix("question=").or_else(|| {
+        let (page, rest) = path.split_once('/')?;
+        matches!(
+            page,
+            "question"
+                | "builds"
+                | "lens"
+                | "picks"
+                | "problems"
+                | "evidence"
+                | "report"
+                | "matchup"
+        )
+        .then(|| rest.split('/').next())?
+    })?;
+    (!id.is_empty()).then_some(id)
+}
+async fn build(
+    run: &str,
+    key: &str,
+    question: Option<&str>,
+) -> Result<crate::builds::Build, String> {
+    let url = format!(
         "./api/runs/{}/builds/{}",
         js_sys::encode_uri_component(run),
         js_sys::encode_uri_component(key)
-    ))
-    .await
+    );
+    match question {
+        Some(id) => {
+            let id = js_sys::encode_uri_component(id);
+            get(&format!("{url}?question={id}")).await
+        }
+        None => get(&url).await,
+    }
 }
 fn decode(text: &str) -> Result<String, String> {
     js_sys::decode_uri_component(text)
@@ -436,6 +466,8 @@ async fn judge_audit(role: &str) -> Result<Option<Audit>, String> {
     }
 }
 pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
+    let asking = question(route);
+    let route = route.split('?').next().unwrap_or_default();
     match route.split_once('/') {
         Some(("audit-report", id)) => get(&format!(
             "./api/audits/{}",
@@ -496,7 +528,7 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
         }
         Some(("build", path)) => {
             let (run, key) = path.split_once('/').ok_or("Unknown build")?;
-            build(run, key).await.map(Page::Build)
+            build(run, key, asking).await.map(Page::Build)
         }
         Some(("lens", path)) => {
             let (id, lens) = path.split_once('/').ok_or("Unknown lens")?;
@@ -510,7 +542,7 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
                 return Err("Unknown problem".into());
             };
             Ok(Page::Problem(
-                build(run, key).await?,
+                build(run, key, asking).await?,
                 decode(session)?,
                 decode(id)?,
             ))
@@ -523,7 +555,7 @@ pub async fn load(route: &str, panel: &str) -> Result<Page, String> {
             };
             let quote = parts.next().map(decode).transpose()?;
             let quote = quote.as_deref().filter(|q| !q.is_empty());
-            let build = build(run, key).await?;
+            let build = build(run, key, asking).await?;
             Ok(Page::Patch(crate::builds::Patch::new(
                 build,
                 &decode(file)?,
@@ -603,6 +635,26 @@ pub enum Reference {
     Unknown,
 }
 
+#[cfg(test)]
+#[test]
+fn pages_about_a_question_name_it() {
+    for (route, id) in [
+        ("question/a", Some("a")),
+        ("builds/a/sol-medium", Some("a")),
+        ("lens/a/tests", Some("a")),
+        ("build/r/t?question=a", Some("a")),
+        ("patch/r/t/src%2Fa.ts/if%20(a%3Fb)?question=a", Some("a")),
+        ("problem/r/t/s/1?question=a", Some("a")),
+        ("build/r/t", None),
+        ("build/r/t?question=", None),
+        ("run/r?panel=p", None),
+        ("job/a", None),
+        ("questions", None),
+        ("", None),
+    ] {
+        assert_eq!(question(route), id, "{route}");
+    }
+}
 #[cfg(test)]
 #[test]
 fn report_uses_filtered_costs_and_planned_order_with_missing_scores() {
