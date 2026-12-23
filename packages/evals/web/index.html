@@ -33,7 +33,21 @@ addEventListener("touchend", event => {
   const dx = touch.clientX - start.x;
   if (dx > 72 && dx > 2 * Math.abs(touch.clientY - start.y)) history.back();
 }, true);
-globalThis.watchEvalBuild = (notify, refresh, jobs, preview) => {
+const stored = {
+  get(key) { try { return sessionStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { sessionStorage.setItem(key, value); return true; } catch { return false; } },
+};
+// Set only by the reload that saved it, so read it once.
+const place = stored.get("evals.place") ?? "";
+if (place) stored.set("evals.place", "");
+globalThis.evalPlace = () => place;
+// Builds this tab reloaded for without reaching them. Each gets one automatic reload.
+function missed() {
+  try { return JSON.parse(stored.get("evals.missed") ?? "[]").filter(id => id !== buildId); }
+  catch { return []; }
+}
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+globalThis.watchEvalBuild = (update, refresh, jobs, preview, readPlace) => {
   fetch("./build.json", {cache: "no-store"})
     .then(response => response.ok ? response.json() : null)
     .then(build => {
@@ -44,12 +58,78 @@ globalThis.watchEvalBuild = (notify, refresh, jobs, preview) => {
     }).catch(() => {});
   addEventListener("hashchange", refresh);
 
-  let notified = false;
+  let used = Date.now();
+  const held = new Set();
+  const listen = (types, handle) => {
+    for (const type of types) addEventListener(type, handle, {capture: true, passive: true});
+  };
+  listen(["touchstart", "touchmove", "touchend", "wheel", "keydown", "input"], () => used = Date.now());
+  listen(["pointerdown"], event => { used = Date.now(); held.add(event.pointerId); });
+  listen(["pointerup", "pointercancel"], event => { used = Date.now(); held.delete(event.pointerId); });
+  listen(["pointermove"], event => {
+    if (event.buttons) used = Date.now();
+    else held.delete(event.pointerId);
+  });
+  addEventListener("blur", () => held.clear());
+  const ready = () =>
+    ![...document.querySelectorAll(":read-write")].some(field => field.value ?? field.textContent) &&
+    (document.hidden || (!held.size && Date.now() - used >= 2000));
+
+  // A tab that was never shown hasn't drawn, so its saved place is still the one to keep.
+  let shown = !document.hidden;
+  let reading;
+  function currentPlace() {
+    if (!shown) return place;
+    return reading ??= Promise.race([pause(1000).then(() => ""), new Promise(resolve => {
+      globalThis.evalPlaceRead = resolve;
+      readPlace();
+    })]).finally(() => reading = undefined);
+  }
+  let leaving = false;
+  function reload(text) {
+    if (leaving) return;
+    leaving = true;
+    stored.set("evals.place", text);
+    location.reload();
+  }
+  globalThis.evalReload = async () => reload(await currentPlace());
+
+  let wanted = null;
+  let stopped = false;
+  let timer;
+  function later(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(attempt, ms);
+  }
+  async function attempt() {
+    const target = wanted;
+    if (!target || stopped || leaving) return;
+    if (!ready()) return later(500);
+    try {
+      // Reloading while the server restarts would strand the tab on a browser error page.
+      if (!(await fetch("./", {cache: "no-store"})).ok) return later(3000);
+    } catch { return later(3000); }
+    const text = await currentPlace();
+    if (!document.hidden) {
+      // A flick keeps scrolling after the finger lifts.
+      await pause(200);
+      if (await currentPlace() !== text) return later(500);
+    }
+    if (wanted !== target || !ready()) return later(500);
+    if (!stored.set("evals.missed", JSON.stringify([...missed(), target]))) {
+      stopped = true;
+      return update(true);
+    }
+    reload(text);
+  }
   function version({buildId: latest}) {
-    if (notified || !/^[a-f0-9]{64}$/.test(latest) || latest === buildId) return;
-    notified = true;
-    document.removeEventListener("visibilitychange", check);
-    notify();
+    if (!/^[a-f0-9]{64}$/.test(latest) || latest === wanted) return;
+    wanted = latest === buildId ? null : latest;
+    const tried = missed();
+    stopped = !!wanted && (!stored.set("evals.missed", JSON.stringify(tried)) || tried.includes(wanted));
+    update(stopped);
+    clearTimeout(timer);
+    attempt();
   }
   let reconnecting = false;
   let delay = 1000;
@@ -77,15 +157,15 @@ globalThis.watchEvalBuild = (notify, refresh, jobs, preview) => {
   }
   connect();
   async function check() {
-    if (document.hidden || notified) return;
+    if (document.hidden) return attempt();
+    shown = true;
     try {
       const response = await fetch("./api/version", {cache: "no-store"});
       if (response.ok) version(await response.json());
     } catch { return; }
   }
   document.addEventListener("visibilitychange", check);
-};
-try {
+};try {
   const [{default:init},adapter]=await Promise.all([import("./assets/__BUILD_ID__/app.__BUILD_ID__.js"),navigator.gpu?.requestAdapter().catch(()=>null)]);
   if (!adapter) globalThis.RUNE_CPU_FIRST="only";
   await init({module_or_path: "./assets/__BUILD_ID__/app.__BUILD_ID__.wasm"});

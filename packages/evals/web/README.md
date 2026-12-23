@@ -347,10 +347,21 @@ then publishes `build.json` last. Publishes lock the output directory and keep
 the latest three bundles, including the active one. Unversioned files revalidate with an ETag.
 
 The viewer listens to `./api/events` (Server-Sent Events). A `version` event
-arrives on connection and after publication. **Update available** offers
-**Reload** without interrupting the current view. Returning to a visible tab
-also checks `./api/version` once. Both endpoints bypass caches. The server
-sends a heartbeat comment every 25 seconds. Run changes (including judge attempts),
+arrives on connection and after publication, and returning to a visible tab
+checks `./api/version` once. Both endpoints bypass caches.
+
+When the version differs from the page's own build, the page reloads itself:
+at once in a hidden tab, or after two seconds without touching, scrolling or
+typing in a visible one. It waits while an editable field has text or the
+server doesn't answer. The reload keeps the route, vertical scroll and open
+sections in `sessionStorage`, for that route only and used once. Sideways table
+scroll is not kept.
+
+Each build gets one automatic reload per tab. If the page comes back without
+reaching that build, or `sessionStorage` is unavailable, **Update available**
+offers **Reload** instead. A newer build reloads automatically again.
+
+The server sends a heartbeat comment every 25 seconds. Run changes (including judge attempts),
 experiment changes and question changes refresh the visible page. An `audits` event refreshes the ledger and changes. A `jobs` event
 refreshes `./api/jobs` and any open session. Job detail and Machine refresh
 `./api/machine` independently of provider usage. A `room` event refreshes

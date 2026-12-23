@@ -10,6 +10,7 @@ use identity::Tag;
 mod machine;
 mod marks;
 mod models;
+mod place;
 mod profile;
 mod quality;
 mod review;
@@ -26,9 +27,21 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_name = watchEvalBuild)]
-    fn watch_build(notify: JsValue, refresh: JsValue, jobs: JsValue, preview: JsValue);
+    fn watch_build(
+        notify: JsValue,
+        refresh: JsValue,
+        jobs: JsValue,
+        preview: JsValue,
+        place: JsValue,
+    );
     #[wasm_bindgen(js_name = evalNavigate)]
     fn navigate(route: &str, back: bool);
+    #[wasm_bindgen(js_name = evalPlace)]
+    fn saved_place() -> String;
+    #[wasm_bindgen(js_name = evalPlaceRead)]
+    fn place_read(place: &str);
+    #[wasm_bindgen(js_name = evalReload)]
+    fn reload();
 }
 
 struct State {
@@ -61,6 +74,7 @@ struct State {
     expanded_job: Option<String>,
     machine: bool,
     clock: u64,
+    restore: Option<place::Place>,
 }
 
 impl State {
@@ -102,6 +116,7 @@ impl State {
                     }
                     Err(message) => s.jobs_error = Some(message),
                 }
+                s.restore(tx);
                 if std::mem::take(&mut s.jobs_pending) {
                     s.refresh_jobs();
                 }
@@ -174,6 +189,7 @@ impl State {
                     }
                     Err(message) => s.error = Some(message),
                 }
+                s.restore(tx);
                 if std::mem::take(&mut s.pending_refresh) {
                     s.refresh();
                 }
@@ -601,11 +617,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     button("Reload")
                         .w(76.)
                         .child(label("Reload", 14., 600., c.text_strong))
-                        .on_press(|_: &mut State| {
-                            if let Some(window) = web_sys::window() {
-                                let _ = window.location().reload();
-                            }
-                        }),
+                        .on_press(|_: &mut State| reload()),
                 ),
         );
     }
@@ -761,7 +773,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(header)
         .child(
             col()
-                .key(format!("page/{}", s.route))
+                .key(place::scroll_key(&s.route))
                 .w(w)
                 .grow(1.)
                 .shrink()
@@ -820,12 +832,14 @@ pub fn start() {
         expanded_job: None,
         machine: false,
         clock: 0,
+        restore: place::Place::parse(&saved_place()),
     })
     .on_ready(move |_| {
         let preview = handle.clone();
         let updates = handle.clone();
         let runs = handle.clone();
         let jobs = handle.clone();
+        let places = handle.clone();
         let refresh = Closure::<dyn FnMut()>::new(move || {
             runs.update(|s, tx| {
                 tx.instant();
@@ -833,12 +847,13 @@ pub fn start() {
             });
         });
         watch_build(
-            Closure::once_into_js(move || {
-                updates.update(|s, tx| {
+            Closure::<dyn FnMut(bool)>::new(move |available| {
+                updates.update_if(move |s, tx| {
                     tx.instant();
-                    s.update_available = true;
+                    std::mem::replace(&mut s.update_available, available) != available
                 });
-            }),
+            })
+            .into_js_value(),
             refresh.into_js_value(),
             Closure::<dyn FnMut()>::new(move || {
                 jobs.update(|s, _| {
@@ -859,6 +874,13 @@ pub fn start() {
                     s.preview = true;
                 });
             }),
+            Closure::<dyn FnMut()>::new(move || {
+                places.update_if(|s, tx| {
+                    s.read_place(tx);
+                    false
+                });
+            })
+            .into_js_value(),
         );
         handle.update(|s, tx| {
             tx.instant();

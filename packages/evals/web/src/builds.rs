@@ -22,7 +22,8 @@ pub use lenses::{lens, picks, problem, problems};
 mod patch;
 pub use patch::Patch;
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
 pub struct Open {
     /// The one open check, lens or judge.
     section: Option<String>,

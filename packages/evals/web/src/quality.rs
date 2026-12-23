@@ -14,14 +14,15 @@ use crate::{
 };
 use rune::{Align, El, col, el, row};
 use rune_theme_opencode as oc;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 mod assessments;
 pub use assessments::Assessments;
 mod decision;
 pub use decision::Explanation;
 
-#[derive(Default)]
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Disclosure {
     pub versions: bool,
     support: bool,
