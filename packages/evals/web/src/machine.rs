@@ -44,9 +44,6 @@ pub struct Peaks {
     cpu_percent: Option<f64>,
     load1: f64,
     min_available_memory_bytes: u64,
-    memory_used_bytes: u64,
-    temp_used_bytes: u64,
-    worktree_used_bytes: u64,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -275,16 +272,6 @@ pub fn job(
                 ("Peak CPU", pct(p.cpu_percent)),
                 ("Peak load", format!("{:.2}", p.load1)),
                 ("Min free RAM", bytes(Some(p.min_available_memory_bytes))),
-            ],
-            dark,
-        ));
-    }
-    if let Some(p) = peaks {
-        page = page.child(stats(
-            [
-                ("RAM peak Δ", bytes(Some(p.memory_used_bytes))),
-                ("Temp peak Δ", bytes(Some(p.temp_used_bytes))),
-                ("Tree peak Δ", bytes(Some(p.worktree_used_bytes))),
             ],
             dark,
         ));

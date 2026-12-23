@@ -189,10 +189,10 @@ Routine review shows each target with its observed result. Clean cases under
 **Still needed** require confirmation.
 
 **Running** appears across the viewer while evaluations are active.
-Tap a job for progress, elapsed times, spend against budget and the latest
-event. The same view shows the outcome and links to questions and runs.
+Tap a job for progress, elapsed times and spend against budget.
+The same view shows the outcome and links to questions and runs.
 **Experiments → Recent jobs** reopens finished jobs while the server lists them.
-The detail includes the reason for stopping and the plan ID when recorded. A lost worker appears as failed.
+The detail includes the reason for waiting or stopping when recorded. A lost worker appears as failed.
 
 Reference jobs show anonymous requests with model, effort, token counts,
 cost and outcome. **Invalid response** means the judge finished but its
@@ -220,8 +220,7 @@ local to each session. Older jobs may have no snapshot.
 
 Jobs show running requests, current limits and configured limits by kind
 and provider when available. Pressure pauses new work. CPU and RAM bars show
-host usage. Peak Δ is the largest increase since the job began. Temp
-and worktree may share a volume. Session peak RSS, CPU time and disk
+host usage. Temp and worktree may share a volume. Session peak RSS, CPU time and disk
 include the root process tree. A **Shared server** heading identifies
 server-wide measurements. Session elapsed time uses the recorded wall time.
 

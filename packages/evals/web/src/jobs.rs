@@ -53,7 +53,6 @@ pub struct Jobs {
 #[serde(rename_all = "camelCase")]
 struct Job {
     job_id: String,
-    plan_id: Option<String>,
     sessions: Vec<crate::session::Session>,
     machine_peaks: Option<crate::machine::Peaks>,
     backoffs: Vec<crate::machine::Backoff>,
@@ -75,7 +74,6 @@ struct Job {
     spent_usd: Option<f64>,
     cells: Progress,
     votes: Progress,
-    last_event: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -234,6 +232,14 @@ impl Job {
             JobState::BudgetStopped => "Budget stopped",
             JobState::ReserveStopped => "Reserve stopped",
         }
+    }
+    fn reason(&self) -> Option<String> {
+        // While a job runs, the server overwrites its reason with each request's latest transition.
+        if self.active() && matches!(self.reason.as_str(), "dispatch" | "completed" | "failed") {
+            return None;
+        }
+        let reason = self.reason.replace('_', " ");
+        (!reason.is_empty() && !self.caption().eq_ignore_ascii_case(&reason)).then_some(reason)
     }
     fn target(&self) -> String {
         match self.progress().running.as_slice() {
@@ -416,21 +422,12 @@ impl Job {
                     c.text_base,
                 )),
         );
-        if !self.reason.is_empty()
-            && !self
-                .caption()
-                .eq_ignore_ascii_case(&self.reason.replace('_', " "))
-        {
+        if let Some(reason) = self.reason() {
             page = page.child(
-                label(
-                    title(&self.reason.replace('_', " ")),
-                    14.,
-                    500.,
-                    c.text_base,
-                )
-                .w_full()
-                .wrap_anywhere()
-                .pt(4.),
+                label(title(&reason), 14., 500., c.text_base)
+                    .w_full()
+                    .wrap_anywhere()
+                    .pt(4.),
             );
         }
         if !context.is_empty() {
@@ -586,26 +583,6 @@ impl Job {
         } else if !self.active() {
             page = page.child(label("No session snapshot", 13., 450., c.text_base).pb(12.));
         }
-        if let Some(event) = self.last_event.as_deref().filter(|text| !text.is_empty()) {
-            page = page
-                .child(rule(dark))
-                .child(label("Last event", 13., 500., c.text_base).pt(14.))
-                .child(
-                    label(event, 15., 450., c.text_strong)
-                        .w_full()
-                        .wrap_anywhere()
-                        .pt(4.)
-                        .pb(18.),
-                );
-        }
-        if let Some(plan) = self.plan_id.as_deref().filter(|id| !id.is_empty()) {
-            page = page.child(rule(dark)).child(
-                label(format!("Plan ID · {plan}"), 13., 450., c.text_base)
-                    .w_full()
-                    .wrap_anywhere()
-                    .py(12.),
-            );
-        }
         for id in &self.questions {
             let caption = crate::id_name(crate::api::short(self.eval.as_deref().unwrap_or(""), id));
             page = page.child(rule(dark)).child(
@@ -703,5 +680,30 @@ impl Jobs {
             None => page
                 .child(label("Job no longer listed", 16., 500., oc::kit(dark).c.text_base).pt(22.)),
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn running_jobs_show_why_they_wait_but_not_their_latest_event() {
+    let reason = |state: &str, reason: &str| {
+        let progress = serde_json::json!({"planned":0,"done":0,"running":[]});
+        serde_json::from_value::<Job>(serde_json::json!({
+            "jobId":"example","state":state,"phase":"grading","reason":reason,"startedAt":0,
+            "overrun":false,"basis":[],"backoffs":[],"sessions":[],"questions":[],"runIds":[],
+            "cells":progress,"votes":progress
+        }))
+        .unwrap()
+        .reason()
+    };
+    for event in ["dispatch", "completed", "failed"] {
+        assert_eq!(reason("running", event), None);
+    }
+    for (state, why) in [
+        ("running", "Waiting: memory pressure"),
+        ("failed", "worker lost"),
+        ("quota_stopped", "quota: example"),
+    ] {
+        assert_eq!(reason(state, why).as_deref(), Some(why));
     }
 }
