@@ -27,6 +27,7 @@ Memory and GitHub's anonymous quota (60 requests an hour) are shared across work
 - On failure, read the log path on the `FAIL` line and name the cause before rerunning. A rerun that passes without a named cause is a flake to report.
 - A pass stands until something it covers changes. Cite it from `$NIX_OFFICE_OUT/runs.jsonl` instead of repeating it.
 - A full cold run is justified once, on the final revision, for changes to locks, acquisition, the harness or shared libraries, and before adoption. Otherwise `affected` is enough.
+- A passing `--cold` run removes its new store unless given `--keep-store`; remove a failed one once diagnosed. `nix/tests/clean-stores.sh` lists leftovers.
 - When the branch is done: `docker volume rm "$NIX_OFFICE_STORE"` and delete the output folder.
 
 ## New scenarios

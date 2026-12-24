@@ -8,6 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 unset NIX_OFFICE_EXTRA NIX_OFFICE_OUT NIX_OFFICE_STORE NIX_OFFICE_PEER_STORE
+export HOME=$tmp/home NIX_OFFICE_MIN_FREE_GB=0
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 
@@ -18,8 +19,8 @@ git init -q "$repo"
 cd "$repo"
 xargs -0 dirname -z <"$tmp/files" | sort -zu | xargs -0 mkdir -p
 xargs -0 touch <"$tmp/files"
-cp "$source"/nix/tests/{run,affected}.sh "$source"/nix/tests/*.txt nix/tests/
-chmod +x nix/tests/run.sh
+cp "$source"/nix/tests/{run,affected,stores,clean-stores}.sh "$source"/nix/tests/*.txt nix/tests/
+chmod +x nix/tests/{run,clean-stores}.sh
 git add -Af
 git commit -qm base
 
@@ -108,12 +109,22 @@ mkdir "$tmp/bin"
 cat >"$tmp/bin/docker" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+# A volume is a file in $VOLS holding "office.store|office.run|CreatedAt".
 case "$1 ${2:-}" in
-  "volume inspect") [[ ${3:-} == -f ]] || exit 1; if [[ $4 == *office.run* ]]; then cat "$REC/id"; else echo nix-office-fake; fi ;;
-  "volume create") for a in "$@"; do case $a in office.run=*) echo "${a#office.run=}" >"$REC/id" ;; esac; done ;;
+  "volume inspect")
+    if [[ ${3:-} != -f ]]; then [[ -f $VOLS/$3 ]]; exit; fi
+    IFS='|' read -r store run created <"$VOLS/$5"
+    case $4 in *CreatedAt*) echo "$store|$run|$created" ;; *office.run*) echo "$run" ;; *) echo "$store" ;; esac ;;
+  "volume create")
+    for a in "$@"; do case $a in office.run=*) run=${a#office.run=} ;; esac; done
+    echo "${!#}|$run|$(date -Iseconds)" >"$VOLS/${!#}" ;;
+  "volume ls") ls "$VOLS" ;;
+  "volume rm") rm "$VOLS/$3" ;;
+  "ps -q"|"ps -aq") cat "$VOLS.users/${4#volume=}" 2>/dev/null || true ;;
+  "container inspect") [[ -e $VOLS.held/$3 ]] ;;
   "info --format") echo 16 ;;
   "context inspect") echo tcp://fixture ;;
-  "create "*) echo guard ;;
+  "create "*) [[ ! -e $VOLS.held/$3 ]] || exit 1; echo guard ;;
   "run "*)
     name=${!#}
     for a in "$@"; do case $a in *:/out) out=${a%:/out} ;; --memory=*) shared=shared ;; esac; done
@@ -129,11 +140,12 @@ chmod +x "$tmp/bin/docker"
 echo "MemAvailable: 9000000 kB" >"$tmp/plenty"
 echo "MemAvailable: 4000000 kB" >"$tmp/tight"
 export NIX_OFFICE_MEMINFO=$tmp/plenty
-export PATH="$tmp/bin:$PATH" REC=$tmp/rec NIX_OFFICE_STORE=nix-office-fake
+export PATH="$tmp/bin:$PATH" REC=$tmp/rec VOLS=$tmp/volumes NIX_OFFICE_STORE=nix-office-fake
 record() {
   local status=0
-  rm -rf "$REC" "$tmp/out"
-  mkdir "$REC"
+  rm -rf "$REC" "$tmp/out" "$VOLS" "${tmp:?}/home"
+  mkdir "$REC" "$VOLS"
+  [[ -z ${EXISTING:-} ]] || echo "$EXISTING" >"$VOLS/nix-office-fake"
   NIX_OFFICE_OUT=$tmp/out nix/tests/run.sh "$@" >"$tmp/output" 2>&1 || status=$?
   echo "$status"
 }
@@ -171,3 +183,48 @@ for name in lifecycle-manager windows-desktop brand-new; do grep -qx "start $nam
 awk '/^start/ { if (++n > 1) exit 1 } /^stop/ { n-- }' "$REC/log" || fail "overlap without memory"
 for bad in 0 5 x; do if nix/tests/run.sh --jobs "$bad" --plan fast 2>/dev/null; then fail "accepted --jobs $bad"; fi; done
 pass "at most four reviewed scenarios overlap; guests, store-wide and unknown scenarios run alone; low memory means one at a time"
+store=$VOLS/nix-office-fake
+[[ $(record --cold cli) == 0 && ! -e $store ]] || { cat "$tmp/output"; fail "kept a passing cold store"; }
+grep -qx 'Removed cold store nix-office-fake' "$tmp/output"
+[[ $(FAIL=cli record --cold cli) == 1 && -e $store ]] || fail "removed a failed cold store"
+grep -q 'docker volume rm nix-office-fake$' "$tmp/output"
+[[ $(record --cold --keep-store cli) == 0 && -e $store ]] || fail "--keep-store removed it"
+[[ $(record cli) == 0 && -e $store && -s $HOME/.local/state/office/test-stores/nix-office-fake ]] || fail "removed or did not record a store without --cold"
+old="nix-office-fake|earlier|2020-01-01T00:00:00Z"
+[[ $(EXISTING=$old record cli) == 0 && -e $store ]] || fail "removed a warm store"
+[[ $(EXISTING=$old record --cold cli) == 2 && -e $store ]] || fail "--cold removed an existing store"
+pass "only a passing cold run removes the store it created"
+
+rm -rf "$VOLS" "${tmp:?}/home"
+mkdir -p "$VOLS" "$VOLS.users" "$VOLS.held" "$HOME/.local/state/office/test-stores"
+past=2020-01-01T00:00:00Z
+volume() { echo "$2" >"$VOLS/$1"; }
+volume nix-office-unlabelled "||$past"
+volume nix-office-norun "nix-office-norun||$past"
+volume nix-office-wrong "nix-office-other|r|$past"
+volume nix-office-used "nix-office-used|r|$past"
+echo stopped >"$VOLS.users/nix-office-used"
+volume nix-office-held "nix-office-held|r|$past"
+touch "$VOLS.held/nix-office-held-run"
+volume nix-office-new "nix-office-new|r|$(date -Iseconds)"
+volume nix-office-recorded "nix-office-recorded|r|$past"
+date +%s >"$HOME/.local/state/office/test-stores/nix-office-recorded"
+volume nix-office-old "nix-office-old|r|$past"
+before=$(ls "$VOLS")
+nix/tests/clean-stores.sh >"$tmp/output"
+[[ $(ls "$VOLS") == "$before" ]] || fail "listing deleted a volume"
+[[ $(grep '^would delete' "$tmp/output" | cut -d' ' -f3) == nix-office-old ]] || { cat "$tmp/output"; fail "wrong list"; }
+nix/tests/clean-stores.sh --days 10000 --delete >/dev/null
+[[ $(ls "$VOLS") == "$before" ]] || fail "--days ignored"
+nix/tests/clean-stores.sh --delete >"$tmp/output" 2>&1
+[[ $(comm -23 <(echo "$before") <(ls "$VOLS")) == nix-office-old ]] || { cat "$tmp/output"; fail "wrong removal"; }
+pass "the sweep removes only old, idle, labelled stores, and only with --delete"
+
+printf '#!/usr/bin/env bash\necho header\necho "disk 0 0 %s 0%% /"\n' $((10 * 1048576)) >"$tmp/bin/df"
+chmod +x "$tmp/bin/df"
+unset NIX_OFFICE_MIN_FREE_GB
+[[ $(record cli) == 2 && -z $(ls "$VOLS") ]] || fail "ran with little space"
+grep -q '^Only 10 GB free .*clean-stores.sh' "$tmp/output" || { cat "$tmp/output"; fail "space message"; }
+[[ $(NIX_OFFICE_MIN_FREE_GB=5 record cli) == 0 ]] || { cat "$tmp/output"; fail "override"; }
+nix/tests/run.sh --plan cli >/dev/null 2>&1 || fail "--plan checked space"
+pass "little free space refuses a run but not a plan"
