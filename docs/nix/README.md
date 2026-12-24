@@ -318,6 +318,12 @@ Only scenarios listed in `independent()` in `run.sh` share the pool. These run a
 - `admission-screen` and `native-releases` (live publishers), `integration-all`, `tools-compat-full` and `windows-baku` (large closures). `integration-all` activates an empty profile and an all-module fixture without external authentication.
 - `lock`, external consumers and any scenario not on the list, including new ones. Add one only after reading it: no GC, store-wide scan, shared path or tight deadline.
 
+### Saved GitHub responses
+
+GitHub allows 60 anonymous API requests an hour. In each scenario container, [the harness](../../nix/tests/container/github.mjs) answers `api.github.com` with a certificate it makes there, saves successful GET responses on the store for a day and replays them to every scenario, so the code under test is unchanged and unaware. Errors and rate limits are never saved; downloads and every other host stay live. A replay can show a scenario a release list up to a day old, and hash, age and publication checks still run on it. A new store, so also `--cold`, starts empty.
+
+Each request logs a `github: fetched` or `github: saved` line. A run that hits the limit ends with `GITHUB API LIMIT REACHED` and the retry time. `native-github` always asks GitHub (one request) to prove the live service and response format. `update-input`, `update-automatic` and the `update-manager` guest simulate GitHub themselves, and `apply` has no network. To start over, use a new store.
+
 **Reuse evidence.** `runs.jsonl` records the commit, dirty flag, selected names, initial store kind, total milliseconds and each attempted step's status, milliseconds and log path. Builders and reviewers run focused checks. Reuse a clean result when `git diff --stat <evidence-commit>..HEAD -- <paths>` shows no relevant changes, including the scenario, harness, locks, shared modules and fixtures. Check local and consumer inputs too; a dirty flag alone cannot identify them. Cite the run and paths checked.
 
 **Cold evidence.** For acquisition from scratch, select the policy scenario first with `--cold` and a new store. Docker seeds only the pinned image; an existing volume is refused. Warm results cannot establish acquisition behavior. Reserve one full `nix/tests/run.sh --jobs 4 --keep-going --cold all` with a fresh volume for the final integrated revision, including policy, guest and end-to-end checks. An eligible existing run counts.

@@ -20,7 +20,7 @@ export NIX_OFFICE_STORE=nix-office-<branch> NIX_OFFICE_OUT=/tmp/opencode/<branch
 | Before adoption | the consumer's own check, then one `--jobs 4 --keep-going --cold all` on a new store |
 | Changing `run.sh`, `affected.sh` or a tier list | `nix/tests/runner-test.sh`, seconds and no Docker |
 
-Memory and GitHub's anonymous quota (60 requests an hour) are shared across worktrees. Before a long or parallel run, wait until `docker ps --filter label=office.run` is empty.
+Memory and GitHub's anonymous quota (60 requests an hour) are shared across worktrees. Before a long or parallel run, wait until `docker ps --filter label=office.run` is empty. Scenarios replay GitHub's API from a [copy on the store](../../docs/nix/README.md#saved-github-responses), so a new store spends the most quota.
 
 ## After a run
 
