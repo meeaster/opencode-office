@@ -161,10 +161,12 @@ updater; no native agent updater is called.
   (on GitHub) asset creation time against the strictest applicable age, at
   least 72 hours by default. Discovery respects `office.tools.<name>.minAgeHours`
   for that release. It skips too-young releases and tries older candidates.
-  GitHub asset discovery ranks up to two pages of 100 releases, even if
-  the first contains the installed version: a recently published backport
-  can precede a higher version. It stops early at the end of the feed or
-  an exact hold. At the cap, an observed baseline can stay current; a
+  GitHub asset discovery ranks up to two pages of 100 releases. It stops
+  early at the end of the feed, at an exact hold, or without a hold when the
+  releases listed below the installed one exist and descend in version.
+  Otherwise a recently published backport could precede a higher version.
+  A higher version published before the installed one and already on the
+  second page, with nothing on the first showing that order, is missed. At the cap, an observed baseline can stay current; a
   truncated search with neither a baseline nor an eligible release blocks.
   Calendar dates for yt-dlp and ImageMagick's numeric rebuild suffixes retain
   their publisher spelling. An ImageMagick floor of `7.1.2` includes every

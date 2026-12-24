@@ -128,6 +128,29 @@ for (const [minAgeHours,expected] of [[24,"2.7.0"],[72,"2.6.0"],[120,"2.6.0"],[2
   assert.equal(best.version,expected)
 }
 console.log("PASS: identical release feed, four independent age cutoffs, backport and cross-page ranking")
+async function counted(pages, tool = {}, previous = pins.tools.opencode) {
+  let requests = 0
+  const best = await select(m,{...m.tools.opencode,...tool},previous ?? undefined,now,async url => {
+    requests++
+    return pages[url.includes("&page=2") ? 1 : 0]
+  },[])
+  return [best.version,requests]
+}
+const full = (...first) => [...first,...Array.from({length:100-first.length},(_,i)=>dated("2.4."+(99-i),240))]
+const top = full(dated("2.5.2",144),dated("2.5.1",156))
+assert.deepEqual(await counted([top,[dated("2.3.0",300)]]),["2.5.2",1])
+const newer = Array.from({length:100},(_,i)=>dated("2.6."+(99-i),100))
+assert.deepEqual(await counted([newer,[dated("2.5.1",156),dated("2.5.0",168)]]),["2.6.99",2])
+// Page two outranks page one: the installed release was published after a higher one.
+for (const page of [
+  full(dated("2.5.1",100),dated("2.6.0",144)),
+  full(dated("2.5.1",100),dated("2.4.0",110),dated("2.4.100",120)),
+  [...newer.slice(1),dated("2.5.1",156)],
+]) assert.deepEqual(await counted([page,[dated("2.7.0",192)]]),["2.7.0",2])
+assert.deepEqual(await counted([top,[dated("2.3.0",300)]],{},null),["2.5.2",2])
+assert.deepEqual(await counted([top,[dated("2.6.0",192)]],{hold:"2.6.0"}),["2.6.0",2])
+assert.deepEqual(await counted([top,[]],{hold:"2.5.2"}),["2.5.2",1])
+console.log("PASS: one listing request when page one orders the installed release; backports, first lock and hold read on")
 for (failure of [429, 500, 504, 403, 404]) {
   requests.length = 0
   const result = await check(now)
