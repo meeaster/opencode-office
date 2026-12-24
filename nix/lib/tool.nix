@@ -195,8 +195,21 @@ else (if id == "zstd" then pkgs.stdenv else pkgs.stdenvNoCC).mkDerivation {
       cp -r bin lib skills "$out/"
       test -s "$out/skills/baku/SKILL.md"
     '' else if id == "pre-commit" then ''
+      # The zipapp unpacks itself into ~/.cache and runs a "#!/usr/bin/env python3" shim,
+      # which a sandboxed build can't execute. Unpack it here and run the shim directly.
       mkdir -p "$out/bin"
-      printf '#!%s\nexport PATH=%s/bin:$PATH\nexec python3 %s "$@"\n' ${pkgs.runtimeShell} ${pkgs.python3} "$src" >"$out/bin/pre-commit"
+      ${pkgs.python3}/bin/python3 -I -m zipfile -e "$src" "$out/zipapp"
+      substituteInPlace "$out/zipapp/python" --replace-fail '#!/usr/bin/env python3' '#!${pkgs.python3}/bin/python3'
+      chmod +x "$out/zipapp/python"
+      # Git hooks written by "pre-commit install" must not need /usr/bin/env either. A store
+      # path would break them after garbage collection, so find bash on PATH as env did.
+      wheel=$(echo "$out"/zipapp/wheels/pre_commit-*.whl)
+      ${pkgs.python3}/bin/python3 -I -m zipfile -e "$wheel" wheel
+      rm "$wheel"
+      mv wheel "$wheel"
+      substituteInPlace "$wheel/pre_commit/resources/hook-tmpl" \
+        --replace-fail '#!/usr/bin/env bash' $'#!/bin/sh\n[ -n "$BASH_VERSION" ] || exec bash "$0" "$@"'
+      printf '#!%s\nexport PATH=%s/bin:$PATH\nexec %s/zipapp/python -mpre_commit "$@"\n' ${pkgs.runtimeShell} ${pkgs.python3} "$out" >"$out/bin/pre-commit"
       chmod +x "$out/bin/pre-commit"
     '' else if id == "yamllint" then ''
       mkdir -p "$out/bin"
