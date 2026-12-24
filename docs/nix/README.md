@@ -267,22 +267,24 @@ nix/tests/run.sh --list                    # no Docker or store required
 export NIX_OFFICE_STORE=nix-office-review-$(date +%s)
 export NIX_OFFICE_OUT=$(mktemp -d)
 nix/tests/run.sh --cold eval                # frozen flake check --no-build, no activation
-nix/tests/run.sh --jobs 2 fast
+nix/tests/run.sh --jobs 4 fast
+nix/tests/run.sh --plan nightly             # live publishers, cold screening, whole catalog
 nix/tests/run.sh --plan affected            # working tree vs HEAD
-nix/tests/run.sh --plan affected HEAD~1     # include the last commit
-nix/tests/run.sh affected HEAD~1
+nix/tests/run.sh --plan affected main       # everything on this branch
+nix/tests/run.sh --jobs 4 --keep-going affected main
+nix/tests/runner-test.sh                    # the runner and affected rules; no Docker
 nix/tests/run.sh --plan lifecycle-manager update-manager
 nix/tests/run.sh --plan --tcg update-manager  # force software emulation
 nix/tests/run.sh --plan slow               # inspect before scheduling nix/tests/run.sh slow
 NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh workspace-hooks workspace-seeds
-NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh --jobs 2 'workspace-*'
+NIX_OFFICE_OUT=$(mktemp -d) nix/tests/run.sh --jobs 4 'workspace-*'
 ```
 
 Preflight each command with `--list` (alias `--plan`) before launching any. It validates selectors including `extra:name` against `$NIX_OFFICE_EXTRA/name.sh` and prints tier, step and last recorded duration in `$NIX_OFFICE_OUT/runs.jsonl` (`-` if unknown). Quote a trailing `*` to select a prefix. Unknown and duplicate selections fail.
 
-`affected [BASE]` compares the checkout (including staged changes, deletions and nonignored new files) with a commit. Inspect the paths on stderr and the resolved list before executing. It adds `eval` to focused scenario, manager fixture, workspace and updater selections; [the rules](../../nix/tests/affected.sh) fall back to `eval` plus every scenario for shared, unknown or empty diffs. Check external consumers separately. A typo in BASE fails preflight.
+`affected [BASE]` compares the checkout (including staged changes, deletions and nonignored new files) with a commit. Stderr says why each scenario, or everything, was selected. [The rules](../../nix/tests/affected.sh) map packages, modules, helper commands, bootstrap and fixtures to the scenarios that exercise them, always with `eval`; documentation alone selects only `eval`. Locks, `nix/policy`, `nix/lib`, shared modules, the harness, unmapped paths and an empty diff select everything. Recipes, package locks, staging and screening include the nightly checks. When a full run finds a failure that `affected` missed, add the rule. `runner` fails if a rule names a missing scenario or no rule reaches a scenario. Check external consumers separately. A typo in BASE fails preflight.
 
-Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast](../../nix/tests/fast.txt) covers evaluation, refusals, the bootstrap recorder and seed checks, and local updater logic. It is development feedback, **not release evidence**: no real systemd, engine, reboot, version-to-version upgrade or large catalog. Every other `scenarios/*.sh`, including new ones, defaults to slow. `eval`, `lock` and consumer scripts are separate. `native-examples` exercises the template, first-lock metadata and local package. `native-releases` uses real discovery and profile admission, including cold Socket Firewall for npm, then builds and replays each selected executable offline; inspect its per-tool JSON and any `REAL REFUSAL` lines. `tools-upstream` uses synthetic payloads.
+Choose `fast`, `slow`, `nightly` or `all` (default) alone, or name individual checks. Every scenario is in one of the first three and `all` runs them together. The exception is `bootstrap-stage`, which only makes an input for `nix/bootstrap/test-container` and runs by name. [Nightly](../../nix/tests/nightly.txt) holds slow live-download and catalog checks; no timer runs it unless you add one. [Fast](../../nix/tests/fast.txt) covers evaluation, refusals, the bootstrap recorder and seed checks, catalog evaluation, the runner's own rules, and local updater logic. It is development feedback, **not release evidence**: no real systemd, engine, reboot, version-to-version upgrade or large catalog. Every other `scenarios/*.sh`, including new ones, defaults to slow. `eval`, `lock` and consumer scripts are separate. `consumer-upgrade` moves a small consumer with owner overrides from the [previous release](../../nix/tests/fixtures/previous-release.json) to this checkout and back; advance that pin after each release. `native-examples` exercises the template, first-lock metadata and local package. `native-releases` uses real discovery and profile admission, including cold Socket Firewall for npm, then builds and replays each selected executable offline; inspect its per-tool JSON and any `REAL REFUSAL` lines. `tools-upstream` uses synthetic payloads.
 
 | Change under `nix/` | First check | Escalate to |
 |---|---|---|
@@ -296,27 +298,29 @@ Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast
 | `modules/desktop` API | `windows-desktop-api` | `windows-desktop` for service wiring |
 | `tests/run.sh`, `lib.sh`, boot or shared fixtures | valid and invalid plans, `fast` | review all consumers; exercise affected serial and parallel paths |
 
-Run affected slow checks whenever a change reaches those paths. For shared or uncertain impact require the whole slow tier; the final cold `all` below covers it without a duplicate run. Queue guests, large builds and the legacy suite one at a time across workers. Use a disk-backed `TMPDIR` with room for staging.
+Run affected slow checks whenever a change reaches those paths. For shared or uncertain impact require the slow and nightly tiers; the final cold `all` below covers them without a duplicate run. Queue guests, large builds and the legacy suite one at a time across workers. Use a disk-backed `TMPDIR` with room for staging.
 
 The runner builds the test tools once per invocation, then gives each scenario a fresh container, home, source copy and export directory. Group selectors in one invocation. Keep the same store name after a successful run for warm checks. The first prepare initializes store ownership; subsequent prepares rebuild the locked boot target as its owner without recursively changing ownership. `tools-catalog` roots its latest realization in that volume and exports `catalog-cache.json`: activation closure paths present before the build vs newly realized (built or substituted), and build seconds. Admission, activation, executable probes and Rust compilation still run on a complete hit. The runner checks the volume's Office label and reserves the Docker name `$NIX_OFFICE_STORE-run` for the whole run. Never mount or garbage-collect that store elsewhere during a run.
 
-`--jobs 1` is the default. `--jobs 2` runs adjacent independent scenarios in pairs, each capped at two CPUs and 4 GiB (at most 8 GiB for the pair on a 15 GiB machine). They share Nix builds but have private temporary roots, per-user profiles and automatic GC links. A failure stops new work after the current pair, lists remaining scenarios as `not run` and returns nonzero. Artifacts are beside that run’s logs (`$NIX_OFFICE_OUT` first, then its run ID subdirectory). For a batch of consumer scripts, each `extra:NAME` gets its own log and export subdirectory to avoid collisions.
+`--jobs 1` is the default. With `--jobs 2` to `4`, reviewed scenarios run first in a shared pool and the rest follow one at a time. Pool workers share Nix builds but have private temporary roots, per-user profiles and automatic GC links. Each gets at most 3 GiB and an equal share of the CPUs, up to four. Another worker starts only with 4 GiB of memory available, so a busy machine runs fewer.
+
+A failure stops new work after the running scenarios finish, lists the rest as `not run` and returns nonzero. `--keep-going` runs everything, lists the failures and still returns nonzero; a failed `prepare` stops either way. Artifacts are beside that run’s logs (`$NIX_OFFICE_OUT` first, then its run ID subdirectory). For a batch of consumer scripts, each `extra:NAME` gets its own log and export subdirectory to avoid collisions.
 
 On local Docker (Unix socket), the four QEMU scenarios below automatically request read/write access to the Docker host’s `/dev/kvm`. Use a trusted disposable setup or pass `--tcg` to keep the device out of the containers. The runner checks Docker device mapping and starts a paused QEMU probe as the test user. Logs report `VM accel: kvm` or `VM accel: tcg` with a reason. Non-local endpoints default to emulation. Pass `--kvm` to require KVM and fail if unavailable. Both manager guests use fresh VMs, private writable overlays, loopback only, and the same admission and systemd checks. Logs separate setup, generation builds and guest milestones.
 
 Only for an explicit pair on a local Docker host with spare capacity, use `NIX_OFFICE_PEER_STORE=nix-office-second nix/tests/run.sh --jobs 2 lifecycle-manager update-manager` after preflight. It requires a second idle, labelled, previously prepared store, reserved independently. Both stores are prepared serially; each VM sees only its own store, even during GC. Each container gets at most three CPUs and 6 GiB with no additional swap. The runner requires 14 GiB available RAM, 2 GiB free swap and Docker with at least 16 GiB and six CPUs; without headroom or a usable peer it runs serially. Keep other heavy workloads off this machine. Failed checks still fail the run.
 
-The usual serial barriers in `run.sh` are:
+Only scenarios listed in `independent()` in `run.sh` share the pool. These run alone:
 
 - `lifecycle-manager`, `lifecycle-reboot`, `services-engine-guest`, `update-manager` (QEMU/systemd) and `update-transaction` (store deletion and GC).
-- `agent-runtime`, `foundation-runtime`, `services-compose`, `services-plugins`, `services-tools`, `windows-browser`, `windows-desktop*` and `workspace-parallel` (live readiness or concurrency deadlines).
-- `agent-assets`, `agent-image`, `foundation-diagnostics`, `foundation-distribution`, `lifecycle-jobs`, `agent-claude`, `admission-stage` and `native-*` (real release staging or publisher queries).
-- `admission-cli`, `admission-controls`, `admission-screen`, `tools-compat-project` (live acquisition or screening), `tools-catalog`, `tools-compat-{machine,full}`, `windows-baku` and `integration-all` (large closures, overlapping tool exports or runtime probes). `integration-all` activates an empty profile and an all-module fixture without external authentication.
-- `update-input` and `update-automatic` (loopback forge), `lock`, external consumers and new scenarios until reviewed for independence.
+- `windows-desktop`, `tools-catalog` and `admission-aws` (scan the store or depend on what it already holds).
+- `agent-reload`, `agent-runtime`, `services-plugins`, `services-tools` and `workspace-parallel` (deadlines under 20 seconds against real servers).
+- `admission-screen` and `native-releases` (live publishers), `integration-all`, `tools-compat-full` and `windows-baku` (large closures). `integration-all` activates an empty profile and an all-module fixture without external authentication.
+- `lock`, external consumers and any scenario not on the list, including new ones. Add one only after reading it: no GC, store-wide scan, shared path or tight deadline.
 
 **Reuse evidence.** `runs.jsonl` records the commit, dirty flag, selected names, initial store kind, total milliseconds and each attempted step's status, milliseconds and log path. Builders and reviewers run focused checks. Reuse a clean result when `git diff --stat <evidence-commit>..HEAD -- <paths>` shows no relevant changes, including the scenario, harness, locks, shared modules and fixtures. Check local and consumer inputs too; a dirty flag alone cannot identify them. Cite the run and paths checked.
 
-**Cold evidence.** For acquisition from scratch, select the policy scenario first with `--cold` and a new store. Docker seeds only the pinned image; an existing volume is refused. Warm results cannot establish acquisition behavior. Reserve one full `nix/tests/run.sh --cold all` with a fresh volume for the final integrated revision, including policy, guest and end-to-end checks. An eligible existing run counts.
+**Cold evidence.** For acquisition from scratch, select the policy scenario first with `--cold` and a new store. Docker seeds only the pinned image; an existing volume is refused. Warm results cannot establish acquisition behavior. Reserve one full `nix/tests/run.sh --jobs 4 --keep-going --cold all` with a fresh volume for the final integrated revision, including policy, guest and end-to-end checks. An eligible existing run counts.
 
 For a consumer outside this checkout, put `smoke.sh` beside its `flake.nix`. Supply an **absolute**, curated directory without secrets, dependency trees or personal files. The extra tree is copied in full except `.git`, including ignored files, and mounted read-only at `/extra`; the same private-name refusal as the collection applies. The script runs as the test user with the normal scenario functions. For example, for a consumer with an `office` input and `personal` configuration:
 

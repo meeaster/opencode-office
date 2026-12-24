@@ -5,6 +5,7 @@ image=nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf8
 die() { echo "$*" >&2; exit 2; }
 plan=false
 jobs=1
+keep_going=false
 cold=false
 accel=auto
 while (($#)); do
@@ -14,20 +15,43 @@ while (($#)); do
       [[ $accel == auto ]] || die "Choose only one of --kvm or --tcg"
       accel=${1#--}; shift ;;
     --cold) cold=true; shift ;;
-    --jobs) [[ ${2:-} =~ ^[12]$ ]] || die "Expected --jobs 1 or --jobs 2"; jobs=$2; shift 2 ;;
+    --keep-going) keep_going=true; shift ;;
+    --jobs) [[ ${2:-} =~ ^[1-4]$ ]] || die "Expected --jobs 1 to --jobs 4"; jobs=$2; shift 2 ;;
     *) break ;;
   esac
 done
 if [[ -n ${NIX_OFFICE_EXTRA:-} ]]; then
   [[ $NIX_OFFICE_EXTRA == /* && -d $NIX_OFFICE_EXTRA ]] || die "Expected an absolute NIX_OFFICE_EXTRA directory"
 fi
+tier() {
+  local -n names=$1
+  local name
+  while read -r name; do
+    [[ -z $name || $name == '#'* ]] && continue
+    [[ -f nix/tests/scenarios/$name.sh ]] || die "Unknown $1 scenario: $name"
+    names+=("$name")
+  done <"nix/tests/$1.txt"
+}
 fast=()
-while read -r name; do
-  [[ -z $name || $name == '#'* ]] && continue
-  [[ -f nix/tests/scenarios/$name.sh ]] || die "Unknown fast scenario: $name"
-  fast+=("$name")
-done <nix/tests/fast.txt
+nightly=()
+tier fast
+tier nightly
+# Produces an input for nix/bootstrap/test-container, not a verdict. Name it to run it.
+manual=(bootstrap-stage)
 is_fast() { [[ " ${fast[*]} " == *" $1 "* ]]; }
+is_nightly() { [[ " ${nightly[*]} " == *" $1 "* ]]; }
+is_manual() { [[ " ${manual[*]} " == *" $1 "* ]]; }
+all=()
+slow=()
+for file in nix/tests/scenarios/*.sh; do
+  name=${file##*/}
+  name=${name%.sh}
+  if is_manual "$name"; then continue; fi
+  all+=("$name")
+  if is_nightly "$name"; then
+    if is_fast "$name"; then die "Scenario in two tiers: $name"; fi
+  elif ! is_fast "$name"; then slow+=("$name"); fi
+done
 if [[ ${1:-} == affected ]]; then
   (($# <= 2)) || die "Expected affected [BASE]"
   source nix/tests/affected.sh
@@ -36,14 +60,12 @@ if [[ ${1:-} == affected ]]; then
 fi
 if (($# <= 1)); then
   case ${1-all} in
-    all) set -- nix/tests/scenarios/*.sh ;;
+    all) set -- "${all[@]}" ;;
     fast) set -- "${fast[@]}" ;;
+    nightly) set -- "${nightly[@]}" ;;
     slow)
-      set --
-      for file in nix/tests/scenarios/*.sh; do
-        name=${file##*/}
-        if ! is_fast "${name%.sh}"; then set -- "$@" "$file"; fi
-      done ;;
+      echo "slow leaves out nightly: ${nightly[*]}" >&2
+      set -- "${slow[@]}" ;;
   esac
 fi
 (($#)) || die "Empty tier"
@@ -75,7 +97,7 @@ for file in "$@"; do
 done
 
 manager_pair() {
-  ((jobs == 2)) && [[ ${scenarios[*]} == 'lifecycle-manager update-manager' || ${scenarios[*]} == 'update-manager lifecycle-manager' ]]
+  ((jobs > 1)) && [[ ${scenarios[*]} == 'lifecycle-manager update-manager' || ${scenarios[*]} == 'update-manager lifecycle-manager' ]]
 }
 steps=("${scenarios[@]}")
 if [[ ${steps[0]} != lock ]]; then steps=(prepare "${steps[@]}"); fi
@@ -90,7 +112,11 @@ if $plan; then
     case $name in
       prepare) group=setup ;;
       eval|lock|extra:*) group=standalone ;;
-      *) if is_fast "$name"; then group=fast; else group=slow; fi ;;
+      *)
+        if is_fast "$name"; then group=fast
+        elif is_nightly "$name"; then group=nightly
+        elif is_manual "$name"; then group=manual
+        else group=slow; fi ;;
     esac
     printf '%s\t%s\n' "$group" "$name"
   done | jq -nRr --slurpfile runs "$history" '
@@ -210,14 +236,23 @@ run() {
   return "$status"
 }
 
-# Opt in only reviewed fixtures. Guests, GC, external acquisition, readiness
-# deadlines, heavy tool suites and unknown consumers run alone.
+# Opt in only fixtures read and shown to be safe together on one store. Alone:
+# guests, GC, store-wide scans, results that depend on what the store already
+# holds, live publisher tiers, deadlines under 20s on a real server, the largest
+# closures, and anything unlisted, including new and consumer scenarios.
 independent() {
   case $1 in
-    eval|admission-evaluation|agent-skills|foundation|\
-    services-providers|services-secrets|tools-compat-floors|tools-compat-map|tools-compat-refusal|\
-    tools-hooks|tools-lint|tools-policy|tools-shared|tools-shell|update-discovery|update-lock|\
-    workspace-diagnostics|workspace-git|workspace-hooks|workspace-seeds) return 0 ;;
+    eval|admission-amd|admission-boundaries|admission-cli|admission-controls|admission-evaluation|\
+    admission-owner|admission-publication|admission-selected|admission-stage|admission-tool-age|\
+    agent-assets|agent-claude|agent-image|agent-skills|apply|bootstrap-build|bootstrap-recorder|\
+    bootstrap-seed|cli|consumer-upgrade|desktop-plugins|evals|foundation|foundation-diagnostics|\
+    foundation-distribution|foundation-runtime|helper-ui|lifecycle-held|lifecycle-jobs|\
+    native-examples|native-startup|runner|services-compose|services-providers|services-secrets|\
+    tools-catalog-eval|tools-compat-floors|tools-compat-map|tools-compat-project|tools-compat-refusal|\
+    tools-hooks|tools-lint|tools-policy|tools-selection|tools-shared|tools-shell|tools-upstream|\
+    update-admission|update-channels|update-combined|update-discovery|update-input|update-lock|update-modes|update-workspace|\
+    windows|windows-browser|windows-desktop-api|workspace-diagnostics|workspace-git|workspace-hooks|\
+    workspace-seeds) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -243,11 +278,17 @@ reserve_peer() {
 pids=()
 results=()
 failed=0
-drain() {
-  local pid
-  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
-  pids=()
+# Wait for any one running scenario.
+reap() {
+  local done_pid pid left=()
+  wait -n -p done_pid "${pids[@]}" || failed=1
+  for pid in "${pids[@]}"; do [[ $pid == "$done_pid" ]] || left+=("$pid"); done
+  pids=("${left[@]}")
 }
+drain() { while ((${#pids[@]})); do reap; done; }
+stopping() { ((failed)) && ! $keep_going; }
+# Each worker is capped at 3 GiB. Start another only with that much to spare.
+room() { awk '/^MemAvailable:/ {exit !($2 >= 4194304)}' "${NIX_OFFICE_MEMINFO:-/proc/meminfo}"; }
 pair=false
 if manager_pair; then
   if reserve_peer; then
@@ -256,6 +297,19 @@ if manager_pair; then
   else
     echo "Managers serial: need two free warm stores, 14 GiB available, 2 GiB free swap and Docker >=16 GiB/6 CPUs"
   fi
+fi
+if ((jobs > 1)) && ! $pair; then
+  # Run the shared pool first, then everything that needs the store to itself.
+  shared=()
+  alone=()
+  for scenario in "${steps[@]}"; do
+    if independent "$scenario"; then shared+=("$scenario"); else alone+=("$scenario"); fi
+  done
+  if [[ ${steps[0]} == prepare ]]; then alone=("${alone[@]:1}"); shared=(prepare "${shared[@]}"); fi
+  steps=("${shared[@]}" "${alone[@]}")
+  cpus=$(($(docker info --format '{{.NCPU}}') / jobs))
+  ((cpus <= 4)) || cpus=4
+  ((cpus >= 1)) || cpus=1
 fi
 for scenario in "${steps[@]}"; do
   options=()
@@ -271,30 +325,36 @@ for scenario in "${steps[@]}"; do
     if [[ $scenario == "${scenarios[1]}" ]]; then volume=$peer; fi
   elif ((jobs > 1)) && independent "$scenario"; then
     # PID-based temp roots and absolute profile/GC links are container-local.
-    options=(--cpus=2 --memory=4g)
+    while ((${#pids[@]})) && ! stopping && { ((${#pids[@]} >= jobs)) || ! room; }; do reap; done
+    options=(--cpus="$cpus" --memory=3g)
     for path in temproots profiles/per-user gcroots/auto gcroots/per-user; do
       options+=(--tmpfs "/nix/var/nix/$path:uid=1000,gid=1000")
     done
   else
     drain
   fi
-  (( ! failed )) || break
-  results+=("$stage/results/$scenario")
+  if stopping; then break; fi
   case $scenario in
     prepare|prepare-peer|lock) ;;
     *) if [[ $volume == "$store" ]]; then boot=$(<"$stage/prepare.boot"); else boot=$(<"$stage/prepare-peer.boot"); fi ;;
   esac
   store=$volume run "$scenario" "${options[@]}" &
   pids+=("$!")
-  if ((${#options[@]} == 0 || ${#pids[@]} == jobs)); then drain; fi
+  if ((${#options[@]} == 0)); then drain; fi
+  # Nothing can run without the prepared tools, whatever the failure policy.
+  if ((failed)) && [[ $scenario == prepare* ]]; then break; fi
 done
 drain
+for scenario in "${steps[@]}"; do
+  if [[ -s $stage/results/$scenario ]]; then results+=("$stage/results/$scenario"); fi
+done
 jq -cs --arg id "$id" --arg commit "$commit" --argjson dirty "$dirty" --arg kind "$kind" \
-  --arg store "$store" --argjson jobs "$jobs" --argjson ms "$(($(date +%s%3N) - started))" \
+  --arg store "$store" --argjson jobs "$jobs" --argjson keepGoing "$keep_going" --argjson ms "$(($(date +%s%3N) - started))" \
   --argjson scenarios "$(jq -cn --args '$ARGS.positional' "${scenarios[@]}")" \
-  '{id:$id,commit:$commit,dirty:$dirty,store:$store,kind:$kind,jobs:$jobs,scenarios:$scenarios,ms:$ms,results:.}' \
+  '{id:$id,commit:$commit,dirty:$dirty,store:$store,kind:$kind,jobs:$jobs,keepGoing:$keepGoing,scenarios:$scenarios,ms:$ms,results:.}' \
   "${results[@]}" | tee -a "$out/runs.jsonl" | jq -r '
     (.results[] | "\(if .status == 0 then "PASS" else "FAIL (\(.status))" end) \(.name) \(.ms/1000)s \(.log)"),
     ((.scenarios - [.results[].name])[] | "not run: \(.)"),
+    ([.results[] | select(.status != 0) | .name] | select(length > 0) | "Failed: \(join(" "))"),
     "Total: \(.ms/1000)s"'
 exit "$failed"

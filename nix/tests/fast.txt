@@ -6,6 +6,8 @@ bootstrap-recorder
 bootstrap-seed
 helper-ui
 native-startup
+runner
+tools-catalog-eval
 tools-compat-map
 tools-compat-refusal
 tools-selection
@@ -15,12 +17,12 @@ update-discovery
 update-modes
 workspace-diagnostics
 
-# Everything else under scenarios/*.sh is slow by default:
+# Everything else under scenarios/*.sh is slow by default, except nightly.txt and
+# bootstrap-stage (manual, for nix/bootstrap/test-container):
 # admission-boundaries    broad acquisition closure
 # admission-cli           large CLI downloads
 # admission-outage        warm profile evidence and cold refusal
 # admission-controls      live forge metadata
-# admission-screen        cold archive screening
 # admission-selected     profile closure and undeclared edge refusals
 # admission-stage        real GitHub release staging
 # agent-assets            third-party asset delivery
@@ -29,7 +31,7 @@ workspace-diagnostics
 # agent-runtime           live agent readiness
 # agent-skills            skill delivery closure
 # bootstrap-build         realizes the full seed generation
-# bootstrap-stage         exports a disposable harness closure for the Debian daemon fixture
+# consumer-upgrade        previous release to this checkout with owner overrides
 # evals                   OpenCode delivery and seed reactivation
 # foundation              builds and activates multiple profiles
 # foundation-diagnostics  activates standalone contributions
@@ -45,11 +47,9 @@ workspace-diagnostics
 # services-providers      provider delivery and withdrawal
 # services-secrets        activation and SOPS round trip
 # services-tools          live bridge startup
-# tools-catalog           large catalog closure
 # tools-compat-floors     builds accepted generation
 # tools-compat-full       full compatibility probes
-# tools-compat-machine    machine tool closure
-# tools-compat-project    project shell acquisition
+# tools-compat-project    exact project Bun and pnpm
 # tools-hooks             scanner activation and withdrawal
 # tools-lint              real lint toolchain
 # tools-policy            activates catalog packages
@@ -57,7 +57,6 @@ workspace-diagnostics
 # tools-shell             shell generation and startup
 # tools-upstream         synthetic staged assets and ELF adapters
 # native-examples        template and personal profile evaluation
-# native-releases        real publisher discovery, admission, offline builds and replay
 # update-admission        staged admission checks
 # update-aws              signed CLI ZIP and offline version/help
 # update-automatic        nixos-unstable input on the timer, cache miss and review boundary

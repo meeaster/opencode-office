@@ -1,3 +1,5 @@
+store_paths() { find /nix/store -mindepth 1 -maxdepth 1 | LC_ALL=C sort; }
+store_paths >"$HOME/store-before"
 owner
 with_opencode
 sed -i '$d' office.nix
@@ -27,6 +29,7 @@ commit desktop
 umask 077
 cat /proc/sys/kernel/random/uuid >"$HOME/password"
 activate
+first=$(build)
 workspace=$(office-desktop workspace)
 grep '("fixture", page0::page())' "$workspace/app/src/pages.rs"
 grep 'office-packages' "$workspace/app/Cargo.toml"
@@ -117,6 +120,8 @@ pass "real OpenCode discovered Desktop, Baku and style-pack"
 sed -i s/v1/v2/ api.mjs
 commit changed
 activate
+second=$(build)
+test "$first" != "$second"
 if office-desktop check; then fail "accepted stale server"; fi
 api v1
 kill -- -"$desktop"
@@ -129,7 +134,17 @@ office-desktop check
 api v2
 jq -er .token "$connection" | cmp - "$HOME/canary"
 ps axww -o args >"$HOME/args"
-if LC_ALL=C grep -raFl -f "$HOME/canary" /nix/store "$HOME"/*.log "$HOME/args" "$MANIFEST"; then
+# Everything the token could have reached: both generations with their closures
+# and build inputs, and any path added since the start, referenced or not.
+for gen in "$first" "$second"; do
+  nix-store -qR "$gen"
+  nix-store -qR "$(nix-store -qd "$gen")"
+done >"$HOME/closure"
+store_paths | LC_ALL=C comm -13 "$HOME/store-before" - >"$HOME/added"
+mapfile -t paths < <(sort -u "$HOME/closure" "$HOME/added")
+echo "scanning ${#paths[@]} store paths, $(wc -l <"$HOME/added") added by this scenario"
+test "${#paths[@]}" -gt 1
+if LC_ALL=C grep -raFl -f "$HOME/canary" -- "${paths[@]}" "$HOME"/*.log "$HOME/args" "$MANIFEST"; then
   fail "connection token leaked"
 else
   test "$?" = 1

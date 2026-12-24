@@ -1,1 +1,1 @@
-source "$TESTS/scenarios/tools-compat-machine.sh"
+source "$TESTS/scenarios/tools-compat-machine.bash"

@@ -256,20 +256,19 @@ difference at the reviewed lock, use a dedicated test store and output
 directory as in [the integration harness](README.md#integration-harness):
 
 ```sh
-nix/tests/run.sh tools-compat-map tools-compat-floors tools-compat-refusal tools-compat-machine
+nix/tests/run.sh tools-compat-map tools-compat-floors tools-compat-refusal tools-compat-full
 jq -r '.tools | to_entries[] | .key as $tool | .value as $row |
   $row.variants[] | [$tool,.baseline,.shipped,.source,
   (.executables|join(",")),.difference,(.consumers|join(",")),$row.verdict] |
-  @tsv' "$NIX_OFFICE_OUT/compat-34.json"
+  @tsv' "$NIX_OFFICE_OUT/compat-35.json"
 ```
 
 `tool-map.json` comes from evaluation alone: `unrun` for each row, plus a
-separate `floors` object for the 22 package-tool minima. `compat-34.json`
-omits `opencode-drive` (not Rust), so its 34 rows are a different set. It
+separate `floors` object for the 22 package-tool minima. `compat-35.json`
 joins the offline results with that evaluation, checking the activated
 versions, provenance source, executable names and absence of exact holds.
-The compatibility fixtures use simulated observations for unsupported direct releases. `tools-compat-full` additionally requires admitted npm and Cargo inputs
-and produces `compat-35.json`. A `fixture-pass` covers the behavior in
+The compatibility fixtures use simulated observations for unsupported direct
+releases and need admitted npm and Cargo inputs. A `fixture-pass` covers the behavior in
 [the machine cases](../../nix/modules/tools/machine.bash) and
 [npm](../../nix/modules/tools/npm.bash), not all commands or
 consumer projects. Internet sockets are denied during the cases. Acquisition
@@ -371,12 +370,9 @@ and node_modules. Add `--effect` for Effect projects.
 
 ## Not verified here
 
-- `nix/tests/run.sh tools-compat-project` checks exact project Bun and pnpm.
-  The remaining repository install and test require
-  a screened offline pnpm store for the frozen repository install before
-  `bash bin/test ./src/features/machine/test/host-env.test.ts`. A clean
-  container must produce `ERR_PNPM_NO_OFFLINE_META`. A fixture provisioned with a separately admitted `$HOME/admitted-pnpm/{cache,data}` must instead complete both install and unit test. Do not
-  remove `--offline` to make it work.
+- The frozen repository install and its unit tests inside the development shell.
+  They need a screened offline pnpm store. `nix/tests/run.sh tools-compat-project`
+  checks only the exact Bun and pnpm versions.
 - Cluster creation, interactive cluster access, real GitHub and X accounts,
   media downloads, live infrastructure and cloud deployment. The fixture
   commands above deliberately operate on local inputs only.

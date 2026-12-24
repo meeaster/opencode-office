@@ -1,0 +1,5 @@
+# Slow live downloads and whole-catalog builds. Part of `all`, left out of `slow`.
+# `affected` selects them when recipes, package locks, staging or screening change.
+admission-screen
+native-releases
+tools-catalog

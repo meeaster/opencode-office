@@ -1,15 +1,8 @@
 source /src/nix/modules/tools/admit.bash
 owner
 sed -i '1s/{ lib, ... }/{ lib, inputs, ... }/' office.nix
-case "$1" in
-  tools-compat-machine)
-    sed -i '2i\  office.catalog = builtins.filter (name: !(builtins.elem name [ "opencode-drive" ])) (builtins.attrNames (import (inputs.office + "/nix/modules/tools/baselines.nix")));' office.nix
-    expected=34 ;;
-  tools-compat-full)
-    sed -i '2i\  office.catalog = builtins.attrNames (import (inputs.office + "/nix/modules/tools/baselines.nix"));' office.nix
-    expected=35 ;;
-  *) fail "unknown compatibility suite" ;;
-esac
+sed -i '2i\  office.catalog = builtins.attrNames (import (inputs.office + "/nix/modules/tools/baselines.nix"));' office.nix
+expected=35
 activate
 no_removed_tools
 cd "$HOME"
