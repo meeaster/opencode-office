@@ -155,34 +155,40 @@ export interface Request {
   warmOnly?: boolean
 }
 
-export function matchLeaves(leaves: Array<Leaf>, declared: Map<string, Request>, library: string, nixpkgs: string,
+// A list, not a URL map: two packages may fetch one download through different derivations.
+export function matchLeaves(leaves: Array<Leaf>, declared: Array<Request>, library: string, nixpkgs: string,
   system: string, options: Array<string>) {
-  const matched = new Map<string, Leaf>()
-  if (!declared.size && !leaves.length) { return matched }
-  const json = JSON.stringify(JSON.stringify([...declared.values()])).replaceAll("${", "\\${")
+  const matched = new Map<Request, Leaf>()
+  if (!declared.length && !leaves.length) { return matched }
+  const json = JSON.stringify(JSON.stringify(declared)).replaceAll("${", "\\${")
   const expression = `let
     pkgs = import ${nixpkgs} { system = "${system}"; config = {}; overlays = []; };
     leaf = r: let
       f = if r ? recipe then (import ${library}/tool.nix { inherit pkgs; inherit (r) recipe pin; sourceOnly = true; }).src
           else pkgs.fetchurl ({ inherit (r) url; } // pkgs.lib.optionalAttrs (r ? name) { inherit (r) name; } // (if pkgs.lib.hasPrefix "sha" r.hash
             then { inherit (r) hash; } else { sha256 = r.hash; }));
-    in { inherit (r) url; inherit (f) drvPath; output = f.outPath; };
+    in { inherit (f) drvPath; output = f.outPath; };
   in map leaf (builtins.fromJSON ${json})`
   // Combined profiles with a complete npm graph can exceed Linux's single argument limit.
-  const expected = new Map(list(JSON.parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--file", "-"], expression)))
-    .map(value => { const item = object(value); return [string(item.drvPath), item] }))
+  const expected = new Map<string, { output: unknown; requests: Array<Request> }>()
+  list(JSON.parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--file", "-"], expression)))
+    .forEach((value, i) => {
+      const item = object(value)
+      const drv = string(item.drvPath)
+      const entry = expected.get(drv) ?? { output: item.output, requests: [] }
+      entry.requests.push(declared[i])
+      expected.set(drv, entry)
+    })
   for (const leaf of leaves) {
     const entry = expected.get(leaf.drv)
-    const url = entry && string(entry.url)
-    const pin = url && declared.get(url)
-    if (!entry || !url || !pin || entry.output !== leaf.path || sri(pin.hash) !== leaf.hash ||
-        (pin.recipe ? leaf.url !== undefined : leaf.url !== url)) {
+    if (!entry || entry.output !== leaf.path || entry.requests.some(pin => sri(pin.hash) !== leaf.hash ||
+        (pin.recipe ? leaf.url !== undefined : leaf.url !== pin.url))) {
       throw new Error(`undeclared or changed fixed output: ${leaf.drv} ${leaf.url ?? ""}`)
     }
-    matched.set(url, leaf)
+    for (const request of entry.requests) { matched.set(request, leaf) }
   }
-  for (const [url, request] of declared) {
-    if (request.recipe && !matched.has(url)) { throw new Error(`selected recipe has no matching fixed output: ${url}`) }
+  for (const request of declared) {
+    if (request.recipe && !matched.has(request)) { throw new Error(`selected recipe has no matching fixed output: ${request.url}`) }
   }
   return matched
 }

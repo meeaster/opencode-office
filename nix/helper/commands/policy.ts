@@ -421,7 +421,7 @@ export default async function policy(m: Admission, args: Array<string>) {
         const policy = object(selected.policy)
         const minimum = Math.max(hours, floor(policy.minimumReleaseAgeHours))
         if (selected.compose) { await inspectImages(root, "", minimum) }
-        const declared = new Map<string, Request>()
+        const declared: Array<Request> = []
         const upstream = new Map<string, Array<{ request: Request; hours: Age }>>()
         ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
         function declare(p: Pin, staged = false) {
@@ -429,7 +429,7 @@ export default async function policy(m: Admission, args: Array<string>) {
             if (p.source === "upstream-release" && !m.releases[p.url]) { throw new Error(`unreviewed release: ${p.url}`) }
             const crate = ledger[p.url]
             const name = crate?.source === "cargo" ? `${crate.name}-${crate.version}.tar.gz` : m.releases[p.url]?.fetchName
-            declared.set(p.url, { url: p.url, hash: string(hash(p)), name })
+            declared.push({ url: p.url, hash: string(hash(p)), name })
           }
           if (p.artifacts?.length && p.source !== "npm" && p.source !== "cargo") { throw new Error("unexpected package artifacts") }
           for (const url of p.artifacts ?? []) {
@@ -439,9 +439,9 @@ export default async function policy(m: Admission, args: Array<string>) {
               // nixpkgs importCargoLock uses the CDN's /download spelling.
               const { name, version } = receipt
               const download = `https://static.crates.io/crates/${name}/${version}/download`
-              declared.set(download, { url: download, hash, name: `crate-${name}-${version}.tar.gz` })
+              declared.push({ url: download, hash, name: `crate-${name}-${version}.tar.gz` })
             } else {
-              declared.set(url, { url, hash })
+              declared.push({ url, hash })
             }
           }
           for (const child of p.dependencies ?? []) { declare(child) }
@@ -474,7 +474,7 @@ export default async function policy(m: Admission, args: Array<string>) {
                 isDeepStrictEqual(trusted.provenance, provenance)
               const requests = [{ request, hours: primary as Age }]
               for (const dependency of request.dependencies ?? []) { requests.unshift({ request: dependency, hours: required }) }
-              for (const item of requests) { declared.set(item.request.url, item.request) }
+              for (const item of requests) { declared.push(item.request) }
               upstream.set(id, requests)
               if (id === "wrangler") {
                 age(string(provenance.releaseDate), primary, now)
@@ -531,7 +531,7 @@ export default async function policy(m: Admission, args: Array<string>) {
           const start = reasons.length
           await check(id, async () => {
             for (const { request, hours } of requests) {
-              const leaf = matches.get(request.url)
+              const leaf = matches.get(request)
               if (!leaf) { throw new Error("missing selected fixed output") }
               const evidence = await stage(m, request, hours, leaf.path, settings, verify, offline)
               row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
