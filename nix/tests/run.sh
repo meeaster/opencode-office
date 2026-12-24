@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-image=nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
+# shellcheck source=stores.sh
+source nix/tests/stores.sh
 die() { echo "$*" >&2; exit 2; }
 plan=false
 jobs=1
 keep_going=false
 cold=false
+keep_store=false
 accel=auto
 while (($#)); do
   case $1 in
@@ -15,6 +17,7 @@ while (($#)); do
       [[ $accel == auto ]] || die "Choose only one of --kvm or --tcg"
       accel=${1#--}; shift ;;
     --cold) cold=true; shift ;;
+    --keep-store) keep_store=true; shift ;;
     --keep-going) keep_going=true; shift ;;
     --jobs) [[ ${2:-} =~ ^[1-4]$ ]] || die "Expected --jobs 1 to --jobs 4"; jobs=$2; shift 2 ;;
     *) break ;;
@@ -128,6 +131,14 @@ fi
 store=${NIX_OFFICE_STORE:?set NIX_OFFICE_STORE to a dedicated nix-office-... volume}
 [[ $store =~ ^nix-office-[a-z0-9-]+$ ]] || exit 2
 command -v jq >/dev/null || { echo "Install jq to record test results" >&2; exit 2; }
+# Under WSL, Docker's disk file grows on the Windows drive.
+disk=/
+if [[ -d /mnt/c ]]; then disk=/mnt/c; fi
+min_free=${NIX_OFFICE_MIN_FREE_GB:-60}
+[[ $min_free =~ ^[0-9]{1,6}$ ]] || die "Expected NIX_OFFICE_MIN_FREE_GB to be a whole number"
+free=$(df -Pk "$disk" | tail -1 | tr -s ' ' | cut -d' ' -f4)
+((free >= 10#$min_free * 1048576)) ||
+  die "Only $((free / 1048576)) GB free on $disk, need $min_free GB. List old test stores with $PWD/nix/tests/clean-stores.sh (add --delete to remove them), or set NIX_OFFICE_MIN_FREE_GB."
 started=$(date +%s%3N)
 commit=$(git rev-parse HEAD)
 changes=$(git status --porcelain)
@@ -163,7 +174,27 @@ fi
 # Reserve the old single-container name across the whole run, including GC.
 guard=$(docker create --name "$store-run" --label office.run="$id" "$image" true)
 guards=("$guard")
-trap 'docker rm -v "${guards[@]}" >/dev/null; rm -rf "$stage"' EXIT
+created=false
+passed=false
+used=()
+# shellcheck disable=SC2329 # the EXIT trap runs it
+finish() {
+  local name
+  # Remove before releasing the guard, so no other run can pick the store up.
+  if $cold && $created; then
+    if $passed && ! $keep_store && docker volume rm "$store" >/dev/null; then
+      rm -f "$store_records/$store"
+      used=()
+      echo "Removed cold store $store"
+    else
+      echo "Kept cold store $store. Remove it with: docker volume rm $store"
+    fi
+  fi
+  for name in "${used[@]}"; do record_use "$name" || echo "Could not record use of $name" >&2; done
+  docker rm -v "${guards[@]}" >/dev/null
+  rm -rf "$stage"
+}
+trap finish EXIT
 kind=cold
 if docker volume inspect "$store" >/dev/null 2>&1; then
   $cold && die "Cold run needs a new NIX_OFFICE_STORE volume: $store already exists"
@@ -171,10 +202,13 @@ if docker volume inspect "$store" >/dev/null 2>&1; then
 else
   docker volume create --label office.store="$store" --label office.run="$id" "$store" >/dev/null
   [[ $(docker volume inspect -f '{{index .Labels "office.run"}}' "$store") == "$id" ]] || die "Store was not created by this run"
+  created=true
 fi
 [[ $(docker volume inspect -f '{{index .Labels "office.store"}}' "$store") == "$store" ]] || die "Wrong store label: $store"
 users=$(docker ps -q --filter "volume=$store")
 [[ -z $users ]] || die "Store already in use: $store"
+used=("$store")
+record_use "$store"
 echo "run $id store $store ($kind) logs $out"
 logs=$out
 if [[ -e $out/runs.jsonl ]]; then logs=$out/$id; mkdir "$logs"; fi
@@ -272,11 +306,14 @@ reserve_peer() {
   local token users
   [[ $kind == warm && $peer =~ ^nix-office-[a-z0-9-]+$ && $peer != "$store" ]] || return 1
   headroom || return 1
-  [[ $(docker volume inspect -f '{{index .Labels "office.store"}}' "$peer") == "$peer" ]] || return 1
   token=$(docker create --name "$peer-run" --label office.run="$id" "$image" true) || return 1
   guards+=("$token")
+  # Check after reserving: clean-stores.sh may have just removed it.
+  [[ $(docker volume inspect -f '{{index .Labels "office.store"}}' "$peer") == "$peer" ]] || return 1
   users=$(docker ps -q --filter "volume=$peer") || return 1
-  [[ -z $users ]]
+  [[ -z $users ]] || return 1
+  used+=("$peer")
+  record_use "$peer"
 }
 
 pids=()
@@ -362,4 +399,6 @@ jq -cs --arg id "$id" --arg commit "$commit" --argjson dirty "$dirty" --arg kind
     ([.results[] | select(.status != 0) | .name] | select(length > 0) | "Failed: \(join(" "))"),
     "Total: \(.ms/1000)s"'
 cat "$stage"/github-limit.* 2>/dev/null | head -n 1 || :
+# Set only here: an interrupted run must never count as passed.
+((failed)) || passed=true
 exit "$failed"

@@ -273,6 +273,7 @@ nix/tests/run.sh --plan affected            # working tree vs HEAD
 nix/tests/run.sh --plan affected main       # everything on this branch
 nix/tests/run.sh --jobs 4 --keep-going affected main
 nix/tests/runner-test.sh                    # the runner and affected rules; no Docker
+nix/tests/clean-stores.sh                   # list leftover stores; --delete removes them
 nix/tests/run.sh --plan lifecycle-manager update-manager
 nix/tests/run.sh --plan --tcg update-manager  # force software emulation
 nix/tests/run.sh --plan slow               # inspect before scheduling nix/tests/run.sh slow
@@ -300,7 +301,7 @@ Choose `fast`, `slow`, `nightly` or `all` (default) alone, or name individual ch
 
 Choose how much to run from the [test guide](../../nix/tests/AGENTS.md#which-command). The final cold `all` below covers the slow and nightly tiers without a duplicate run. Queue guests, large builds and the legacy suite one at a time across workers. Use a disk-backed `TMPDIR` with room for staging.
 
-The runner builds the test tools once per invocation, then gives each scenario a fresh container, home, source copy and export directory. Group selectors in one invocation. Keep the same store name after a successful run for warm checks. The first prepare initializes store ownership; subsequent prepares rebuild the locked boot target as its owner without recursively changing ownership. `tools-catalog` roots its latest realization in that volume and exports `catalog-cache.json`: activation closure paths present before the build vs newly realized (built or substituted), and build seconds. Admission, activation, executable probes and Rust compilation still run on a complete hit. The runner checks the volume's Office label and reserves the Docker name `$NIX_OFFICE_STORE-run` for the whole run. Never mount or garbage-collect that store elsewhere during a run.
+The runner builds the test tools once per invocation, then gives each scenario a fresh container, home, source copy and export directory. Group selectors in one invocation. Keep the same store name after a successful run for warm checks (a passing `--cold` run needs `--keep-store` for that). The first prepare initializes store ownership; subsequent prepares rebuild the locked boot target as its owner without recursively changing ownership. `tools-catalog` roots its latest realization in that volume and exports `catalog-cache.json`: activation closure paths present before the build vs newly realized (built or substituted), and build seconds. Admission, activation, executable probes and Rust compilation still run on a complete hit. The runner checks the volume's Office label and reserves the Docker name `$NIX_OFFICE_STORE-run` for the whole run. Never mount or garbage-collect that store elsewhere during a run.
 
 `--jobs 1` is the default. With `--jobs 2` to `4`, reviewed scenarios run first in a shared pool and the rest follow one at a time. Pool workers share Nix builds but have private temporary roots, per-user profiles and automatic GC links. Each gets at most 3 GiB and an equal share of the CPUs, up to four. Another worker starts only with 4 GiB of memory available, so a busy machine runs fewer.
 
@@ -317,6 +318,10 @@ Only scenarios listed in `independent()` in `run.sh` share the pool. These run a
 - `agent-reload`, `agent-runtime`, `services-plugins`, `services-tools` and `workspace-parallel` (deadlines under 20 seconds against real servers).
 - `admission-screen` and `native-releases` (live publishers), `integration-all`, `tools-compat-full` and `windows-baku` (large closures). `integration-all` activates an empty profile and an all-module fixture without external authentication.
 - `lock`, external consumers and any scenario not on the list, including new ones. Add one only after reading it: no GC, store-wide scan, shared path or tight deadline.
+
+**Disk space.** Stores are large. A passing `--cold` run removes the store it created; `--keep-store` keeps it, and a failed run keeps it and prints the command to remove it. Stores that existed before the run are never removed. Before using a store, the runner requires 60 GB free on `/mnt/c` if it exists (under WSL, Docker's disk file grows there), otherwise on `/`; `NIX_OFFICE_MIN_FREE_GB` changes the limit.
+
+`nix/tests/clean-stores.sh` lists leftover stores and `--delete` removes them. It only takes volumes carrying the runner's labels, used by no container, reserved by no run and unused for 3 days (`--days N`). The runner records last use in `~/.local/state/office/test-stores`; without a record the creation date counts, so a checkout whose runner predates the record looks idle from the day it created its store.
 
 ### Saved GitHub responses
 
