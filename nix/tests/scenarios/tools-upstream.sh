@@ -33,7 +33,7 @@ stage() {
       version=$elfVersion
       continue
     fi
-    printf '#!%s\necho "%s v3.2.1 $*"\n' "$(command -v bash)" "$id" >"$file"
+    printf '#!/bin/sh\necho "%s v3.2.1 $*"\n' "$id" >"$file"
   done
   if [[ $1 != source ]]; then tar czf source "$@"; fi
   hash=$(nix hash file --type "$algo" source)
@@ -101,7 +101,7 @@ pass "synthetic staged assets: seven installs, executable names, smoke and offli
 # Existing recipes require a complete stable token on stdout.
 cp tools.lock.json "$HOME/good"
 for diagnostic in 'echo "terragrunt v3.2.1-rc.1"' 'echo wrong; echo "terragrunt v3.2.1" >&2'; do
-  printf '#!%s\necho smoke-probe\n%s\n' "$(command -v bash)" "$diagnostic" >"$HOME/source"
+  printf '#!/bin/sh\necho smoke-probe\n%s\n' "$diagnostic" >"$HOME/source"
   nix-store --add-fixed sha256 "$HOME/source"
   jq --arg hash "$(nix hash file "$HOME/source")" '.tools.terragrunt.systems."x86_64-linux".hash=$hash' "$HOME/good" >tools.lock.json
   if nix build --offline --impure --no-link -L --expr "$packages" >error 2>&1; then fail "accepted $diagnostic"; fi

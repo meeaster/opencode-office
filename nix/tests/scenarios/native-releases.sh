@@ -21,7 +21,7 @@ in {
   codex = tool "codex" { codex.enable = true; };
   claude = tool "claude" { claude = { enable = true; provision = true; acceptLicense = true; }; };
 } // builtins.listToAttrs (map (id: { name = id; value = tool id { catalog = [ id ]; }; })
-  [ "uv" "pnpm" "ghui" "terragrunt" ])
+  [ "uv" "pnpm" "ghui" "terragrunt" "pre-commit" ])
 NIX
 git init -q
 commit reviewed
@@ -37,7 +37,7 @@ build_tool() {
     "path:$snapshot#homeConfigurations.$id.config.office.tools.$id.exposed"
 }
 successes=0
-for id in opencode codex claude uv pnpm ghui terragrunt; do
+for id in opencode codex claude uv pnpm ghui terragrunt pre-commit; do
   echo "REAL: $id"
   rm -f tools.lock.json
   nix eval --offline --no-update-lock-file --json ".#officeSelections.$id" >"$HOME/selection"
@@ -67,9 +67,26 @@ for id in opencode codex claude uv pnpm ghui terragrunt; do
     pnpm) "$exe" config get registry | grep 'https://' ;;
     codex) "$exe" completion bash >"$HOME/completion"; grep -q codex "$HOME/completion" ;;
     terragrunt) echo "inputs = { answer = 42 }" >terragrunt.hcl; "$exe" hcl validate ;;
+    pre-commit)
+      # Neither the installed Git hook nor a hook it runs may depend on env finding a python3.
+      git init -q "$HOME/hooked"
+      cat >"$HOME/hooked/.pre-commit-config.yaml" <<'YAML'
+repos:
+  - repo: local
+    hooks:
+      - {id: nested, name: nested, entry: pre-commit --version, language: unsupported, always_run: true, pass_filenames: false, verbose: true}
+YAML
+      mkdir "$HOME/decoy"
+      printf '#!/bin/sh\nexit 97\n' >"$HOME/decoy/python3"
+      chmod +x "$HOME/decoy/python3"
+      (cd "$HOME/hooked"; "$exe" install; git add .; PATH="$HOME/decoy:$package/bin:$PATH" git commit -qm probe) >"$HOME/hook" 2>&1 || { cat "$HOME/hook"; fail "installed hook"; }
+      cat "$HOME/hook"
+      test "$(head -n 1 "$HOME/hooked/.git/hooks/pre-commit")" = '#!/bin/sh'
+      grep -E 'nested\.+Passed' "$HOME/hook"
+      grep -F "pre-commit $version" "$HOME/hook" ;;
     *) OPENCODE_DISABLE_MODELS_FETCH=1 "$exe" --help >"$HOME/help"; test -s "$HOME/help" ;;
   esac
   pass "REAL: $id $version admitted, selected executable and offline replay $package"
   ((++successes))
 done
-[[ $successes == 7 ]] || fail "only $successes of 7 real releases passed"
+[[ $successes == 8 ]] || fail "only $successes of 8 real releases passed"

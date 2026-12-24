@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export NIX_CONFIG=$'experimental-features = nix-command flakes\nbuild-users-group =\nsandbox = false\nwarn-dirty = false\nflake-registry =\nnix-path =\nuse-registries = false'
+export NIX_CONFIG=$'experimental-features = nix-command flakes\nbuild-users-group =\nsandbox-fallback = false\nwarn-dirty = false\nflake-registry =\nnix-path =\nuse-registries = false\nsandbox = '"${NIX_OFFICE_SANDBOX:-false}"
 export NIX_CACHE_HOME=/nix/office-cache
 # Once initialized, build as the store owner. Walking the whole (possibly
 # multi-GB) store to change ownership dominates small warm runs.
