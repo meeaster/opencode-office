@@ -461,9 +461,12 @@ export default async function policy(m: Admission, args: Array<string>) {
             const sameTool = t.source === "upstream" ? trusted?.recipe === t.recipe :
               !trusted?.recipe && trusted?.provenance?.url === provenance.url
             // Switching sources loses permission to shorten the wait, but
-            // preserves a stricter owner floor on the same named tool.
+            // preserves a stricter owner floor on the same named tool. An applied
+            // zero is the owner trusting this tool outright, so it also covers a
+            // move to or from the publisher channel; the candidate still needs zero.
             const applied = floor(trusted?.minAgeHours ?? hours)
-            const primary = { toolHours: Math.max(consumer, applied, sameTool ? 0 : hours, floor(t.minAgeHours ?? policy.minimumReleaseAgeHours)) }
+            const trustedSwitch = trusted?.minAgeHours === 0 && (trusted.source === "upstream") !== (t.source === "upstream")
+            const primary = { toolHours: Math.max(consumer, applied, sameTool || trustedSwitch ? 0 : hours, floor(t.minAgeHours ?? policy.minimumReleaseAgeHours)) }
             if (string(t.version) !== provenance.version || (t.hold !== undefined && t.hold !== null && t.hold !== t.version)) { throw new Error("version or hold mismatch") }
             let request: Request | undefined
             if (t.source === "upstream") {

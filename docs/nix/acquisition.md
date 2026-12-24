@@ -218,6 +218,11 @@ companion archives, Git inputs, images and directory-wide audits keep their floo
 The OpenCode Desktop installer on Windows is the same release, so it follows
 `office.tools.opencode.minAgeHours` too.
 
+Moving a tool between its packaged release or nixpkgs and its publisher channel
+restarts the global minimum. The one exception is a trusted zero: with
+`minAgeHours = 0` applied and also set in the selection, that move needs no wait.
+A new URL for a packaged release still waits.
+
 `office.policy.ages` raises the floor for named tool consumers. Profile admission takes the maximum of the trusted and candidate floors for the selected consumers. The directory audit applies the strictest configured consumer age to all package and direct-release pins. Extend the
 built-in source lists in the **trusted** profile, for example:
 

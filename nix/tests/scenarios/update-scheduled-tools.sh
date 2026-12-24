@@ -100,7 +100,12 @@ reject longer 'younger than 301 hours'
 sed -i 's/minAgeHours = 120/minAgeHours = 0/' test.nix
 jq '.tools.jq.minAgeHours=0 |
   (.verified[] | select(.metadata | contains("jqlang/jq")) | .created)=(now-3600|todate)' "$HOME/controller" >"$HOME/shorter"
-reject shorter 'younger than 72 hours'
+# nixpkgs to the publisher channel: only a zero already applied covers the switch.
+jq '.tools.jq.minAgeHours=1' "$HOME/shorter" >"$HOME/nonzero"
+reject nonzero 'younger than 72 hours'
+jq 'del(.tools.jq.minAgeHours)' "$HOME/shorter" >"$HOME/unset"
+reject unset 'younger than 72 hours'
+admit shorter || { jq .reasons "$HOME/report"; fail "applied and declared zero across the channel switch"; }
 git restore test.nix
 sed -i '/^  office = {/a\    manifest.tools.alias = { inherit (config.office.tools.jq) source recipe floors provenance; inherit (config.office.tools.jq.provenance) version; };' test.nix
 if admit controller; then fail "relabeled recipe"; fi

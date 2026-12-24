@@ -4,14 +4,29 @@ cd candidate
 sed -i '/^      overlays.default/i\
       homeConfigurations.test = self.lib.mkOffice { inputs = { inherit self; }; modules = [ ./nix/template/office.nix {\
         office.browser.enable = true; office.tools.browse.minAgeHours = 0;\
+      } ]; };\
+      homeConfigurations.switch = self.lib.mkOffice { inputs = { inherit self; }; modules = [ ./nix/template/office.nix {\
+        office.browser.enable = true; office.toolsLock = ./tools.lock.json;\
+        office.tools.browse = { minAgeHours = 0; source = "upstream"; };\
+      } ]; };\
+      homeConfigurations.unset = self.lib.mkOffice { inputs = { inherit self; }; modules = [ ./nix/template/office.nix {\
+        office.browser.enable = true; office.toolsLock = ./tools.lock.json; office.tools.browse.source = "upstream";\
       } ]; };' flake.nix
-git init -q; commit reviewed
+# The publisher channel's lock for the release the packaged recipe already pins.
+echo '{"version":1,"tools":{}}' >tools.lock.json
+git init -q; git add -A
 export OFFICE_MANIFEST="$HOME/applied"
 nix eval --offline --no-update-lock-file --json .#homeConfigurations.test.config.office.manifest >"$OFFICE_MANIFEST"
 jq -e '.tools.browse.minAgeHours==0 and .tools["agent-browser"].minAgeHours==null' "$OFFICE_MANIFEST"
-# Simulate confirmation now with no publication feed. No payload requests.
+sri=$(nix hash convert --hash-algo sha256 --to sri "$(jq -r .tools.browse.provenance.sha256 "$OFFICE_MANIFEST")")
+jq --arg hash "$sri" '.tools.browse.provenance | {version:1,tools:{browse:{version,published:.releaseDate,
+  systems:{"x86_64-linux":{url,$hash}}}}}' "$OFFICE_MANIFEST" >tools.lock.json
+commit reviewed
+# Simulate confirmation now with no publication feed. Only staging reads the payload.
 cat >"$HOME/fixture.js" <<'JS'
-globalThis.fetch = async (url, options) => {
+const real = globalThis.fetch
+globalThis.fetch = async (url, options = {}) => {
+  if (url.startsWith("https://anoma.ly/release/browse/files/") && !options.method) return real(url, options)
   if (url.startsWith("https://anoma.ly/release/browse/files/") && options.method === "HEAD") return new Response()
   if (url === "https://anoma.ly/release/browse/cli/stable.json") return new Response(null, {status: 404})
   throw Error("unexpected network: " + url)
@@ -31,6 +46,13 @@ policy admit .#test || { cat "$HOME/report"; fail "explicit zero"; }
 jq -e '.ok and .tools.browse.status=="admitted"' "$HOME/report"
 policy check || { cat "$HOME/report"; fail "applied check"; }
 pass "simulated fresh Browse observation: candidate alone cannot waive 72h; trusted zero admits and audits"
+jq 'del(.tools.browse.minAgeHours)' "$OFFICE_MANIFEST" >"$HOME/modified"
+reject "younger than 72 hours" admit .#switch
+if policy admit .#unset; then fail "switch without the candidate's zero"; fi
+jq -e 'any(.reasons[]; contains("younger than 72 hours"))' "$HOME/report"
+policy admit .#switch || { jq .reasons "$HOME/report"; fail "explicit zero across the channel switch"; }
+jq -e '.ok and .tools.browse.status=="admitted" and any(.paths[]; .classes|index("staged"))' "$HOME/report"
+pass "channel switch: zero applied and declared admits; either one missing still waits 72h"
 jq '.tools.browse.provenance.dependencies=[.tools.browse.provenance]' "$OFFICE_MANIFEST" >"$HOME/modified"
 reject "dependency 1" check
 jq '.tools.other=(.tools.browse | del(.minAgeHours))' "$OFFICE_MANIFEST" >"$HOME/modified"
