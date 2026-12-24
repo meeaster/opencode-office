@@ -26,6 +26,8 @@ git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixtur
 if [[ $1 == prepare ]]; then
   nix build --no-update-lock-file --no-link --print-out-paths .#boot >/out/boot
   if ((EUID == 0)); then
+    # run.sh mounts these for parallel workers. Docker would create a missing one as root.
+    mkdir -p /nix/var/nix/{temproots,profiles/per-user,gcroots/auto,gcroots/per-user}
     chown -R 1000:1000 /nix
     touch /nix/.office-dev-store
   fi

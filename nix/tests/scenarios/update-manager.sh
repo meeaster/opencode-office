@@ -53,7 +53,6 @@ automatic=$(build)
 cp "$HOME/guest/old.json" tools.lock.json
 vm=$(realpath "$gen/home-path")
 printf 'gen=%s\nquiet=%s\n' "$gen" "$quiet" >"$HOME/guest/inputs"
-echo "notify_interval=$notify_interval" >>"$HOME/guest/inputs"
 for id in hold restart broken automatic; do
   path=${!id}
   drv=$(nix-store -qd "$path")

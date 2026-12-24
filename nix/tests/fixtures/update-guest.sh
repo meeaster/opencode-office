@@ -94,18 +94,29 @@ refuse 'delivery failed' office update --timer
 rm refuse-notify
 test "$(pid)" = "$old"
 pass "persistent notify timer, sanitized delivery, concurrent manual refusal and delivery failure"
-# Miss a complete calendar interval while the persistent timer is stopped.
-sleep "$((notify_interval + 1))"
+# Miss two events while the persistent timer is stopped. Nothing else is
+# scheduled: a recurring tick just after the catch-up is a legitimate second run.
+drop=$HOME/.config/systemd/user/$timer.d
+mkdir "$drop"
+missed=$(date +%s)
+printf '[Timer]\nOnCalendar=\nOnCalendar=@%s\nOnCalendar=@%s\n' "$((missed + 2))" "$((missed + 3))" >"$drop/missed.conf"
+systemctl --user daemon-reload
+while (($(date +%s) < missed + 4)); do sleep .2; done
+test "$(wc -l <messages)" = 1
 systemctl --user start "$timer"
-for _ in {1..25}; do [[ $(wc -l <messages) == 2 ]] && break; sleep 1; done
-systemctl --user stop "$timer"
+# "elapsed" means the service has finished and the timer has nothing left to run.
+for _ in {1..30}; do [[ $(systemctl --user show -p SubState --value "$timer") == elapsed ]] && break; sleep 1; done
+test "$(systemctl --user show -p SubState --value "$timer")" = elapsed
 test "$(wc -l <messages)" = 2
+systemctl --user stop "$timer"
+rm -r "$drop"
+systemctl --user daemon-reload
 for _ in {1..30}; do [[ $(systemctl --user show -p ActiveState --value "${timer%.timer}.service") == inactive ]] && break; sleep 1; done
 test "$(systemctl --user show -p ActiveState --value "${timer%.timer}.service")" = inactive
 test "$(systemctl --user show "$timer" -p Persistent --value)" = yes
 for _ in {1..30}; do [[ $(jq -r .status "$state/last.json") == notified ]] && break; sleep 1; done
 jq -e '.status == "notified"' "$state/last.json"
-pass "single catch-up after missed calendar event"
+pass "single catch-up after missed calendar events"
 # Keep the notification schedule out of the manual failure injections.
 "$quiet/activate"
 office update
