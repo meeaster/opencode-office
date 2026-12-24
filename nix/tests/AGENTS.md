@@ -12,13 +12,17 @@ export NIX_OFFICE_STORE=nix-office-<branch> NIX_OFFICE_OUT=/tmp/opencode/<branch
 
 ## Which command
 
-| When | Run |
+| Change | Run |
 |---|---|
-| Editing | `nix/tests/run.sh NAME`, the one scenario that covers the change |
-| Before review | `nix/tests/run.sh --plan affected main`, then the same with `--jobs 4 --keep-going` instead of `--plan` |
-| After a fix | the scenarios that failed, plus any the fix newly selects in `--plan affected main` |
-| Before adoption | the consumer's own check, then one `--jobs 4 --keep-going --cold all` on a new store |
-| Changing `run.sh`, `affected.sh` or a tier list | `nix/tests/runner-test.sh`, seconds and no Docker |
+| Docs, comments or wording | nothing |
+| A small fix or one feature | `nix/tests/run.sh NAME` for the one to three scenarios that cover it |
+| A publisher tool's recipe | the scenario that builds it with the Nix sandbox on (`native-releases` or `tools-upstream`), then run the tool |
+| Updater, admission, rollback, timer or shared code | `nix/tests/run.sh --plan affected TESTED`, then the same with `--jobs 4 --keep-going` instead of `--plan`. `TESTED` is the last commit whose tests passed, not `main` |
+| After a fix | the scenarios that failed, plus any that cover the fix |
+| Before adoption | the consumer rehearsal first, then one `--jobs 4 --keep-going --cold all` on a new store, over every branch being adopted |
+| `run.sh`, `affected.sh` or a tier list | `nix/tests/runner-test.sh`, seconds and no Docker |
+
+`affected` selects everything for shared paths such as `nix/lib`, however small the edit. When only one tool or module uses the changed lines, run its scenarios and leave the rest to the adoption run. Say in your report what you skipped.
 
 Memory and GitHub's anonymous quota (60 requests an hour) are shared across worktrees. Before a long or parallel run, wait until `docker ps --filter label=office.run` is empty.
 
@@ -26,7 +30,6 @@ Memory and GitHub's anonymous quota (60 requests an hour) are shared across work
 
 - On failure, read the log path on the `FAIL` line and name the cause before rerunning. A rerun that passes without a named cause is a flake to report.
 - A pass stands until something it covers changes. Cite it from `$NIX_OFFICE_OUT/runs.jsonl` instead of repeating it.
-- A full cold run is justified once, on the final revision, for changes to locks, acquisition, the harness or shared libraries, and before adoption. Otherwise `affected` is enough.
 - When the branch is done: `docker volume rm "$NIX_OFFICE_STORE"` and delete the output folder.
 
 ## New scenarios
