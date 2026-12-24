@@ -1,0 +1,15 @@
+{
+  "id": "wrangler",
+  "kind": "npm",
+  "feed": "wrangler",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "wrangler",
+      "member": "package/bin/wrangler.js",
+      "format": "tgz"
+    }
+  },
+  "bins": ["wrangler"],
+  "smoke": ["wrangler", "--version"]
+}

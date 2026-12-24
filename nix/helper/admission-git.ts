@@ -41,6 +41,8 @@ export interface Lock {
   narHash: string
   host?: string
   url?: string
+  // Set only for an input the applied configuration lets follow another branch.
+  branch?: string
 }
 export interface GitPolicy {
   stateDir: string
@@ -118,16 +120,16 @@ export function ownerInput(m: GitPolicy, repo: string, lock: Lock, root: string)
   return true
 }
 
-export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: boolean, verify: boolean, clock: number | (() => number), query = metadata) {
+export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: boolean, verify: boolean, clock: number | (() => number), query = metadata, branch?: string) {
   const now = typeof clock === "number" ? () => clock : clock
   if (!m.policy.sources.flakes.includes(repo)) { throw new Error("unapproved Git source") }
   if (!/^[0-9a-f]{40}$/.test(rev)) { throw new Error("missing locked Git revision") }
   const key = `${repo}/${rev}`
   const local = repo.startsWith("file:///")
-  const url = local ? repo + "#HEAD" : compareURL(repo, rev)
+  const url = local ? repo + "#HEAD" : compareURL(repo, rev, branch)
   const event = m.gitEvidence[key]
   const receipt = m.verified?.[key]
-  if (!local && event?.kind === "forge-event") {
+  if (!local && !branch && event?.kind === "forge-event") {
     const checked = verify || !receipt ? await forge(repo, rev, event.metadata, query) : receipt
     if (checked.kind !== "forge-event" || checked.time !== event.time || checked.metadata !== event.metadata ||
         checked.reachable !== url) { throw new Error("forge event mismatch") }
@@ -138,7 +140,7 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
     if (local) {
       localRevision(repo, rev)
     } else {
-      await reachable(repo, rev, query)
+      await reachable(repo, rev, query, branch)
     }
     if (observe) { evidence = observeExact(m.stateDir, key, url, now()) }
   }

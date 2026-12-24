@@ -1,8 +1,9 @@
-{ writeShellScript, gh, bun, runCommand, gnupg, lib }:
+{ writeShellScript, gh, bun, runCommand, gnupg, lib, exposeGh ? true }:
 let
   runtime = runCommand "office-helper" {} ''
     mkdir -p "$out/policy"
     cp -R ${../helper} "$out/helper"
+    cp ${../policy/releases.json} "$out/policy/releases.json"
     cp ${../policy/amd.json} "$out/policy/amd.json"
     ln -s ${gnupg} "$out/gnupg"
   '';
@@ -16,7 +17,7 @@ in
 runCommand "office" {} ''
   mkdir -p "$out/bin" "$out/libexec"
   ln -s ${wrapper "office" "main.ts"} "$out/bin/office"
-  ln -s ${gh}/bin/gh "$out/bin/gh"
+  ${lib.optionalString exposeGh ''ln -s ${gh}/bin/gh "$out/bin/gh"''}
   ${lib.concatMapStringsSep "\n" (name: ''
     ln -s ${wrapper "office-${name}" "entry.ts ${name}"} "$out/libexec/office-${name}"
   '') commands}

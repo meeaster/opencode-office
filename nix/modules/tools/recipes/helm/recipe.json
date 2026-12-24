@@ -1,0 +1,21 @@
+{
+  "id": "helm",
+  "kind": "distribution",
+  "feed": "https://api.github.com/repos/helm/helm/releases?per_page=100",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "https://get.helm.sh/helm-v{version}-linux-amd64.tar.gz",
+      "member": "linux-amd64/helm",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "helm"
+  ],
+  "smoke": [
+    "helm",
+    "version",
+    "--short"
+  ]
+}

@@ -5,13 +5,16 @@ export function approvedBranch(repo: string) {
   return repo === "github:NixOS/nixpkgs" ? "nixos-26.11" : repo === "github:nix-community/home-manager" ? "release-26.11" : "HEAD"
 }
 
-export function compareURL(repo: string, rev: string) {
-  const branch = approvedBranch(repo)
+// Only for a NixOS/nixpkgs input the applied office.update.automaticInputs names.
+export const automaticRepo = "github:NixOS/nixpkgs"
+export const automaticBranch = "nixos-unstable"
+
+export function compareURL(repo: string, rev: string, branch = approvedBranch(repo)) {
   return `https://api.github.com/repos/${repo.slice(7)}/compare/${branch}...${rev}?per_page=1`
 }
 
-export async function reachable(repo: string, rev: string, query = metadata) {
-  const url = compareURL(repo, rev)
+export async function reachable(repo: string, rev: string, query = metadata, branch?: string) {
+  const url = compareURL(repo, rev, branch)
   const data = parse(await query(url))
   if (!["behind", "identical"].includes(string(data.status)) || object(data.merge_base_commit).sha !== rev) {
     throw new Error("revision not reachable from approved HEAD")

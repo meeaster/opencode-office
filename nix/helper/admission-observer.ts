@@ -1,10 +1,13 @@
 import { awsObserver } from "./admission-aws.ts"
 import { amdObserver } from "./admission-amd.ts"
 import { metadata } from "./admission-packages.ts"
+import { distributionObserver } from "./distributions.ts"
 
 // Resolve the verifier even for a cached observation.
-export function observer(url: string, hex: string, version: string): (() => Promise<void | string>) & { metadata?: string; identity?: string } {
-  if (url.startsWith("https://awscli.amazonaws.com/")) { return awsObserver(url, hex, version) }
+export function observer(url: string, hex: string, version: string, signature?: string): (() => Promise<void | string>) & { metadata?: string; identity?: string; distribution?: boolean } {
+  const publisher = distributionObserver(url, hex, version)
+  if (publisher) { return publisher }
+  if (url.startsWith("https://awscli.amazonaws.com/")) { return awsObserver(url, hex, version, signature) }
   if (url.startsWith("https://repo.radeon.com/rocm/apt/")) {
     return amdObserver(url, hex)
   }

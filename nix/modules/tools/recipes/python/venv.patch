@@ -1,0 +1,12 @@
+--- a/Lib/venv/__init__.py
++++ b/Lib/venv/__init__.py
+@@ -586,8 +586,9 @@
+                 if new_data == data:
+                     shutil.copyfile(srcfile, dstfile)
+                 else:
+                     with open(dstfile, 'wb') as f:
+                         f.write(new_data)
++                os.chmod(dstfile, 0o644)
+
+     def upgrade_dependencies(self, context):
+         logger.debug(

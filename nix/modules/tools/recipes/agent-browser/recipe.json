@@ -1,0 +1,20 @@
+{
+  "id": "agent-browser",
+  "kind": "github-release",
+  "feed": "vercel-labs/agent-browser",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/agent-browser-linux-musl-x64",
+      "member": null,
+      "format": "binary"
+    }
+  },
+  "bins": [
+    "agent-browser"
+  ],
+  "smoke": [
+    "agent-browser",
+    "--version"
+  ]
+}

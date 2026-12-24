@@ -16,8 +16,8 @@ in {
   options.office.typescript-lint.enable = lib.mkEnableOption "read-only TypeScript lint";
   config = lib.mkIf config.office.typescript-lint.enable {
     office.tools = {
-      oxlint = { package = lib.mkDefault npm.oxlint; bins = [ "oxlint" ]; floors.typescript-lint = "1.95.0"; };
-      tsrs = { package = lib.mkDefault npm.tsrs; bins = [ "tsrs-lint" ]; floors.typescript-lint = "7.1.0-beta"; };
+      oxlint = { stock = npm.oxlint; bins = [ "oxlint" ]; floors.typescript-lint = "1.95.0"; };
+      tsrs = { stock = npm.tsrs; bins = [ "tsrs-lint" ]; floors.typescript-lint = "7.1.0-beta"; };
     };
     office.agent.skills.typescript-lint.source = skill;
     home.packages = [ (pkgs.writeShellScriptBin "typescript-lint" ''

@@ -3,7 +3,7 @@ let
   inherit (lib) mkOption types;
   cfg = config.office.aws;
   tools = import ./tools.nix { inherit pkgs lib; };
-  tool = bin: { package = lib.mkDefault tools.${bin}; bins = [ bin ]; floors.aws = tools.${bin}.version; };
+  tool = bin: { stock = tools.${bin}; bins = [ bin ]; floors.aws = tools.${bin}.version; };
   raw = builtins.readFile ../../../packages/aws/compose.yaml;
   socket = "      - /var/run/docker.sock:/var/run/docker.sock";
 in {

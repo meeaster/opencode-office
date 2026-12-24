@@ -53,6 +53,7 @@ in {
     serviceSettings = mkOption { type = types.attrsOf json.type; default = {}; internal = true; };
     corePatches = mkOption { type = types.attrsOf types.lines; default = {}; };
     bundles = mkOption { type = types.attrsOf bundle; default = {}; };
+    pluginPlan = mkOption { type = types.package; internal = true; readOnly = true; };
     overlayRevision = mkOption { type = types.ints.unsigned; default = 0; };
     desktopPlugins = mkOption { type = types.attrsOf types.path; default = {}; };
     integration = {
@@ -91,7 +92,7 @@ in {
       office.checks.plugins = "${run} check";
     })
     (lib.mkIf (cfg.bundles != {}) {
-      # Activation and checks root the plan in each Home Manager generation.
+      office.opencode.pluginPlan = plan;
       office.agent.plugins = lib.mapAttrs' (name: b: lib.nameValuePair b.id {
         opencode.source = "${applied}/${name}";
       }) plugins;

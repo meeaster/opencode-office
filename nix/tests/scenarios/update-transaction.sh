@@ -1,5 +1,7 @@
 owner
-jq '.tools.uv = .tools.opencode | .tools.uv.systems["x86_64-linux"].url = "https://github.com/astral-sh/uv/releases/download/2.5.1/uv-x86_64-unknown-linux-musl.tar.gz"' "$TESTS/fixtures/n3/new.json" >tools.lock.json
+jq '.tools.uv = .tools.opencode | .tools.uv.systems["x86_64-linux"].url = "https://github.com/astral-sh/uv/releases/download/2.5.1/uv-x86_64-unknown-linux-musl.tar.gz" |
+  .tools["agent-desktop-windows"] = .tools.opencode |
+  .tools["agent-desktop-windows"].systems["x86_64-linux"].url = "https://github.com/vercel-labs/agent-desktop/releases/download/v2.5.1/agent-desktop-v2.5.1-x86_64-pc-windows-msvc.tar.gz"' "$TESTS/fixtures/n3/new.json" >tools.lock.json
 sed -i 's|modules = \[ ./office.nix \];|modules = [ ./office.nix ./update.nix ]; extraSpecialArgs.fixtureVersion = null;|
   /homeConfigurations =/i\      expected = import ./expected.nix { inherit office; profile = profiles.personal; };' flake.nix
 # Evaluate admission expectations together. Each updater build still evaluates
@@ -23,6 +25,14 @@ in {
   office.tools.opencode = { package = tool; bins = [ "fixture" ]; floors.fixture = "2.5.0"; };
   office.manifest.tools.opencode = { source = lib.mkForce "upstream"; recipe = lib.mkForce "opencode"; };
   office.manifest.tools.uv = { source = "upstream"; recipe = "uv"; version = "2.5.1"; floors = {}; bins = {}; };
+  # Stand in for WSL interop. The held launcher must also pass before activation.
+  office.manifest.tools.agent-desktop-windows = {
+    source = "upstream"; recipe = "agent-desktop-windows"; version = "2.5.1"; hold = "2.5.1"; floors = {};
+    bins.agent-desktop = "${pkgs.writeShellScript "agent-desktop" ''
+      test "$1" = --version || exit 1
+      if test -e "$HOME/wrong-version"; then echo "agent-desktop 2.5.10"; else echo "agent-desktop 2.5.1"; fi
+    ''}";
+  };
   office.update = {
     directory = "/home/dev/office-config";
     admitCommand = [ "/home/dev/admit" ];
@@ -46,7 +56,7 @@ test ! -e "$HOME/block"
 if test -f "$HOME/fail-build"; then out=fixture; else
   out=$(jq -er --slurpfile paths "$HOME/expected.json" '$paths[0][.tools.opencode.version]' "${1%#personal}/tools.lock.json")
 fi
-echo '{"ok":true,"tools":{"uv":{"status":"admitted"},"opencode":{"status":"admitted","reason":"fixture"}}}' | jq --arg out "$out" '.paths=[{path:"profile personal",evidence:{outPath:$out}}]'
+echo '{"ok":true,"tools":{"uv":{"status":"admitted"},"agent-desktop-windows":{"status":"held"},"opencode":{"status":"admitted","reason":"fixture"}}}' | jq --arg out "$out" '.paths=[{path:"profile personal",evidence:{outPath:$out}}]'
 SH
 cat >"$HOME/preflight" <<'SH'
 #!/bin/sh
@@ -105,6 +115,11 @@ echo 'throw "intentional build failure"' >>update.nix
 reject failed build
 git restore update.nix
 rm "$HOME/fail-build"
+touch "$HOME/wrong-version"
+reject failed preflight
+grep -F 'unexpected Windows Agent Desktop version' "$HOME/error"
+rm "$HOME/wrong-version"
+pass "simulated Windows version mismatch fails before activation"
 touch "$HOME/fail-preflight"
 reject failed preflight
 rm "$HOME/fail-preflight"

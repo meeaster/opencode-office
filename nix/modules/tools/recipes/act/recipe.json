@@ -1,0 +1,20 @@
+{
+  "id": "act",
+  "kind": "github-release",
+  "feed": "nektos/act",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/act_Linux_x86_64.tar.gz",
+      "member": "act",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "act"
+  ],
+  "smoke": [
+    "act",
+    "--version"
+  ]
+}

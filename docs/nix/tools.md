@@ -35,7 +35,7 @@ is opt-in. Use the following keys, dropping old `aqua:`, `github:`, `npm:`,
 | [npm lock files](../../nix/modules/tools/locked.nix) | opencode-drive |
 
 TWG uses the screened `@atlassian/twg-cli-linux-x64` npm archive and checks
-the extracted binary against the publisher’s SHA-256. The AWS CLI ZIP requires [signature verification and an observation period](acquisition.md#aws-cli-zip); locked nixpkgs falls below the 2.40.4 minimum.
+the extracted binary against the publisher’s SHA-256. The AWS CLI ZIP requires [signature verification and release age evidence](acquisition.md#aws-cli-zip); locked nixpkgs falls below the 2.40.4 minimum.
 
 `office.tools.<id>.package` selects a different derivation. A custom package
 without explicit provenance appears as `configured` in the manifest, admission
@@ -68,9 +68,9 @@ Remove obsolete holds too.
 
 ### Track a publisher release
 
-For tools with [native recipes](../../nix/modules/tools/recipes), Office uses
-the locked nixpkgs package when it meets every consumer floor. If it falls
-short, Office requires a matching upstream lock. That includes OpenCode on
+For the original [native recipes](../../nix/modules/tools/recipes) below,
+Office uses the locked nixpkgs package when it meets every consumer floor.
+If it falls short, Office requires a matching upstream lock. That includes OpenCode on
 the current input (2.3.0, below the 2.5.0 minimum). An explicit
 `source = "nixpkgs";` rejects an insufficient package instead. To keep
 tracking a publisher even if stock catches up, choose `upstream`:
@@ -99,6 +99,109 @@ catalog entry and its overrides to withdraw a tool no other module needs.
 | `claude` | `office.claude.enable` and `provision` with explicit `acceptLicense` | defaults to screened upstream native npm package, lock key `claude-code`, command `claude` |
 | `opencode` | `office.opencode.enable` | GitHub Linux archive |
 
+### Opt in to scheduled tool updates
+
+The following additional recipes require an explicit `source = "upstream"`.
+Leaving the override out preserves the module's existing package, including a
+fixed release or locked nixpkgs. A recipe supplies a candidate for an enabled
+tool; it never enables a module, changes its permissions or accepts a license.
+
+| Channel on `x86_64-linux` | Tool keys |
+|---|---|
+| GitHub releases | `actionlint`, `age`, `bat`, `bun`, `direnv`, `fd`, `flux2`, `gdu`, `gh`, `gitleaks`, `imagemagick`, `jq`, `kubeconform`, `oxfmt`, `pre-commit`, `ripgrep`, `shellcheck`, `shfmt`, `sops`, `tflint`, `yamllint`, `yt-dlp`, `zizmor`, `zstd` |
+| GitHub releases with packaged defaults | `act`, `agent-browser`, `agent-desktop-windows`, `aws-sam-cli`, `baku`, `cargo-xwin`, `pup` |
+| Publisher distribution | `go`, `helm`, `node` (includes npm), `python` (CPython 3.15 patch releases), `terraform` (select in `office.catalog` to consent to its license) |
+| [Signed AWS CLI ZIPs](acquisition.md#aws-cli-zip) | `aws-cli` |
+| Coordinated Rust distribution | `rust` including both standard library targets, Cargo, rustfmt and Clippy |
+| Stable relay channel | `browse` (only the currently advertised version) |
+| Screened npm | `aws-cdk`, `oxlint`, `tsrs`, `twg`, `wrangler` |
+| Screened Cargo | `cargo-fframes` with the reviewed dependency set |
+
+Keep the corresponding modules enabled for Agent Desktop, the browser tools
+and Baku. Review their [platform checks](windows.md) before enabling a timer.
+The Baku style pack, optional ROCm libraries and desktop workspace dependencies
+stay separately pinned. For packaged and upstream tools,
+`office.tools.<id>.provenance.dependencies` and the manifest list these
+companions once. Each requires independent approval and age evidence.
+For `direnv` use the selected package for any
+`programs.direnv.package` too. Remove a custom `package` override before
+selecting upstream. Desktop and repository hooks use the exposed executables.
+
+For these three features, both packaged and upstream selections put the
+runtime in `office.tools.<id>.package`:
+Baku's library paths and optional HIP settings, Agent Browser's Chrome
+selection, or Agent Desktop's digest check and WSL launcher. An existing
+`exposed` wrapper can exec that package's `bin/ba`, `bin/agent-browser` or
+`bin/agent-desktop` unchanged. The profile, applied record, module checks
+and MCP commands use the exposed executable. Baku's skill still comes from
+the package.
+
+Forward `"$@"` and the exit status, and keep MCP stdout clear. Referencing
+the same tool's `exposed` or `executables` inside its wrapper would recurse.
+Office checks the declared executables exist; it cannot prove that arbitrary
+wrapper code delegates to the selected package. Review those calls and test
+the resulting profile, including the [host checks](windows.md). Claude and
+OpenCode supply their own launchers; keep those in place.
+
+The Office helper and updater continue to use their own locked `gh` for
+metadata and authentication even when the interactive CLI tracks upstream.
+
+For example, to keep an existing `jq` wrapper and share `direnv` with Home
+Manager, use one package for each tool. Include `config` and `pkgs` in your
+module arguments:
+
+```nix
+office.catalog = [ "jq" ];
+office.tools.jq = {
+  source = "upstream";
+  exposed = pkgs.writeShellScriptBin "jq" ''
+    export NO_COLOR=1
+    exec ${config.office.tools.jq.package}/bin/jq "$@"
+  '';
+};
+office.tools.direnv = {
+  source = "upstream";
+  bins = [ "direnv" ];
+  floors.shell = "0";
+};
+programs.direnv = { enable = true; package = config.office.tools.direnv.package; };
+```
+
+`sqlite`, `ffmpeg`, `git-filter-repo` and `nix-direnv` have no upstream recipe.
+They can follow an [automatic nixpkgs input](updates.md#automatic-nixpkgs-input).
+
+For Wrangler on x86_64 Linux, first enable `office.policy.screening = true;`
+in the trusted controller. Then select the recipe and generate the lock:
+
+```nix
+office.catalog = [ "wrangler" ];
+office.toolsLock = ./tools.lock.json;
+office.tools.wrangler.source = "upstream";
+# Optional exact hold: office.tools.wrangler.hold = "4.176.0";
+```
+
+The default remains nixpkgs. A hold preserves the existing dependency
+versions during scheduled updates. A change to the locked graph at the
+same Wrangler version blocks scheduled discovery until the reviewed
+profile and working lock agree. Regenerating the entire lock with
+`office update --lock` resolves those versions afresh. The upstream wrapper
+disables metrics and the update banner. Installation tests the native
+bindings and bundles a Worker with `wrangler deploy --dry-run` offline.
+See [acquisition](acquisition.md) for graph constraints.
+
+These cases still need a separate review or delivery path:
+
+| Tool | Why it stays on its existing package |
+|---|---|
+| `shadcn` | Requires a complete, reviewed and screened npm dependency lock. |
+
+Keep external Cua Driver installs owner-managed. The Windows release line
+uses prerelease tags and offers several ZIP variants. A reviewed channel
+would need a prerelease policy, exact archive digest and upload time, a
+validated file list including the UIA and cursor executables, SDK DLL and
+Node runtime, and a Windows launch and rollback check. The Agent Desktop
+recipe handles a different archive and executable.
+
 The agent modules keep their own launch settings and service ownership.
 Enabling Claude without provisioning continues to use an owner-installed
 command. A lock entry alone never enables a tool. For a local derivation
@@ -113,7 +216,9 @@ and integrity format without network discovery. `office policy admit
 the lock's publication time alone does not prove eligibility. A missing
 store input fails rather than triggering a fetch. Re-run admission after
 garbage collection. The builder installs the declared binaries and checks
-startup against the selected version. A successful build does not prove
+startup against the selected version. Version probes read stdout and match
+the full version field, including publisher-specific formats such as
+`jq-1.8.2` and Helm's Git build suffix. A successful build does not prove
 authentication, a working service or malware screening.
 
 Replace `office bump`, `pin`, `upgrade-tools` and mise postinstalls by
@@ -138,9 +243,9 @@ them explicitly in services that do not load a login environment.
 
 **35 machine tools are required.** Rust can qualify through its six exact
 [distribution manifest entries](acquisition.md#what-the-clocks-prove). AWS CLI
-is a separate provider requirement, outside those 35, pending its own
-72-hour observation at the 2.40.4 floor. A functional pass for AWS CLI or ROCm
-is fixture evidence only. The harness labels the exact files it realizes
+is a separate provider requirement, outside those 35. See [AWS CLI ZIP](acquisition.md#aws-cli-zip)
+for signature publication evidence and the separate `update-aws` test.
+The compatibility harness labels the exact files it realizes
 under simulated age or authority; no such pass admits the collection.
 
 The [baseline](../../nix/modules/tools/baselines.nix) is comparison metadata,

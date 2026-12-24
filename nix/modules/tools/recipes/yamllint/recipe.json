@@ -1,0 +1,19 @@
+{
+  "id": "yamllint",
+  "kind": "github-release",
+  "feed": "adrienverge/yamllint",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/yamllint-{version}.tar.gz",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "yamllint"
+  ],
+  "smoke": [
+    "yamllint",
+    "--version"
+  ]
+}

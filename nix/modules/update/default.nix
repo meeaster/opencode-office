@@ -7,6 +7,7 @@ let
   scheduled = u.mode != "manual";
 in {
   options.office.update = {
+    requireToolUpdates = lib.mkEnableOption "failing office check for enabled tools without a scheduled recipe, exact hold or documented exemption";
     mode = mkOption { type = types.enum [ "manual" "notify" "automatic" ]; default = "manual"; };
     schedule = mkOption { type = types.nonEmptyStr; default = "daily"; };
     directory = mkOption { type = types.nullOr (types.strMatching "/.+"); default = null; };
@@ -37,6 +38,11 @@ in {
       default = {};
       description = "Floating root GitHub inputs to discover, by input name and exact owner/repository.";
     };
+    automaticInputs = mkOption {
+      type = types.listOf types.nonEmptyStr;
+      default = [];
+      description = "NixOS/nixpkgs inputs in office.update.inputs that follow nixos-unstable without reviewedLocks, only for ffmpeg, sqlite, git-filter-repo and nix-direnv.";
+    };
   };
   config = lib.mkMerge [
     {
@@ -44,6 +50,8 @@ in {
         { assertion = u.workspace == null || (u.directory != null && u.commit); message = "office.update.workspace requires directory and commit"; }
         { assertion = !scheduled || u.directory != null; message = "office.update.directory is required for scheduled updates"; }
         { assertion = u.mode != "notify" || u.notifyCommand != []; message = "office.update.notifyCommand is required in notify mode"; }
+        { assertion = lib.all (name: (u.inputs.${name} or null) == "NixOS/nixpkgs") u.automaticInputs;
+          message = "office.update.automaticInputs: name NixOS/nixpkgs entries of office.update.inputs"; }
         { assertion = u.admitCommand != []; message = "office.update.admitCommand cannot be empty"; }
       ];
       office.manifest.update = u // {
@@ -51,7 +59,7 @@ in {
         system = pkgs.stdenv.hostPlatform.system;
         reviewedSource = if u.mode == "automatic" && args ? inputs.self then args.inputs.self.outPath else null;
         profilePath = "${config.home.homeDirectory}/.local/state/nix/profiles/home-manager";
-        path = lib.makeBinPath [ config.home.path pkgs.gitMinimal pkgs.bash pkgs.coreutils pkgs.util-linux pkgs.systemd ];
+        path = lib.makeBinPath [ pkgs.gh config.home.path pkgs.gitMinimal pkgs.bash pkgs.coreutils pkgs.util-linux pkgs.systemd ];
         flock = "${pkgs.util-linux}/bin/flock";
       };
     }

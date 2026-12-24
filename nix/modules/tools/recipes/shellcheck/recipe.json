@@ -1,0 +1,20 @@
+{
+  "id": "shellcheck",
+  "kind": "github-release",
+  "feed": "koalaman/shellcheck",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/shellcheck-v{version}.linux.x86_64.tar.xz",
+      "member": "shellcheck-v{version}/shellcheck",
+      "format": "tar.xz"
+    }
+  },
+  "bins": [
+    "shellcheck"
+  ],
+  "smoke": [
+    "shellcheck",
+    "--version"
+  ]
+}

@@ -18,8 +18,10 @@ sourcefile=$tmp/executor.yaml
 cp packages/executor/compose.yaml "$sourcefile"
 hook=$PWD/nix/modules/executor/compose.ts
 if [[ ${ENGINE_TCG:-} == yes ]]; then hook=$PWD/nix/tests/fixtures/engine-ready.mjs; fi
-jq -n --slurpfile pin nix/tests/fixtures/engine-image.json --arg name "$name" --arg root "$tmp" --arg source "$sourcefile" --arg hook "$hook" '{
+jq -n --slurpfile pin nix/tests/fixtures/engine-image.json --arg name "$name" --arg root "$tmp" --arg source "$sourcefile" --arg hook "$hook" \
+  --arg compose "$vm/libexec/office-compose" '{
   name:$name, dir:($root+"/work"), stateDir:($root+"/state"),
+  cli:{commands:{compose:{description:"Manage Docker Compose services",executable:$compose}}},
   policy:{minimumReleaseAgeHours:72,sources:{registries:["ghcr.io"]}},
   imageLedger:($pin[0] | {(.registry+"/"+.repository+":"+.version+"@"+.digest):{releaseDate,metadata}}),
   compose:{services:{executor:{source:$source,hook:$hook,environment:{EXECUTOR_PORT:"41440"},secretFiles:{},generated:{},spawnLabel:null}},override:null}

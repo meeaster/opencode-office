@@ -1,0 +1,21 @@
+{
+  "id": "age",
+  "kind": "github-release",
+  "feed": "FiloSottile/age",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/age-v{version}-linux-amd64.tar.gz",
+      "member": "age/age",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "age",
+    "age-keygen"
+  ],
+  "smoke": [
+    "age",
+    "--version"
+  ]
+}

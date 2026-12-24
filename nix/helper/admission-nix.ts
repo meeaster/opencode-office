@@ -49,6 +49,14 @@ export async function inputTree(options: Array<string>, repo: string, rev: strin
   return root
 }
 
+// An automatic input has no reviewed tree hash. Bind its lock to the revision.
+export function revisionTree(options: Array<string>, repo: string, rev: string, hash: string, offline: boolean) {
+  const result = Bun.spawnSync(["nix", ...options, ...offline ? ["--offline"] : [], "flake", "prefetch", "--json", `${repo}/${rev}`])
+  if (!result.success || parse(result.stdout.toString()).hash !== hash) {
+    throw new Error("input contents differ from the locked revision")
+  }
+}
+
 // Resolve by revision without supplying the expected hash. A warm path for
 // some other input is not evidence that the reviewed revision contains it.
 export function ownerTree(options: Array<string>, repo: string, rev: string, hash: string) {

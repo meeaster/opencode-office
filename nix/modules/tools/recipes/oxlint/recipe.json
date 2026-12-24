@@ -1,0 +1,21 @@
+{
+  "id": "oxlint",
+  "kind": "npm",
+  "feed": "oxlint",
+  "binding": "@oxlint/binding-linux-x64-gnu",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "oxlint",
+      "member": "package/bin/oxlint",
+      "format": "tgz"
+    }
+  },
+  "bins": [
+    "oxlint"
+  ],
+  "smoke": [
+    "oxlint",
+    "--version"
+  ]
+}

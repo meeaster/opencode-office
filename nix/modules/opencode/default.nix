@@ -27,10 +27,13 @@ let
   };
   skillDir = pkgs.linkFarm "office-${o.name}-skills"
     (lib.mapAttrsToList (id: skill: { name = id; path = skill.source; }) agent.skills);
-  configDir = pkgs.linkFarm "office-${o.name}-opencode" [
+  configDir = pkgs.linkFarm "office-${o.name}-opencode" ([
     { name = "opencode.json"; path = json.generate "opencode.json" settings; }
     { name = "skills"; path = skillDir; }
-  ];
+  ] ++ lib.optional (server.enable && !cfg.projectConfig && cfg.bundles != {}) {
+    # The approved config must outlive its generation, including assets linked from applied/.
+    name = "office-plugins.json"; path = cfg.pluginPlan;
+  });
   environment = attrs: lib.concatStrings (lib.mapAttrsToList (key: value:
     "export ${key}=${lib.escapeShellArg value}\n") attrs);
   runtimeConfig = "${o.stateDir}/opencode-config";

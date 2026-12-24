@@ -1,0 +1,20 @@
+{
+  "id": "browse",
+  "kind": "browse",
+  "feed": "https://anoma.ly/release/browse/cli/stable.json",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "https://anoma.ly/release/browse/files/{hash}/opencode-browse-linux-x64-baseline-musl-{version}.tgz",
+      "member": "package/bin/browse",
+      "format": "tgz"
+    }
+  },
+  "bins": [
+    "browse"
+  ],
+  "smoke": [
+    "browse",
+    "--version"
+  ]
+}

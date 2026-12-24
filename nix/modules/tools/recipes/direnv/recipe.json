@@ -1,0 +1,20 @@
+{
+  "id": "direnv",
+  "kind": "github-release",
+  "feed": "direnv/direnv",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/direnv.linux-amd64",
+      "member": null,
+      "format": "binary"
+    }
+  },
+  "bins": [
+    "direnv"
+  ],
+  "smoke": [
+    "direnv",
+    "version"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "id": "gitleaks",
+  "kind": "github-release",
+  "feed": "gitleaks/gitleaks",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/gitleaks_{version}_linux_x64.tar.gz",
+      "member": "gitleaks",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "gitleaks"
+  ],
+  "smoke": [
+    "gitleaks",
+    "version"
+  ]
+}

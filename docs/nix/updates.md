@@ -15,7 +15,66 @@ Discovery never grants ownership, changes a local input or waives the
 review of automatic source and lock changes. A pending input can stop
 admission before tool selection; see the input delay in the update result.
 
+### Choose a maintenance path
+
+`office status --json | jq '{mode,schedule,coverage,tools}'` lists every
+enabled tool, including packages with no scheduled channel. `source` describes
+the active selection. `availableRecipe` is an option to review; `recipe` and
+`mechanism` describe what discovery uses now. `selected` is the active
+version; `candidate` is a different metadata-eligible version, if any.
+`minAgeHours` is the explicit override or null. `effectiveAgeHours` includes
+consumer floors and is null where no independent tool release clock applies.
+`checkedAt`, `eligibility` and `reason` give the last discovery time, result
+and any waits or failures.
+Run `office update --check --json` for fresh discovery. Check `mode` as well
+as `coverage`: `tracked` counts channels confirmed by discovery for the
+active selection, including in manual and notify modes. `unchecked`, blocked
+and retry outcomes do not count. A local `office apply` or preview preserves
+the last discovery for unchanged selections. Changing a recipe, pin, hold
+or age policy invalidates the old result. `.updates.last` always describes
+the latest command. `office check` checks configuration (`configured`),
+holds and exemptions without contacting publishers or requiring a prior scan.
+
+```nix
+office.catalog = [ "shfmt" "fd" "jq" ];
+office.toolsLock = ./tools.lock.json;
+office.tools.shfmt.source = "upstream"; # inherits the office policy
+office.tools.fd = { source = "upstream"; minAgeHours = 120; };
+office.tools.jq.updateExemption = "Reviewed with the locked nixpkgs input";
+office.update.requireToolUpdates = true;
+```
+
+The example's 120 hours apply only to `fd`. The default third-party wait is
+72 hours; a named override applies to the primary release only. Consumer
+minimums still apply. `office check` normally permits uncovered tools.
+`requireToolUpdates` makes it fail for any tool without a usable configured
+recipe, an exact `hold` or a documented `updateExemption`. Registry channels
+need `office.policy.screening = true` for new archives. An exemption documents
+manual maintenance; it grants no admission exception and does not pause an
+upstream recipe. Use a hold to freeze a version.
+
 ### First lock or changed selection
+
+When upgrading an existing controller, first admit, build and inspect the
+new helper with the old selections and version-1 lock. Switch that reviewed
+generation before using its [additional recipes](tools.md#opt-in-to-scheduled-tool-updates).
+An old controller cannot admit new recipe identities. Keep a rollback
+generation. The controller upgrade leaves the global release directories
+unchanged. See [profile admission](acquisition.md#profile-admission) for
+the scope of each opt-in and the effect of replacing the source list.
+Migrate a reviewed group at a time, compare the proposed versions
+against the active packages, and set consumer floors to prevent an unwanted
+downgrade during initial selection. To return to stock, restore the previous
+selection and regenerate the proposal. Neither a collection commit nor the
+nixpkgs input date establishes an individual release date.
+
+Preserve each existing `minAgeHours` setting. The controller applies the
+stricter wait from the active and proposed configurations. When moving
+from a fixed package to an upstream recipe, the old selection cannot
+authorize a shorter wait for the new source. A longer wait on the named
+tool still applies during the transition. Choose a release old enough
+for the controller during that first switch. Afterward both profiles can
+refer to the same recipe.
 
 Review the local modules and locked inputs first. From a trusted checkout
 with the reviewed input trees already present, project the selected tools
@@ -29,7 +88,8 @@ nix eval --offline --no-update-lock-file --json .#officeSelections.personal >"$s
 OFFICE_MANIFEST="$stage/profile.json" office update --lock >"$stage/tools.lock.json"
 ```
 
-`--lock` is metadata-only. It emits a complete proposal for the projected
+`--lock` reads publisher metadata only, except for a selected AWS CLI release,
+whose ZIP it downloads to verify and hash. It emits a complete proposal for the projected
 profile and system, including exact holds. It neither edits an existing lock
 nor merges selections from other profiles. Use a separate disposable checkout
 for initial admission, testing and review before adopting the lock. Copy the
@@ -96,17 +156,31 @@ no native agent updater is called.
   (on GitHub) asset creation time against the strictest applicable age, at
   least 72 hours by default. Discovery respects `office.tools.<name>.minAgeHours`
   for that release. It skips too-young releases and tries older candidates.
-  GitHub discovery reads ten releases at a time, newest pages first. It stops
-  at an eligible release, the current pin (unless targeting a hold), or the
-  end of the feed. An unresolved search after 20 full pages blocks that tool.
-  Each page gets one immediate retry on HTTP 5xx or timeout.
-  Missing digests or unexpected publisher URLs block discovery. No payload is
-  fetched here. The sorted lock records versions, publisher times, URLs and
+  GitHub asset discovery ranks up to two pages of 100 releases, even if
+  the first contains the installed version: a recently published backport
+  can precede a higher version. It stops early at the end of the feed or
+  an exact hold. At the cap, an observed baseline can stay current; a
+  truncated search with neither a baseline nor an eligible release blocks.
+  Calendar dates for yt-dlp and ImageMagick's numeric rebuild suffixes retain
+  their publisher spelling. An ImageMagick floor of `7.1.2` includes every
+  numeric rebuild of that release. Deprecated npm and yanked Cargo
+  versions are excluded. Distribution discovery uses the publisher's version
+  index, up to 100 recent releases for Helm and Rust and 20 for Terraform.
+  [AWS CLI](acquisition.md#aws-cli-zip) comes from its repository tags and
+  signed ZIPs; it is the one channel whose payload `--lock` and apply download
+  during discovery, to verify the signature. `--check` and notify do not.
+  Each GitHub asset listing page gets one immediate retry on HTTP 5xx or timeout.
+  Missing digests or unexpected publisher URLs block discovery. No other payload
+  is fetched here. The sorted lock records versions, publisher times, URLs and
   SRI hashes, never private observations or screening receipts.
 * `office status --json | jq .tools` shows the applied source, selected and
   held versions, latest metadata-eligible version when known and reasons.
   A check or notification is provisional: only admission can authorize the
-  bytes. A refused batch keeps the whole previous tool lock. See
+  bytes. If admission reports only pending tool ages, the updater tries the
+  next lower eligible version above each affected pin, up to 200 proposals
+  per tool. It keeps the installed version when none qualifies. Each changed
+  proposal requires full admission. A hard refusal
+  keeps the whole previous tool lock. See
   `.updates.last.outcomes` for individual inputs and `.updates.last.reason`
   for failures later in the transaction.
 * List floating **root** GitHub inputs explicitly under `inputs` (input name
@@ -128,14 +202,79 @@ no native agent updater is called.
 * No root floats by default. The collection's fixed nixpkgs and Home Manager
   revisions need a reviewed change. Other refs, local Git, consumer overrides,
   missing/unsupported upstream locks, custom derivations, OCI images and
-  workspace updates require separate owner action.
+  workspace updates require separate owner action. The one other ref is an
+  [automatic nixpkgs input](#automatic-nixpkgs-input).
 * `.updates.last.outcomes` lists each requested source independently, including
   fixed, held, current, available, blocked, deferred and updated sources.
   A tool publisher's HTTP 429, 5xx, timeout, connection reset or DNS failure
+  (also GitHub API HTTP 403 with `X-RateLimit-Remaining: 0`)
   appears as `retry: publisher metadata: …`. The pin stays in place until the
-  next run. Other eligible updates can proceed. Hard discovery and admission
-  refusals block the whole run, even with another update available. `--check` and notify inspect metadata
+  next run. With no changes the overall result is `deferred`. Other
+  eligible updates can proceed. Hard discovery and admission
+  refusals block the whole run, even with another update available. AWS CLI and
+  [automatic inputs](#automatic-nixpkgs-input) are skipped instead: each is
+  applied after the other changes, only if the profile admits and builds with
+  it. `--check` and notify inspect metadata
   only; transitive checks require staging on apply. No partial lock is built.
+
+## Automatic nixpkgs input
+
+`ffmpeg`, `sqlite`, `git-filter-repo` and `nix-direnv` can follow
+`nixos-unstable` through a second input that nothing else uses:
+
+```nix
+# flake.nix
+inputs.nixpkgs-tools.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+# configuration; `tools` is inputs.nixpkgs-tools.legacyPackages.${system}
+office.update = {
+  inputs.nixpkgs-tools = "NixOS/nixpkgs";
+  automaticInputs = [ "nixpkgs-tools" ];
+};
+office.catalog = [ "sqlite" "ffmpeg" "git-filter-repo" ];
+office.tools = {
+  sqlite.stock = tools.sqlite;
+  ffmpeg.stock = tools.ffmpeg;
+  git-filter-repo.stock = tools.git-filter-repo;
+  nix-direnv = { stock = tools.nix-direnv; bins = [ "nix-direnv-rc" ]; floors.shell = "0"; };
+};
+programs.direnv.nix-direnv.package = tools.nix-direnv;
+```
+
+`nix-direnv` ships only a shell library, so give its `exposed` option a wrapper
+that provides `nix-direnv-rc`.
+
+Only a name in the **applied** `automaticInputs`, with the source
+`NixOS/nixpkgs` and the ref `nixos-unstable`, may use that branch and advance
+without `reviewedLocks`. The revision is one this machine first saw at least 72
+hours ago. Before admitting it, the updater fetches the four packages from the
+approved cache with local builds disabled, then builds the profile. A cache
+miss, a failed build or any other failure of that input keeps the old revision,
+lets other updates proceed and appears as `skipped: …`. An already applied
+revision with a mature observation stays admitted during a GitHub outage or
+exhausted quota; a new revision and `--verify-metadata` need GitHub. Admission recognizes only those four packages from this tree as
+stock; main nixpkgs is unchanged.
+
+Automatic inputs are applied after the others, so another input's review digest
+doesn't depend on them. A run that applies a newly reviewed input can therefore
+skip the automatic one until the next run. A blocked input still blocks the run.
+
+Every profile that shares the `flake.lock` must declare
+`office.update.inputs` and `automaticInputs`, or its admission judges the
+revision by the stable branch. Discovery reads every commit page between the
+branch tip and the locked revision, so log in with `gh auth login`; anonymous
+GitHub access allows 60 requests an hour.
+
+Adopt in this order:
+
+1. Update the consumer's Office input to a revision with this feature and switch.
+2. Add the input and settings above, and switch again **by hand**. The applied
+   updater must already name the input.
+3. The next admission records the revision as first seen. Automatic updates are
+   pending until it is 72 hours old.
+
+Status lists these four as locked
+nixpkgs tools; with `requireToolUpdates`, give them an `updateExemption`.
 
 ## Transaction and recovery
 
@@ -211,13 +350,17 @@ already-fired jobs. Do not use automatic updates for irreversible migrations.
 ## Verification
 
 ```sh
-NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-modes update-admission update-discovery update-input update-lock update-transaction update-manager
+NIX_OFFICE_STORE=nix-office-update-test nix/tests/run.sh update-modes update-admission update-discovery update-channels update-scheduled-tools update-input update-lock update-transaction update-manager
 ```
 
 `update-admission` supplies discovery metadata for the reviewed 2.5.1 release,
 rejects an altered digest and exercises the default admission command, build,
 activation and commit from 2.5.0. Both releases require genuine admission before building.
 
+`update-channels` simulates publication evidence and binding constraints.
+`update-scheduled-tools` calls the timer handler with synthetic release
+metadata and inert executables. It exercises profile admission, activation,
+rollback, lock persistence and a repeated check. The VM covers user systemd.
 `update-modes` uses fixture GitHub/npm metadata and a refusing admission
 command to exercise generation, replay, modes, review, status and unchanged
 working bytes. It also checks the evaluated automatic policy.

@@ -6,12 +6,12 @@ let
   helper = pkgs.callPackage ../../pkgs/office.nix {};
   active = repos != {} || references != {} || hooks.enable || o.workspace.checkWorktrees;
   hook = pkgs.writeShellScript "office-${o.name}-pre-commit" ''
-    export PATH=${lib.makeBinPath ([ pkgs.git pkgs.coreutils ] ++ map (t: t.package) (lib.attrValues o.tools))}:"$PATH"
+    export PATH=${lib.makeBinPath ([ pkgs.git pkgs.coreutils ] ++ map (t: t.exposed) (lib.attrValues o.tools))}:"$PATH"
     set -eu
     config=$(mktemp .office-pre-commit.XXXXXXXX)
     trap 'rm -f "$config"' EXIT
     ${pkgs.python3.withPackages (p: [ p.pyyaml ])}/bin/python -I ${./hook-config.py} >"$config"
-    ${lib.getBin o.tools.pre-commit.package}/bin/pre-commit run --config "$config" --hook-stage pre-commit
+    ${o.tools.pre-commit.executables.pre-commit} run --config "$config" --hook-stage pre-commit
   '';
   checkEntries = kind: pattern: lib.mapAttrsToList (name: r: {
     assertion = builtins.match pattern name != null && (r.url != null || r.ref == null) &&

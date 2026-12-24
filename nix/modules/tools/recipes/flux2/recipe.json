@@ -1,0 +1,20 @@
+{
+  "id": "flux2",
+  "kind": "github-release",
+  "feed": "fluxcd/flux2",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/flux_{version}_linux_amd64.tar.gz",
+      "member": "flux",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "flux"
+  ],
+  "smoke": [
+    "flux",
+    "--version"
+  ]
+}

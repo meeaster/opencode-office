@@ -98,6 +98,17 @@ for bin in uv uvx; do
 done
 nix build --offline --impure --no-link --print-out-paths --expr "$packages" | sort | diff - built
 pass "synthetic staged assets: seven installs, executable names, smoke and offline replay"
+# Existing recipes require a complete stable token on stdout.
+cp tools.lock.json "$HOME/good"
+for diagnostic in 'echo "terragrunt v3.2.1-rc.1"' 'echo wrong; echo "terragrunt v3.2.1" >&2'; do
+  printf '#!%s\necho smoke-probe\n%s\n' "$(command -v bash)" "$diagnostic" >"$HOME/source"
+  nix-store --add-fixed sha256 "$HOME/source"
+  jq --arg hash "$(nix hash file "$HOME/source")" '.tools.terragrunt.systems."x86_64-linux".hash=$hash' "$HOME/good" >tools.lock.json
+  if nix build --offline --impure --no-link -L --expr "$packages" >error 2>&1; then fail "accepted $diagnostic"; fi
+  grep -F 'smoke-probe' error
+done
+cp "$HOME/good" tools.lock.json
+pass "prerelease suffix and matching stderr diagnostic do not satisfy a stable smoke"
 sed -i 's/sha256-[A-Za-z0-9+/]*=/sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=/' tools.lock.json
 if nix build --offline --impure --no-link -L --expr "$packages" >error 2>&1; then fail "unstaged bytes built"; fi
 grep -F 'run office policy admit' error

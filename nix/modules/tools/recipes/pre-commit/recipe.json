@@ -1,0 +1,19 @@
+{
+  "id": "pre-commit",
+  "kind": "github-release",
+  "feed": "pre-commit/pre-commit",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/pre-commit-{version}.pyz",
+      "format": "binary"
+    }
+  },
+  "bins": [
+    "pre-commit"
+  ],
+  "smoke": [
+    "pre-commit",
+    "--version"
+  ]
+}

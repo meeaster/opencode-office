@@ -23,6 +23,7 @@ gpg=$(nix build --no-link --print-out-paths --impure --expr '(builtins.getFlake 
 ln -s "$gpg" gnupg
 cp -R /src/nix/helper .
 mkdir policy candidate
+cp /src/nix/policy/releases.json policy/
 cp /src/flake.lock candidate/
 mkdir -m700 signing
 export GNUPGHOME=$HOME/signing

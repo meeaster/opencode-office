@@ -1,0 +1,20 @@
+{
+  "id": "actionlint",
+  "kind": "github-release",
+  "feed": "rhysd/actionlint",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/actionlint_{version}_linux_amd64.tar.gz",
+      "member": "actionlint",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "actionlint"
+  ],
+  "smoke": [
+    "actionlint",
+    "-version"
+  ]
+}

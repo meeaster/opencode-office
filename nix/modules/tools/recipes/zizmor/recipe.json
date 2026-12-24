@@ -1,0 +1,20 @@
+{
+  "id": "zizmor",
+  "kind": "github-release",
+  "feed": "zizmorcore/zizmor",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/zizmor-x86_64-unknown-linux-gnu.tar.gz",
+      "member": "zizmor",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "zizmor"
+  ],
+  "smoke": [
+    "zizmor",
+    "--version"
+  ]
+}

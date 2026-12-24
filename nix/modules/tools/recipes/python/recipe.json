@@ -1,0 +1,19 @@
+{
+  "id": "python",
+  "kind": "distribution",
+  "feed": "https://www.python.org/api/v2/downloads/release/?is_published=true",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "https://www.python.org/ftp/python/{version}/Python-{version}.tar.xz",
+      "format": "tar.xz"
+    }
+  },
+  "bins": [
+    "python3"
+  ],
+  "smoke": [
+    "python3",
+    "--version"
+  ]
+}

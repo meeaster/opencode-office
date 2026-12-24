@@ -1,15 +1,17 @@
 import type { Workspace } from "./update-workspace.ts"
-import { fetchMetadata } from "./admission-packages.ts"
+import { fetchMetadata, retryReason } from "./admission-packages.ts"
 import { object } from "./admission-json.ts"
 import type { Metadata, Pins } from "./update-tools.ts"
-import { date, networkCode, select } from "./update-tools.ts"
-import { approvedBranch, compareURL } from "./admission-authority.ts"
+import { NewRelease, date, select } from "./update-tools.ts"
+import { approvedBranch, automaticBranch, automaticRepo, compareURL } from "./admission-authority.ts"
 import type { GitRecord } from "./admission-git.ts"
 import type { Manifest } from "./runtime.ts"
 
 export interface Office extends Manifest {
   update: {
     mode: "automatic" | "manual" | "notify"
+    requireToolUpdates?: boolean
+    schedule?: string
     directory: string | null
     workspace?: Workspace | null
     profile: string
@@ -23,12 +25,15 @@ export interface Office extends Manifest {
     path: string
     flock: string
     inputs: Record<string, string>
+    automaticInputs?: Array<string>
     notifyCommand: Array<string>
     admitCommand: Array<string>
     preflightCommand: Array<string>
   }
-  policy: { minimumReleaseAgeHours: number; ages: Record<string, number>; sources?: { flakes: Array<string> } }
-  tools: Record<string, Manifest["tools"][string] & { minAgeHours?: number | null; source: string; recipe: string | null; hold: string | null; floors: Record<string, string> }>
+  policy: { minimumReleaseAgeHours: number; ages: Record<string, number>; sources?: { flakes: Array<string>; releases?: Array<string> } }
+  admissionRecipes?: Record<string, { kind: string; systems: Record<string, { asset: string }> }>
+  admissionBin?: string
+  tools: Record<string, Manifest["tools"][string] & { provenance?: unknown; minAgeHours?: number | null; source: string; recipe: string | null; hold: string | null; floors: Record<string, string>; updateExemption?: string | null }>
   claude?: { provision: boolean }
 }
 
@@ -58,28 +63,18 @@ function commit(value: unknown): value is Commit {
     record(value.commit.committer) && typeof value.commit.committer.date === "string"
 }
 
-const unavailable = Symbol("publisher unavailable")
-function publisherError(reason: string) {
-  return Object.assign(new Error("publisher metadata: " + reason), { [unavailable]: true })
-}
-
 export const github: Metadata = async url => {
   const response = await fetchMetadata(url)
-  if (response.status === 429 || response.status >= 500) {
-    throw Object.assign(publisherError(`HTTP ${response.status}`), { status: response.status })
-  }
   if (!response.ok) { throw new Error(`publisher metadata: HTTP ${response.status}`) }
+  if (url.startsWith("https://index.crates.io/")) {
+    return (await response.text()).trim().split("\n").map(line => object(JSON.parse(line)))
+  }
   const value: unknown = await response.json()
   return Array.isArray(value) ? value.map(object) : object(value)
 }
 
-const networkErrors = new Set([
-  "ETIMEDOUT", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EAI_FAIL",
-  "TimeoutError", "ConnectionClosed", "ConnectionReset", "DNSLookupFailed",
-])
-
 // Only metadata is read here. Even a perfectly valid Git date is NOT an age witness.
-export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, clock = Date.now, get = github) {
+export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, clock = Date.now, get = github, payloads = true) {
   const now = clock()
   const changes: Array<string> = []
   const deferred: Array<string> = []
@@ -89,6 +84,11 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
   function blocked(label: string, error: unknown) {
     const reason = error instanceof Error ? error.message : "metadata query failed"
     outcomes[label] = reason.startsWith("blocked:") ? reason : "blocked: " + reason
+  }
+  // Automatic inputs and AWS CLI keep their old version without stopping the run.
+  function skipped(label: string, error: unknown) {
+    const reason = error instanceof Error ? error.message : "metadata query failed"
+    outcomes[label] = "skipped: " + reason.replace(/^blocked: /, "")
   }
   const candidates: Pins = {}
   const latestEligible: Record<string, string> = {}
@@ -100,7 +100,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
       if (!key || !Object.hasOwn(pins, key)) { throw new Error("missing tools.lock.json entry; run office update --lock") }
       const pin = pins[key]
       const start = deferred.length
-      const best = await select(m, tool, pin, now, get, deferred)
+      const best = await select(m, tool, pin, now, get, deferred, undefined, payloads)
       if (!tool.hold) { latestEligible[id] = best.version }
       if (best !== pin) {
         candidates[key] = best
@@ -110,14 +110,16 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
         outcomes[label] = tool.hold ? `held at ${tool.hold}` : deferred.length > start ? "deferred" : "current"
       }
     } catch (error) {
-      const code = networkCode(error)
-      if (code && networkErrors.has(code)) { outcomes[label] = "retry: publisher metadata: " + code }
-      else if (error instanceof Error && unavailable in error) { outcomes[label] = "retry: " + error.message }
+      const fresh = NewRelease.is(error)
+      const retry = retryReason(fresh ? error.cause : error)
+      if (retry) { outcomes[label] = "retry: " + retry }
+      else if (fresh) { skipped(label, error) }
       else { blocked(label, error) }
     }
   }
   for (const [id, source] of Object.entries(m.update.inputs)) {
     const label = "input " + id
+    const automatic = m.update.automaticInputs?.includes(id)
     outcomes[label] = "current"
     try {
       const key = lock.nodes[lock.root].inputs?.[id]
@@ -127,7 +129,10 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
           !/^[0-9a-f]{40}$/.test(node.locked.rev ?? "")) { throw new Error("blocked: unexpected flake source") }
       if (node.original.rev) { outcomes[label] = "fixed"; continue }
       const repository = "github:" + source
-      const branch = approvedBranch(repository)
+      if (automatic && (repository !== automaticRepo || node.original.ref !== automaticBranch)) {
+        throw new Error("blocked: automatic input requires NixOS/nixpkgs on nixos-unstable")
+      }
+      const branch = automatic ? automaticBranch : approvedBranch(repository)
       if (node.original.ref && node.original.ref !== branch) {
         throw new Error("blocked: branch requires owner review")
       }
@@ -149,7 +154,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
       let next = Infinity
       for (const c of history.slice(0, current)) {
         const identity = `${repository}/${c.sha}`
-        const url = compareURL(repository, c.sha)
+        const url = compareURL(repository, c.sha, branch)
         if (seen[identity]?.metadata !== url && c === history[0]) {
           const observed = await get(`${api}${source}/commits/${c.sha}`)
           if (!commit(observed) || observed.sha !== c.sha) { throw new Error("blocked: GitHub revision mismatch") }
@@ -175,7 +180,10 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
         outcomes[label] = `deferred: eligible from ${new Date(next).toISOString()}`
         deferred.push(`${id}: ${outcomes[label]}`)
       }
-    } catch (error) { blocked(label, error) }
+    } catch (error) {
+      if (automatic) { skipped(label, error) }
+      else { blocked(label, error) }
+    }
   }
   return { changes, deferred, inputs, outcomes, candidates, latestEligible }
 }

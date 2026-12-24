@@ -17,7 +17,10 @@ let
     inherit (o) name dir stateDir;
   });
   usage = builtins.fromJSON (builtins.readFile ../../helper/usage.json);
-  helper = pkgs.callPackage ../../pkgs/office.nix {};
+  helper = pkgs.callPackage ../../pkgs/office.nix {
+    # Admission keeps its trusted gh. Only the selected CLI belongs on the user's PATH.
+    exposeGh = !(o.tools ? gh) || o.tools.gh.exposed == pkgs.gh;
+  };
 in {
   imports = [ ./tools.nix ];
   options.office = {

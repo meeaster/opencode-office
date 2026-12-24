@@ -1,0 +1,20 @@
+{
+  "id": "gdu",
+  "kind": "github-release",
+  "feed": "dundee/gdu",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/gdu_linux_amd64.tgz",
+      "member": "gdu_linux_amd64",
+      "format": "tgz"
+    }
+  },
+  "bins": [
+    "gdu"
+  ],
+  "smoke": [
+    "gdu",
+    "--version"
+  ]
+}

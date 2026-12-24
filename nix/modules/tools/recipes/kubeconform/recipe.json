@@ -1,0 +1,20 @@
+{
+  "id": "kubeconform",
+  "kind": "github-release",
+  "feed": "yannh/kubeconform",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/kubeconform-linux-amd64.tar.gz",
+      "member": "kubeconform",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "kubeconform"
+  ],
+  "smoke": [
+    "kubeconform",
+    "-v"
+  ]
+}

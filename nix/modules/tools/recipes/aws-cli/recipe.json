@@ -1,0 +1,15 @@
+{
+  "id": "aws-cli",
+  "kind": "aws",
+  "feed": "https://awscli.amazonaws.com/",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-{version}.zip",
+      "format": "zip",
+      "member": "aws/dist/aws"
+    }
+  },
+  "bins": ["aws"],
+  "smoke": ["aws", "--version"]
+}

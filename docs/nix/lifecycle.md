@@ -115,9 +115,14 @@ binary, not a wrapper, as `office.opencode.package`. Stop any other supervisor e
 ## Contributing to the lifecycle
 
 Use `office.services.<id>.unit` for a long-running service, as Desktop and the
-ChatGPT bridge do. Its approved store file roots the transitive closure; the
-OpenCode launcher includes the applied plugin plan. Keep retained private
-generations until no approved service needs them.
+ChatGPT bridge do. Its approved store file roots the transitive closure.
+By default the approved OpenCode configuration links the public plugin plan,
+keeping its bundles and assets available for restart after the Home Manager
+generation expires. If a held unit predates this link, keep its generation
+until you approve the new unit with `office up --upgrade` from outside the
+server. With `projectConfig = true`, Home Manager generations root the plans
+and the unit stays independent of plugin changes. In both modes, keep private
+`applied/` directories while a service needs them.
 
 For an external supervisor, `office.lifecycle.<id>` is an executable store
 path string. It receives `up` (optionally `--upgrade`), `status`, `check`,

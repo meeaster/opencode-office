@@ -7,8 +7,17 @@ mkdir "$HOME/fixtures"
   bun --no-install "$TESTS/fixtures/admission/controls.ts"
 )
 owner
-sed -i '2i\  office.shell = { enable = true; firewallExecutable = "/home/dev/bin/claude"; plugins = []; theme = "disabled"; };' office.nix
-sed -i '2i\  office.hex = { enable = true; executable = "/home/dev/bin/hex-fixture"; model = "speech"; opencodeInWsl = false; }; office.claude.enable = true;' office.nix
+sed -i '$d' office.nix
+cat >>office.nix <<'NIX'
+  office.shell = { enable = true; firewallExecutable = "/home/dev/bin/claude"; plugins = []; theme = "disabled"; };
+  office.hex = { enable = true; executable = "/home/dev/bin/hex-fixture"; model = "speech"; opencodeInWsl = false; };
+  office.claude.enable = true;
+  office.executor.enable = true;
+  # Keep Executor's Compose command, but supply only the test service below.
+  office.compose.services = lib.mkForce {};
+  office.workspace.references.untrusted.url = "https://github.com/example/untrusted.git";
+}
+NIX
 activate
 mkdir "$HOME/bin"
 export PATH="$HOME/bin:$PATH"
@@ -49,7 +58,7 @@ for cmd in pip pip3 uv uvx; do
   deny 'blocked: runtime pip/uv' zsh -fic "source ~/.local/share/office/init.zsh; $cmd install example"
 done
 pass "blocked runtime installers and deployment before child/API"
-jq --arg git "$HOME/bin/claude" '.workspace={git:$git,repos:{},references:{untrusted:{usage:"executable",url:"https://github.com/example/untrusted.git",ref:("a"*40)}}}' "$MANIFEST" >untrusted
+jq --arg git "$HOME/bin/claude" '.workspace.git=$git | .workspace.references.untrusted += {usage:"executable",ref:("a"*40)}' "$MANIFEST" >untrusted
 deny "unapproved Git source" env OFFICE_MANIFEST="$PWD/untrusted" office references update
 pass "executable workspace dependency denied before Git"
 export OFFICE_MANIFEST="$PWD/current"

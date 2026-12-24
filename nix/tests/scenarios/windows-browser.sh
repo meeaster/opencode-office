@@ -39,6 +39,13 @@ SCRIPT
 chmod +x "$HOME/mock/"*
 sed 's@^ps=.*@ps=$HOME/mock/powershell@' /src/packages/agent-desktop/launch.sh >"$HOME/mock/launch"
 launcher=$(readlink -f "$(command -v agent-desktop)")
+# Simulate available interop only in a copy. A changed executable must fail
+# before invoking PowerShell or starting the Windows process.
+mkdir -p "$HOME/tamper/bin"
+sed 's|/proc/sys/fs/binfmt_misc/WSLInterop|/dev/null|' "$launcher" >"$HOME/tamper/bin/agent-desktop"
+echo 'changed PE' >"$HOME/tamper/agent-desktop.exe"
+if bash "$HOME/tamper/bin/agent-desktop" --version 2>rejected; then fail "accepted changed PE"; fi
+grep -F 'Agent Desktop executable does not match' rejected
 export expected=$(printf '%s' "$HOME/office" | sha256sum | cut -c1-16)
 grep -F " $expected " "$launcher"
 PATH="$HOME/mock:$PATH" bash "$HOME/mock/launch" "$HOME/mock/agent-desktop.exe" "$expected" mcp \

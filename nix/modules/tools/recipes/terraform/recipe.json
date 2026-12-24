@@ -1,0 +1,20 @@
+{
+  "id": "terraform",
+  "kind": "distribution",
+  "feed": "https://api.releases.hashicorp.com/v1/releases/terraform?limit=20",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "https://releases.hashicorp.com/terraform/{version}/terraform_{version}_linux_amd64.zip",
+      "member": "terraform",
+      "format": "zip"
+    }
+  },
+  "bins": [
+    "terraform"
+  ],
+  "smoke": [
+    "terraform",
+    "version"
+  ]
+}

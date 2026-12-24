@@ -70,7 +70,9 @@ and unreviewed local inputs still need ordinary age evidence.
    is insufficient. Compare fixed-output recipes against the trusted
    library or a reconstructed `fetchurl`, including the exact derivation
    and output path. Chromium and the shell font declare only stock source
-   and version, checked against locked nixpkgs. The shell theme is extracted
+   and version, checked against locked nixpkgs. Home Manager can use the
+   exact stock `nix-direnv` library alongside an independently updated
+   `direnv` executable. The shell theme is extracted
    by an independently reconstructed recipe; directly exposing the plugin's
    recursive source still fails. For cloud bots the controller reconstructs
    the preset's single-locale glibc package from locked nixpkgs. Only that
@@ -86,19 +88,72 @@ and unreviewed local inputs still need ordinary age evidence.
    consumer image ledger as a group. The runtime checks still apply.
    Neither disabled HIP nor unused AWS catalog entries veto notes.
 5. For each selected upstream recipe, bind `tools.lock.json` to the trusted
-   publisher, system, evaluated version and fixed-output edge. Release tags
-   such as Codex's `rust-v` come from the reviewed recipe's asset template. GitHub
-   releases require exact asset evidence before download. Standalone npm
-   recipes require `office.policy.screening = true` in the trusted profile
+   tool identity, publisher, system, evaluated version and fixed-output edge.
+   The installed controller can authorize the exact primary asset of a
+   [listed opt-in recipe](../../nix/modules/policy/default.nix) outside the
+   global release directories. Set `office.tools.<id>.source = "upstream"`
+   and provide a matching lock. This works on first selection, even when
+   the controller still uses nixpkgs for that tool. The candidate cannot
+   supply a new publisher, asset template or approval. `office policy check`
+   repeats the match against the generation's saved lock entries. Other
+   tools, companions, acquisitions and directory audits gain no authority.
+   Release tags such as Codex's `rust-v` come from the reviewed recipe's
+   asset template. GitHub releases require exact asset evidence before
+   download. npm and Cargo recipes require `office.policy.screening = true`
+   in the trusted profile
    for cold staging. Validate registry publication, identity and integrity
-   before `sfw --verbose npm pack --ignore-scripts` in a fresh cache. Refuse
-   dependency-bearing registry entries; use a screened package lock for
-   those. Hash the exact bytes and import with `nix-store --add-fixed`;
-   recheck the store path and bytes. A warm npm file also needs its own
-   trusted receipt. Evidence lives under `<stateDir>/admission/{assets,npm}`,
+   before `sfw --verbose npm pack --ignore-scripts` or `sfw --verbose cargo info`
+   in a fresh cache. For `oxlint` and `tsrs`, independently select, age,
+   screen and stage the exact same-version Linux native binding. Do not
+   install other optional packages or run a dependency resolver. TWG also
+   requires the versioned Atlassian SHA-256 list, its upload time and a
+   match on the extracted executable before patching.
+
+   Wrangler locks a flat Linux x64 glibc runtime graph, including esbuild,
+   workerd, sharp and libvips. The controller checks reachability from the
+   selected root, [reviewed package names](../../nix/helper/wrangler.ts),
+   compatible ranges, exact tarball URLs, SHA-512 and publication times.
+   New names, unsupported ranges and conflicting versions require review.
+   Each child retains the full dependency age floor, even with a shorter
+   root wait. A young dependency can defer a release while discovery tries
+   the next older version. Admission verifies the graph before staging any
+   archive and saves a graph record under `<stateDir>/admission/wrangler`.
+   A contradictory refresh blocks replay until `policy admit --verify-metadata`
+   reconfirms that graph. A transient outage fails the refresh and preserves
+   the previous verdict. Installed `policy check` requires the verified graph
+   and individual screening receipts. Offline admission also requires all payloads. Installation skips npm lifecycle scripts and links the locked
+   platform binaries directly. Other npm dependencies
+   need a screened package lock. For `cargo-fframes` require the published
+   Cargo.lock to match the reviewed one byte for byte after substituting
+   only the root package version. Recheck dependency receipts and age;
+   a changed dependency set requires a collection review.
+   Hash the exact bytes and import with `nix-store --add-fixed`;
+   recheck the store path and bytes. Each warm registry file needs its own
+   trusted receipt. Evidence lives under `<stateDir>/admission/{assets,npm,cargo}`,
    outside the lock. Only these upstream lock entries are staged here.
    Existing collection `fetchurl` recipes still use the Nix fetch path
    after evidence checks.
+
+For publisher distributions, admission independently reconstructs the exact
+archive URL and checksum. Helm, Node and Terraform require the release record
+and storage time on the versioned checksum response. Go and Python require
+the publisher's file digest and size, the version's release date and a
+matching archive HEAD response with its upload time. Use the later clock;
+day-only dates clear at the start of the next UTC day. For Rust, require the
+versioned distribution manifest with a storage version and matching upload
+day, then verify each Linux component and the Windows standard library
+against that manifest and their individual checksums. Keep component ages
+independent of any primary override.
+
+During a temporary publisher outage, an unchanged, already selected Go,
+Helm, Node, Python, Terraform or TWG pin can accompany an unrelated update.
+Admission still hashes the staged store file, checks the active recipe and
+exact provenance, and enforces current age requirements against the saved
+publication or screened TWG checksum and registry receipt. Missing evidence,
+cold files, changed pins and `--verify-metadata` require live confirmation.
+Temporary failures preserve existing records. Contradictory checksums or
+invalid publisher responses block replay, including `--offline`, until
+the publisher confirms the evidence again.
 
 JSON includes `ok`, `paths` (including the activation derivation, output and
 fixed-output edges), `reasons`, `blocked` (unavailable operations, even when
@@ -182,7 +237,15 @@ office.workspace.references.library = {
 Public defaults: NixOS/nixpkgs, nix-community/home-manager and
 meeaster/opencode-office; [release directories](../../nix/policy/sources.json);
 registry.npmjs.org and the crates.io sparse index and static archive host. No
-default OCI registry. For images use `images` in `nix/policy/ledger.json` keyed
+default OCI registry. Extending the release list retains the opt-in recipe
+approvals. Replacing it with `lib.mkForce` disables them, even if the
+replacement repeats the defaults. The controller and the proposed profile
+each enforce their own restrictions. A replacement list must cover every
+selected direct release, including locked tools. Installed `policy check`
+still uses each applied recipe pin to verify the release evidence for
+explicitly allowed publishers. Review the scope of any directory you add.
+
+For images use `images` in `nix/policy/ledger.json` keyed
 by the **exact** image string. `releaseDate` and `metadata` are declarations only.
 Review the full set separately in the trusted profile (`imageLedger`); an
 untrusted candidate cannot authorize its own images. Recompute `sha256sum
@@ -264,38 +327,74 @@ Both the catalog and AWS provider use [one Linux x86-64 derivation](../../nix/mo
 The minimum is 2.40.4. Locked `awscli2` is 2.36.31 and its Python
 `awscrt` is 0.36.2, below the 0.38.1 required to build 2.40.4.
 
+The default remains the fixed ZIP. To follow Amazon's releases on the usual
+[update schedule](updates.md), select:
+
+```nix
+office.aws.enable = true; # or include "aws-cli" in office.catalog
+office.toolsLock = ./tools.lock.json;
+office.tools.aws-cli = {
+  source = "upstream";
+  # hold = "2.40.4"; # optional exact release
+};
+```
+
+Generate the [first lock](updates.md#first-lock-or-changed-selection) with a
+controller that already knows the recipe. Discovery reads the newest 100 tags
+of `aws/aws-cli` (a hold skips the listing), takes the newest stable 2.x.y
+whose `.sig` Amazon published at least 72 hours ago (longer if configured),
+downloads that ZIP only, and locks its SHA-256 and the signature once the
+pinned key verifies them. No release needs an approval, and discovery never
+moves to an older version. The release is applied after the other tools and only
+if the profile then admits and builds. A failure to select, admit or build it
+keeps the installed one, lets other tools update and appears as `skipped: …`.
+So do newer tags whose signatures cannot be read. A wrong hold, or a lock
+entry that is missing, invalid or different from the applied one, still blocks the
+run. `--check` and notify read the
+tags and signature only; `--lock` and apply also download and verify the ZIP.
+
 The [AWS CLI installation guide](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
 publishes the Linux verification key and full primary fingerprint
 `FB5DB77FD5C118B80511ADA8A6310ACC4672475C`. The [reviewed binding](../../nix/helper/aws/binding.json)
 pairs the exact ZIP SHA-256 with the detached binary signature verified on
 those bytes, the signer, versioned official URL and S3 object identity.
 The adjacent public key is from that guide; the signature is from the ZIP
-URL plus `.sig`. For a replacement, check the guide and key fingerprint,
-and verify both digest and signature against independently available,
-permitted bytes before updating the binding and release declaration.
-No approved bytes to compare? Stop. Never prefetch a new ZIP to start its clock.
+URL plus `.sig`. The binding covers the stock ZIP. Every other release is
+bound by its lock entry and this one key, which expires on 2027-07-01. Refresh
+the key from the guide before then. Until it is, new releases are skipped or
+refused; a release already applied with the same lock entry, and a build of
+pinned bytes, still accept a good signature made by the expired key. A bad or
+revoked signature never passes.
 
-On every `policy admit`, require redirect-free HEAD with that object version
-and length, and the exact previously verified signature from the official
-endpoint. Use S3's Last-Modified on that same signature response for age,
-never the ZIP header or signing time. Require at least 72 hours (longer if
-configured). If absent from the start, use local first observation keyed by
-URL, ZIP digest and complete binding. A generic URL+hash record does not
-count. Reconfirm before acquisition; conflicting evidence blocks admission.
-`policy check` only reads state.
+For the stock ZIP, every online `policy admit` requires a redirect-free HEAD
+with the bound object version and length, and the exact previously verified
+signature from the official endpoint. For other releases it requires the
+locked signature bytes at its official URL, and saves the date under that
+signature. Use S3's Last-Modified on that response for age, never the ZIP header
+or signing time. Only the stock ZIP falls back to local first observation when
+the date is absent from the start. If an applied release's `.sig` answers 403 or
+404, or a non-stock one serves other bytes, admission reports it and keeps the
+release on its saved evidence; new releases and `--verify-metadata` are refused.
+Other conflicting evidence blocks admission. `policy check` only reads state.
 
 Nix fixes the ZIP SHA-256. Before extraction a fresh isolated GnuPG home
 checks the pinned key, one good binary SHA-512 signature by that exact
-fingerprint, and the ZIP digest again. The build uses the pinned signature
-bytes, never a second network lookup. This proves authenticity and integrity,
-not malware screening. `admission-aws` exercises negative cases and, with
-the ZIP already in the test store, verifies and runs the shared package.
+fingerprint, and the ZIP digest again. The build uses the signature bytes from
+the binding or lock, never a second network lookup. This proves authenticity
+and integrity, not malware screening. For upstream selections, profile
+admission also verifies the signature before importing the staged ZIP and on
+offline replay. The upstream build has no fallback download. The launcher
+includes mandoc and less on PATH for help. `update-aws` runs the stock ZIP and the newest
+eligible release with `aws --version` and `aws help`, and simulates young,
+badly signed and failing releases with a throwaway key. `admission-aws`
+exercises negative cases and, with the ZIP already in the test store, verifies
+the fixed package.
 
 ### Other outstanding releases
 
 The [ROCm verifier](amd.md) covers comgr, hip-runtime-amd,
 hsa-rocr, rocm-core, rocminfo and rocprofiler-register. Each requires at least 72 hours from
-the signed InRelease Date or, without it, local observation. AWS CLI and Browse 0.4.0 also need local observation when publication evidence is unavailable.
+the signed InRelease Date or, without it, local observation. The stock AWS CLI ZIP and Browse 0.4.0 also need local observation when publication evidence is unavailable.
 Pending or unsupported pins block the **whole-collection audit** and affect
 profiles that select them. Unsupported URLs
 remain blocked even with an old first-seen record. `admission-cli` exports the

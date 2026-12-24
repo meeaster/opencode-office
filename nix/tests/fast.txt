@@ -9,6 +9,8 @@ native-startup
 tools-compat-map
 tools-compat-refusal
 tools-selection
+update-channels
+update-combined
 update-discovery
 update-modes
 workspace-diagnostics
@@ -16,6 +18,7 @@ workspace-diagnostics
 # Everything else under scenarios/*.sh is slow by default:
 # admission-boundaries    broad acquisition closure
 # admission-cli           large CLI downloads
+# admission-outage        warm profile evidence and cold refusal
 # admission-controls      live forge metadata
 # admission-screen        cold archive screening
 # admission-selected     profile closure and undeclared edge refusals
@@ -56,9 +59,14 @@ workspace-diagnostics
 # native-examples        template and personal profile evaluation
 # native-releases        real publisher discovery, admission, offline builds and replay
 # update-admission        staged admission checks
+# update-aws              signed CLI ZIP and offline version/help
+# update-automatic        nixos-unstable input on the timer, cache miss and review boundary
+# update-wrangler         cold screening, native bindings and Worker dry run
 # update-input            TLS forge and activation
 # update-lock             frozen generation rebuild
 # update-manager          upgrade guest
+# update-migration        old recipe allowlist, v1 lock and Agent Desktop opt-in
+# update-scheduled-tools  multi-tool activation, failure and rollback
 # update-transaction      rollback and store GC
 # windows-baku            Blender closure
 # windows-browser         Chromium and MCP startup

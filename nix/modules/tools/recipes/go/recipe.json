@@ -1,0 +1,20 @@
+{
+  "id": "go",
+  "kind": "distribution",
+  "feed": "https://go.dev/dl/?mode=json&include=all",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "https://dl.google.com/go/go{version}.linux-amd64.tar.gz",
+      "member": "go/bin/go",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "go"
+  ],
+  "smoke": [
+    "go",
+    "version"
+  ]
+}

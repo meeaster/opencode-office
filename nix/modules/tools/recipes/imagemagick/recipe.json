@@ -1,0 +1,19 @@
+{
+  "id": "imagemagick",
+  "kind": "github-release",
+  "feed": "ImageMagick/ImageMagick",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "{version}/ImageMagick-{version}-portable-Q16-HDRI-linux-x64.tar.xz",
+      "format": "tar.xz"
+    }
+  },
+  "bins": [
+    "magick"
+  ],
+  "smoke": [
+    "magick",
+    "--version"
+  ]
+}

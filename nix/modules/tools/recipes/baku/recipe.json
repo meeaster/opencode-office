@@ -1,0 +1,20 @@
+{
+  "id": "baku",
+  "kind": "github-release",
+  "feed": "anomalyco/baku",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/baku-{version}-linux-x64.tar.zst",
+      "member": "bin/ba",
+      "format": "tar.zst"
+    }
+  },
+  "bins": [
+    "ba"
+  ],
+  "smoke": [
+    "ba",
+    "--version"
+  ]
+}

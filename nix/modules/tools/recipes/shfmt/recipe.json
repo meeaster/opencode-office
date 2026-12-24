@@ -1,0 +1,20 @@
+{
+  "id": "shfmt",
+  "kind": "github-release",
+  "feed": "mvdan/sh",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/shfmt_v{version}_linux_amd64",
+      "member": null,
+      "format": "binary"
+    }
+  },
+  "bins": [
+    "shfmt"
+  ],
+  "smoke": [
+    "shfmt",
+    "--version"
+  ]
+}

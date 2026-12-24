@@ -1,0 +1,20 @@
+{
+  "id": "yt-dlp",
+  "kind": "github-release",
+  "feed": "yt-dlp/yt-dlp",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "{version}/yt-dlp_linux",
+      "member": null,
+      "format": "binary"
+    }
+  },
+  "bins": [
+    "yt-dlp"
+  ],
+  "smoke": [
+    "yt-dlp",
+    "--version"
+  ]
+}

@@ -4,7 +4,8 @@ let
   cfg = o.desktop;
   inherit (lib) mkOption types escapeShellArg;
   workspace = import ./workspace.nix { inherit pkgs lib cfg; };
-  xwin = pkgs.stdenvNoCC.mkDerivation rec {
+  xwin = o.tools.cargo-xwin.exposed;
+  fixedXwin = pkgs.stdenvNoCC.mkDerivation rec {
     pname = "cargo-xwin";
     version = "0.24.2";
     passthru.provenance = {
@@ -13,7 +14,6 @@ let
       releaseDate = "2026-11-26T12:01:36Z";
       url = "https://github.com/rust-cross/cargo-xwin/releases/download/v${version}/cargo-xwin-v${version}.x86_64-unknown-linux-musl.tar.gz";
       sha256 = "b17075336a26dbbb11e6ad02c91b198da175f2fab7e252ca60cce532ab61337d";
-      dependencies = workspace.provenance;
     };
     src = pkgs.fetchurl { inherit (passthru.provenance) url sha256; };
     dontUnpack = true;
@@ -33,7 +33,7 @@ let
     tools = lib.mapAttrs (_: t: {
       version = lib.getVersion t.package;
       inherit (t) provenance;
-      bins = lib.genAttrs t.bins (bin: "${lib.getBin t.package}/bin/${bin}");
+      bins = t.executables;
     }) o.tools;
     apis = lib.mapAttrs (_: path: "${path}") cfg.apis;
   };
@@ -103,7 +103,7 @@ in {
     }];
     office.desktop.pages.office = ../../../packages/office/desktop/ui;
     office.desktop.apis.office = ./packages.mjs;
-    office.tools.cargo-xwin = { package = xwin; bins = [ "cargo-xwin" ]; floors.desktop = "0.24.2"; };
+    office.tools.cargo-xwin = { stock = fixedXwin; companions = workspace.provenance; bins = [ "cargo-xwin" ]; floors.desktop = "0.24.2"; };
     office.agent.skills.office-desktop.source = ../../../packages/desktop/skills/office-desktop;
     office.agent.instructions.desktop = "Use office-desktop and docs/nix/windows.md for Nix builds, API contributions and paths instead of the legacy package registration instructions.";
     home.packages = [ command ];

@@ -97,9 +97,16 @@ fi
 pass "fixture observations: Doop and Floci Compose delivery, persistent generated values, no ambient provider keys or values in argv/receipts"
 sed -i '/office.design/d;/office.aws/d;/office.compose.services/d' office.nix
 commit withdraw
+jq -e '.services | keys == ["design","floci"]' "$state/compose/applied.json"
+test -f "$state/compose/enabled"
+test "$(grep -c ' down --remove-orphans$' "$HOME/args")" = 1
 activate
-office compose up
-jq -e '(.services | length) == 0' "$state/compose/applied.json"
-jq -e '.tools == {} and .compose == null and .secretStore == null' "$MANIFEST"
 test "$(grep -c ' down --remove-orphans$' "$HOME/args")" = 2
-pass "last group removal uses recorded down and drops the tools"
+jq -e '.tools == {} and .compose == null and .secretStore == null and .cli.commands.compose == null' "$MANIFEST"
+cp "$HOME/args" "$HOME/withdrawn-args"
+if office compose up 2>err; then fail "withdrawn Compose command accepted"; fi
+grep -F 'Usage: office' err
+cmp "$HOME/args" "$HOME/withdrawn-args"
+test ! -e "$state/compose/applied.json"
+test ! -e "$state/compose/enabled"
+pass "last group removal runs recorded down, clears Compose state and withdraws the command and tools"

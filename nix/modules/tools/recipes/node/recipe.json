@@ -1,0 +1,21 @@
+{
+  "id": "node",
+  "kind": "distribution",
+  "feed": "https://nodejs.org/dist/index.json",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "https://nodejs.org/dist/v{version}/node-v{version}-linux-x64.tar.xz",
+      "member": "node-v{version}-linux-x64/bin/node",
+      "format": "tar.xz"
+    }
+  },
+  "bins": [
+    "node",
+    "npm"
+  ],
+  "smoke": [
+    "node",
+    "--version"
+  ]
+}

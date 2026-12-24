@@ -1,0 +1,20 @@
+{
+  "id": "ripgrep",
+  "kind": "github-release",
+  "feed": "BurntSushi/ripgrep",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "{version}/ripgrep-{version}-x86_64-unknown-linux-musl.tar.gz",
+      "member": "ripgrep-{version}-x86_64-unknown-linux-musl/rg",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "rg"
+  ],
+  "smoke": [
+    "rg",
+    "--version"
+  ]
+}

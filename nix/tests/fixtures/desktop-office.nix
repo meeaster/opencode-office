@@ -19,7 +19,8 @@ in {
       enable = true; skills = false; opencodeMcp = false;
       jira = { site = "https://example.atlassian.net"; boards = [ 123 ]; };
     };
-    tools.gh.package = provider "gh" "2.104.0";
+    tools.gh.package = (pkgs.writeShellScriptBin "gh" "exit 91") // { version = "2.104.0"; };
+    tools.gh.exposed = provider "gh" "2.104.0";
     tools.twg.package = provider "twg" "1.5.0";
     workflows.enable = true;
     knowledge.enable = true;

@@ -2,9 +2,17 @@ owner
 root=$HOME/office
 git init -q "$root"
 cp office.nix empty
-sed -i '$d' office.nix
+sed -i '1s/{ lib, ... }/{ config, pkgs, lib, ... }/; $d' office.nix
 cat >>office.nix <<'EOF'
   office.commit-hooks.enable = true;
+  office.tools.gitleaks.exposed = pkgs.writeShellScriptBin "gitleaks" ''
+    echo invoked > /home/dev/scanner-wrapper
+    exec ${config.office.tools.gitleaks.package}/bin/gitleaks "$@"
+  '';
+  office.tools.pre-commit.exposed = pkgs.writeShellScriptBin "pre-commit" ''
+    echo invoked > /home/dev/hook-wrapper
+    exec ${config.office.tools.pre-commit.package}/bin/pre-commit "$@"
+  '';
   office.seeds.".pre-commit-config.yaml".source = ./checks.yaml;
   office.tools.gitleaks = { bins = [ "gitleaks" ]; floors.fixture = "8.30.1"; };
 }
@@ -37,6 +45,8 @@ noninteractive() {
 }
 if noninteractive >"$HOME/result" 2>&1; then fail "scanner accepted dummy"; fi
 grep 'staged-scan.*Failed' "$HOME/result"
+test -s "$HOME/hook-wrapper"
+test -s "$HOME/scanner-wrapper"
 grep -i 'leaks found' "$HOME/result"
 if grep -qFf <(printf '%s\n' "$dummy") "$HOME/result"; then fail "unredacted"; fi
 echo clean >"$root/dummy"

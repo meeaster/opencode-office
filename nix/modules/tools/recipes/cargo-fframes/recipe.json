@@ -1,0 +1,19 @@
+{
+  "id": "cargo-fframes",
+  "kind": "cargo",
+  "explicit": true,
+  "feed": "https://index.crates.io/ca/rg/cargo-fframes",
+  "systems": {
+    "x86_64-linux": {
+      "asset": "https://static.crates.io/crates/cargo-fframes/cargo-fframes-{version}.crate",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "cargo-fframes"
+  ],
+  "smoke": [
+    "cargo-fframes",
+    "--help"
+  ]
+}

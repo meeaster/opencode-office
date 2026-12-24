@@ -42,3 +42,36 @@ jq -e '.policy.minimumReleaseAgeHours==72 and .update.system=="x86_64-linux" and
 test -r "$(jq -er .update.recipes projection)/opencode/recipe.json"
 reject 'run office update'
 pass "metadata-only discovery with an absent lock cannot build a profile"
+
+cat >office.nix <<'NIX'
+{ ... }: {
+  home = { username = "dev"; homeDirectory = "/home/dev"; stateVersion = "26.11"; };
+  office.name = "personal";
+  office.catalog = [ "fd" "aws-cdk" "twg" "cargo-fframes" ];
+  office.agent-desktop.enable = true;
+  office.tools.fd.floors.client = "99.0.0";
+}
+NIX
+project() { nix eval --offline --no-update-lock-file --json .#officeSelections.personal.tools; }
+project | jq -e 'all(.[]; .recipe==null)'
+reject 'client needs >= 99.0.0'
+for id in fd aws-cdk twg cargo-fframes agent-desktop-windows; do
+  sed -i "2i\\  office.tools.$id.source = \"upstream\";" office.nix
+done
+project | jq -e 'length==5 and all(to_entries[]; .value.recipe==.key and .value.source=="upstream")'
+pass "new publisher channels require opt-in even below a floor; all five project without a lock"
+
+cat >office.nix <<'NIX'
+{ pkgs, ... }: {
+  home = { username = "dev"; homeDirectory = "/home/dev"; stateVersion = "26.11"; };
+  office.name = "personal";
+  office.tools.imagemagick = {
+    package = (pkgs.writeShellScriptBin "magick" "exit 0") // { version = "7.1.2-10"; };
+    bins = [ "magick" ]; floors.fixture = "7.1.2";
+  };
+}
+NIX
+manifest | jq -e '.imagemagick.version=="7.1.2-10"'
+sed -i 's/floors.fixture = "7.1.2"/floors.fixture = "7.1.2-11"/' office.nix
+reject "fixture needs >= 7.1.2-11"
+pass "ImageMagick numeric rebuilds satisfy the stable base floor and order numerically"

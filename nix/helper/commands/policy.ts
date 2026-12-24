@@ -1,6 +1,8 @@
+import { isDeepStrictEqual } from "node:util"
+import { verifyWrangler } from "../wrangler.ts"
 import { evaluate, frontier, matchLeaves, sri } from "../admission-profile.ts"
 import type { Request } from "../admission-profile.ts"
-import { lockedRequest, npmReceipt, selectedLock, stage } from "../admission-stage.ts"
+import { checkTwgReceipt, lockedRequest, packageReceipt, selectedLock, stage } from "../admission-stage.ts"
 import { list, object, parse, string } from "../admission-json.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -8,14 +10,14 @@ import { createHash } from "node:crypto"
 import { atomic } from "./secrets.ts"
 import { acquisitions, checkImage } from "./compose.ts"
 import type { Project } from "./compose.ts"
-import { TooYoung, age, artifact, covered, inventory, parseLedger, policyPath, publication, screen } from "../admission-packages.ts"
+import { TooYoung, Withdrawn, age, artifact, covered, inventory, parseLedger, policyPath, publication, retryReason, screen } from "../admission-packages.ts"
 import type { Age, Ledger } from "../admission-packages.ts"
-import { assetEvidence } from "../admission-authority.ts"
+import { assetEvidence, automaticBranch, automaticRepo } from "../admission-authority.ts"
 import { eligible, gitAge, observations, observeExact, ownerInput, Pending, source } from "../admission-git.ts"
 import type { GitPolicy, Lock } from "../admission-git.ts"
 import { observer } from "../admission-observer.ts"
 import { archiveAuthority, publicationAge, refreshPublication } from "../admission-publication.ts"
-import { inputTree, nixOptions, ownerTree } from "../admission-nix.ts"
+import { inputTree, nixOptions, ownerTree, revisionTree } from "../admission-nix.ts"
 import { admitImage, observeImage } from "../admission-images.ts"
 import type { Images } from "../admission-images.ts"
 
@@ -26,6 +28,7 @@ interface Pin {
   url: string
   hash?: string
   sha256?: string
+  executableHash?: string
   dependencies?: Array<Pin>
   artifacts?: Array<string>
   metadata?: string
@@ -34,13 +37,14 @@ interface Pin {
 type Admission = GitPolicy & Images & {
   policy: { ages: Record<string, number>; sources: { releases: Array<string> } }
   admissionRecipes: ReturnType<typeof object>
+  admissionRecipeSources?: { defaults: Array<string>; scoped: Array<string>; lock: ReturnType<typeof object> }
   admissionLibrary: string
-  update?: { reviewedLocks?: Array<string> }
+  update?: { reviewedLocks?: Array<string>; automaticInputs?: Array<string>; system?: string }
   admissionLedger: string
   admissionBin?: string
   lockedInputs: Record<string, Lock>
   releases: Record<string, Pin>
-  tools: Record<string, { minAgeHours?: number | null; recipe?: string | null; floors: Record<string, string>; provenance: Pin; version: string }>
+  tools: Record<string, { source?: string; minAgeHours?: number | null; recipe?: string | null; floors: Record<string, string>; provenance: Pin; version: string }>
   acquisitions?: Record<string, Pin>
   workspace?: Record<"repos" | "references", Record<string, { usage: string; ref: string; url: string }>>
   compose?: Project
@@ -68,7 +72,7 @@ function parsePin(data: unknown): Pin {
   }
 }
 
-function readInputs(path: string, prefetch?: string) {
+function readInputs(path: string, prefetch?: string, automatic: Array<string> = []) {
   const lock = parse(readFileSync(path, "utf8"))
   const nodes = object(lock.nodes)
   const inputs: Record<string, Lock> = {}
@@ -95,6 +99,14 @@ function readInputs(path: string, prefetch?: string) {
       url: p.url === undefined ? undefined : string(p.url),
     } })
   }
+  for (const name of automatic) {
+    const id = roots[name]
+    if (typeof id !== "string" || !Object.hasOwn(inputs, id)) { continue }
+    const original = object(object(nodes[id]).original)
+    if (source(inputs[id]) === automaticRepo && original.ref === automaticBranch && original.rev === undefined) {
+      inputs[id].branch = automaticBranch
+    }
+  }
   if (prefetch && inputs[prefetch]?.narHash !== "") { throw new Error("expected one unhashed prefetch input") }
   return inputs
 }
@@ -111,10 +123,21 @@ function floor(value: unknown) {
   return value
 }
 
-function releaseURL(m: Admission, pin: Pin) {
+// A lockedRequest has already matched the controller's exact publisher,
+// system, asset template and lock. Never pass it down to a companion.
+function scopedRelease(m: Admission, pin: Pin, request?: Request) {
+  const scope = m.admissionRecipeSources
+  if (!scope?.defaults.length || !request?.recipe || request.url !== pin.url || request.hash !== hash(pin)) { return false }
+  const recipe = object(request.recipe)
+  return recipe.explicit === true && scope.scoped.includes(string(recipe.id)) &&
+    (recipe.kind === "github-release" || recipe.kind === "distribution") &&
+    scope.defaults.every(prefix => m.policy.sources.releases.includes(prefix))
+}
+
+function releaseURL(m: Admission, pin: Pin, request?: Request) {
   const url = new URL(pin.url)
   if (url.protocol !== "https:" || url.href !== pin.url || url.username || url.password || url.search || url.hash || pin.url.includes("%") ||
-      !m.policy.sources.releases.some(p => p.endsWith("/") && pin.url.startsWith(p))) {
+      (!m.policy.sources.releases.some(p => p.endsWith("/") && pin.url.startsWith(p)) && !scopedRelease(m, pin, request))) {
     throw new Error("unapproved release URL")
   }
   if (!pin.version || !/^([a-f0-9]{64}|sha256-[A-Za-z0-9+/]{43}=)$/.test(hash(pin) ?? "")) {
@@ -134,8 +157,8 @@ function recipeRelease(m: Admission, pin: Pin) {
 }
 
 // Only the reviewed manifest and fixed public API paths authorize metadata requests.
-async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: number, verify: boolean, observe: boolean, offline: boolean) {
-  releaseURL(m, p)
+async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: number, verify: boolean, observe: boolean, offline: boolean, request?: Request) {
+  releaseURL(m, p, request)
   const known = m.releases[p.url]
   if (known && (sri(hash(known) ?? "") !== sri(hash(p) ?? "") || known.version !== p.version || known.releaseDate !== p.releaseDate)) {
     throw new Error("changed release hash or provenance")
@@ -166,14 +189,24 @@ async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: 
     if (observe && (verify || !receipt)) { atomic(file, JSON.stringify(evidence)) }
     return evidence
   }
-  const confirm = observer(p.url, hex, p.version)
+  const locked = request?.pin && object(Object.values(object(object(request.pin).systems))[0]).signature
+  const confirm = observer(p.url, hex, p.version, typeof locked === "string" ? locked : undefined)
   const key = `${p.url}#sha256=${hex}` + (confirm.identity ? `&binding=${confirm.identity}` : "")
-  const authority = confirm.metadata ? { metadata: confirm.metadata, confirm } : archiveAuthority(p.url, hex, p.version)
+  const authority = confirm.metadata ? { metadata: confirm.metadata, confirm, distribution: confirm.distribution } : archiveAuthority(p.url, hex, p.version)
   let evidence = observations(m.stateDir)[key]
   if (observe && (!evidence || verify || confirm.metadata)) {
-    if (authority && "confirm" in authority) { await refreshPublication(m.stateDir, key, authority) }
-    else { await confirm() }
-    evidence = observeExact(m.stateDir, key, p.url)
+    try {
+      if (authority && "confirm" in authority) { await refreshPublication(m.stateDir, key, authority) }
+      else { await confirm() }
+      evidence = observeExact(m.stateDir, key, p.url)
+    } catch (error) {
+      const withdrawn = Withdrawn.is(error)
+      if (verify || !request?.unchanged || !(withdrawn || confirm.distribution && retryReason(error))) { throw error }
+      // Exact observation and unblocked publication below. An outage also needs verified
+      // warm bytes at staging; withdrawn evidence still allows fetching the locked bytes.
+      if (withdrawn) { process.stderr.write(`${p.url}: ${error.message}; keeping the installed release\n`) }
+      else { request.warmOnly = true }
+    }
     now = Date.now()
   }
   if (!evidence || evidence.metadata !== p.url) { throw new Error("declared-unverified: no verified publication or observation") }
@@ -181,6 +214,7 @@ async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: 
     if (observe && !("confirm" in authority)) { await refreshPublication(m.stateDir, key, authority) }
     const published = publicationAge(m.stateDir, key, authority, hours, now)
     if (published) { return { ...published, hash: hex } }
+    if (confirm.distribution) { throw new Error("missing distribution publication") }
   }
   return { ...eligible(evidence, hours, now), hash: hex }
 }
@@ -236,7 +270,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   }
   let ledger: Ledger = {}
   const classes = ["source-approved", "locked", "age"]
-  async function pin(id: string, p: Pin, dependencies: number, floor: Age = dependencies) {
+  async function pin(id: string, p: Pin, dependencies: number, floor: Age = dependencies, request?: Request, requireReceipt = false) {
     const label = id === p.url ? id : `${id} ${p.version} (${p.source}) ${p.url ?? ""}`
     await check(p.source === "upstream-release" ? label : id, async () => {
       if (!admit && p.source === "configured") {
@@ -261,12 +295,18 @@ export default async function policy(m: Admission, args: Array<string>) {
       if (p.source === "npm" || p.source === "cargo") {
         age(p.releaseDate, floor, now)
         if (!hash(p)) { throw new Error("incomplete provenance") }
-        if (!admit && p.source === "npm") {
-          const file = npmReceipt(m.stateDir, p.url, string(hash(p)))
-          if (existsSync(file)) { ledger[p.url] = parseLedger(readFileSync(file, "utf8"))[p.url] }
+        if (!admit) {
+          const file = packageReceipt(m.stateDir, p.url, string(hash(p)))
+          if (existsSync(file)) {
+            const text = readFileSync(file, "utf8")
+            ledger[p.url] = parseLedger(text)[p.url]
+            if (p.executableHash) { checkTwgReceipt(object(parse(text)[p.url]), p.executableHash, floor, now) }
+          } else if (requireReceipt) { throw new Error("missing Wrangler screening receipt") }
+          else if (p.executableHash) { throw new Error("missing TWG screening receipt") }
         }
         const receipt = ledger[p.url]
         if (!receipt) { throw new Error("missing ledger entry") }
+        if (requireReceipt && receipt.releaseDate !== p.releaseDate) { throw new Error("Wrangler publication mismatch") }
         const a = artifact(p.source, receipt.name, p.version, hash(p) ?? "", p.url)
         covered(a, ledger, floor, now)
         row(label, [...classes, "screened"], { kind: "registry-publish-time", ...receipt })
@@ -276,10 +316,10 @@ export default async function policy(m: Admission, args: Array<string>) {
         }
       } else {
         if (p.source !== "upstream-release") { throw new Error("unapproved acquisition type") }
-        row(label, classes, await release(m, p, floor, dependencies, now, verify, admit && !offline, offline))
+        row(label, classes, await release(m, p, floor, dependencies, now, verify, admit && !offline, offline, request))
       }
     }, p.source === "upstream-release" ? "declared-unverified" : "blocked")
-    for (const [i, child] of (p.dependencies ?? []).entries()) { await pin(`${id} dependency ${i + 1}`, child, dependencies) }
+    for (const [i, child] of (p.dependencies ?? []).entries()) { await pin(`${id} dependency ${i + 1}`, child, dependencies, dependencies, undefined, requireReceipt) }
   }
 
   await check("policy", async () => {
@@ -290,7 +330,7 @@ export default async function policy(m: Admission, args: Array<string>) {
     await check("Nix", () => { options = nixOptions(); row("Nix substituters", ["signed-cache"]) })
     const trees = new Map<string, string>()
     const lockFile = admit ? policyPath(root, "flake.lock") : ""
-    const inputs = admit ? readInputs(lockFile, prefetch) : m.lockedInputs
+    const inputs = admit ? readInputs(lockFile, prefetch, m.update?.automaticInputs) : m.lockedInputs
     const reviewed = profile && m.update?.reviewedLocks?.includes(digest(readFileSync(lockFile, "utf8")))
     if (!Object.keys(inputs).length) { throw new Error("missing consumer lock metadata") }
     for (const [id, lock] of Object.entries(inputs)) {
@@ -312,7 +352,16 @@ export default async function policy(m: Admission, args: Array<string>) {
           if (offline && !path) { throw new Error("locked input missing from offline store") }
           if (path) { trees.set(id, path) }
         }
-        const evidence = await gitAge(m, repo, lock.rev, admit && !offline, verify, Date.now, offline ? offlineMetadata : undefined).catch(async (error: unknown) => {
+        const applied = Object.values(m.lockedInputs ?? {}).some(other =>
+          other.rev === lock.rev && other.narHash === lock.narHash && source(other) === repo)
+        const observed = (observe: boolean) =>
+          gitAge(m, repo, lock.rev, observe, verify, Date.now, offline ? offlineMetadata : undefined, lock.branch)
+        const evidence = await observed(admit && !offline).catch((error: unknown) => {
+          // An outage must not block an automatic revision that is already applied.
+          // Its saved observation still has to be mature.
+          if (verify || !lock.branch || !applied || !retryReason(error)) { throw error }
+          return observed(false)
+        }).catch(async (error: unknown) => {
           if (Pending.is(error)) {
             // Local inspection is optional until the age gate opens.
             try { await tree(true) } catch { throw error }
@@ -324,9 +373,10 @@ export default async function policy(m: Admission, args: Array<string>) {
           return
         }
         if (evidence.narHash && evidence.narHash !== lock.narHash) { throw new Error("changed input narHash") }
-        if (profile && !prefetch && !reviewed && !evidence.narHash && !Object.values(m.lockedInputs ?? {}).some(applied =>
-          applied.rev === lock.rev && applied.narHash === lock.narHash && source(applied) === repo)) {
-          throw new Error("no reviewed revision and tree hash binding")
+        if (profile && !prefetch && !reviewed && !evidence.narHash && !applied) {
+          if (!lock.branch) { throw new Error("no reviewed revision and tree hash binding") }
+          if (!options) { throw new Error("cannot verify automatic input without trusted Nix settings") }
+          revisionTree(options, repo, lock.rev, lock.narHash, offline)
         }
         await tree(false)
         row(`input ${id}`, classes, { ...evidence, repo, rev: lock.rev, narHash: lock.narHash })
@@ -363,7 +413,7 @@ export default async function policy(m: Admission, args: Array<string>) {
       if (profile) {
         if (!options || reasons.length) { return }
         const settings = options
-        const stock = Object.keys(inputs).find(id => source(inputs[id]) === "github:NixOS/nixpkgs")
+        const stock = Object.keys(inputs).find(id => !inputs[id].branch && source(inputs[id]) === "github:NixOS/nixpkgs")
         const nixpkgs = stock && trees.get(stock)
         if (!nixpkgs) { throw new Error("missing approved locked nixpkgs") }
         const selected = evaluate(root, profile, inputs, options)
@@ -372,10 +422,10 @@ export default async function policy(m: Admission, args: Array<string>) {
         const minimum = Math.max(hours, floor(policy.minimumReleaseAgeHours))
         if (selected.compose) { await inspectImages(root, "", minimum) }
         const declared = new Map<string, Request>()
-        const upstream = new Map<string, { request: Request; hours: Age }>()
+        const upstream = new Map<string, Array<{ request: Request; hours: Age }>>()
         ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
-        function declare(p: Pin) {
-          if (p.source === "upstream-release" || p.source === "npm" || p.source === "cargo") {
+        function declare(p: Pin, staged = false) {
+          if (!staged && (p.source === "upstream-release" || p.source === "npm" || p.source === "cargo")) {
             if (p.source === "upstream-release" && !m.releases[p.url]) { throw new Error(`unreviewed release: ${p.url}`) }
             const crate = ledger[p.url]
             const name = crate?.source === "cargo" ? `${crate.name}-${crate.version}.tar.gz` : m.releases[p.url]?.fetchName
@@ -410,15 +460,36 @@ export default async function policy(m: Admission, args: Array<string>) {
             const trusted = m.tools?.[id]
             const sameTool = t.source === "upstream" ? trusted?.recipe === t.recipe :
               !trusted?.recipe && trusted?.provenance?.url === provenance.url
-            const applied = sameTool ? trusted?.minAgeHours : null
-            const primary = { toolHours: Math.max(consumer, floor(applied ?? hours), floor(t.minAgeHours ?? policy.minimumReleaseAgeHours)) }
+            // Switching sources loses permission to shorten the wait, but
+            // preserves a stricter owner floor on the same named tool.
+            const applied = floor(trusted?.minAgeHours ?? hours)
+            const primary = { toolHours: Math.max(consumer, applied, sameTool ? 0 : hours, floor(t.minAgeHours ?? policy.minimumReleaseAgeHours)) }
             if (string(t.version) !== provenance.version || (t.hold !== undefined && t.hold !== null && t.hold !== t.version)) { throw new Error("version or hold mismatch") }
+            let request: Request | undefined
             if (t.source === "upstream") {
+              if (t.recipe !== (id === "claude" ? "claude-code" : id)) { throw new Error("tool/recipe identity mismatch") }
               lock ??= selectedLock(root, selected.toolsLock)
-              const request = lockedRequest(lock, string(t.recipe), m.admissionRecipes, system, provenance)
-              declared.set(request.url, request)
-              upstream.set(id, { request, hours: primary })
+              request = lockedRequest(lock, string(t.recipe), m.admissionRecipes, system, provenance)
+              request.unchanged = sameTool && trusted?.source === "upstream" && trusted.version === t.version &&
+                isDeepStrictEqual(trusted.provenance, provenance)
+              const requests = [{ request, hours: primary as Age }]
+              for (const dependency of request.dependencies ?? []) { requests.unshift({ request: dependency, hours: required }) }
+              for (const item of requests) { declared.set(item.request.url, item.request) }
+              upstream.set(id, requests)
+              if (id === "wrangler") {
+                age(string(provenance.releaseDate), primary, now)
+                await verifyWrangler(request, m.stateDir, required, offline, verify)
+              }
               if (provenance.source === "npm") { return }
+              if (provenance.source === "cargo") {
+                const p = parsePin(provenance)
+                declare(p, true)
+                for (const url of p.artifacts ?? []) {
+                  const receipt = covered(ledger[url], ledger, required, now)
+                  row(url, [...classes, "screened"], { kind: "registry-publish-time", ...receipt })
+                }
+                return
+              }
             }
             if (provenance.source === "nixpkgs" || provenance.source === "configured") {
               packageVersion(provenance)
@@ -430,7 +501,8 @@ export default async function policy(m: Admission, args: Array<string>) {
             }
             const p = parsePin(provenance)
             if (t.source !== "upstream") { declare(p) }
-            await pin(id, p, required, primary)
+            else if (t.recipe !== "rust") { for (const child of p.dependencies ?? []) { declare(child) } }
+            await pin(id, p, required, primary, request)
           })
           tools[id] = reasons.length > start ? refusal(start) :
             { status: t.hold ? "held" : provenance.source === "nixpkgs" ? "stock" : "admitted", reason: "selected evidence verified" }
@@ -446,7 +518,8 @@ export default async function policy(m: Admission, args: Array<string>) {
           declare(p)
           await pin(id, p, minimum)
         }
-        const leaves = frontier(selected, nixpkgs, m.admissionLibrary, options)
+        const automatic = Object.keys(inputs).filter(id => inputs[id].branch).flatMap(id => trees.get(id) ?? [])
+        const leaves = frontier(selected, nixpkgs, m.admissionLibrary, options, automatic)
         const matches = matchLeaves(leaves, declared, m.admissionLibrary, nixpkgs, system, options)
         row(`profile ${profile}`, ["selected-closure"], { drvPath: selected.drvPath, outPath: selected.output, leaves })
         // Only the recipe tools still need staging after the closure matches.
@@ -454,14 +527,16 @@ export default async function policy(m: Admission, args: Array<string>) {
           if (!upstream.has(id)) { verifiedTools.add(id) }
         }
         if (reasons.length) { return }
-        for (const [id, { request, hours }] of upstream) {
+        for (const [id, requests] of upstream) {
           const start = reasons.length
           await check(id, async () => {
-            const leaf = matches.get(request.url)
-            if (!leaf) { throw new Error("missing selected fixed output") }
-            const evidence = await stage(m, request, hours, leaf.path, settings, verify, offline)
+            for (const { request, hours } of requests) {
+              const leaf = matches.get(request.url)
+              if (!leaf) { throw new Error("missing selected fixed output") }
+              const evidence = await stage(m, request, hours, leaf.path, settings, verify, offline)
+              row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
+            }
             verifiedTools.add(id)
-            row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
           })
           if (reasons.length > start) { tools[id] = refusal(start) }
         }
@@ -522,7 +597,19 @@ export default async function policy(m: Admission, args: Array<string>) {
     for (const [id, t] of Object.entries(m.tools)) {
       if (t.provenance.version !== t.version) { reasons.push(`${id}: mismatched version`) }
       const consumer = Math.max(0, ...Object.keys(t.floors).map(k => floor(m.policy.ages[k] ?? 0)))
-      await pin(id, t.provenance, Math.max(hours, consumer), { toolHours: Math.max(consumer, floor(t.minAgeHours ?? hours)) })
+      await check(id, async () => {
+        const scope = m.admissionRecipeSources
+        const dependencies = Math.max(hours, consumer)
+        const wrangler = id === "wrangler" && t.source === "upstream"
+        const request = t.source === "upstream" && t.recipe === id && scope && Object.hasOwn(object(scope.lock.tools), id)
+          ? lockedRequest(scope.lock, id, m.admissionRecipes, string(m.update?.system), object(t.provenance))
+          : undefined
+        if (wrangler) {
+          if (!request) { throw new Error("missing applied Wrangler lock") }
+          await verifyWrangler(request, m.stateDir, dependencies, true, false)
+        }
+        await pin(id, t.provenance, dependencies, { toolHours: Math.max(consumer, floor(t.minAgeHours ?? hours)) }, request, wrangler)
+      })
     }
     for (const [id, p] of Object.entries(m.acquisitions ?? {})) { await pin(id, p, hours) }
     for (const group of ["repos", "references"] as const) {

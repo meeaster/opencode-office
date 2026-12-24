@@ -1,4 +1,4 @@
-args@{ config, lib, pkgs, ... }:
+args@{ config, lib, options, pkgs, ... }:
 let
   inherit (lib) mkOption types;
   o = config.office;
@@ -8,16 +8,42 @@ let
   read = file: fallback: if root != null && builtins.pathExists "${root}/${file}"
     then lib.importJSON "${root}/${file}" else fallback;
   lock = read "flake.lock" { nodes = {}; root = "root"; };
-  inputs = lib.mapAttrs (_: node: node.locked or {}) (removeAttrs lock.nodes [ lock.root ]);
+  # Mark the nodes office.update.automaticInputs lets follow nixos-unstable.
+  automatic = map (name: (lock.nodes.${lock.root}.inputs or {}).${name} or "") o.update.automaticInputs;
+  inputs = lib.mapAttrs (id: node: let locked = removeAttrs (node.locked or {}) [ "branch" ]; in locked // lib.optionalAttrs
+    (builtins.elem id automatic && node.original.ref or "" == "nixos-unstable" && !(node.original ? rev) &&
+      locked.type or "" == "github" && !(locked ? host) && locked.owner or "" == "NixOS" && locked.repo or "" == "nixpkgs")
+    { branch = "nixos-unstable"; }) (removeAttrs lock.nodes [ lock.root ]);
   releases = lib.importJSON ../../policy/releases.json;
+  defaults = lib.importJSON ../../policy/sources.json;
+  # Only these reviewed recipes may supply a primary URL outside the global
+  # list. A replacement allowlist (even mkForce of the defaults) takes precedence.
+  scoped = [
+    "actionlint" "age" "bat" "direnv" "fd" "flux2" "gdu" "gh" "gitleaks" "go"
+    "helm" "imagemagick" "jq" "kubeconform" "node" "oxfmt" "pre-commit" "python"
+    "ripgrep" "shellcheck" "shfmt" "sops" "terraform" "tflint" "yamllint" "yt-dlp"
+    "zizmor" "zstd"
+  ];
+  useDefaults = options.office.policy.sources.releases.highestPrio == lib.modules.defaultOverridePriority;
+  selected = builtins.filter (id: (o.tools.${id}.recipe or null) == id) (scoped ++ [ "wrangler" "aws-cli" ]);
+  toolLock = if selected == [] then { version = 1; tools = {}; } else lib.importJSON o.toolsLock;
+  inherit (pkgs.stdenv.hostPlatform) system;
+  appliedPin = id: let pin = toolLock.tools.${id}; in {
+    inherit (pin) version published;
+    systems.${system} = { inherit (pin.systems.${system}) url hash; }
+      // lib.optionalAttrs (id == "wrangler") { inherit (pin.systems.${system}) packages; }
+      // lib.optionalAttrs (id == "aws-cli") { inherit (pin.systems.${system}) signature; };
+  };
+  globalRelease = url: lib.any (p: lib.hasPrefix p url) sources.releases;
   gitEvidence = lib.importJSON ../../policy/git.json;
   recipesDir = ../tools/recipes;
   recipes = lib.mapAttrs (id: _: lib.importJSON (recipesDir + "/${id}/recipe.json"))
     (lib.filterAttrs (_: kind: kind == "directory") (if builtins.pathExists recipesDir then builtins.readDir recipesDir else {}));
   locked = id: pin:
     let recipe = if id == null then null else o.tools.${id}.recipe or null;
-    in recipe != null && recipes ? ${recipe} &&
-      pin == (import ../../lib/locked-tool.nix { inherit pkgs; inherit (o) toolsLock; } recipe).provenance;
+    in recipe != null && recipes ? ${recipe} && pin == o.tools.${id}.lockedProvenance &&
+      (pin.source != "upstream-release" || globalRelease pin.url ||
+        (useDefaults && recipe == id && lib.elem id scoped && (recipes.${recipe}.explicit or false)));
   approved = id: pin:
     let
       hash = pin.hash or (pin.sha256 or "");
@@ -30,9 +56,9 @@ let
          !(lib.hasInfix ".." url) && !(lib.hasInfix "%" url) &&
          (if locked id pin then true else if builtins.elem (pin.source or "") [ "npm" "cargo" ] then
             (import ../../policy/coverage.nix { inherit lib; }).admitted url hash
-          else pin.source or "" == "upstream-release" && lib.any (p: lib.hasPrefix p url) sources.releases &&
+          else pin.source or "" == "upstream-release" && globalRelease url &&
             (reviewed != null && reviewed.url == url && reviewed.hash == hash && reviewed.releaseDate == pin.releaseDate && reviewed.version == pin.version)))) &&
-      lib.all (approved null) (pin.dependencies or []);
+      (locked id pin || lib.all (approved null) (pin.dependencies or []));
   gitSource = p:
     if p.type or "" == "github" && !(p ? host) then "github:${p.owner}/${p.repo}"
     else if p.type or "" == "git" && lib.hasPrefix "file:///" (p.url or "") then p.url else "";
@@ -44,7 +70,7 @@ in {
   config = {
     office.policy.sources = {
       flakes = [ "github:NixOS/nixpkgs" "github:nix-community/home-manager" "github:meeaster/opencode-office" ];
-      releases = lib.importJSON ../../policy/sources.json;
+      releases = defaults;
     };
     assertions = lib.mapAttrsToList (id: p: {
       assertion = lib.elem (gitSource p) sources.flakes && builtins.match "[a-f0-9]{40}" (p.rev or "") != null &&
@@ -52,7 +78,7 @@ in {
         (gitEvidence."${gitSource p}/${p.rev}".narHash or p.narHash) == p.narHash;
       message = "office.policy: unapproved or unlocked flake input ${id}";
     }) inputs ++ lib.mapAttrsToList (id: t: {
-      assertion = t.provenance.version == lib.getVersion t.package &&
+      assertion = lib.all (approved null) t.companions && t.provenance.version == lib.getVersion t.package &&
         (if builtins.elem (t.provenance.source or "") [ "local" "configured" ] then
           (t.provenance.source == "configured" || inputs ? ${id}) &&
           builtins.attrNames t.provenance == [ "source" "version" ]
@@ -67,7 +93,16 @@ in {
     }];
     office.manifest = {
       inherit releases gitEvidence;
-      admissionRecipes = recipes;
+      admissionRecipeSources = {
+        inherit defaults;
+        scoped = lib.optionals useDefaults scoped;
+        # Keep only the applied pins for policy check. Admission of a first
+        # selection validates the candidate lock with the same controller recipes.
+        lock = { inherit (toolLock) version; tools = lib.genAttrs selected appliedPin; };
+      };
+      admissionRecipes = recipes // lib.optionalAttrs (recipes ? cargo-fframes) {
+        cargo-fframes = recipes.cargo-fframes // { lock = builtins.readFile ../../policy/cargo-fframes.lock; };
+      };
       admissionLibrary = "${../../lib}";
       verified = lib.importJSON ../../policy/verified.json;
       lockedInputs = inputs;

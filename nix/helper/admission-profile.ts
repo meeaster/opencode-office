@@ -7,8 +7,8 @@ const store = "/nix/store/"
 const offline = ["--offline", "--option", "substitute", "false", "--option", "allow-import-from-derivation", "false",
   "--option", "eval-cache", "false", "--option", "builders", "", "--option", "pure-eval", "true"]
 
-function run(command: Array<string>) {
-  const result = Bun.spawnSync(command)
+function run(command: Array<string>, stdin?: string) {
+  const result = Bun.spawnSync(command, { stdin: stdin === undefined ? "ignore" : Buffer.from(stdin) })
   if (!result.success) { throw new Error(`${command[0]}: ${result.stderr.toString().trim().slice(-1000)}`) }
   return result.stdout.toString().trim()
 }
@@ -52,10 +52,13 @@ export function sri(hash: string) {
   return /^[0-9a-f]{64}$/.test(hash) ? "sha256-" + Buffer.from(hash, "hex").toString("base64") : hash
 }
 
+// The only packages an automatic input may supply as stock.
+export const automaticPackages = ["ffmpeg", "sqlite", "git-filter-repo", "nix-direnv"]
+
 // Candidate overlays and package labels never establish origin. Hints only
 // broaden the set of stock derivations we can recognize by exact identity.
-function stock(nixpkgs: string, system: string, hints: Array<string>, library: string, options: Array<string>) {
-  if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(nixpkgs) || !/^(x86_64|aarch64)-linux$/.test(system)) {
+function stock(nixpkgs: string, system: string, hints: Array<string>, library: string, options: Array<string>, automatic: Array<string>) {
+  if (![nixpkgs, ...automatic].every(tree => /^\/nix\/store\/[a-z0-9]{32}-source$/.test(tree)) || !/^(x86_64|aarch64)-linux$/.test(system)) {
     throw new Error("unsupported stock input or system")
   }
   const names = hints.flatMap(name => /^[a-zA-Z0-9_-]+$/.test(name) ? [JSON.stringify(name)] : []).join(" ")
@@ -71,25 +74,32 @@ function stock(nixpkgs: string, system: string, hints: Array<string>, library: s
       (import ${library}/zsh-theme.nix p).drvPath
       ((p.formats.toml {}).generate "reference.toml" {}).drvPath
     ] ++ map maybe ([
-      "git" "chromium" "tree" "zsh" "zsh-autosuggestions" "zsh-fast-syntax-highlighting" "zsh-powerlevel10k" "oh-my-zsh"
+      "git" "chromium" "tree" "nix-direnv" "zsh" "zsh-autosuggestions" "zsh-fast-syntax-highlighting" "zsh-powerlevel10k" "oh-my-zsh"
       "clang" "lld" "llvm" "typescript" "esbuild"
       "systemd" "shared-mime-info" "jq" "sd-switch" "desktop-file-utils" "nixos-render-docs"
-      "util-linux" "bun" "ripgrep" "gnupg" "gh" "libxkbcommon" "numactl" "libxi" "vulkan-loader"
+      "util-linux" "bun" "ripgrep" "gnupg" "mandoc" "less" "gh" "libxkbcommon" "numactl" "libxi" "vulkan-loader"
       "libxxf86vm" "dpkg" "autoPatchelfHook" "unzip" "nodejs_26" "python315" "gitMinimal"
       "alsa-lib" "procps" "bubblewrap" "socat" "libxcrypt-legacy" "kubernetes-helm" "fluxcd" "stdenvNoCC"
     ] ++ [ ${names} ]);
+    # Only these exact derivations count from an automatic tree, not their build closures.
+    automatic = builtins.concatMap (tree:
+      let q = import tree { system = "${system}"; config = {}; overlays = []; };
+      in map (name: q.\${name}.drvPath) [ ${automaticPackages.map(name => JSON.stringify(name)).join(" ")} ]
+    ) [ ${automatic.join(" ")} ];
   }`
   const ref = parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--expr", reference]))
   const roots = list(ref.roots).flatMap(value => value ? [string(value)] : [])
-  return { versions: object(ref.versions), empty: string(ref.empty), paths: new Set(run(["nix-store", ...options, "--query", "--requisites", ...roots]).split("\n")) }
+  return { versions: object(ref.versions), empty: string(ref.empty), paths: new Set([
+    ...run(["nix-store", ...options, "--query", "--requisites", ...roots]).split("\n"), ...list(ref.automatic).map(string)]) }
 }
 
 // A direct fixed output is still an acquisition when its output path also
 // occurs in a stock recipe. Never skip an edge just because it's warm.
-export function frontier(result: ReturnType<typeof evaluate>, nixpkgs: string, library: string, options: Array<string>) {
+export function frontier(result: ReturnType<typeof evaluate>, nixpkgs: string, library: string, options: Array<string>,
+  automatic: Array<string> = []) {
   if (!/^\/nix\/store\/[a-z0-9]{32}-lib$/.test(library)) { throw new Error("missing trusted recipe library") }
   const system = string(result.system)
-  const reference = stock(nixpkgs, system, Object.keys(object(result.tools)), library, options)
+  const reference = stock(nixpkgs, system, Object.keys(object(result.tools)), library, options, automatic)
   for (const [id, raw] of Object.entries(object(result.acquisitions))) {
     const pin = object(raw)
     if (pin.source === "nixpkgs" && (!Object.hasOwn(reference.versions, id) || reference.versions[id] !== pin.version)) {
@@ -140,6 +150,9 @@ export interface Request {
   name?: string
   recipe?: object
   pin?: object
+  dependencies?: Array<Request>
+  unchanged?: boolean
+  warmOnly?: boolean
 }
 
 export function matchLeaves(leaves: Array<Leaf>, declared: Map<string, Request>, library: string, nixpkgs: string,
@@ -150,12 +163,13 @@ export function matchLeaves(leaves: Array<Leaf>, declared: Map<string, Request>,
   const expression = `let
     pkgs = import ${nixpkgs} { system = "${system}"; config = {}; overlays = []; };
     leaf = r: let
-      f = if r ? recipe then (import ${library}/tool.nix { inherit pkgs; inherit (r) recipe pin; }).src
+      f = if r ? recipe then (import ${library}/tool.nix { inherit pkgs; inherit (r) recipe pin; sourceOnly = true; }).src
           else pkgs.fetchurl ({ inherit (r) url; } // pkgs.lib.optionalAttrs (r ? name) { inherit (r) name; } // (if pkgs.lib.hasPrefix "sha" r.hash
             then { inherit (r) hash; } else { sha256 = r.hash; }));
     in { inherit (r) url; inherit (f) drvPath; output = f.outPath; };
   in map leaf (builtins.fromJSON ${json})`
-  const expected = new Map(list(JSON.parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--expr", expression])))
+  // Combined profiles with a complete npm graph can exceed Linux's single argument limit.
+  const expected = new Map(list(JSON.parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--file", "-"], expression)))
     .map(value => { const item = object(value); return [string(item.drvPath), item] }))
   for (const leaf of leaves) {
     const entry = expected.get(leaf.drv)

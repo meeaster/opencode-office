@@ -43,6 +43,7 @@ const m = {
     recipes:home+"/recipes", reviewedSource:home+"/reviewed",
     inputs:{}, flock:"flock", path:process.env.PATH, notifyCommand:[home+"/notify"], admitCommand:[home+"/admit"] },
   policy:{ minimumReleaseAgeHours:72, ages:{} },
+  admissionRecipes:{opencode:await Bun.file(home+"/recipes/opencode/recipe.json").json()},
   tools:{
     stock:{source:"nixpkgs",version:"4.2.0",recipe:null},
     mock:{source:"upstream",recipe:"mock",version:"1.0.0",hold:"1.0.0",floors:{fixture:"0"}},
@@ -55,6 +56,7 @@ const fresh = new Date().toISOString()
 const args = process.argv.slice(3)
 start("update", args, m)
 await update(m, args, async url => {
+  if (process.env.OFFLINE_FIXTURE) throw Object.assign(new Error("offline"), {code:"ENOTFOUND"})
   if (url === "https://registry.npmjs.org/@fixture%2fmock-linux") {
     assert.equal(action,"--lock")
     const name = "@fixture/mock-linux"
@@ -64,7 +66,7 @@ await update(m, args, async url => {
     }}]))
     return {name,versions,time:{"1.0.0":old,"1.1.0":old}}
   }
-  assert.equal(url, "https://api.github.com/repos/anomalyco/opencode/releases?per_page=10")
+  assert.equal(url, "https://api.github.com/repos/anomalyco/opencode/releases?per_page=100")
   const versions = mode==="seed" ? ["2.5.1"] : ["2.5.1","2.5.3","2.5.2"]
   return versions.map(version=>{
     const name = "opencode-linux-x64.tar.gz"
@@ -89,10 +91,34 @@ jq -e '.tools | keys==["mock","opencode"] and .mock.version=="1.0.0" and .openco
 pass "fixture npm hold, latest eligible GitHub fallback, deterministic sorted lock replay"
 status() { OFFICE_MANIFEST="$HOME/manifest" bun --no-install /src/nix/helper/main.ts status --json; }
 if run manual --timer; then fail "manual timer ran"; fi
-run manual --check | jq -e '.status=="available"'
+OFFLINE_FIXTURE=1 run manual --check | jq -e '.status=="deferred" and (.tools.opencode.eligibility|startswith("retry:"))'
+run manual --check | jq -e '.status=="available" and .coverage.tracked==1 and .tools.opencode.checkedAt==.at'
+# Local preview and apply, including a failure before staging, must not erase discovery.
+local_report() {
+  OFFICE_MANIFEST="$HOME/manifest" bun --no-install -e '
+    import { transaction } from "/src/nix/helper/commands/update.ts"
+    const m=await Bun.file(process.env.OFFICE_MANIFEST).json()
+    await transaction(m,m.stateDir+"/updates",process.env.ACTION)
+  ' >"$HOME/local" 2>&1 && fail "missing workspace accepted"
+  grep -F "office apply requires" "$HOME/local"
+}
+ACTION=preview local_report
+status | jq -e '.tools.opencode.candidate=="2.5.2" and .coverage.tracked==1 and .tools.opencode.checkedAt!=null'
+jq '.tools.opencode.floors.fixture="2.5.0"' "$HOME/manifest" >"$HOME/changed"
+mv "$HOME/changed" "$HOME/manifest"
+status | jq -e '.tools.opencode | .eligibility=="unchecked" and .candidate==null and .checkedAt==null'
+OFFLINE_FIXTURE=1 run manual --check >/dev/null
+ACTION=local local_report
+status | jq -e '.coverage.tracked==0 and (.tools.opencode.eligibility|startswith("retry:")) and .updates.last.phase=="baseline"'
+jq '.tools.opencode.minAgeHours=120' "$HOME/manifest" >"$HOME/changed"
+mv "$HOME/changed" "$HOME/manifest"
+status | jq -e '.tools.opencode.eligibility=="unchecked" and (.tools.opencode.reason|contains("retry:")|not)'
+pass "local preview and apply preserve confirmed and failed discovery only for matching selections"
 export SHELL="$(command -v bash)"
 TERM=xterm script -qec "bun --no-install $HOME/run.ts manual --check" /dev/null </dev/null >"$HOME/tty"
 grep -F "◆  available · 1 change" "$HOME/tty"
+grep -F 'opencode 2.5.1 → 2.5.2 · upstream · 72h' "$HOME/tty"
+grep -F 'stock 4.2.0 · nixpkgs · locked nixpkgs input' "$HOME/tty"
 if grep -q latestEligible "$HOME/tty"; then fail "JSON leaked to TTY"; fi
 TERM=xterm script -qec "bun --no-install $HOME/run.ts manual --json --check" /dev/null </dev/null | jq -e '.status=="available"'
 status | jq -e '.tools.stock.source=="nixpkgs" and .tools.mock.held=="1.0.0" and

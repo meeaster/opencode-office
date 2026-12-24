@@ -32,7 +32,7 @@ The MCP commands and skills go through `office.agent`. For `office check --wait`
 | `Browser({agent_browser_tools, browse, system_chrome, deadbolt})` | `office.browser.{agentBrowserTools,browse,systemChrome,deadbolt}`. Defaults: `"core"`, `true`, `false`, `false`. Empty tools string disables only the headless MCP. `systemChrome = false` selects generation-owned Chromium (signed-cache policy, no apt or vendor update); `true` selects an already maintained `/usr/bin/google-chrome-stable` instead of installing apt packages. |
 | `mise run browser:install` and automatic Browse updates | Switch installs the pinned Linux Browse **0.4.0** relay; the launcher sets `OPENCODE_BROWSER_AUTO_UPDATE=0` and `OPENCODE_BROWSER_UPDATE_CHECK=0`. Run `browse pair` once. The Chrome extension still updates separately. If the protocol changes the pair can break: review a matching relay release and hash, rebuild, restart the old relay and check pairing. Do not run a second self-updating relay. |
 | `office up` for Deadbolt | With the owner's WSL CLI already at `~/.local/bin/deadbolt`, `office-deadbolt register`, then `office-deadbolt check`. Registration uses the existing script, compiles the Windows bridge and tests native messaging. The extension and native host must already be registered with the CLI. Office refuses the vendor installer. |
-| `AgentDesktop({version})` | `office.agent-desktop.version`, default `"1.3.1"`. Both archive and executable are verified. `agent-desktop mcp` starts the Windows binary via WSL with the office root's hashed state key. |
+| `AgentDesktop({version})` | `office.agent-desktop.version`, default `"1.3.1"`, sets the packaged version and the upstream floor. `agent-desktop mcp` starts the Windows binary via WSL with the office root's hashed state key. |
 | `Hex({opencode_in_wsl,model,mcp})`, `office up` | `office.hex.{opencodeInWsl,model,mcp}`, then `office-hex apply` and `office-hex check`. The default enables Labs and meetings and leaves the model alone. Setting Labs false leaves that switch alone. Select an already installed model. Office refuses a model download before invoking the installer. `hex` discovers the external Windows app per call; `executable` may instead name an absolute launcher. |
 | `Baku({wsl_hip})` | `office.baku.wslHip`. Nix Office supports Linux Blender only; the legacy `windows_blender` and `hip_device` settings are withdrawn. `ba`, `baku` and `style-pack` move together. With `wslHip` enabled, activation renders a Cycles test **before** replacing the profile; failing stops the switch. The ROCm environment applies only to `ba`. Switch with it false to restore standard `ba`. Shut down old sessions with `ba session.shutdown` before testing a changed backend. |
 | `Desktop({port,system_llvm,runeSource})`, `office desktop …` | `office.desktop.port` defaults to 47831. Nix supplies LLVM, Clang, LLD, cargo-xwin and the pinned Rune source (override `runeSource` only with reviewed public source). Use `office-desktop workspace`, `serve`, `check`, `build`, `open`, `uninstall`. Build and Windows install are explicit, not part of `office up`. Close the window and uninstall before disabling or moving the office. |
@@ -147,6 +147,31 @@ GH, TWG, user manager, journal and loopback OpenCode responses; it checks
 access failures, malformed and unavailable data, and live reconnection.
 
 ## Acquisition
+
+With the default selection, Agent Desktop 1.3.1 still ships its launcher
+inside the packaged tool. Both the archive and extracted executable must
+match their reviewed digests. Installing a new controller alone keeps that
+selection and its executable path.
+
+To track Agent Desktop, keep `office.agent-desktop.enable = true`, set
+`office.tools.agent-desktop-windows.source = "upstream"` and follow the
+[lock migration](updates.md#first-lock-or-changed-selection). Linux admission
+verifies release and asset ages and the publisher archive digest. Packaging
+checks for an x86-64 PE. For known versions the launcher build also checks the
+reviewed executable hash. For a new version its executable digest is derived
+from the verified archive and embedded in the immutable wrapper. Every
+launch checks that digest before passing the same state key and arguments
+to the Windows process. The MCP command still uses `agent-desktop mcp`.
+
+Before the first switch, run the candidate generation's
+`home-path/bin/agent-desktop --version` under WSL on the target Windows
+host and compare it with the lock. The updater runs this preflight outside
+the Linux build before activation and stops on missing interop or a version
+mismatch. Verify the MCP connection on a disposable window. Keep the old
+generation for rollback; Windows app state lives outside the generation.
+`agent-browser`, `browse`, `baku` and `cargo-xwin` can also opt into the
+[publisher channels](tools.md#opt-in-to-scheduled-tool-updates). Their
+packaged versions below remain the defaults.
 
 Nix substitutes and `fetchurl` downloads are **not Socket Firewall screened**. See the source, date and SHA-256 in each module and the tool provenance (including `dependencies` for companion assets). See [acquisition controls](acquisition.md) for their required evidence. The pins are agent-browser 0.43.0, Browse 0.4.0, [Agent Desktop releases](../../packages/agent-desktop/releases.json), cargo-xwin 0.24.2, Rune `5f247285`, Baku 0.6.1 binary and `style-pack` from the corresponding [revision with forge-event evidence](../../nix/policy/git.json) `6f66abc372071d192bc8875b97ec1c2caf73a1df` and optional [ROCm 7.2.4 and librocdxg 1.2.2](../../packages/baku/scripts/hip.sha256). The six [ROCm pins](amd.md) require signed repository verification and individual 72-hour observations. Review age for **each** dependency, not just the parent tool. External Windows apps, model downloads, Deadbolt/Chrome extensions, system Chrome, GPU drivers, Cargo cache and Microsoft SDK/sysroot are outside Nix acquisition and screening. They need separate owner review. No compatibility or release-age guarantee for these external supplies.
 

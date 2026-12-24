@@ -36,6 +36,13 @@ export function releaseTime(time: string) {
   return t
 }
 
+// The publisher no longer serves the evidence a release was admitted with.
+export class Withdrawn extends Error {
+  static is(error: unknown): error is Withdrawn {
+    return error instanceof Error && error.constructor === Withdrawn
+  }
+}
+
 // Plain policy values always retain the third-party floor.
 export type Age = number | { toolHours: number }
 
@@ -171,12 +178,40 @@ function githubToken() {
   }
 }
 
-export function fetchMetadata(url: string) {
+const publisherUnavailable = Symbol("publisher unavailable")
+const networkErrors = new Set([
+  "ETIMEDOUT", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EAI_FAIL",
+  "TimeoutError", "ConnectionClosed", "ConnectionReset", "DNSLookupFailed",
+])
+
+export function networkCode(error: unknown) {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error
+  if (cause instanceof Error) {
+    return "code" in cause && typeof cause.code === "string" ? cause.code : cause.name
+  }
+}
+
+export function retryReason(error: unknown) {
+  if (error instanceof Error && publisherUnavailable in error) { return error.message }
+  const code = networkCode(error)
+  if (code && networkErrors.has(code)) { return "publisher metadata: " + code }
+}
+
+export async function fetchMetadata(url: string, method: "GET" | "HEAD" = "GET") {
   const auth = new URL(url).origin === "https://api.github.com" && (token ??= githubToken())
-  return fetch(url, {
+  const response = await fetch(url, {
+    method,
     headers: auth ? { Authorization: `Bearer ${auth}` } : undefined,
     redirect: "error", signal: AbortSignal.timeout(30_000),
   })
+  const exhausted = response.status === 403 && new URL(url).origin === "https://api.github.com" &&
+    response.headers.get("x-ratelimit-remaining") === "0"
+  if (exhausted || response.status === 429 || response.status >= 500) {
+    throw Object.assign(new Error(`publisher metadata: HTTP ${response.status}`), {
+      status: response.status, [publisherUnavailable]: true,
+    })
+  }
+  return response
 }
 
 export async function metadata(url: string) {
@@ -185,7 +220,18 @@ export async function metadata(url: string) {
   return res.text()
 }
 
-export async function publication(pin: Artifact, query = metadata, standalone = false) {
+export function npmDependencies(release: ReturnType<typeof object>, binding?: string) {
+  const optional = object(release.optionalDependencies ?? {})
+  const peers = object(release.peerDependencies ?? {})
+  const meta = object(release.peerDependenciesMeta ?? {})
+  if (Object.keys(object(release.dependencies ?? {})).length ||
+      (binding ? optional[binding] !== release.version : Object.keys(optional).length) ||
+      Object.keys(peers).some(key => !binding || object(meta[key] ?? {}).optional !== true)) {
+    throw new Error("recipe requires a standalone npm archive; transitive dependencies need a screened lock")
+  }
+}
+
+export async function publication(pin: Artifact, query = metadata, standalone = false, binding?: string) {
   const { name, version, integrity } = pin
   if (pin.source === "npm") {
     const data = parse(await query(`https://registry.npmjs.org/${name}`))
@@ -193,9 +239,7 @@ export async function publication(pin: Artifact, query = metadata, standalone = 
     if (standalone && (data.name !== name || release.name !== name || release.version !== version)) {
       throw new Error("registry package mismatch")
     }
-    if (standalone && ["dependencies", "optionalDependencies", "peerDependencies"].some(key => Object.keys(object(release[key] ?? {})).length)) {
-      throw new Error("recipe requires a standalone npm archive; transitive dependencies need a screened lock")
-    }
+    if (standalone) { npmDependencies(release, binding) }
     const dist = object(release.dist)
     if (dist.integrity !== integrity || dist.tarball !== pin.url) { throw new Error(`registry mismatch: ${name}`) }
     return string(object(data.time)[version])
@@ -204,7 +248,7 @@ export async function publication(pin: Artifact, query = metadata, standalone = 
   const prefix = id.length < 3 ? String(id.length) : id.length === 3 ? `3/${id[0]}` : `${id.slice(0, 2)}/${id.slice(2, 4)}`
   const text = await query(`https://index.crates.io/${prefix}/${id}`)
   const p = text.trim().split("\n").map(parse).find(p => p.vers === version)
-  if (p?.cksum !== integrity) { throw new Error(`registry mismatch: ${name}`) }
+  if (p?.cksum !== integrity || (standalone && (p.name !== name || p.yanked !== false))) { throw new Error(`registry mismatch: ${name}`) }
   return string(p.pubtime)
 }
 
@@ -216,10 +260,10 @@ async function parallel<T>(items: Array<T>, fn: (item: T) => Promise<void>) {
 }
 
 export async function screen(pins: Array<Artifact>, bin: string, hours: Age, query = metadata, policyDir?: string,
-  standalone?: { file: string; published: string }) {
+  standalone?: { file: string; published: string; binding?: string; cargoLock?: string; graph?: boolean }) {
   const dates = new Map<string, string>()
   await parallel(pins, async pin => {
-    const date = await publication(pin, query, !!standalone)
+    const date = await publication(pin, query, !!standalone && !standalone.graph, standalone?.binding)
     if (standalone && date !== standalone.published) { throw new Error("registry publication mismatch") }
     age(date, hours, Date.now())
     dates.set(pin.url, date)
@@ -251,14 +295,16 @@ export async function screen(pins: Array<Artifact>, bin: string, hours: Age, que
     const crates = pins.filter(p => p.source === "cargo")
     for (const pin of crates) {
       const lock = policyDir && join(policyDir, pin.name + ".lock")
-      if (!lock || !existsSync(lock)) { continue }
+      const expected = standalone?.cargoLock ?? (lock && existsSync(lock) ? readFileSync(lock, "utf8") : undefined)
+      if (!expected) { continue }
       const out = run("--verbose", "cargo", "info", "--quiet", "--registry", "crates-io", `${pin.name}@${pin.version}`)
       if (!out.includes("Protected by Socket Firewall")) { throw new Error("missing sfw protection") }
       const folder = join(env.CARGO_HOME, "registry/cache")
       const registry = readdirSync(folder)[0]
       verify(pin, join(folder, registry, `${pin.name}-${pin.version}.crate`))
       const root = join(env.CARGO_HOME, "registry/src", registry, `${pin.name}-${pin.version}`)
-      if (!readFileSync(join(root, "Cargo.lock")).equals(readFileSync(lock))) { throw new Error("published Cargo.lock mismatch") }
+      if (!readFileSync(join(root, "Cargo.lock")).equals(Buffer.from(expected))) { throw new Error("published Cargo.lock mismatch") }
+      if (standalone?.cargoLock) { continue }
       const result = run("--verbose", "cargo", "fetch", "--locked", "--quiet", "--manifest-path", join(root, "Cargo.toml"))
       if (!result.includes("Protected by Socket Firewall")) { throw new Error("missing sfw protection") }
     }

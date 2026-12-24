@@ -2,13 +2,13 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { list, object, parse, string } from "./admission-json.ts"
-import { age, releaseTime } from "./admission-packages.ts"
+import { Withdrawn, age, releaseTime, retryReason } from "./admission-packages.ts"
 import type { Age } from "./admission-packages.ts"
 import { atomic } from "./commands/secrets.ts"
 
 type HttpAuthority = { metadata: string; published: (response: Response) => Promise<string | undefined> }
 
-type VerifiedAuthority = { metadata: string; confirm: () => Promise<void | string> }
+type VerifiedAuthority = { distribution?: boolean; metadata: string; confirm: () => Promise<void | string> }
 type Authority = HttpAuthority | VerifiedAuthority | { endpoints: Array<string>; digest: string }
 
 function timestamp(value: unknown) {
@@ -160,6 +160,8 @@ export async function refreshPublication(state: string, key: string, authority: 
     if (old?.time && releaseTime(string(old.time)) > Date.parse(time)) { throw new Error("publication time moved backwards") }
     save(time, false)
   } catch (error) {
+    // Only distribution observers distinguish a temporary outage from conflicting evidence.
+    if (Withdrawn.is(error) || "confirm" in authority && authority.distribution && retryReason(error)) { throw error }
     save(old?.time, true)
     throw error
   }

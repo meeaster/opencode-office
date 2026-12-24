@@ -12,6 +12,13 @@ pid=$!
 trap 'kill -- -"$pid" 2>/dev/null || :' EXIT
 curl -fsS --retry 6 --retry-connrefused http://127.0.0.1:47831/health >/dev/null
 office-desktop check
+settings=$(curl -fsS http://127.0.0.1:47831/health | jq -er .generation)
+jq -e --slurpfile m "$MANIFEST" '.tools.gh.bins == $m[0].tools.gh.bins' "$settings"
+pass "Desktop exposes the manifest launcher even when the underlying executable cannot run directly"
+jq -e --slurpfile m "$MANIFEST" '
+  .tools["cargo-xwin"].provenance == $m[0].tools["cargo-xwin"].provenance and
+  (.tools["cargo-xwin"].provenance.dependencies | length == 1 and (.[0].url | contains("anomalyco/rune/")))' "$settings"
+pass "Desktop receives the same Rune dependency as the manifest"
 bun --no-install --no-env-file --config=/dev/null "$TESTS/fixtures/desktop-test.mjs"
 connection=$(jq -r .desktop.connection "$MANIFEST")
 jq -er .token "$connection" >"$HOME/token"

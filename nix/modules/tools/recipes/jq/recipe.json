@@ -1,0 +1,20 @@
+{
+  "id": "jq",
+  "kind": "github-release",
+  "feed": "jqlang/jq",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "jq-{version}/jq-linux-amd64",
+      "member": null,
+      "format": "binary"
+    }
+  },
+  "bins": [
+    "jq"
+  ],
+  "smoke": [
+    "jq",
+    "--version"
+  ]
+}

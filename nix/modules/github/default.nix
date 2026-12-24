@@ -33,7 +33,7 @@ in {
         office.desktop.apis.github = lib.mkIf (o.desktop.enable) (import ../desktop/adapt.nix {
           inherit pkgs;
           name = "github";
-          settings = { inherit (cfg) jira; gh = "${lib.getBin o.tools.gh.package}/bin/gh"; };
+          settings = { inherit (cfg) jira; gh = o.tools.gh.executables.gh; };
           prepare = ''
             cp ${../../../packages/github/jira.ts} jira.ts
             substituteInPlace desktop/server/gh.ts --replace-fail '@office/core/tools/applied' '../../effect.mjs'
@@ -45,7 +45,7 @@ in {
           actionlint = { bins = [ "actionlint" ]; floors.github = "1.7.12"; };
           shellcheck = { bins = [ "shellcheck" ]; floors.github = "0.11.0"; };
           zizmor = { bins = [ "zizmor" ]; floors.github = "1.33.1"; };
-          act = lib.mkIf cfg.act { package = lib.mkDefault tools.act; bins = [ "act" ]; floors.github = "0.2.99"; };
+          act = lib.mkIf cfg.act { stock = tools.act; bins = [ "act" ]; floors.github = "0.2.99"; };
         };
         office.checks.act = lib.mkIf cfg.act ''docker info >/dev/null 2>&1 || echo "act needs Docker" >&2'';
         office.executor.apps.github = lib.mkIf cfg.executorApp { source = ../../../packages/github/executor-app; };

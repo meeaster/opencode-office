@@ -1,8 +1,9 @@
 import { check, records } from "../lifecycle.ts"
-import type { Manifest } from "../runtime.ts"
+import type { Office } from "../update-discovery.ts"
+import { toolReport } from "../update-report.ts"
 import { ready, secret } from "../runtime.ts"
 
-export default async function (manifest: Manifest, args: Array<string>) {
+export default async function (manifest: Office, args: Array<string>) {
   if (args[0] === "--wait") {
     if (!manifest.opencode) { throw new Error("no OpenCode server configured") }
     const seconds = args.length === 1 ? manifest.opencode.readinessTimeout ?? 30 : Number(args[2])
@@ -13,6 +14,10 @@ export default async function (manifest: Manifest, args: Array<string>) {
     return
   }
   if (args.length) { throw new Error("usage: office check [--wait [--timeout SECONDS]]") }
+  if (manifest.update?.requireToolUpdates) {
+    const uncovered = Object.entries(toolReport(manifest, null).tools).filter(([, row]) => !row.configured && row.tracking === "uncovered")
+    if (uncovered.length) { throw new Error("missing tool updates: " + uncovered.map(([id, row]) => id + ": " + row.reason).join("; ")) }
+  }
   for (const path of Object.values(manifest.secrets)) { await secret(path) }
   for (const [name, program] of Object.entries(manifest.checks)) {
     const child = Bun.spawn([program], { stdout: "inherit", stderr: "inherit" })

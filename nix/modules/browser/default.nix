@@ -3,27 +3,11 @@ let
   inherit (lib) mkOption types;
   cfg = config.office.browser;
   profiles = lib.replaceStrings [" " "\t" "\n"] ["" "" ""] cfg.agentBrowserTools;
-  chrome = if cfg.systemChrome then "/usr/bin/google-chrome-stable" else "${pkgs.chromium}/bin/chromium";
-  agent = pkgs.stdenvNoCC.mkDerivation rec {
-    pname = "agent-browser";
-    version = "0.43.0";
-    passthru.provenance = {
-      source = "upstream-release";
-      inherit version;
-      releaseDate = "2026-11-12T23:09:31Z";
-      url = "https://github.com/vercel-labs/agent-browser/releases/download/v${version}/agent-browser-linux-x64";
-      sha256 = "8e69c9fb662514c9cf36e4911e94e913742ba066e55102486350e049dd847612";
-    };
-    src = pkgs.fetchurl { inherit (passthru.provenance) url sha256; };
-    dontUnpack = true;
-    nativeBuildInputs = [ pkgs.autoPatchelfHook pkgs.makeWrapper ];
-    buildInputs = [ pkgs.stdenv.cc.cc.lib pkgs.openssl ];
-    installPhase = ''
-      install -Dm755 "$src" "$out/bin/agent-browser"
-      wrapProgram "$out/bin/agent-browser" --set AGENT_BROWSER_EXECUTABLE_PATH ${chrome}
-    '';
-  };
-  browse = pkgs.stdenvNoCC.mkDerivation rec {
+  fixedAgent = import ./agent.nix { inherit pkgs; inherit (config) office; };
+  inherit (fixedAgent) chrome;
+  agent = config.office.tools.agent-browser.executables.agent-browser;
+  browse = config.office.tools.browse.executables.browse;
+  fixedBrowse = pkgs.stdenvNoCC.mkDerivation rec {
     pname = "browse";
     version = "0.4.0";
     passthru.provenance = rec {
@@ -42,13 +26,13 @@ let
   };
   skill = pkgs.writeTextDir "SKILL.md" ((lib.replaceStrings
     [ "~/.local/bin/browse" ]
-    [ (if cfg.browse then "${browse}/bin/browse" else "browse (disabled)") ]
+    [ (if cfg.browse then browse else "browse (disabled)") ]
     (builtins.readFile ../../../packages/browser/skills/browser-automation/SKILL.md)) + ''
 
     ## This session's servers
 
     - agent-browser: ${if profiles == "" then "MCP disabled" else "profiles ${profiles}"}; executable ${chrome}.
-    - Browse (user Chrome): ${if cfg.browse then "pair once with ${browse}/bin/browse pair" else "disabled"}.
+    - Browse (user Chrome): ${if cfg.browse then "pair once with ${browse} pair" else "disabled"}.
   '');
   # Registration may compile the bridge locally but must never call the vendor installer.
   registration = pkgs.runCommand "office-deadbolt-registration" {} ''
@@ -81,22 +65,22 @@ in {
     office.manifest.acquisitions.chromium = lib.mkIf (!cfg.systemChrome) {
       source = "nixpkgs"; inherit (pkgs.chromium) version;
     };
-    office.tools.agent-browser = { package = agent; bins = [ "agent-browser" ]; floors.browser = "0.43.0"; };
-    office.tools.browse = lib.mkIf cfg.browse { package = browse; bins = [ "browse" ]; floors.browser = "0.4.0"; };
+    office.tools.agent-browser = { stock = fixedAgent.package; bins = [ "agent-browser" ]; floors.browser = "0.43.0"; };
+    office.tools.browse = lib.mkIf cfg.browse { stock = fixedBrowse; bins = [ "browse" ]; floors.browser = "0.4.0"; };
     office.agent.skills.browser-automation.source = skill;
     office.agent.mcp.agent-browser = lib.mkIf (profiles != "") {
-      command = [ "${agent}/bin/agent-browser" "mcp" "--tools" profiles ];
+      command = [ agent "mcp" "--tools" profiles ];
     };
-    office.agent.mcp.browse = lib.mkIf cfg.browse { command = [ "${browse}/bin/browse" "mcp" ]; };
+    office.agent.mcp.browse = lib.mkIf cfg.browse { command = [ browse "mcp" ]; };
     home.packages = lib.optional cfg.deadbolt bridge;
     office.manifest.ownerInstalled = {
       chrome = lib.mkIf cfg.systemChrome chrome;
       deadbolt = lib.mkIf cfg.deadbolt "${config.home.homeDirectory}/.local/bin/deadbolt";
     };
     office.checks.browser = ''
-      ${agent}/bin/agent-browser --version
+      ${agent} --version
       [[ -x ${chrome} ]] || { echo "Missing ${chrome}" >&2; exit 1; }
-      ${lib.optionalString cfg.browse "${browse}/bin/browse --version"}
+      ${lib.optionalString cfg.browse "${browse} --version"}
       ${lib.optionalString cfg.deadbolt "${bridge}/bin/office-deadbolt check"}
     '';
   };

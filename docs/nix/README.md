@@ -120,7 +120,7 @@ Start with the [minimal template](../../nix/template). For a personal developmen
 - Uses a local jq recipe over locked nixpkgs and adds Git through native `home.packages`.
 - Selects daily automatic updates with five generations. Choose `manual` before switching if you do not want the timer.
 
-Follow [first lock](updates.md#first-lock-or-changed-selection) before building this profile. Review and commit `tools.lock.json` alongside `flake.lock`. See [Native release tools](tools.md#track-a-publisher-release) for the seven publishers, command names and npm screening requirements.
+Follow [first lock](updates.md#first-lock-or-changed-selection) before building this profile. Review and commit `tools.lock.json` alongside `flake.lock`. See [Native release tools](tools.md#track-a-publisher-release) for publisher channels, opt-in updates, command names and screening requirements.
 
 ### Migrating a configuration
 
@@ -290,6 +290,7 @@ Choose `fast`, `slow` or `all` (default) alone, or name individual checks. [Fast
 | `modules/*` options | `eval`, then `foundation-diagnostics` or `workspace-diagnostics` | affected activation scenario; `integration-all` for shared defaults |
 | `policy/`, `helper/commands/policy.ts` | `admission-evaluation` | `admission-selected`, `admission-stage`, `native-releases`, `tools-policy`, `update-admission` |
 | `helper/update-*.ts`, `modules/update` | `update-discovery`, `update-lock`, `update-input` | `update-transaction`, `update-manager` for switching or recovery |
+| Scheduled tool recipes, locks and reporting | `tools-selection`, `update-channels`, `update-combined` (mixed profile evaluation and simulated discovery) | `update-aws`, `update-automatic`, `update-wrangler` for acquisition and offline builds; `update-scheduled-tools` for activation and rollback |
 | `modules/systemd`, helper up/down/check | `lifecycle-jobs` for jobs, `foundation-runtime` for readiness | `lifecycle-manager`, `lifecycle-reboot`, `services-engine-guest` for engine changes |
 | `bootstrap/` | `bootstrap-recorder`, `bootstrap-seed` | `nix/bootstrap/test-container` for administrator lifecycle; queue `bootstrap-build` for full seed |
 | `modules/desktop` API | `windows-desktop-api` | `windows-desktop` for service wiring |
@@ -311,7 +312,7 @@ The usual serial barriers in `run.sh` are:
 - `agent-runtime`, `foundation-runtime`, `services-compose`, `services-plugins`, `services-tools`, `windows-browser`, `windows-desktop*` and `workspace-parallel` (live readiness or concurrency deadlines).
 - `agent-assets`, `agent-image`, `foundation-diagnostics`, `foundation-distribution`, `lifecycle-jobs`, `agent-claude`, `admission-stage` and `native-*` (real release staging or publisher queries).
 - `admission-cli`, `admission-controls`, `admission-screen`, `tools-compat-project` (live acquisition or screening), `tools-catalog`, `tools-compat-{machine,full}`, `windows-baku` and `integration-all` (large closures, overlapping tool exports or runtime probes). `integration-all` activates an empty profile and an all-module fixture without external authentication.
-- `update-input` (loopback forge), `lock`, external consumers and new scenarios until reviewed for independence.
+- `update-input` and `update-automatic` (loopback forge), `lock`, external consumers and new scenarios until reviewed for independence.
 
 **Reuse evidence.** `runs.jsonl` records the commit, dirty flag, selected names, initial store kind, total milliseconds and each attempted step's status, milliseconds and log path. Builders and reviewers run focused checks. Reuse a clean result when `git diff --stat <evidence-commit>..HEAD -- <paths>` shows no relevant changes, including the scenario, harness, locks, shared modules and fixtures. Check local and consumer inputs too; a dirty flag alone cannot identify them. Cite the run and paths checked.
 

@@ -1,0 +1,22 @@
+{
+  "id": "tsrs",
+  "kind": "npm",
+  "feed": "tsrs",
+  "binding": "@tsrs/linux-x64-gnu",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "tsrs",
+      "member": "package/bin/tsrs-lint",
+      "format": "tgz"
+    }
+  },
+  "bins": [
+    "tsrs-lint",
+    "tsrs"
+  ],
+  "smoke": [
+    "tsrs",
+    "--version"
+  ]
+}

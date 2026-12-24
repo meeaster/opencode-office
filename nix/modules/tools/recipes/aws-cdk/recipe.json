@@ -1,0 +1,20 @@
+{
+  "id": "aws-cdk",
+  "kind": "npm",
+  "feed": "aws-cdk",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "aws-cdk",
+      "member": "package/bin/cdk",
+      "format": "tgz"
+    }
+  },
+  "bins": [
+    "cdk"
+  ],
+  "smoke": [
+    "cdk",
+    "--version"
+  ]
+}

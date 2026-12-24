@@ -47,7 +47,40 @@ assert.equal(eligible.changes.length,2)
 assert.equal(eligible.candidates.opencode.version,"2.5.2")
 assert.equal(requests.length,7)
 console.log("PASS: fixture observations: backdated commit and release deferred at 71h59m, eligible at 72h from first sight/publication; metadata only")
-const listing = "https://api.github.com/repos/anomalyco/opencode/releases?per_page=10"
+// An owner-named nixpkgs input follows nixos-unstable; nothing else may.
+async function automatic(names, source, ref, fail) {
+  const [owner, name] = source.split("/")
+  const revision = {type:"github",owner,repo:name}
+  const node = {original:{...revision,...ref?{ref}:{}},locked:{...revision,rev:commits[1].sha}}
+  const config = {...m,tools:{},policy:{...m.policy,sources:{flakes:["github:"+source]}},
+    update:{...m.update,inputs:{tools:source},automaticInputs:names}}
+  const ledger = {}, urls = []
+  const run = time => discover(config,{root:"root",nodes:{root:{inputs:{tools:"tools"}},tools:structuredClone(node)}},{},ledger,()=>time,async url => {
+    urls.push(url)
+    if (fail) throw Error("publisher broke")
+    return url.includes("/commits?") ? commits : commits[0]
+  })
+  await run(now)
+  return {plan:await run(now+72*3600000),urls,ledger}
+}
+const unstable = await automatic(["tools"],"NixOS/nixpkgs","nixos-unstable")
+assert.equal(unstable.plan.outcomes["input tools"],"available")
+assert.match(unstable.urls[0],/sha=nixos-unstable$/)
+assert.match(unstable.ledger["github:NixOS/nixpkgs/"+commits[0].sha].metadata,/compare\/nixos-unstable\.\.\./)
+for (const [names,source,ref,outcome] of [
+  [[],"NixOS/nixpkgs","nixos-unstable",/^blocked: branch requires owner review/],
+  [["other"],"NixOS/nixpkgs","nixos-unstable",/^blocked: branch requires owner review/],
+  [["tools"],"NixOS/nixpkgs","nixos-26.11",/^skipped: automatic input requires/],
+  [["tools"],"NixOS/nixpkgs",undefined,/^skipped: automatic input requires/],
+  [["tools"],"example/nixpkgs","nixos-unstable",/^skipped: automatic input requires/],
+]) {
+  const {plan} = await automatic(names,source,ref)
+  assert.match(plan.outcomes["input tools"],outcome)
+  assert.deepEqual(plan.inputs,[])
+}
+assert.equal((await automatic(["tools"],"NixOS/nixpkgs","nixos-unstable",true)).plan.outcomes["input tools"],"skipped: publisher broke")
+console.log("PASS: only a named NixOS/nixpkgs input follows nixos-unstable; its failures are skipped")
+const listing = "https://api.github.com/repos/anomalyco/opencode/releases?per_page=100"
 async function scan(target, fault) {
   const calls = []
   const result = await discover({...m,update:{...m.update,inputs:{}}},lock,pins.tools,{},()=>now+72*3600000,async url => {
@@ -58,20 +91,38 @@ async function scan(target, fault) {
       if (fault==="timeout") throw new DOMException("deadline","TimeoutError")
       return get(url)
     }
-    const rows = Array.from({length:10},(_,i)=>({...release,tag_name:`v3.${page}.${i}`,prerelease:true}))
-    if (page===target) rows[9]=release
+    const rows = Array.from({length:100},(_,i)=>({...release,tag_name:`v3.${page}.${i}`,prerelease:true}))
+    if (page===target) return [...rows.slice(0,8),release,{...release,tag_name:"v2.5.1"}]
     return rows
   })
-  if (target<=20) assert.equal(result.candidates.opencode?.version,"2.5.2")
-  else assert.match(result.outcomes["pin opencode"],/^blocked: no eligible opencode release found within 20 pages/)
+  if (target<=2) assert.equal(result.candidates.opencode?.version,"2.5.2")
+  else assert.match(result.outcomes["pin opencode"],/^blocked: no eligible opencode release found within 2 pages/)
   return calls
 }
 assert.deepEqual(await scan(1),[1])
-assert.deepEqual(await scan(3),[1,2,3])
-assert.deepEqual(await scan(21),Array.from({length:20},(_,i)=>i+1))
+assert.deepEqual(await scan(2),[1,2])
+assert.deepEqual(await scan(3),[1,2])
 failure=504
-for (const fault of ["server","timeout"]) assert.deepEqual(await scan(3,fault),[1,2,2,3])
-console.log("PASS: lazy GitHub pages, release cap and one retry of the failed page")
+for (const fault of ["server","timeout"]) assert.deepEqual(await scan(2,fault),[1,2,2])
+console.log("PASS: GitHub pages, release cap and one retry of the failed page")
+// The same publications yield different choices, including an older page
+// with a higher eligible version than a recent backport.
+const { select } = await import("/src/nix/helper/update-tools.ts")
+const dated = (v, hours) => {
+  const published_at = new Date(now - hours*3600000).toISOString()
+  return {...release,tag_name:"v"+v,published_at,assets:[{...release.assets[0],created_at:published_at,
+    browser_download_url:pin.url.replace("2.5.1",v)}]}
+}
+const pagesByAge = async url => url.includes("&page=2")
+  ? [dated("2.6.0",192)]
+  : [dated("2.7.0",48),dated("2.5.2",144),dated("2.5.1",156),...Array.from({length:97},(_,i)=>dated("2.4."+i,168))]
+const fullPages = async url => Array.from({length:100},(_,i)=>dated(url.includes("&page=")?"2.3."+i:i?"2.4."+i:"2.5.1",240))
+assert.equal(await select(m,m.tools.opencode,pins.tools.opencode,now,fullPages,[]),pins.tools.opencode)
+for (const [minAgeHours,expected] of [[24,"2.7.0"],[72,"2.6.0"],[120,"2.6.0"],[200,"2.5.1"]]) {
+  const best = await select(m,{...m.tools.opencode,minAgeHours},pins.tools.opencode,now,pagesByAge,[])
+  assert.equal(best.version,expected)
+}
+console.log("PASS: identical release feed, four independent age cutoffs, backport and cross-page ranking")
 for (failure of [429, 500, 504, 403, 404]) {
   requests.length = 0
   const result = await check(now)
@@ -81,6 +132,13 @@ for (failure of [429, 500, 504, 403, 404]) {
   assert.deepEqual(result.candidates,{})
 }
 failure = 0
+const originalFetch = globalThis.fetch
+for (const remaining of ["0","1",null]) {
+  globalThis.fetch = async () => new Response(null,{status:403,headers:remaining?{"x-ratelimit-remaining":remaining}:{}})
+  const result = await discover({...m,update:{...m.update,inputs:{}}},lock,pins.tools,{},()=>now)
+  assert.equal(result.outcomes["pin opencode"],(remaining==="0"?"retry":"blocked")+": publisher metadata: HTTP 403")
+}
+globalThis.fetch = originalFetch
 for (const code of ["ECONNRESET","EAI_AGAIN","ENOTFOUND","ETIMEDOUT","TimeoutError"]) {
   const result = await discover(m, structuredClone(lock), pins.tools, seen, () => now, async () => {
     throw Object.assign(new Error(),{code})

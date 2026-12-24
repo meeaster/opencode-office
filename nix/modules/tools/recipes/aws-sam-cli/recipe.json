@@ -1,0 +1,20 @@
+{
+  "id": "aws-sam-cli",
+  "kind": "github-release",
+  "feed": "aws/aws-sam-cli",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/aws-sam-cli-linux-x86_64.zip",
+      "member": "dist/sam",
+      "format": "zip"
+    }
+  },
+  "bins": [
+    "sam"
+  ],
+  "smoke": [
+    "sam",
+    "--version"
+  ]
+}

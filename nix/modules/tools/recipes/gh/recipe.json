@@ -1,0 +1,20 @@
+{
+  "id": "gh",
+  "kind": "github-release",
+  "feed": "cli/cli",
+  "explicit": true,
+  "systems": {
+    "x86_64-linux": {
+      "asset": "v{version}/gh_{version}_linux_amd64.tar.gz",
+      "member": "gh_{version}_linux_amd64/bin/gh",
+      "format": "tar.gz"
+    }
+  },
+  "bins": [
+    "gh"
+  ],
+  "smoke": [
+    "gh",
+    "--version"
+  ]
+}

@@ -32,6 +32,8 @@ if [[ $1 == prepare ]]; then
   exit
 fi
 if [[ $1 == update-input ]]; then echo "127.0.0.1 api.github.com github.com codeload.github.com static.rust-lang.org" >>/etc/hosts; fi
+# Release downloads stay real; only GitHub's API is simulated here.
+if [[ $1 == update-automatic ]]; then echo "127.0.0.1 api.github.com" >>/etc/hosts; fi
 boot=${BOOT:?missing prepared tools}
 chown -R 1000:1000 /src /home/dev
 groups=(--clear-groups)
