@@ -42,7 +42,7 @@
           name = "office-test-tools";
           paths = with pkgs; [
             util-linux jq coreutils findutils gnugrep gnused gawk diffutils bash
-            curl git procps iproute2 file gnutar gzip bun
+            curl git procps iproute2 file gnutar gzip bun openssl getent
           ];
         };
       };

@@ -24,7 +24,7 @@ export NIX_OFFICE_STORE=nix-office-<branch> NIX_OFFICE_OUT=/tmp/opencode/<branch
 
 `affected` selects everything for shared paths such as `nix/lib`, however small the edit. When only one tool or module uses the changed lines, run its scenarios and leave the rest to the adoption run. Say in your report what you skipped.
 
-Memory and GitHub's anonymous quota (60 requests an hour) are shared across worktrees. Before a long or parallel run, wait until `docker ps --filter label=office.run` is empty.
+Memory and GitHub's anonymous quota (60 requests an hour) are shared across worktrees. Before a long or parallel run, wait until `docker ps --filter label=office.run` is empty. Scenarios replay GitHub's API from a [copy on the store](../../docs/nix/README.md#saved-github-responses), so a new store spends the most quota.
 
 ## After a run
 

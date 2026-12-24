@@ -38,8 +38,30 @@ if [[ $1 == update-input ]]; then echo "127.0.0.1 api.github.com github.com code
 if [[ $1 == update-automatic ]]; then echo "127.0.0.1 api.github.com" >>/etc/hosts; fi
 boot=${BOOT:?missing prepared tools}
 chown -R 1000:1000 /src /home/dev
+# GitHub's API through the saved copy in github.mjs. Not for scenarios that fake
+# GitHub here, nor for apply, which has no network.
+ca=
+age=86400
+if [[ $1 == native-github ]]; then age=0; fi # the live check
+case $1 in
+  update-input|update-automatic|apply) ;;
+  *)
+    # Resolved before the name is redirected. Unresolved, only the saved copy answers.
+    upstream=$("$boot/bin/getent" ahostsv4 api.github.com | "$boot/bin/awk" 'NR == 1 {print $1}') || upstream=
+    mkdir /tmp/github
+    "$boot/bin/openssl" req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=api.github.com \
+      -addext subjectAltName=DNS:api.github.com -keyout /tmp/github/key -out /tmp/github/cert 2>/dev/null
+    mkdir -p /nix/office-github
+    chown -R 1000:1000 /nix/office-github /tmp/github
+    "$boot/bin/setpriv" --reuid=1000 --regid=1000 --clear-groups "$boot/bin/bun" --no-install --no-env-file \
+      /src/nix/tests/container/github.mjs "${upstream:-192.0.2.1}" /nix/office-github "$age" /tmp/github &
+    for ((i = 0; i < 100; i++)); do [[ ! -e /tmp/github/listening ]] || break; "$boot/bin/sleep" .1; done
+    [[ -e /tmp/github/listening ]] || { echo "The saved GitHub copy did not start" >&2; exit 1; }
+    echo "127.0.0.1 api.github.com" >>/etc/hosts
+    ca=/tmp/github/cert ;;
+esac
 groups=(--clear-groups)
 if [[ -c /dev/kvm ]]; then groups=(--groups "$("$boot/bin/stat" -c %g /dev/kvm)"); fi
 exec "$boot/bin/setpriv" --reuid=1000 --regid=1000 "${groups[@]}" --reset-env \
   "$boot/bin/env" PATH="$boot/bin:/nix/var/nix/profiles/default/bin" HOME=/home/dev USER=dev NIX_CACHE_HOME="$NIX_CACHE_HOME" NIX_CONFIG="$NIX_CONFIG" \
-  VM_POLICY="${VM_POLICY:-}" TCG_REASON="${TCG_REASON:-}" "$boot/bin/bash" nix/tests/lib.sh "$@"
+  ${ca:+NODE_EXTRA_CA_CERTS="$ca"} VM_POLICY="${VM_POLICY:-}" TCG_REASON="${TCG_REASON:-}" "$boot/bin/bash" nix/tests/lib.sh "$@"

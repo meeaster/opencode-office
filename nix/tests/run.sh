@@ -225,6 +225,7 @@ run() {
     echo "Unpinned registry or channel acquisition in $scenario" >&2
     status=1
   fi
+  grep -m1 '^GITHUB API LIMIT' "$log" >"$stage/github-limit.${scenario/:/-}" || rm "$stage/github-limit.${scenario/:/-}"
   if ((status == 0)); then
     if [[ $entry == prepare ]]; then
       cp "$export_dir/boot" "$stage/$scenario.boot" || status=$?
@@ -360,4 +361,5 @@ jq -cs --arg id "$id" --arg commit "$commit" --argjson dirty "$dirty" --arg kind
     ((.scenarios - [.results[].name])[] | "not run: \(.)"),
     ([.results[] | select(.status != 0) | .name] | select(length > 0) | "Failed: \(join(" "))"),
     "Total: \(.ms/1000)s"'
+cat "$stage"/github-limit.* 2>/dev/null | head -n 1 || :
 exit "$failed"
