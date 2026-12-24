@@ -391,12 +391,13 @@ unadmitted images, Executor catalog and deployment, Hex model installation,
 vendor installers, Claude native installation/upgrades and runtime pip/uv acquisition.
 
 
-[Provisioned Claude](agents.md#provision-claude-code) with explicit upstream selection uses the standalone
-`@anthropic-ai/claude-code-linux-x64` npm package (no transitive dependencies
-at 2.1.331). Registry publication and Socket receipts cover that exact tarball,
-not the vendor download or every Claude platform. Interactive Zsh reuses the
-same sfw release as the admission toolchain; its own GitHub digest and release
-age are not a Socket verdict.
+[Provisioned Claude](agents.md#provision-claude-code) with upstream selection uses the
+`claude-linux-x64.tar.gz` archive from `anthropics/claude-code` releases, and pnpm
+uses `pnpm-linux-x64.tar.gz` from `pnpm/pnpm`. GitHub's asset digest and release
+times cover those exact archives. Neither gets a Socket verdict, and Office
+doesn't check the signature Anthropic publishes for `SHASUMS256.txt`. Interactive
+Zsh reuses the same sfw release as the admission toolchain; its own GitHub
+digest and release age are not a Socket verdict.
 
 ## Screen a changed package set
 

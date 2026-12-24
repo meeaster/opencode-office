@@ -41,4 +41,4 @@ done
 FORCE_AUTOUPDATE_PLUGINS=1 ./launch -p hello
 grep -F -- '-p hello' "$HOME/record"
 test ! -e "$HOME/wrong"
-pass "explicit consent, screened Claude version, generation paths, recorder argv and disabled native updates"
+pass "explicit consent, verified Claude release, generation paths, recorder argv and disabled native updates"

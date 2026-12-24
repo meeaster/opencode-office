@@ -1,12 +1,12 @@
 {
   "id": "pnpm",
-  "kind": "npm",
-  "feed": "@pnpm/exe.linux-x64",
+  "kind": "github-release",
+  "feed": "pnpm/pnpm",
   "systems": {
     "x86_64-linux": {
-      "asset": "@pnpm/exe.linux-x64",
-      "member": "package/pnpm",
-      "format": "tgz"
+      "asset": "v{version}/pnpm-linux-x64.tar.gz",
+      "member": "pnpm",
+      "format": "tar.gz"
     }
   },
   "bins": [

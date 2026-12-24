@@ -54,8 +54,7 @@ for id in opencode codex claude uv pnpm ghui terragrunt pre-commit; do
     continue
   fi
   jq -e --arg id "$id" '.ok and .tools[$id].status=="admitted" and
-    any(.paths[]; (.classes|index("staged")) and
-      (if $id=="pnpm" or $id=="claude" then (.classes|index("screened")) and .evidence.receipt else true end))' "$report"
+    any(.paths[]; .classes|index("staged"))' "$report"
   package=$(build_tool)
   test "$package" = "$(build_tool)"
   exe=$(nix eval --offline --no-update-lock-file --raw "path:$snapshot#homeConfigurations.$id.config.office.manifest.tools.$id.bins.$id")

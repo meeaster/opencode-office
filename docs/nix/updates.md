@@ -63,7 +63,26 @@ unchanged. See [profile admission](acquisition.md#profile-admission) for
 the scope of each opt-in and the effect of replacing the source list.
 Migrate a reviewed group at a time, compare the proposed versions
 against the active packages, and set consumer floors to prevent an unwanted
-downgrade during initial selection. To return to stock, restore the previous
+downgrade during initial selection.
+
+A recipe that changes publisher, as Claude Code and pnpm did in moving from
+npm to GitHub releases, takes two switches. The old controller refuses the new
+publisher, and the new collection refuses the old lock entry, so
+`office update` and timer runs with a release to apply stop as `blocked`.
+
+1. In the same change that adopts the new collection, stop selecting the tool
+   as `upstream`. Set `office.tools.pnpm.source = "nixpkgs";`. The nixpkgs
+   Claude package can't be admitted, so set `office.claude.provision = false;`
+   and remove every `office.tools.claude` line. Claude is then whatever
+   `claude` is on PATH until step 2. Admit, build and activate by hand;
+   `office apply` refuses a recipe change.
+2. Restore the selections, replace the old lock entries with ones from
+   `office update --lock`, admit and apply. Step 1 dropped any
+   `minAgeHours = 0` on Claude, so this admission accepts only a release at
+   least the configured policy age (72 hours by default). `hold` one, apply,
+   then remove the hold and apply again.
+
+To return to stock, restore the previous
 selection and regenerate the proposal. Neither a collection commit nor the
 nixpkgs input date establishes an individual release date.
 

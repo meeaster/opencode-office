@@ -93,11 +93,11 @@ catalog entry and its overrides to withdraw a tool no other module needs.
 | `office.tools` key | Enable with | Upstream input on `x86_64-linux` |
 |---|---|---|
 | `uv` | catalog | GitHub musl archive, including `uvx` |
-| `pnpm` | catalog | native npm package; no JS installer |
+| `pnpm` | catalog | GitHub glibc archive, binary only; its `dist/` folder isn't installed |
 | `ghui` | catalog | GitHub archive; select `gh` for GitHub access |
 | `terragrunt` | catalog | GitHub bare executable |
 | `codex` | `office.codex.enable` | GitHub standalone musl executable, not additional helpers |
-| `claude` | `office.claude.enable` and `provision` with explicit `acceptLicense` | defaults to screened upstream native npm package, lock key `claude-code`, command `claude` |
+| `claude` | `office.claude.enable` and `provision` with explicit `acceptLicense` | defaults to the upstream GitHub glibc archive, lock key `claude-code`, command `claude` |
 | `opencode` | `office.opencode.enable` | GitHub Linux archive |
 
 ### Opt in to scheduled tool updates

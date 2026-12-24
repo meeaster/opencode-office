@@ -1,5 +1,6 @@
 # A fresh Git repo and TLS endpoints, no live forge. Keep simulated authority
 # responses and the Nix fetcher's URL cache private to this container.
+echo "127.0.0.1 api.github.com github.com codeload.github.com static.rust-lang.org" >>/etc/hosts
 ssl=$(nix build --no-link --print-out-paths --impure --expr '(builtins.getFlake "git+file:///src").inputs.nixpkgs.legacyPackages.x86_64-linux.openssl.bin')
 "$ssl/bin/openssl" req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=api.github.com \
   -addext subjectAltName=DNS:api.github.com,DNS:github.com,DNS:codeload.github.com,DNS:static.rust-lang.org -keyout key -out cert 2>/dev/null
@@ -109,8 +110,8 @@ git init -q "$HOME/dep"
   echo '{ inputs.dep.url = "git+file:///home/dev/dep"; outputs = { self, dep }: { inherit (dep) version; }; }' >flake.nix
   jq '.blocked.url="https://static.rust-lang.org/dist/fixture" | {pending:.blocked}' nix/policy/releases.json >tmp
   mv tmp nix/policy/releases.json
-  # The fixture module selects a real screened native package. Its input
-  # revision must age independently of this older registry publication.
+  # The input declares a real screened npm package. Its revision must age
+  # independently of that older registry publication.
   jq 'with_entries(select(.key|contains("claude-code")))' /src/nix/policy/packages.json >nix/policy/packages.json
   jq 'with_entries(select(.key|contains("claude-code")))' /src/nix/policy/ledger.json >nix/policy/ledger.json
   nix flake lock
@@ -145,7 +146,7 @@ test "$(cat "$HOME/ticker")" = two
 expected=$(nix eval --raw --no-update-lock-file .#homeConfigurations.personal.config.office.tools.claude.package.version)
 jq -e --arg expected "$expected" '.tools.claude.version==$expected and .claude.executable==.tools.claude.bins.claude' "$MANIFEST"
 test -x "$(jq -er .claude.executable "$MANIFEST")"
-pass "fixture observations: aged input stages screened Claude; a younger input leaves it absent"
+pass "fixture observations: aged input stages verified Claude; a younger input leaves it absent"
 test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = flake.lock
 git diff --exit-code HEAD -- flake.lock
 grep -E -- "^(--before-prefetch=ticker|archive|full) $good" "$HOME/events" | awk '!seen[$0]++' >actual

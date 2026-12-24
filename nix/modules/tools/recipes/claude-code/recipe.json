@@ -1,12 +1,12 @@
 {
   "id": "claude-code",
-  "kind": "npm",
-  "feed": "@anthropic-ai/claude-code-linux-x64",
+  "kind": "github-release",
+  "feed": "anthropics/claude-code",
   "systems": {
     "x86_64-linux": {
-      "asset": "@anthropic-ai/claude-code-linux-x64",
-      "member": "package/claude",
-      "format": "tgz"
+      "asset": "v{version}/claude-linux-x64.tar.gz",
+      "member": "claude",
+      "format": "tar.gz"
     }
   },
   "bins": [

@@ -1,4 +1,4 @@
-# Fixture selection, real npm publisher and cold screening. The stock vendor
+# Fixture selection, real GitHub release and cold staging. The stock vendor
 # download has no verified release authority in this collection.
 set -euo pipefail
 target=$PWD/tools.lock.json
@@ -31,6 +31,6 @@ OFFICE_MANIFEST="$HOME/selection" helper update --lock >"$target"
 cp "$target" .
 commit proposal
 helper policy admit .#personal --json >"$HOME/claude-admit" || { jq .reasons "$HOME/claude-admit"; fail "Claude admission"; }
-jq -e '.ok and any(.paths[]; (.classes|index("staged")) and (.classes|index("screened")))' "$HOME/claude-admit"
+jq -e '.ok and any(.paths[]; .classes|index("staged"))' "$HOME/claude-admit"
 # Prepare the wrapper dependencies before the offline transaction fixture.
 if [[ $1 == claude ]]; then build; fi

@@ -28,7 +28,7 @@ stage() {
   pushd "$HOME/stage/$id"
   for file in "$@"; do
     mkdir -p "$(dirname "$file")"
-    if [[ $algo == sha512 ]]; then
+    if [[ $id == pnpm || $id == claude-code ]]; then
       cp "$hello/bin/hello" "$file"
       version=$elfVersion
       continue
@@ -45,14 +45,13 @@ stage() {
   mv next tools.lock.json
 }
 gh=https://github.com
-npm=https://registry.npmjs.org
 stage uv "$gh/astral-sh/uv/releases/download/3.2.1/uv-x86_64-unknown-linux-musl.tar.gz" sha256 uv-x86_64-unknown-linux-musl/{uv,uvx}
 stage ghui "$gh/kitlangton/ghui/releases/download/v3.2.1/ghui-linux-x64.tar.gz" sha256 ghui
 stage terragrunt "$gh/gruntwork-io/terragrunt/releases/download/v3.2.1/terragrunt_linux_amd64" sha256 source
 stage codex "$gh/openai/codex/releases/download/rust-v3.2.1/codex-x86_64-unknown-linux-musl.tar.gz" sha256 codex-x86_64-unknown-linux-musl
 stage opencode "$gh/anomalyco/opencode/releases/download/v3.2.1/opencode-linux-x64.tar.gz" sha256 opencode
-stage pnpm "$npm/@pnpm/exe.linux-x64/-/exe.linux-x64-$elfVersion.tgz" sha512 package/pnpm
-stage claude-code "$npm/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-$elfVersion.tgz" sha512 package/claude
+stage pnpm "$gh/pnpm/pnpm/releases/download/v$elfVersion/pnpm-linux-x64.tar.gz" sha256 pnpm
+stage claude-code "$gh/anthropics/claude-code/releases/download/v$elfVersion/claude-linux-x64.tar.gz" sha256 claude
 sed -i 's/office.catalog = .*/office.catalog = [ "uv" "ghui" "terragrunt" "pnpm" ];/' office.nix
 sed -i '$d' office.nix
 cat >>office.nix <<'NIX'

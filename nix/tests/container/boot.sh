@@ -33,7 +33,8 @@ if [[ $1 == prepare ]]; then
   fi
   exit
 fi
-if [[ $1 == update-input ]]; then echo "127.0.0.1 api.github.com github.com codeload.github.com static.rust-lang.org" >>/etc/hosts; fi
+# update-input redirects GitHub itself, after its Claude fixture has fetched the real release.
+if [[ $1 == update-input ]]; then chmod a+w /etc/hosts; fi
 # Release downloads stay real; only GitHub's API is simulated here.
 if [[ $1 == update-automatic ]]; then echo "127.0.0.1 api.github.com" >>/etc/hosts; fi
 boot=${BOOT:?missing prepared tools}
