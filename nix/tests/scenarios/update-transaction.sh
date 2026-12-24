@@ -30,6 +30,9 @@ in {
     source = "upstream"; recipe = "agent-desktop-windows"; version = "2.5.1"; hold = "2.5.1"; floors = {};
     bins.agent-desktop = "${pkgs.writeShellScript "agent-desktop" ''
       test "$1" = --version || exit 1
+      echo call >>"$HOME/desktop-calls"
+      # Simulated WSL interop failures: the first N calls of an update fail.
+      if test -e "$HOME/desktop-failures" && test "$(wc -l <"$HOME/desktop-calls")" -le "$(cat "$HOME/desktop-failures")"; then exit 1; fi
       if test -e "$HOME/wrong-version"; then echo "agent-desktop 2.5.10"; else echo "agent-desktop 2.5.1"; fi
     ''}";
   };
@@ -115,11 +118,20 @@ echo 'throw "intentional build failure"' >>update.nix
 reject failed build
 git restore update.nix
 rm "$HOME/fail-build"
+calls() { test "$(wc -l <"$HOME/desktop-calls")" -eq "$1"; rm "$HOME/desktop-calls"; }
+rm -f "$HOME/desktop-calls"
 touch "$HOME/wrong-version"
 reject failed preflight
 grep -F 'unexpected Windows Agent Desktop version' "$HOME/error"
+calls 1
 rm "$HOME/wrong-version"
-pass "simulated Windows version mismatch fails before activation"
+pass "simulated Windows version mismatch fails before activation, without a retry"
+echo 3 >"$HOME/desktop-failures"
+reject failed preflight
+grep -E 'failed: .*agent-desktop' "$HOME/error"
+calls 3
+rm "$HOME/desktop-failures"
+pass "three simulated interop failures refuse"
 touch "$HOME/fail-preflight"
 reject failed preflight
 rm "$HOME/fail-preflight"
@@ -137,8 +149,15 @@ grep -Fx concurrent flake.lock
 git restore flake.lock
 rm "$HOME/edit-on-switch"
 pass "dirty lock, refused admission, build, preflight, concurrent edit and failed activation"
+rm "$HOME/desktop-calls"
+echo 1 >"$HOME/desktop-failures"
 for i in {2..8}; do
   bun "$HOME/run.ts" "2.5.$i"
+  if ((i == 2)); then
+    calls 2
+    rm "$HOME/desktop-failures"
+    pass "one simulated interop failure is retried and the update passes"
+  fi
   jq -e '.outcomes["pin uv"]=="retry: publisher metadata: HTTP 504" and .outcomes["pin opencode"]=="updated"' "$state/last.json"
   jq -e '.tools.uv.version=="2.5.1"' tools.lock.json
   test "$(fixture)" = "2.5.$i"

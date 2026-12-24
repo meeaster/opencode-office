@@ -167,7 +167,8 @@ Before the first switch, run the candidate generation's
 `home-path/bin/agent-desktop --version` under WSL on the target Windows
 host and compare it with the lock. The updater runs this preflight outside
 the Linux build before activation and stops on missing interop or a version
-mismatch. Verify the MCP connection on a disposable window. Keep the old
+mismatch. WSL interop can fail a single call, so it tries a failing command up to
+three times; a wrong version stops at once. Verify the MCP connection on a disposable window. Keep the old
 generation for rollback; Windows app state lives outside the generation.
 `agent-browser`, `browse`, `baku` and `cargo-xwin` can also opt into the
 [publisher channels](tools.md#opt-in-to-scheduled-tool-updates). Their

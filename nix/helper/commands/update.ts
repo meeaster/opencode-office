@@ -95,6 +95,12 @@ function admit(m: Office, stage: string, beforePrefetch?: string, offline = fals
 }
 
 const keys = (value: Office["services"] | Office["jobPrograms"]) => Object.keys(value).sort().join("\0")
+// WSL interop sometimes fails to start a Windows program (accept4 failed 110) and the next call works.
+function windowsVersion(bin: string) {
+  for (let attempt = 1; ; ++attempt) {
+    try { return run([bin, "--version"]) } catch (error) { if (attempt === 3) { throw error } }
+  }
+}
 function preflight(m: Office, next: Office, gen: string, pins: Pins) {
   if (m.name !== next.name || m.dir !== next.dir || m.stateDir !== next.stateDir ||
       m.machine.managing !== next.machine.managing || keys(m.services) !== keys(next.services) ||
@@ -107,7 +113,7 @@ function preflight(m: Office, next: Office, gen: string, pins: Pins) {
     }
     for (const bin of Object.values(tool.bins)) { run(["test", "-x", bin]) }
     if (tool.recipe === "agent-desktop-windows") {
-      const actual = run([tool.bins["agent-desktop"], "--version"])
+      const actual = windowsVersion(tool.bins["agent-desktop"])
       if (!actual.split(/\s+/).includes(tool.version)) { throw new Error("unexpected Windows Agent Desktop version") }
     }
   }
