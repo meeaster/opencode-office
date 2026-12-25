@@ -65,11 +65,16 @@ let
 in {
   options.office.policy = {
     sources = { flakes = list; releases = list; registries = list; };
+    ownerRepositories = mkOption {
+      type = types.listOf (types.strMatching "file:///[A-Za-z0-9_./-]+");
+      default = [];
+      description = "Local Git repositories you control. Commits reachable from HEAD qualify without an age wait; only the applied controller's list counts.";
+    };
     screening = lib.mkEnableOption "installing the cold-cache admission toolchain privately for office policy admit --screen";
   };
   config = {
     office.policy.sources = {
-      flakes = [ "github:NixOS/nixpkgs" "github:nix-community/home-manager" "github:meeaster/opencode-office" ];
+      flakes = [ "github:NixOS/nixpkgs" "github:nix-community/home-manager" "github:meeaster/opencode-office" ] ++ o.policy.ownerRepositories;
       releases = defaults;
     };
     assertions = lib.mapAttrsToList (id: p: {

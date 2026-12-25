@@ -58,15 +58,15 @@ export function revisionTree(options: Array<string>, repo: string, rev: string, 
 }
 
 // Resolve by revision without supplying the expected hash. A warm path for
-// some other input is not evidence that the reviewed revision contains it.
+// some other input is not evidence that the locked revision contains it.
 export function ownerTree(options: Array<string>, repo: string, rev: string, hash: string) {
   const result = Bun.spawnSync(["nix", ...options, "--offline", "flake", "prefetch", "--json", `git+${repo}?rev=${rev}`])
-  if (!result.success) { throw new Error("cannot inspect reviewed Git revision") }
+  if (!result.success) { throw new Error("cannot inspect the locked Git revision") }
   const tree = parse(result.stdout.toString())
   if (tree.hash !== hash || typeof tree.storePath !== "string" || !/^\/nix\/store\/[a-z0-9]{32}-source$/.test(tree.storePath)) {
-    throw new Error("reviewed Git revision has different contents")
+    throw new Error("locked Git revision has different contents")
   }
   const actual = Bun.spawnSync(["nix", ...options, "--offline", "hash", "path", tree.storePath])
-  if (!actual.success || actual.stdout.toString().trim() !== hash) { throw new Error("reviewed store contents changed") }
+  if (!actual.success || actual.stdout.toString().trim() !== hash) { throw new Error("locked store contents changed") }
   return tree.storePath
 }

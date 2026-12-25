@@ -52,7 +52,7 @@ if policy admit .#unset; then fail "switch without the candidate's zero"; fi
 jq -e 'any(.reasons[]; contains("younger than 72 hours"))' "$HOME/report"
 policy admit .#switch || { jq .reasons "$HOME/report"; fail "explicit zero across the channel switch"; }
 jq -e '.ok and .tools.browse.status=="admitted" and any(.paths[]; .classes|index("staged"))' "$HOME/report"
-pass "channel switch: zero applied and declared admits; either one missing still waits 72h"
+pass "channel switch keeps the stricter configured wait"
 jq '.tools.browse.provenance.dependencies=[.tools.browse.provenance]' "$OFFICE_MANIFEST" >"$HOME/modified"
 reject "dependency 1" check
 jq '.tools.other=(.tools.browse | del(.minAgeHours))' "$OFFICE_MANIFEST" >"$HOME/modified"
@@ -62,6 +62,23 @@ reject "changed release hash" check
 jq '.tools.browse.provenance.url="https://example.invalid/file"' "$OFFICE_MANIFEST" >"$HOME/modified"
 reject "unapproved release URL" check
 pass "age exception excludes other tools and dependencies; hash and source still required"
+
+# A move between the packaged release and the publisher channel waits only the tool's own time.
+jq '.tools.browse.minAgeHours=24' "$OFFICE_MANIFEST" >"$HOME/modified"
+reject "younger than 24 hours" admit .#switch
+# Simulated publisher feed: this exact release appeared 48 hours ago.
+jq '.tools.browse.provenance | {schema:1,app:"browse",artifact:"cli",channel:"stable",published_at:(now-172800|floor|todate),
+  release:{version,targets:{"linux-x64-baseline-musl":{url:(.url|sub("^https://anoma.ly";"")),sha256:(.url|split("/")[-2])}}}}' \
+  "$OFFICE_MANIFEST" >"$HOME/feed"
+sed -i 's|return new Response(null, {status: 404})|return new Response(await Bun.file(process.env.HOME + "/feed").text())|' "$HOME/fixture.js"
+OFFICE_MANIFEST="$HOME/modified" policy admit .#switch || { jq .reasons "$HOME/report"; fail "verified time across the move"; }
+jq -e '.ok and .tools.browse.status=="admitted"' "$HOME/report"
+reject "younger than 72 hours" admit .#unset
+nix eval --offline --no-update-lock-file --json .#homeConfigurations.switch.config.office.manifest |
+  jq '.tools.browse.minAgeHours=24' >"$HOME/modified"
+OFFICE_MANIFEST="$HOME/modified" policy admit .#test || { jq .reasons "$HOME/report"; fail "verified time moving back"; }
+jq -e '.ok and .tools.browse.status=="admitted"' "$HOME/report"
+pass "simulated publication 48h old: a 24h tool moves either way; a 72h side still waits"
 
 # Simulated young standalone npm receipt, isolated to this scenario's HOME.
 jq 'first(.[] | select(.source=="npm")) | .releaseDate=(now-60|todate) | .admitted=(now|todate) | {(.url):.}' /src/nix/policy/ledger.json >"$HOME/ledger"

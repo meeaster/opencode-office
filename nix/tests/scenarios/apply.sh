@@ -15,6 +15,7 @@ cat >office.nix <<'NIX'
     };
     inputs.office = "fixture/never-query";
   };
+  office.policy.ownerRepositories = [ "file:///src" ];
   home.file."skill".text = builtins.readFile ./modules/skill;
   home.activation.record = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
     echo activated >>/home/dev/switches
@@ -23,9 +24,6 @@ cat >office.nix <<'NIX'
 }
 NIX
 commit initial
-mkdir -p "$HOME/.local/state/office"
-jq '.nodes.office.locked | {(.url+"#"+.rev):.narHash}' flake.lock >"$HOME/.local/state/office/owner-inputs.json"
-chmod 600 "$HOME/.local/state/office/owner-inputs.json"
 activate
 echo edited >modules/skill
 git add modules/skill

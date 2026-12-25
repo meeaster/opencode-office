@@ -1,8 +1,7 @@
 import { compareURL, forge, reachable } from "./admission-authority.ts"
 import { object, parse, string } from "./admission-json.ts"
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { atomic } from "./commands/secrets.ts"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { age, metadata, minimumHours } from "./admission-packages.ts"
@@ -46,7 +45,7 @@ export interface Lock {
 }
 export interface GitPolicy {
   stateDir: string
-  policy: { minimumReleaseAgeHours: number; sources: { flakes: Array<string> } }
+  policy: { minimumReleaseAgeHours: number; ownerRepositories?: Array<string>; sources: { flakes: Array<string> } }
   verified?: Record<string, { kind: string; time: string; metadata: string; reachable?: string; hash?: string; created?: string }>
   gitEvidence: Record<string, GitRecord>
 }
@@ -98,24 +97,13 @@ function localRevision(repo: string, rev: string) {
   if (!type.success || type.stdout.toString().trim() !== "commit" || !git("merge-base", "--is-ancestor", rev, "HEAD").success) { throw new Error("local Git revision not reachable from HEAD") }
 }
 
-// Never read a review from the flake, its manifest or a configurable stateDir.
-export function ownerInput(m: GitPolicy, repo: string, lock: Lock, root: string) {
-  if (lock.type !== "git" || !repo.startsWith("file:///")) { return false }
-  const path = join(homedir(), ".local/state/office/owner-inputs.json")
-  const info = lstatSync(path, { throwIfNoEntry: false })
-  if (!info) { return false }
-  if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0 ||
-      realpathSync(path) !== path || (root && path.startsWith(root + "/"))) {
-    throw new Error("expected a private owner-inputs.json outside the candidate")
-  }
-  const reviews = parse(readFileSync(path, "utf8"))
-  const key = `${repo}#${lock.rev}`
-  if (!Object.hasOwn(reviews, key)) { return false }
+// The setting comes from the applied controller, never from the candidate.
+export function ownerRepository(m: GitPolicy, repo: string, lock: Lock) {
+  if (lock.type !== "git" || !m.policy.ownerRepositories?.includes(repo)) { return false }
   if (!m.policy.sources.flakes.includes(repo)) { throw new Error("unapproved Git source") }
-  if (!/^file:\/\/\/[\w./-]+$/.test(repo) || !/^[0-9a-f]{40}$/.test(lock.rev) ||
-      reviews[key] !== lock.narHash || !lock.narHash) { throw new Error("owner review does not match locked input") }
+  if (!/^file:\/\/\/[\w./-]+$/.test(repo) || !/^[0-9a-f]{40}$/.test(lock.rev)) { throw new Error("invalid owner repository input") }
   const directory = fileURLToPath(repo)
-  if (realpathSync(directory) !== directory || path.startsWith(directory + "/")) { throw new Error("expected independent canonical Git source") }
+  if (realpathSync(directory) !== directory) { throw new Error("expected a canonical owner repository") }
   localRevision(repo, lock.rev)
   return true
 }

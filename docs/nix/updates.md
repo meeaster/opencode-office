@@ -9,9 +9,8 @@ the consumer flake. It rejects symlinks and compares its bytes with the
 evaluated `office.toolsLock`. The updater and status use the root location.
 Remove the old OpenCode `pins.json` when adopting this format.
 
-Staged updates use the same [owner input reviews](acquisition.md#review-owner-code)
-as admission. A tool update can reuse the exact reviewed local inputs.
-Discovery never grants ownership, changes a local input or waives the
+Staged updates treat [owner repositories](acquisition.md#owner-repositories)
+as admission does. Discovery never changes a local input or waives the
 review of automatic source and lock changes. A pending input can stop
 admission before tool selection; see the input delay in the update result.
 
@@ -69,12 +68,9 @@ selection and regenerate the proposal. Neither a collection commit nor the
 nixpkgs input date establishes an individual release date.
 
 Preserve each existing `minAgeHours` setting. The controller applies the
-stricter wait from the active and proposed configurations. When moving
-from a fixed package to an upstream recipe, the old selection cannot
-authorize a shorter wait for the new source. A longer wait on the named
-tool still applies during the transition. Choose a release old enough
-for the controller during that first switch. Afterward both profiles can
-refer to the same recipe.
+stricter wait from the active and proposed configurations, also while a tool
+[moves to another source](acquisition.md#evidence-by-path). Choose a release
+old enough for both during that first switch.
 
 Review the local modules and locked inputs first. From a trusted checkout
 with the reviewed input trees already present, project the selected tools

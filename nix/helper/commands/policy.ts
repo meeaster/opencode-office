@@ -13,7 +13,7 @@ import type { Project } from "./compose.ts"
 import { TooYoung, Withdrawn, age, artifact, covered, inventory, parseLedger, policyPath, publication, retryReason, screen } from "../admission-packages.ts"
 import type { Age, Ledger } from "../admission-packages.ts"
 import { assetEvidence, automaticBranch, automaticRepo } from "../admission-authority.ts"
-import { eligible, gitAge, observations, observeExact, ownerInput, Pending, source } from "../admission-git.ts"
+import { eligible, gitAge, observations, observeExact, ownerRepository, Pending, source } from "../admission-git.ts"
 import type { GitPolicy, Lock } from "../admission-git.ts"
 import { observer } from "../admission-observer.ts"
 import { archiveAuthority, publicationAge, refreshPublication } from "../admission-publication.ts"
@@ -337,12 +337,12 @@ export default async function policy(m: Admission, args: Array<string>) {
       await check(`input ${id}`, async () => {
         if (id !== prefetch && !/^sha256-[A-Za-z0-9+/]{43}=$/.test(lock?.narHash)) { throw new Error("missing input narHash") }
         const repo = source(lock)
-        if (ownerInput(m, repo, lock, root)) {
-          if (!options) { throw new Error("cannot verify reviewed input without trusted Nix settings") }
+        if (ownerRepository(m, repo, lock)) {
+          if (!options) { throw new Error("cannot verify an owner repository without trusted Nix settings") }
           const path = ownerTree(options, repo, lock.rev, lock.narHash)
           trees.set(id, path)
-          row(`input ${id}`, ["source-approved", "locked", "owner-reviewed"], {
-            kind: "owner-reviewed", repo, rev: lock.rev, narHash: lock.narHash,
+          row(`input ${id}`, ["source-approved", "locked", "owner-repository"], {
+            kind: "owner-repository", repo, rev: lock.rev, narHash: lock.narHash,
           })
           return
         }
@@ -460,13 +460,13 @@ export default async function policy(m: Admission, args: Array<string>) {
             const trusted = m.tools?.[id]
             const sameTool = t.source === "upstream" ? trusted?.recipe === t.recipe :
               !trusted?.recipe && trusted?.provenance?.url === provenance.url
-            // Switching sources loses permission to shorten the wait, but
-            // preserves a stricter owner floor on the same named tool. An applied
-            // zero is the owner trusting this tool outright, so it also covers a
-            // move to or from the publisher channel; the candidate still needs zero.
+            // A tool moving between nixpkgs, a packaged release and its publisher
+            // channel keeps its own wait: the new release's age decides. Another
+            // release from the same kind of source gets the global minimum.
+            const kind = (from?: string) => from === "nixpkgs" || from === "upstream" ? from : "packaged"
+            const moved = trusted !== undefined && kind(trusted.source) !== kind(t.source)
             const applied = floor(trusted?.minAgeHours ?? hours)
-            const trustedSwitch = trusted?.minAgeHours === 0 && (trusted.source === "upstream") !== (t.source === "upstream")
-            const primary = { toolHours: Math.max(consumer, applied, sameTool || trustedSwitch ? 0 : hours, floor(t.minAgeHours ?? policy.minimumReleaseAgeHours)) }
+            const primary = { toolHours: Math.max(consumer, applied, sameTool || moved ? 0 : hours, floor(t.minAgeHours ?? policy.minimumReleaseAgeHours)) }
             if (string(t.version) !== provenance.version || (t.hold !== undefined && t.hold !== null && t.hold !== t.version)) { throw new Error("version or hold mismatch") }
             let request: Request | undefined
             if (t.source === "upstream") {
