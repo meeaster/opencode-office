@@ -299,7 +299,7 @@ Choose `fast`, `slow`, `nightly` or `all` (default) alone, or name individual ch
 | `modules/desktop` API | `windows-desktop-api` | `windows-desktop` for service wiring |
 | `tests/run.sh`, `lib.sh`, boot or shared fixtures | valid and invalid plans, `fast` | review all consumers; exercise affected serial and parallel paths |
 
-Choose how much to run from the [test guide](../../nix/tests/AGENTS.md#which-command). The final cold `all` below covers the slow and nightly tiers without a duplicate run. Queue guests, large builds and the legacy suite one at a time across workers. Use a disk-backed `TMPDIR` with room for staging.
+Choose how much to run from the [test guide](../../nix/tests/AGENTS.md#which-command). Queue guests, large builds and the legacy suite one at a time across workers. Use a disk-backed `TMPDIR` with room for staging.
 
 The runner builds the test tools once per invocation, then gives each scenario a fresh container, home, source copy and export directory. Group selectors in one invocation. Keep the same store name after a successful run for warm checks (a passing `--cold` run needs `--keep-store` for that). The first prepare initializes store ownership; subsequent prepares rebuild the locked boot target as its owner without recursively changing ownership. `tools-catalog` roots its latest realization in that volume and exports `catalog-cache.json`: activation closure paths present before the build vs newly realized (built or substituted), and build seconds. Admission, activation, executable probes and Rust compilation still run on a complete hit. The runner checks the volume's Office label and reserves the Docker name `$NIX_OFFICE_STORE-run` for the whole run. Never mount or garbage-collect that store elsewhere during a run.
 
@@ -331,7 +331,7 @@ Each request logs a `github: fetched` or `github: saved` line. A run that hits t
 
 **Reuse evidence.** `runs.jsonl` records the commit, dirty flag, selected names, initial store kind, total milliseconds and each attempted step's status, milliseconds and log path. Builders and reviewers run focused checks. Reuse a clean result when `git diff --stat <evidence-commit>..HEAD -- <paths>` shows no relevant changes, including the scenario, harness, locks, shared modules and fixtures. Check local and consumer inputs too; a dirty flag alone cannot identify them. Cite the run and paths checked.
 
-**Cold evidence.** For acquisition from scratch, select the policy scenario first with `--cold` and a new store. Docker seeds only the pinned image; an existing volume is refused. Warm results cannot establish acquisition behavior. Reserve one full `nix/tests/run.sh --jobs 4 --keep-going --cold all` with a fresh volume for the final integrated revision, including policy, guest and end-to-end checks. An eligible existing run counts.
+**Cold evidence.** For acquisition from scratch, select the policy scenario first with `--cold` and a new store. Docker seeds only the pinned image; an existing volume is refused. Warm results cannot establish acquisition behavior.
 
 For a consumer outside this checkout, put `smoke.sh` beside its `flake.nix`. Supply an **absolute**, curated directory without secrets, dependency trees or personal files. The extra tree is copied in full except `.git`, including ignored files, and mounted read-only at `/extra`; the same private-name refusal as the collection applies. The script runs as the test user with the normal scenario functions. For example, for a consumer with an `office` input and `personal` configuration:
 
