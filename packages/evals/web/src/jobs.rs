@@ -114,6 +114,10 @@ struct Work {
     model: String,
     display_name: String,
     case: String,
+    #[serde(default)]
+    judge: Option<String>,
+    #[serde(default)]
+    lens_key: Option<String>,
     started_at: u64,
 }
 
@@ -628,9 +632,49 @@ impl Jobs {
     pub fn ticking(&self) -> bool {
         self.running.iter().any(Job::active)
     }
-    pub fn home(&self, mut page: El, w: f32, dark: bool) -> El {
+    /// Judges running for this question.
+    fn judging<'a>(&'a self, question: &'a str) -> impl Iterator<Item = (&'a Job, &'a Work)> {
+        self.running
+            .iter()
+            .filter(move |j| j.active() && j.questions.iter().any(|q| q == question))
+            .flat_map(|j| j.votes.running.iter().map(move |w| (j, w)))
+    }
+    /// Which of a question's judge sessions are running now, by position. Each session is
+    /// its ID, judge and case.
+    pub fn sessions(
+        &self,
+        question: &str,
+        sessions: &[[Option<&str>; 3]],
+    ) -> std::collections::BTreeSet<usize> {
+        self.judging(question)
+            .filter_map(|(job, work)| {
+                let key = work.lens_key.as_deref()?;
+                let known = sessions.iter().position(|[id, ..]| *id == Some(key));
+                // A failure from before questions owned their scores keeps its old ID. Only
+                // a job for this question alone, and one such session, can stand in for it.
+                known.or_else(|| {
+                    let own = [work.judge.as_deref(), Some(work.case.as_str())];
+                    let mut all = sessions
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, [_, judge, case])| [*judge, *case] == own);
+                    let (at, _) = all.next()?;
+                    (job.questions.len() == 1 && all.next().is_none()).then_some(at)
+                })
+            })
+            .collect()
+    }
+    /// A page about one question leaves out judges that work for another.
+    fn shown(&self, question: Option<&str>) -> impl Iterator<Item = &Job> {
+        self.running.iter().filter(move |j| {
+            j.active()
+                && (j.phase != Phase::Grading
+                    || question.is_none_or(|id| j.questions.iter().any(|q| q == id)))
+        })
+    }
+    pub fn home(&self, mut page: El, question: Option<&str>, w: f32, dark: bool) -> El {
         let c = &oc::kit(dark).c;
-        let mut active = self.running.iter().filter(|j| j.active()).peekable();
+        let mut active = self.shown(question).peekable();
         if active.peek().is_none() {
             return page;
         }
@@ -720,4 +764,36 @@ fn running_jobs_show_why_they_wait_but_not_their_latest_event() {
     ] {
         assert_eq!(reason(state, why).as_deref(), Some(why));
     }
+}
+#[cfg(test)]
+#[test]
+fn a_running_judge_belongs_to_its_own_question() {
+    let job = |id: &str, questions: &[&str], key: &str| {
+        serde_json::json!({
+            "jobId":id,"state":"running","phase":"grading","reason":"","startedAt":0,
+            "overrun":false,"basis":[],"backoffs":[],"sessions":[],"questions":questions,"runIds":[],
+            "cells":{"planned":0,"done":0,"running":[]},
+            "votes":{"planned":1,"done":0,"running":[
+                {"displayName":"Opus","case":"rules","judge":"opus","lensKey":key,"startedAt":0}]}
+        })
+    };
+    let jobs: Jobs = serde_json::from_value(serde_json::json!({
+        "running":[job("1", &["a"], "k1"), job("2", &["b", "c"], "k2")],"recent":[]
+    }))
+    .unwrap();
+    let shown = |q| jobs.shown(q).map(|j| j.job_id.as_str()).collect::<Vec<_>>();
+    assert_eq!(shown(Some("a")), ["1"]);
+    assert_eq!(shown(Some("c")), ["2"]);
+    assert!(shown(Some("d")).is_empty());
+    assert_eq!(shown(None), ["1", "2"]);
+
+    let session = |id| [Some(id), Some("opus"), Some("rules")];
+    let running = |q, all: &[_]| jobs.sessions(q, all).into_iter().collect::<Vec<_>>();
+    assert_eq!(running("a", &[session("k0"), session("k1")]), [1]);
+    assert!(running("b", &[session("k1")]).is_empty());
+    // A failure with its old ID is recognized only when nothing else could be meant.
+    assert_eq!(running("a", &[session("old")]), [0]);
+    assert!(running("a", &[session("old"), session("older")]).is_empty());
+    assert!(running("a", &[[Some("old"), Some("astra"), Some("rules")]]).is_empty());
+    assert!(running("c", &[session("old")]).is_empty());
 }

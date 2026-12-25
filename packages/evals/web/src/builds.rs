@@ -12,7 +12,7 @@ use rune::{El, TextStyle, col, row};
 use rune_theme_opencode as oc;
 
 mod data;
-use data::{Answering, Check, Cost, Entry, File, Model, Standing};
+use data::{Answering, Check, Cost, Entry, File, Model, Roles, Standing};
 pub use data::{Build, Builds, Rows, Soft};
 mod build;
 use build::change;
@@ -175,14 +175,19 @@ fn model_flag(model: &Soft<Answering>, dark: bool) -> Option<El> {
 fn tag(name: &Soft<String>, id: Option<&str>) -> Tag {
     Tag::display(text(name, "Unknown model"), id.unwrap_or_default())
 }
+fn builder(roles: &Soft<Roles>) -> Option<&str> {
+    roles.as_ref()?.builder.as_ref()?.requested.as_deref()
+}
+impl Build {
+    fn tag(&self) -> Tag {
+        tag(&self.display_name, requested(&self.model)).directing(builder(&self.roles))
+    }
+}
 fn requested(model: &Soft<Answering>) -> Option<&str> {
     model.as_ref()?.requested.as_ref()?.model.as_deref()
 }
 fn pill(build: &Build, dark: bool) -> El {
-    row()
-        .w_full()
-        .center_y()
-        .child(tag(&build.display_name, requested(&build.model)).button(dark))
+    row().w_full().center_y().child(build.tag().button(dark))
 }
 fn spent(build: &Build) -> String {
     let price = build.cost.as_ref().map_or_else(
@@ -225,12 +230,9 @@ impl Entry {
         case_name(text(&self.case_id, "unknown request"))
     }
     /// The mark carries the outcome. Words say only what it can't.
-    fn view(&self, name: &str, side: &str, detail: &str, dark: bool) -> El {
+    fn view(&self, name: &str, side: &str, s: &State, dark: bool) -> El {
         let (key, word) = outcome(text(&self.outcome, ""));
         let mut notes: Vec<String> = vec![];
-        if !detail.is_empty() {
-            notes.push(detail.into());
-        }
         let codes = &self.reasons.items;
         notes.extend(
             codes
@@ -275,7 +277,7 @@ impl Entry {
             .child(status(key, dark))
             .child(words);
         match self.route() {
-            Some(route) => link(&spoken, route).child(body.child(arrow(dark))),
+            Some(route) => link(&spoken, s.with_question(route)).child(body.child(arrow(dark))),
             None => body.child(note("No link", dark)),
         }
     }
@@ -331,7 +333,14 @@ impl Builds {
     }
     fn model_tag(&self, name: &Soft<String>, key: Option<&str>) -> Tag {
         let id = self.of(key).find_map(|e| requested(&e.model));
-        tag(name, id.filter(|_| key.is_some()))
+        let directs = self.of(key).find_map(|e| builder(&e.roles));
+        tag(name, id.filter(|_| key.is_some())).directing(directs.filter(|_| key.is_some()))
+    }
+    /// The setup's ID, when its models and efforts match another's.
+    fn twin<'a>(&self, m: &'a Model) -> Option<&'a str> {
+        let same = |x: &&Model| *x.display_name == *m.display_name;
+        let key = m.key.as_deref()?;
+        (self.models.items.iter().filter(same).count() > 1).then_some(key)
     }
 }
 
@@ -388,7 +397,7 @@ pub fn question(mut page: El, a: &Answer, b: &Soft<Builds>, s: &State, w: f32, d
     } else if b.checks.as_ref().is_none_or(|c| *c.passed != Some(0)) {
         page = page
             .child(heading("Reviews", dark).pb(0.))
-            .child(b.profile(a, w, dark));
+            .child(b.profile(a, s, w, dark));
     }
     page = page.child(row().h(14.));
     if let Some(missing) = a.missing.as_deref().filter(|m| !m.is_empty()) {
@@ -541,9 +550,11 @@ fn model_row(a: &Answer, b: &Builds, m: &Model, dark: bool) -> El {
         })
         .collect();
     let result = passed(&m.builds);
+    let twin = b.twin(m);
     let spoken = format!(
-        "{}: {} · per build {spent}",
+        "{}{}: {} · per build {spent}",
         tag.full(),
+        twin.map_or_else(String::new, |key| format!(" · {key}")),
         std::iter::once(format!("{result} builds passed"))
             .chain(rest.iter().cloned())
             .chain(flags.iter().cloned())
@@ -568,6 +579,9 @@ fn model_row(a: &Answer, b: &Builds, m: &Model, dark: bool) -> El {
                 .child(label(result, 17., 640., c.text_strong)),
         )
         .child(line().gap(6.).child(strip).child(strong(spent, dark)));
+    if let Some(key) = twin {
+        body = body.child(note(key, dark).w_full().wrap_anywhere());
+    }
     // The strip already says this while there's room for one tile per build.
     if !few && !rest.is_empty() {
         body = body.child(note(rest.join(" · "), dark).w_full().wrap());
@@ -639,9 +653,7 @@ pub fn list(mut page: El, a: &Answer, key: &str, s: &State, dark: bool) -> El {
             name = format!("{version} · {} · {name}", e.case());
         }
         let spent = format!("{price} · {}", duration(*e.wall_ms));
-        page = page
-            .child(e.view(&name, &spent, "", dark))
-            .child(rule(dark));
+        page = page.child(e.view(&name, &spent, s, dark)).child(rule(dark));
     }
     let costs: Vec<_> = b.of(key).filter_map(|e| e.cost.as_ref()).collect();
     if !costs.is_empty() {

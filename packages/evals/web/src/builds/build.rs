@@ -320,12 +320,12 @@ fn files(mut page: El, b: &Build, s: &State, dark: bool) -> El {
             .min_h(44.)
             .child(words);
         let route = f.path.as_deref().and_then(|path| {
-            Some(format!(
+            Some(s.with_question(format!(
                 "patch/{}/{}/{}",
                 b.run_id.as_ref()?,
                 b.trial_key.as_ref()?,
                 encode(path)
-            ))
+            )))
         });
         page = page
             .child(match route {

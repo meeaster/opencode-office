@@ -106,6 +106,9 @@ to 1.35 times the type size. Code blocks use an explicit 19 px line height.
   same model and effort appear on both sides. Use the same effort abbreviations
   in Models column headers, with full names on tap and for assistive technology.
   Preserve server-written headlines when the model is supplied only in prose.
+- When one model directs another, name both with their efforts: **Astra 6.3 M →
+  Terra 6.1 XH**. Wrap the pair where it doesn't fit; never cut it to the first model.
+  If two setups share every name and effort, add the setup ID to each.
 - Preserve repository-relative citations, code punctuation and paragraph
   breaks. A reviewer should be able to find the cited line from the report.
 
@@ -220,8 +223,10 @@ that review or vote.
 
 The [profile](web/src/profile.rs) compares subjects over several measures when
 more than one judge scored them. Measures run down the side, subjects across
-the top. Any number of either works: past the width of the screen, each name
-moves above its row. Use it wherever judges score the same work.
+the top. Any number of either works. When columns get tight, each name moves above
+its row. When scores or headings still don't fit, names stay pinned and the columns
+swipe sideways, headings included. Half a column shows at the edge, with a count of
+setups above. Never shrink or cut a score. Use it wherever judges score the same work.
 
 | Mark | Meaning |
 | --- | --- |
@@ -238,6 +243,7 @@ moves above its row. Use it wherever judges score the same work.
 - **Would merge** keeps the same places: a check for picked, an empty tile for not
   picked, a count once there are several sessions and a dash for no review.
 - Say **1 review failed** when a session failed. **Not judged yet** means none ran.
+  **Judging now** marks a session that is running for the question on the page.
 - On a build page, fold reviews by judges no longer asked under **Former
   judges · not counted**.
 - Use one hue. Height and number carry the score, so nothing reads as a pass

@@ -85,6 +85,16 @@ impl State {
             format!("{path}?panel={}", self.panel)
         }
     }
+    fn question(&self) -> Option<&str> {
+        api::question(&self.route)
+    }
+    /// Keeps the question on the way to a build, which several questions can share.
+    fn with_question(&self, path: String) -> String {
+        match self.question() {
+            Some(id) => format!("{path}?question={id}"),
+            None => path,
+        }
+    }
     fn detail_button(&self, value: String) -> El {
         button(&value)
             .expanded(self.detail.as_deref() == Some(&value))
@@ -164,7 +174,7 @@ impl State {
             let result = if machine_only {
                 api::get("./api/machine").await.map(Page::Machine)
             } else {
-                api::load(route.split('?').next().unwrap_or_default(), &panel).await
+                api::load(&route, &panel).await
             };
             handle.update_if(move |s, tx| {
                 if sequence != s.sequence {
@@ -505,6 +515,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     );
     let show_preview = s.preview && (w >= 367. || detail_page);
     if detail_page {
+        let asked;
         let target = if matches!(section, "audit-report" | "changes") {
             "audits"
         } else if matches!(section, "audit" | "baseline") {
@@ -519,13 +530,17 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
         } else if matches!(section, "eval" | "case" | "run" | "review") {
             "evals"
+        } else if let ("build" | "patch" | "problem", Some(id)) = (section, s.question()) {
+            asked = format!("question/{id}");
+            &asked
         } else {
             "questions"
-        };
+        }
+        .to_owned();
         bar = bar.child(
             button("Back")
                 .w(80.)
-                .on_press(move |_: &mut State| navigate(target, true))
+                .on_press(move |_: &mut State| navigate(&target, true))
                 .child(
                     row()
                         .center_y()
@@ -682,7 +697,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
     } else {
         if let Some(jobs) = &s.jobs {
-            page = jobs.home(page, w, dark);
+            page = jobs.home(page, s.question(), w, dark);
         }
         page = match &s.data {
             Some(Page::Machine(_)) => page,
@@ -709,7 +724,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             Some(Page::Patch(patch)) => patch.view(page, dark),
             Some(Page::Lens(answer, id)) => builds::lens(page, answer, id, s, dark),
             Some(Page::Picks(answer)) => builds::picks(page, answer, s, dark),
-            Some(Page::Problems(answer)) => builds::problems(page, answer, dark),
+            Some(Page::Problems(answer)) => builds::problems(page, answer, s, dark),
             Some(Page::Problem(build, session, id)) => {
                 builds::problem(page, build, session, id, s, dark)
             }

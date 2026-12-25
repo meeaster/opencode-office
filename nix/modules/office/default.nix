@@ -14,7 +14,7 @@ let
     - Only the owner may reveal or save credentials. Keep secrets, age identities and decrypted state outside Git and out of Nix.
     - Preview updates with office update --check; office update applies them. Inspect Compose services with office compose status.
     - Configure office.jobs and office.cron.git in Nix. Inspect systemd timers with systemctl --user list-timers. The owner manages GitHub login; never run gh auth login, logout or switch for them.
-    - Respect package-manager screening and the ${toString o.policy.minimumReleaseAgeHours}h minimum release age. Report blocked downloads. Never bypass wrappers.
+    - Prefer releases at least ${toString o.policy.minimumReleaseAgeHours}h old. Honor configured tool exceptions. If the owner explicitly approves a shorter wait (including zero), use a supported exception only for the named release or tool. Keep screening and dependency checks. Report blocked downloads. Never bypass wrappers.
   '';
 in {
   options.office.office.enable = lib.mkEnableOption "workspace guidance";
