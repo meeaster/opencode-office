@@ -12,6 +12,9 @@ export HOME=$tmp/home NIX_OFFICE_MIN_FREE_GB=0
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 
+"$source"/nix/bootstrap/seal.sh --check || fail "bootstrap fingerprints"
+pass "bootstrap fingerprints match flake.nix, flake.lock and pins.json"
+
 # The real file list with empty contents, plus the real harness.
 repo=$tmp/repo
 git init -q "$repo"

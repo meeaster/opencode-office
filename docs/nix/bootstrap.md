@@ -126,6 +126,9 @@ Follow [the consumer instructions](README.md#start-with-no-agents) separately.
 ## Trust and release evidence
 
 [The pins](../../nix/bootstrap/pins.json) are sealed in the reviewed script.
+After reviewing a change to `flake.nix`, `flake.lock` or the pins, run
+`nix/bootstrap/seal.sh` to rewrite the fingerprints; `nix/tests/runner-test.sh`
+fails while they are stale. A changed lock also needs its event times re-verified.
 The official [Nix 2.36.0 archive](https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz)
 has an [upstream SHA-256 sidecar](https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz.sha256).
 `plan` displays the reviewed publication pin without making a network request.
