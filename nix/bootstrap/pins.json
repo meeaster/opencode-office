@@ -12,7 +12,7 @@
     "publicationETag": "23c4380dd13783549fc2ee42a8d7a944"
   },
   "trustedSeed": {
-    "flake": "ec005274722872b3f92177e169fff37e0e616bbdf99a856cda84d2f82113fd58",
+    "flake": "21f7e3c6f0e199157ce8f6a253436a8729eb1448b625286463118936039e5fc2",
     "lock": "c67e48f3d068fc55a2f6491f44f905cefcb8debe9a62306301c35a1593b4c6ab",
     "nixpkgsEvent": "2026-12-11T23:35:19Z",
     "homeManagerEvent": "2026-12-12T01:51:39Z"
