@@ -30,8 +30,10 @@ and unreviewed local inputs still need ordinary age evidence.
    'git+file:///path/to/repo?rev=REV'`. Compare `hash` with `nix hash path`
    on the returned `storePath` and with the lock's `narHash`. Review the
    actual files there. Do not generate approvals from candidate locks.
-3. Manually record each decision in the controller user's private regular
-   file `~/.local/state/office/owner-inputs.json` (mode 0600, no symlinks,
+3. Record each decision in the controller user's private regular file.
+   An agent may do the review and write the entry once the owner approves
+   that revision in the session, after hearing what it changes. The file is
+   `~/.local/state/office/owner-inputs.json` (mode 0600, no symlinks,
    outside all checkouts). Example shape, with placeholders:
 
    ```json
