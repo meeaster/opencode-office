@@ -151,6 +151,11 @@ admission state, store and daemon. A hash does not establish screening.
 | Owner-installed applications | `owner-installed`: observe installed Claude, Hex, system Chrome and Deadbolt versions, no Office screening claim | Claude launch disables self-update. Claude, Codex and Hex wrappers scan arguments (Claude continues past `--`; Hex also refuses `check-for-updates`) for installer, update, plugin and download operations, including `--plugin-url`, `--file`, teleport and local model pulls. Only Claude treats a keyword immediately after `-p` or `--print` as prompt text, and only before `--`. Deadbolt installation is blocked. Hex can check an already active model. `office-deadbolt register` can register the bridge when the CLI, browser extension and its native host are already configured; vendor installation stays blocked. No Windows vendor download authorization. |
 | Python / user package managers | No Office-owned pip lock. Office's interactive firewall wrappers refuse pip, pip3, uv and uvx except for `--version`. | Arbitrary user processes outside the wrappers are outside this boundary. Interactive wrappers aren't Nix build protection. |
 
+Agent guidance treats the global wait as a preference. An owner can approve a
+shorter wait for a specific release or tool, including zero hours. Approval in
+chat does not change enforcement or grant a permanent exception. Use the
+supported tool settings below and report any remaining block.
+
 `office.policy.minimumReleaseAgeHours` defaults to 72 and cannot be lowered.
 For an owner-designated tool, set `office.tools.opencode.minAgeHours = 0;`
 (or another nonnegative whole number of hours) in both the trusted controller
