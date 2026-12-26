@@ -81,10 +81,12 @@ Set `office.executor.catalogOnlyContext = true;` to list only catalog selections
 
 `office apps check` reads installed apps and the catalog; every selected `catalogApps` entry must already be installed from the matching catalog package. Office does not upload, typecheck, deploy or link apps.
 
+When upgrading, remove `apps`, `modules` and `opencodeApp` from `office.executor`, `executorApp` from GitHub, Doop and ChatGPT Apps, and `office.design.oauth` (used only by the Doop Executor app). Set `opencodeMcp = false;` on any of those integrations where you want to keep the direct route off.
+
 | Enable under `office` | Settings and delivery |
 |---|---|
 | `evals.web.enable` | Held [evals-web service](#evals-viewer) on loopback port 8789. API only until a viewer is installed. |
-| `design.enable` | Doop + Postgres, generated keys, `port` 41441, `url`, `oauth`, `opencodeMcp`. Direct route: `office secrets set design DOOP_AGENT_KEY`. |
+| `design.enable` | Doop + Postgres, generated keys, `port` 41441, `url`, `opencodeMcp`. Direct route: `office secrets set design DOOP_AGENT_KEY`. |
 | `chatgpt-apps.enable` | Held loopback bridge (`bridgePort` 41442), `connectors`, `showUnselectedConnectors`, `opencodeMcp`. Run `office up` for the unit; `office check` probes authenticated routes. Requires Codex on the service PATH for discovery. Direct defaults on, as for Doop. |
 | `github.enable` | `actionlint`, `shellcheck`, `zizmor`, optional `act` (default on), `jira` mappings. Direct `opencodeMcp` defaults on: `office secrets set github GITHUB_TOKEN`. `readonly` requests read tools; choose token permissions independently. |
 | `atlassian.enable` | OAuth `opencodeMcp`, `twg` CLI and extracted `skills` (formerly `enable_skills`), optional `jira = { site = ...; boards = [ 1 ]; };`. TWG uses the screened `@atlassian/twg-cli-linux-x64` archive in `nix/policy/packages.json`. Before installation its binary must match the same version’s publisher SHA-256 in `packages/atlassian/releases.json`. Override `office.tools.twg.package` for another reviewed build. |

@@ -148,7 +148,7 @@ test ! -e "$HOME/writes"
 pass "fixture observations: missing prevents start; 0600 file passed to fake Docker; real loopback health before high-water"
 record=$state/compose/applied.json
 cp "$record" "$HOME/old"
-jq '.compose.services.executor.source = "/home/dev/upgrade.yaml" | .opencode.url = "http://127.0.0.1:4096"' "$MANIFEST" >"$HOME/next"
+jq '.compose.services.executor.source = "/home/dev/upgrade.yaml"' "$MANIFEST" >"$HOME/next"
 sed 's/beta.90/beta.91/' "$(jq -r .compose.services.executor.source "$MANIFEST")" >"$HOME/upgrade.yaml"
 export OFFICE_MANIFEST=$HOME/next
 office compose up
@@ -182,12 +182,9 @@ office apps setup
 test "$(grep -c 'api-key/create' "$HOME/writes")" = 2
 pass "fresh encrypted login; lost login refused; clone recovers and reuses machine key"
 : >"$HOME/writes"
-refuse_deploy() {
-  if office apps deploy 2>err; then fail "permitted server install"; fi
-  grep -F 'blocked: Executor' err
-  test ! -s "$HOME/writes"
-}
-refuse_deploy
+if office apps deploy 2>err; then fail "permitted server install"; fi
+grep -F 'blocked: Executor' err
+test ! -s "$HOME/writes"
 if office apps check >err 2>&1; then fail "missing catalog app"; fi
 grep 'pending apps: whoop' err
 test ! -s "$HOME/writes"
@@ -200,8 +197,13 @@ grep 'catalog mismatch for whoop' err
 test ! -s "$HOME/writes"
 rm "$HOME/mismatch"
 office apps check
-test "$(office apps credentials --password-only)" != ""
-office apps credentials | jq -e '.email == "owner@example.invalid"'
+if office apps credentials --help >out 2>err; then fail "accepted invalid credentials flag"; fi
+test ! -s out
+grep -F 'usage: office apps' err
+office apps rekey
+office apps credentials | jq -e '.email == "owner@example.invalid" and (.password | length > 0)'
+test "$(office apps credentials --password-only)" = "$(office apps credentials | jq -r .password)"
+test ! -s "$HOME/writes"
 pass "fixture catalog check, stored credentials and refused deploy"
 jq 'del(.compose.services.worker)' "$HOME/next" >"$HOME/withdrawn"
 OFFICE_MANIFEST=$HOME/withdrawn office compose up

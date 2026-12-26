@@ -25,7 +25,6 @@ interface ResponseFields {
   name?: unknown
   slug?: unknown
   copiedFrom?: unknown
-  url?: unknown
   organization?: unknown
   setup?: unknown
   key?: unknown
@@ -184,14 +183,15 @@ async function access(m: Vault, cfg: Config, setup: boolean) {
 }
 
 export default async function (m: Vault & { executor?: Config }, args: Array<string>) {
-  const [op, id] = args
+  const [op, flag] = args
   const cfg = m.executor
   if (op === "deploy") { throw new Error("blocked: Executor catalog installs and app dependency deployment") }
   if (!cfg) {
     throw new Error("enable office.executor")
   }
-  if (!["setup", "credentials", "rekey", "check"].includes(op)) {
-    throw new Error("usage: office apps setup|credentials|rekey|check")
+  const passwordOnly = op === "credentials" && flag === "--password-only"
+  if (!["setup", "credentials", "rekey", "check"].includes(op) || args.length !== (passwordOnly ? 2 : 1)) {
+    throw new Error("usage: office apps setup|credentials [--password-only]|rekey|check")
   }
   if (op === "credentials" || op === "rekey") {
     const path = join(m.dir, cfg.ownerStore)
@@ -202,7 +202,7 @@ export default async function (m: Vault & { executor?: Config }, args: Array<str
     if (op === "rekey") {
       encrypt(m, path, data)
     } else {
-      process.stdout.write(id === "--password-only" ? data.password : JSON.stringify(data))
+      process.stdout.write(passwordOnly ? data.password : JSON.stringify(data))
     }
     return
   }
@@ -211,19 +211,19 @@ export default async function (m: Vault & { executor?: Config }, args: Array<str
     return
   }
   const installed = rows(await api(`${base}/apps`)).map(installedApp)
-  const existing = (slug: string) => installed.find((app) => app.slug === slug)
-  const missing = new Set<string>()
+  const missing: Array<string> = []
   for (const slug of cfg.catalogApps) {
     const catalog = rows(await api(`${base}/catalog?search=${encode(slug)}&limit=100`))
     const pkg = catalog.find((item) => item.id === slug)?.package
-    if (typeof pkg !== "string" || !pkg || (existing(slug) && existing(slug)?.copiedFrom?.name !== pkg)) {
+    const app = installed.find((item) => item.slug === slug)
+    if (typeof pkg !== "string" || !pkg || (app && app.copiedFrom?.name !== pkg)) {
       throw new Error(`catalog mismatch for ${slug}`)
     }
-    if (!existing(slug)) {
-      missing.add(slug)
+    if (!app) {
+      missing.push(slug)
     }
   }
-  if (missing.size) {
-    throw new Error(`pending apps: ${[...missing].join(", ")}`)
+  if (missing.length) {
+    throw new Error(`pending apps: ${missing.join(", ")}`)
   }
 }

@@ -11,8 +11,7 @@ if build >"$HOME/invalid.log" 2>&1; then fail "duplicate boards and toolsets"; f
 grep -F 'jira.boards must be unique' "$HOME/invalid.log"
 grep -F 'datadog.toolsets must be unique' "$HOME/invalid.log"
 pass "invalid Jira and Datadog selections diagnosed"
-sed -i '/office.atlassian/d;/office.datadog/d' office.nix
-sed -i '/office.design/d;$d' office.nix
+sed -i '/office.atlassian/d;/office.datadog/d;$d' office.nix
 cat >>office.nix <<'NIX'
   office.policy.sources.registries = [ "example.invalid" ];
   office.name = "fixture-services";
