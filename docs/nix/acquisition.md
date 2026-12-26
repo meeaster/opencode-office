@@ -44,33 +44,19 @@ dependency; screening, release ages, fixed outputs and
 2. Evaluate `homeConfigurations.<profile>.activationPackage` and its Office
    selection with restricted, pure, offline Nix, no import from derivation
    and no lock changes. Use a Git root or a clean staged directory. All
-   files in a non-Git directory can enter the store. Inspection uses Nix
-   2.36 derivation JSON v4 on Linux.
-3. Walk the activation's build dependencies. Stop at exact ordinary stock
-   derivations independently evaluated from approved nixpkgs without
-   candidate overlays. A stock label, a cache hit or an output hash alone
-   is insufficient. Compare fixed-output recipes against the trusted
-   library or a reconstructed `fetchurl`, including the exact derivation
-   and output path. Chromium and the shell font declare only stock source
-   and version, checked against locked nixpkgs. Home Manager can use the
-   exact stock `nix-direnv` library alongside an independently updated
-   `direnv` executable. The shell theme is extracted
-   by an independently reconstructed recipe; directly exposing the plugin's
-   recursive source still fails. For cloud bots the controller reconstructs
-   the preset's single-locale glibc package from locked nixpkgs. Only that
-   exact derivation qualifies, not a direct fetch of the glibc archive.
-   Explicit archive names come from controller
-   release records or screened crate identities, including the exact CDN
-   download URL used by nixpkgs for Cargo dependencies. Unknown and unsupported edges fail closed, even if
-   hidden in `home.packages` or already in the store. A native package
-   outside the recognized stock set can require extending the independent
-   stock evaluation. No substitute availability or build success is implied.
+   files in a non-Git directory can enter the store.
+3. For selected upstream recipes, compute exact fixed-output source paths
+   from the trusted recipe library and locked nixpkgs without candidate
+   overlays. Only these locked publisher requests are checked and staged;
+   arbitrary fixed outputs elsewhere in the activation closure are not
+   inspected by profile admission. No substitute availability or build
+   success is implied.
 4. Check selected release evidence and screened package records, including
    declared dependencies. When Compose is enabled also check the
    consumer image ledger as a group. The runtime checks still apply.
    Neither disabled HIP nor unused AWS catalog entries veto notes.
 5. For each selected upstream recipe, bind `tools.lock.json` to the trusted
-   tool identity, publisher, system, evaluated version and fixed-output edge.
+   tool identity, publisher, system, evaluated version and fixed-output path.
    The installed controller can authorize the exact primary asset of a
    [listed opt-in recipe](../../nix/modules/policy/default.nix) outside the
    global release directories. Set `office.tools.<id>.source = "upstream"`
@@ -137,19 +123,20 @@ Temporary failures preserve existing records. Contradictory checksums or
 invalid publisher responses block replay, including `--offline`, until
 the publisher confirms the evidence again.
 
-JSON includes `ok`, `paths` (including the activation derivation, output and
-fixed-output edges), `reasons`, `traffic` and `tools`. Each selected tool reports `status`
+JSON includes `ok`, `paths` (the activation derivation and output plus each
+checked declaration or staged publisher path), `reasons`, `traffic` and
+`tools`. Each selected tool reports `status`
 (`stock`, `admitted`, `held`, `pending` or `refused`), `reason` and, when
-known for a delay, `eligibleAt`. Once the closure matches, verified tools
-keep their individual results even if a different acquisition blocks the
-profile. Unstaged recipes remain refused. A tool result alone never authorizes
+known for a delay, `eligibleAt`. Once inputs and declarations are checked,
+verified tools keep their individual results even if a different acquisition
+blocks the profile. Unstaged recipes remain refused. A tool result alone never authorizes
 a profile build. Input or evaluation errors can prevent
 selection entirely. Require both exit zero and `ok: true`. Re-admit if the
 snapshot, system, trusted policy or profile changes.
 
 Admission is **not** a network sandbox, permission to run unreviewed code,
 a blanket approval of arbitrary source paths or a substitute for a trusted
-store. The URI restriction, `--offline` and derivation inspection do not
+store. The URI restriction, `--offline` and evaluation do not
 confine builders, a daemon or activation scripts. Use an independently
 network-denied build environment and enforce cache and store controls
 separately. Host confinement on WSL remains unverified.
@@ -267,12 +254,11 @@ API must report the revision behind or identical to that ref, with the exact
 revision as merge base. Shared fork-network presence and an Actions run alone
 are insufficient. Local Git requires an ancestor of HEAD with lazy fetching
 and replacements disabled. Reachability is as of verification, not forever.
-[Verified snapshots](../../nix/policy/verified.json) in the trusted helper are
-generated by [the verifier](../../nix/policy/verify.ts) using the same API checks.
-To refresh, run `bun --no-install --no-env-file nix/policy/verify.ts` on reviewed
-sources, require exit zero and review its JSON before replacing the trusted file.
-`--verify-metadata` queries the authorities again. Unknown GitHub assets need
-a live match; an unavailable verifier never promotes a declaration.
+Online admission queries these authorities again; `--verify-metadata` forces
+it even when local evidence exists. Offline admission (`office apply`) trusts
+only exact matching reviewed `git.json` events and declared `releases.json`
+release pins. Unknown GitHub assets need a live match; an unavailable verifier
+never promotes a declaration.
 
 Admission confirms Rust's exact `.sha256` sidecar, Browse's hash-addressed
 URL (HEAD), or the registry's manifest HEAD by digest with a matching

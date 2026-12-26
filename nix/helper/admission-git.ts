@@ -46,7 +46,6 @@ export interface Lock {
 export interface GitPolicy {
   stateDir: string
   policy: { minimumReleaseAgeHours: number; ownerRepositories?: Array<string>; sources: { flakes: Array<string> } }
-  verified?: Record<string, { kind: string; time: string; metadata: string; reachable?: string; hash?: string; created?: string }>
   gitEvidence: Record<string, GitRecord>
 }
 
@@ -108,7 +107,7 @@ export function ownerRepository(m: GitPolicy, repo: string, lock: Lock) {
   return true
 }
 
-export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: boolean, verify: boolean, clock: number | (() => number), query = metadata, branch?: string) {
+export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: boolean, verify: boolean, clock: number | (() => number), query = metadata, branch?: string, offline = false, narHash?: string) {
   const now = typeof clock === "number" ? () => clock : clock
   if (!m.policy.sources.flakes.includes(repo)) { throw new Error("unapproved Git source") }
   if (!/^[0-9a-f]{40}$/.test(rev)) { throw new Error("missing locked Git revision") }
@@ -116,9 +115,16 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
   const local = repo.startsWith("file:///")
   const url = local ? repo + "#HEAD" : compareURL(repo, rev, branch)
   const event = m.gitEvidence[key]
-  const receipt = m.verified?.[key]
   if (!local && !branch && event?.kind === "forge-event") {
-    const checked = verify || !receipt ? await forge(repo, rev, event.metadata, query) : receipt
+    if (offline) {
+      const api = `https://api.github.com/repos/${repo.slice(7)}/`
+      if (!event.metadata.startsWith(api) || !/^(pulls|actions\/runs)\/\d+$/.test(event.metadata.slice(api.length))) {
+        throw new Error("unapproved event authority")
+      }
+      if (narHash !== undefined && event.narHash !== narHash) { throw new Error("changed input narHash") }
+      return eligible({ ...event, reachable: url }, m.policy.minimumReleaseAgeHours, now())
+    }
+    const checked = await forge(repo, rev, event.metadata, query)
     if (checked.kind !== "forge-event" || checked.time !== event.time || checked.metadata !== event.metadata ||
         checked.reachable !== url) { throw new Error("forge event mismatch") }
     return eligible({ ...event, reachable: url }, m.policy.minimumReleaseAgeHours, now())

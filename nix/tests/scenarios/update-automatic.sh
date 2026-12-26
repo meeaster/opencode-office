@@ -59,6 +59,7 @@ import { existsSync } from "node:fs"
 const repos = {"NixOS/nixpkgs":["tools","nixos-unstable"],"example/ticker":["ticker","HEAD"]}
 const locked = (await globalThis.Bun.file("/src/flake.lock").json()).nodes
 const archived = (await globalThis.Bun.file("inputs.json").json()).inputs
+const events = await globalThis.Bun.file("/src/nix/policy/git.json").json()
 const stored = Object.fromEntries(["nixpkgs","home-manager"].map(id => [locked[id].locked.rev, archived[id].path]))
 const git = (repo,...args) => execFileSync("git",["-C",repo,...args])
 globalThis.Bun.serve({
@@ -77,12 +78,23 @@ globalThis.Bun.serve({
     if (tree) {
       return new Response(execFileSync("tar",["-czf","-","-C",tree,"--transform","s,^\\.,source,","."],{maxBuffer:1024**3}))
     }
-    // Asset evidence for the baseline release, which this collection no longer carries.
-    if (pathname === "/repos/anomalyco/opencode/releases/tags/v2.5.0") {
-      const pin = (await globalThis.Bun.file("/src/nix/tests/fixtures/n3/old.json").json()).tools.opencode
+    // Asset evidence for the applied and candidate OpenCode releases.
+    const tag = /^\/repos\/anomalyco\/opencode\/releases\/tags\/v(2\.5\.[01])$/.exec(pathname)
+    if (tag) {
+      const file = tag[1] === "2.5.0" ? "old.json" : "new.json"
+      const pin = (await globalThis.Bun.file("/src/nix/tests/fixtures/n3/" + file).json()).tools.opencode
       const {url,hash} = pin.systems["x86_64-linux"]
       return Response.json({draft:false,published_at:pin.published,assets:[{browser_download_url:url,
         created_at:pin.published,digest:"sha256:"+Buffer.from(hash.slice(7),"base64").toString("hex")}]})
+    }
+    const event = Object.entries(events).find(([, item]) => item.metadata === "https://api.github.com" + pathname)
+    if (event) {
+      const [owner, repo, rev] = event[0].slice(7).split("/")
+      return Response.json({repository:{full_name:owner + "/" + repo},head_sha:rev,created_at:event[1].time})
+    }
+    const compare = /^\/repos\/([^/]+\/[^/]+)\/compare\/[^/]+\.\.\.([0-9a-f]{40})$/.exec(pathname)
+    if (compare && Object.hasOwn(events, `github:${compare[1]}/${compare[2]}`)) {
+      return Response.json({status:"behind",merge_base_commit:{sha:compare[2]}})
     }
     const match = /^\/repos\/([^/]+\/[^/]+)\/(.+)$/.exec(pathname)
     const repo = match && repos[match[1]]
@@ -296,13 +308,6 @@ if office policy admit ".#personal" --json --verify-metadata >/out/verify.json; 
 jq -e 'any(.reasons[]; startswith("input tools: ") and contains("HTTP 429"))' /out/verify.json
 rm "$HOME/outage"
 pass "an outage does not block an applied automatic revision; explicit verification stays live"
-
-# A dependency of an automatic package is not stock just because the package is.
-sed -i 's|^  office.toolsLock = ./tools.lock.json;|&\n  home.file.probe.source = tools.ffmpeg.probe;|' automatic.nix
-if office policy admit ".#personal" --json >/out/probe.json; then fail "trusted the build closure of an automatic package"; fi
-jq -e 'any(.reasons[]; contains("undeclared or changed fixed output") and contains("probe-source"))' /out/probe.json
-git checkout -q automatic.nix
-pass "only the four exact derivations are trusted from the automatic tree"
 
 sed -i 's|automaticInputs = \[ "tools" \];|automaticInputs = [ "ticker" ];|' automatic.nix
 if nix eval --raw .#homeConfigurations.personal.activationPackage.drvPath >log 2>&1; then fail "named a non-nixpkgs input"; fi

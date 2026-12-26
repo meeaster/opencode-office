@@ -25,10 +25,21 @@ commit reviewed
 # Simulate confirmation now with no publication feed. Only staging reads the payload.
 cat >"$HOME/fixture.js" <<'JS'
 const real = globalThis.fetch
+const events = await Bun.file("/src/nix/policy/git.json").json()
 globalThis.fetch = async (url, options = {}) => {
   if (url.startsWith("https://anoma.ly/release/browse/files/") && !options.method) return real(url, options)
   if (url.startsWith("https://anoma.ly/release/browse/files/") && options.method === "HEAD") return new Response()
   if (url === "https://anoma.ly/release/browse/cli/stable.json") return new Response(null, {status: 404})
+  const event = Object.entries(events).find(([, item]) => item.metadata === url)
+  if (event) {
+    const [owner, repo, rev] = event[0].slice(7).split("/")
+    return Response.json({base:{repo:{full_name:owner + "/" + repo}},repository:{full_name:owner + "/" + repo},
+      head_sha:rev,merge_commit_sha:rev,created_at:event[1].time,merged_at:event[1].time})
+  }
+  const compare = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/compare\/[^/]+\.\.\.([0-9a-f]{40})\?per_page=1$/.exec(url)
+  if (compare && Object.hasOwn(events, `github:${compare[1]}/${compare[2]}`)) {
+    return Response.json({status:"behind",merge_base_commit:{sha:compare[2]}})
+  }
   throw Error("unexpected network: " + url)
 }
 JS

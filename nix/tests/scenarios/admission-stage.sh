@@ -41,11 +41,11 @@ await Bun.write("tools.lock.json", JSON.stringify({version:1,tools:{xurl:{publis
 echo '_: [ ]' >extra.nix
 echo '{}' >acquisitions.json
 export OFFICE_MANIFEST="$HOME/applied"
-jq -n --slurpfile git /src/nix/policy/git.json --slurpfile verified /src/nix/policy/verified.json \
+jq -n --slurpfile git /src/nix/policy/git.json \
   --slurpfile releases /src/nix/policy/releases.json --slurpfile sources /src/nix/policy/sources.json \
   --arg lib "$(nix eval --offline --no-update-lock-file --raw "path:$PWD#library")" \
   --argjson recipe "$(nix eval --offline --no-update-lock-file --json "path:$PWD#recipe")" \
-  '{stateDir:"/home/dev/state",admissionLedger:"/src/nix/policy/ledger.json",gitEvidence:$git[0], verified:$verified[0],
+  '{stateDir:"/home/dev/state",admissionLedger:"/src/nix/policy/ledger.json",gitEvidence:$git[0],
     releases:$releases[0],policy:{ages:{},minimumReleaseAgeHours:72,sources:{releases:$sources[0],flakes:["github:NixOS/nixpkgs","github:nix-community/home-manager"]}},
     admissionLibrary:$lib, admissionRecipes:{xurl:$recipe}}' >"$OFFICE_MANIFEST"
 admit() {
@@ -58,34 +58,6 @@ path=$(jq -er 'select(.ok and .tools.xurl.status=="admitted") | .paths[]|select(
 test "$(nix hash file "$path")" = "$(jq -r '.tools.xurl.systems."x86_64-linux".hash' tools.lock.json)"
 pass "fixture recipe, real xurl age, hash and staged Nix fixed output"
 
-# A second package fetches the same download another way, as Office Desktop and
-# Wrangler share ws: same URL and digest, plain fetchurl with its own name.
-jq -c 'first(.[] | select(.url|contains("/xurl/")))' /src/nix/policy/releases.json >"$HOME/xurl.pin"
-jq -c '{copy:.}' "$HOME/xurl.pin" >acquisitions.json
-copy() {
-  jq -r --arg name "$1" --arg hash "${2-}" \
-    '"(pkgs.fetchurl { url = \"\(.url)\"; sha256 = \"\(if $hash=="" then .hash else $hash end)\";" +
-     (if $name=="" then "" else " name = \"\($name)\";" end) + " })"' "$HOME/xurl.pin"
-}
-echo "pkgs: [ $(copy "") ]" >extra.nix
-admit >/out/shared.json || { jq .reasons /out/shared.json; fail "shared download"; }
-jq -e '.ok and .tools.xurl.status=="admitted" and
-  ([.paths[]|select(.path=="profile test")|.evidence.leaves[]|select(.path|test("-(source|xurl_Linux_x86_64.tar.gz)$"))]|length)==2' /out/shared.json
-pass "one download shared by a recipe fetch and a fetchurl is admitted"
-refused() {
-  if admit >"$HOME/report"; then fail "admitted $1"; fi
-  jq -e --arg url "$2" 'any(.reasons[]; contains("undeclared or changed fixed output") and contains($url))' "$HOME/report" ||
-    { jq .reasons "$HOME/report"; fail "wrong refusal: $1"; }
-}
-echo "pkgs: [ $(copy "") $(copy other.tar.gz) ]" >extra.nix
-refused "an undeclared third derivation of a shared URL" ""
-echo "pkgs: [ $(copy "") $(copy "" "$(printf '0%.0s' {1..64})") ]" >extra.nix
-refused "a wrong digest for a shared URL" xurl
-echo "pkgs: [ $(copy "") (pkgs.fetchurl { url = \"https://example.invalid/unlisted\"; sha256 = \"$(jq -r .hash "$HOME/xurl.pin")\"; }) ]" >extra.nix
-refused "an unlisted URL" https://example.invalid/unlisted
-pass "shared URL still refuses an unexpected derivation, a wrong digest and an unlisted URL"
-echo '_: [ ]' >extra.nix
-echo '{}' >acquisitions.json
 cp tools.lock.json "$HOME/original"
 for change in 's|github.com|example.invalid|' 's|sha256-.|sha256-X|'; do
   sed "$change" "$HOME/original" >tools.lock.json
@@ -94,11 +66,6 @@ for change in 's|github.com|example.invalid|' 's|sha256-.|sha256-X|'; do
 done
 pass "warm fixed output cannot authorize a different publisher or digest"
 cp "$HOME/original" tools.lock.json
-sed -i 's/exit 1/exit 2/' lib/tool.nix
-if admit >"$HOME/report"; then fail "same hash with replacement builder"; fi
-jq -e 'any(.reasons[]; contains("undeclared or changed fixed output"))' "$HOME/report"
-pass "cached source alias with replacement builder fails exact derivation comparison"
-cp /src/nix/lib/tool.nix lib/
 jq '.policy.ages.test=100000' "$OFFICE_MANIFEST" >"$HOME/strict"
 if OFFICE_MANIFEST="$HOME/strict" admit >"$HOME/report"; then fail "unused age floor"; fi
 jq -e '.tools.xurl.status=="pending" and .tools.xurl.eligibleAt' "$HOME/report"

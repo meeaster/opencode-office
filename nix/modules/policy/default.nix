@@ -109,7 +109,6 @@ in {
         cargo-fframes = recipes.cargo-fframes // { lock = builtins.readFile ../../policy/cargo-fframes.lock; };
       };
       admissionLibrary = "${../../lib}";
-      verified = lib.importJSON ../../policy/verified.json;
       lockedInputs = inputs;
       admissionLedger = "${../../policy/ledger.json}";
       imageLedger = (read "nix/policy/ledger.json" {}).images or {};

@@ -1,14 +1,16 @@
 # Evaluation only: never realize Docker or run a systemd user manager here.
 cd /src
 jq -e --slurpfile pins nix/bootstrap/pins.json --slurpfile lock flake.lock '
-  . as $verified | $pins[0].trustedSeed as $seed |
+  . as $git | $pins[0].trustedSeed as $seed |
   all(["nixpkgs","home-manager"][];
     . as $id | $lock[0].nodes[$id].locked as $l |
-    $verified["github:\($l.owner)/\($l.repo)/\($l.rev)"] as $event |
-    $event.kind == "forge-event" and ($event.reachable | contains($l.rev)) and
+    $git["github:\($l.owner)/\($l.repo)/\($l.rev)"] as $event |
+    $event.kind == "forge-event" and
+    ($event.metadata | startswith("https://api.github.com/repos/\($l.owner)/\($l.repo)/")) and
+    $event.narHash == $l.narHash and
     $event.time == (if $id == "nixpkgs" then $seed.nixpkgsEvent else $seed.homeManagerEvent end))
-' nix/policy/verified.json
-pass "both sealed seed revisions bind the reviewed forge and reachability snapshots"
+' nix/policy/git.json
+pass "both sealed seed revisions bind the reviewed forge events and NAR hashes"
 nix eval --no-update-lock-file --raw "$OFFICE#lib" --apply 'lib: (lib.mkOffice { modules = [{
   home = { username = "dev"; homeDirectory = "/home/dev"; stateVersion = "26.11"; };
   office.name = "personal"; office.policy.sources.flakes = [ "file:///src" ];

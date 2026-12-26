@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { verifyWrangler } from "../wrangler.ts"
-import { evaluate, frontier, matchLeaves, sri } from "../admission-profile.ts"
+import { evaluate, stagePaths, sri } from "../admission-profile.ts"
 import type { Request } from "../admission-profile.ts"
 import { checkTwgReceipt, lockedRequest, packageReceipt, selectedLock, stage } from "../admission-stage.ts"
 import { list, object, parse, string } from "../admission-json.ts"
@@ -154,7 +154,8 @@ function recipeRelease(m: Admission, pin: Pin) {
 async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: number, verify: boolean, observe: boolean, offline: boolean, request?: Request) {
   releaseURL(m, p, request)
   const known = m.releases[p.url]
-  if (known && (sri(hash(known) ?? "") !== sri(hash(p) ?? "") || known.version !== p.version || known.releaseDate !== p.releaseDate)) {
+  if (known && ((known.url !== undefined && known.url !== p.url) || sri(hash(known) ?? "") !== sri(hash(p) ?? "") ||
+      known.version !== p.version || known.releaseDate !== p.releaseDate)) {
     throw new Error("changed release hash or provenance")
   }
   const git = p.url.match(/^https:\/\/codeload\.github\.com\/([^/]+\/[^/]+)\/tar\.gz\/([0-9a-f]{40})$/)
@@ -162,7 +163,7 @@ async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: 
     const repo = `github:${git[1]}`
     const sources = m.policy.sources
     const policy = { ...m.policy, minimumReleaseAgeHours: gitHours, sources: { ...sources, flakes: [...sources.flakes, repo] } }
-    return gitAge({ ...m, policy }, repo, git[2], observe, verify, Date.now, offline ? offlineMetadata : undefined)
+    return gitAge({ ...m, policy }, repo, git[2], observe, verify, Date.now, offline ? offlineMetadata : undefined, undefined, offline)
   }
   const gh = p.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\//)
   const h = hash(p) ?? ""
@@ -173,14 +174,17 @@ async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: 
         !(gh[1] === "oven-sh/bun" && gh[2] === `bun-v${p.version}`)) { throw new Error("release tag/version mismatch") }
     const authority = `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}`
     const file = join(m.stateDir, "admission", "assets", digest(JSON.stringify([p.url, hex])))
-    const receipt = m.verified?.[p.url] ?? (existsSync(file) ? parse(readFileSync(file, "utf8")) : undefined)
-    if (offline && !receipt) { throw new Error("missing offline release receipt") }
-    const evidence = verify || !receipt ? await assetEvidence(p.url, authority, hex, p.releaseDate) : receipt
+    const receipt = existsSync(file) ? parse(readFileSync(file, "utf8")) : undefined
+    const stored = receipt ?? (offline && known ? {
+      kind: "github-release-api-time", metadata: authority, hash: hex, time: p.releaseDate, created: p.releaseDate,
+    } : undefined)
+    if (offline && !stored) { throw new Error("missing offline release receipt") }
+    const evidence = verify || !stored ? await assetEvidence(p.url, authority, hex, p.releaseDate) : stored
     if (evidence.kind !== "github-release-api-time" || evidence.metadata !== authority ||
         evidence.hash !== hex || evidence.time !== p.releaseDate) { throw new Error("release metadata mismatch") }
     age(evidence.time, hours, now)
     age(string(evidence.created), hours, now)
-    if (observe && (verify || !receipt)) { atomic(file, JSON.stringify(evidence)) }
+    if (observe && (verify || !stored)) { atomic(file, JSON.stringify(evidence)) }
     return evidence
   }
   const locked = request?.pin && object(Object.values(object(object(request.pin).systems))[0]).signature
@@ -348,7 +352,7 @@ export default async function policy(m: Admission, args: Array<string>) {
         const applied = Object.values(m.lockedInputs ?? {}).some(other =>
           other.rev === lock.rev && other.narHash === lock.narHash && source(other) === repo)
         const observed = (observe: boolean) =>
-          gitAge(m, repo, lock.rev, observe, verify, Date.now, offline ? offlineMetadata : undefined, lock.branch)
+          gitAge(m, repo, lock.rev, observe, verify, Date.now, offline ? offlineMetadata : undefined, lock.branch, offline, lock.narHash)
         const evidence = await observed(admit && !offline).catch((error: unknown) => {
           // An outage must not block an automatic revision that is already applied.
           // Its saved observation still has to be mature.
@@ -410,29 +414,14 @@ export default async function policy(m: Admission, args: Array<string>) {
         const policy = object(selected.policy)
         const minimum = Math.max(hours, floor(policy.minimumReleaseAgeHours))
         if (selected.compose) { await inspectImages(root, "", minimum) }
-        const declared: Array<Request> = []
         const upstream = new Map<string, Array<{ request: Request; hours: Age }>>()
         ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
         function declare(p: Pin, staged = false) {
           if (!staged && (p.source === "upstream-release" || p.source === "npm" || p.source === "cargo")) {
             if (p.source === "upstream-release" && !m.releases[p.url]) { throw new Error(`unreviewed release: ${p.url}`) }
-            const crate = ledger[p.url]
-            const name = crate?.source === "cargo" ? `${crate.name}-${crate.version}.tar.gz` : m.releases[p.url]?.fetchName
-            declared.push({ url: p.url, hash: string(hash(p)), name })
           }
           if (p.artifacts?.length && p.source !== "npm" && p.source !== "cargo") { throw new Error("unexpected package artifacts") }
-          for (const url of p.artifacts ?? []) {
-            const receipt = ledger[url]
-            const hash = string(receipt?.integrity)
-            if (receipt.source === "cargo") {
-              // nixpkgs importCargoLock uses the CDN's /download spelling.
-              const { name, version } = receipt
-              const download = `https://static.crates.io/crates/${name}/${version}/download`
-              declared.push({ url: download, hash, name: `crate-${name}-${version}.tar.gz` })
-            } else {
-              declared.push({ url, hash })
-            }
-          }
+          for (const url of p.artifacts ?? []) { string(ledger[url]?.integrity) }
           for (const child of p.dependencies ?? []) { declare(child) }
         }
         let lock: ReturnType<typeof object> | undefined
@@ -466,7 +455,6 @@ export default async function policy(m: Admission, args: Array<string>) {
                 isDeepStrictEqual(trusted.provenance, provenance)
               const requests = [{ request, hours: primary as Age }]
               for (const dependency of request.dependencies ?? []) { requests.unshift({ request: dependency, hours: required }) }
-              for (const item of requests) { declared.push(item.request) }
               upstream.set(id, requests)
               if (id === "wrangler") {
                 age(string(provenance.releaseDate), primary, now)
@@ -488,7 +476,7 @@ export default async function policy(m: Admission, args: Array<string>) {
               return
             }
             if (provenance.source === "local" && inputs[id]) {
-              await gitAge({ ...m, policy: { ...m.policy, minimumReleaseAgeHours: required } }, source(inputs[id]), inputs[id].rev, !offline && inputs[id].type === "git", false, Date.now, offline ? offlineMetadata : undefined)
+              await gitAge({ ...m, policy: { ...m.policy, minimumReleaseAgeHours: required } }, source(inputs[id]), inputs[id].rev, !offline && inputs[id].type === "git", false, Date.now, offline ? offlineMetadata : undefined, undefined, offline, inputs[id].narHash)
               return
             }
             const p = parsePin(provenance)
@@ -510,11 +498,10 @@ export default async function policy(m: Admission, args: Array<string>) {
           declare(p)
           await pin(id, p, minimum)
         }
-        const automatic = Object.keys(inputs).filter(id => inputs[id].branch).flatMap(id => trees.get(id) ?? [])
-        const leaves = frontier(selected, nixpkgs, m.admissionLibrary, options, automatic)
-        const matches = matchLeaves(leaves, declared, m.admissionLibrary, nixpkgs, system, options)
-        row(`profile ${profile}`, ["selected-closure"], { drvPath: selected.drvPath, outPath: selected.output, leaves })
-        // Only the recipe tools still need staging after the closure matches.
+        const staged = [...upstream.values()].flatMap(entries => entries.map(({ request }) => request))
+        const matches = stagePaths(staged, m.admissionLibrary, nixpkgs, system, options)
+        row(`profile ${profile}`, ["selected-profile"], { drvPath: selected.drvPath, outPath: selected.output })
+        // Only the recipe tools still need staging.
         for (const id of Object.keys(tools)) {
           if (!upstream.has(id)) { verifiedTools.add(id) }
         }

@@ -157,7 +157,7 @@ The trusted bootstrap is the reviewed **local root** itself, not an Office
 consumer. The sealed [lock](../../flake.lock) and [flake](../../flake.nix)
 restrict its inputs to nixpkgs and Home Manager. Their exact revisions and
 NAR hashes are frozen; the two event times come from the reviewed
-[forge events and approved-ref comparisons](../../nix/policy/verified.json).
+[forge events](../../nix/policy/git.json).
 `bootstrap-seed` cross-checks them. Re-verify both authorities when refreshing
 the seal. Neither Git dates nor a tag confer eligibility. The only outputs
 requested are `#office`, `#home-manager` and the empty `lib.mkOffice`

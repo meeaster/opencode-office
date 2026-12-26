@@ -9,7 +9,6 @@ sed -i '/^      overlays.default/i\
 cat >controller.nix <<'NIX'
 { lib, ... }: {
   office.catalog = [ "jq" ];
-  office.manifest.verified = lib.importJSON ./verified.json;
 }
 NIX
 cat >test.nix <<'NIX'
@@ -32,7 +31,6 @@ cat >test.nix <<'NIX'
       direnv = { source = "upstream"; bins = [ "direnv" ]; floors.shell = "0"; };
       fd.updateExemption = "reviewed with the fixed input";
     };
-    manifest.verified = lib.importJSON ./verified.json;
   };
   home.activation.failure = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
     if [[ -e /home/dev/fail-transition && ${config.office.tools.shfmt.package.version} != 9.0.0 ]]; then exit 17; fi
@@ -44,7 +42,7 @@ import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { lockText } from "/src/nix/helper/update-tools.ts"
-const verified = {}, feeds = {}, pins = {}
+const evidence = {}, feeds = {}, pins = {}
 const system = "x86_64-linux"
 for (const id of ["shfmt","jq","sops","direnv"]) {
   const recipe = await Bun.file(`nix/modules/tools/recipes/${id}/recipe.json`).json()
@@ -61,18 +59,40 @@ for (const id of ["shfmt","jq","sops","direnv"]) {
     if (!i) pins[id]={version,published:time,systems:{[system]:{url,hash:"sha256-"+Buffer.from(hash,"hex").toString("base64")}}}
     // Both feeds have replacement uploads. Only shfmt has an eligible intermediate.
     const created = (id==="direnv" && i || id==="shfmt" && i===2) ? new Date(Date.now()-3600000).toISOString() : time
-    verified[url]={kind:"github-release-api-time",metadata:`${api}/tags/${tag}`,time,created,hash}
+    evidence[url]={kind:"github-release-api-time",metadata:`${api}/tags/${tag}`,time,created,hash}
     return {tag_name:tag,published_at:time,draft:false,prerelease:false,assets:[{name,created_at:time,browser_download_url:url,digest:"sha256:"+hash}]}
   })
 }
-await Bun.write("verified.json",JSON.stringify(verified))
+await Bun.write(process.env.HOME+"/evidence.json",JSON.stringify(evidence))
 await Bun.write("tools.lock.json",lockText(pins))
 await Bun.write(process.env.HOME+"/feeds",JSON.stringify(feeds))
 TS
 bun "$HOME/feed.ts"
+cat >"$HOME/receipts.ts" <<'TS'
+import { createHash } from "node:crypto"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+const [manifest, alternate] = process.argv.slice(2)
+const home = process.env.HOME
+const evidence = await Bun.file(home + "/evidence.json").json()
+const state = JSON.parse(readFileSync(manifest, "utf8")).stateDir
+function write(dir: string, entries: Record<string, { metadata: string }>) {
+  const folder = join(dir, "admission", "assets")
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  for (const [url, item] of Object.entries(entries)) {
+    const key = createHash("sha256").update(JSON.stringify([url, (item as { hash?: string }).hash])).digest("hex")
+    writeFileSync(join(folder, key), JSON.stringify(item))
+  }
+}
+write(state, evidence)
+const created = new Date(Math.floor(Date.now() / 1000 - 3600) * 1000).toISOString().slice(0, 19) + "Z"
+write(alternate, Object.fromEntries(Object.entries(evidence).map(([url, item]) =>
+  [url, item.metadata.includes("jqlang/jq") ? { ...item, created } : item])))
+TS
 git init -q; commit baseline
 controller() { nix eval --offline --no-update-lock-file --json .#homeConfigurations.controller.config.office.manifest; }
 controller >"$HOME/controller"
+bun "$HOME/receipts.ts" "$HOME/controller" "$HOME/state-shorter"
 # Freeze the original 24 global directories independently of the new catalog.
 jq -c . nix/policy/sources.json | sha256sum | grep -F '64d337817521e154daee5ac781b03f985f7e749d9f984883f33869ee174c9750'
 jq -e --slurpfile defaults nix/policy/sources.json '.policy.sources.releases==$defaults[0] and .tools.jq.source=="nixpkgs"' "$HOME/controller"
@@ -98,8 +118,7 @@ reject strict 'younger than 300 hours'
 jq '.tools.jq.minAgeHours=301' "$HOME/controller" >"$HOME/longer"
 reject longer 'younger than 301 hours'
 sed -i 's/minAgeHours = 120/minAgeHours = 0/' test.nix
-jq '.tools.jq.minAgeHours=0 |
-  (.verified[] | select(.metadata | contains("jqlang/jq")) | .created)=(now-3600|todate)' "$HOME/controller" >"$HOME/shorter"
+jq --arg state "$HOME/state-shorter" '.tools.jq.minAgeHours=0 | .stateDir=$state' "$HOME/controller" >"$HOME/shorter"
 # nixpkgs to the publisher channel: only a zero already applied covers the switch.
 jq '.tools.jq.minAgeHours=1' "$HOME/shorter" >"$HOME/nonzero"
 reject nonzero 'younger than 72 hours'

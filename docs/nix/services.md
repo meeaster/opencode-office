@@ -126,15 +126,15 @@ the checkout needs the following [acquisition evidence](acquisition.md) under
 `nix/policy/`. Never run the viewer build against an unreviewed policy tree.
 
 - Rune `e323a403da718f63503731d787a38fae4de230af` from `anomalyco/rune`:
-  approved ref reachability and independent age in `git.json` and
-  `verified.json`. The Desktop pin lacks the required web features.
+  approved ref reachability and independent age in `git.json`.
+  The Desktop pin lacks the required web features.
 - Every registry archive in [Cargo.lock](../../packages/evals/web/Cargo.lock):
   verify sparse index checksums and publication times first, then obtain
   cold Socket Firewall receipts and commit the reviewed ledger.
   Use an isolated, screened sparse Cargo cache (`VIEWER_CARGO_HOME`).
 - `wasm-bindgen` 0.2.129 Linux x86-64 musl release archive:
-  record its URL, SHA-256 in hex, release and asset times in `releases.json`
-  and `verified.json`. Set `WASM_BINDGEN_ARCHIVE` to the verified local tarball.
+  record its URL, SHA-256 in hex and release time in `releases.json`.
+  Set `WASM_BINDGEN_ARCHIVE` to the verified local tarball.
   Use an admitted Rust toolchain with the WASM target already installed.
 
 The standalone viewer build checks a fixed 72 hours per third-party input.

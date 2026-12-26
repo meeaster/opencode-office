@@ -39,7 +39,8 @@ the extracted binary against the publisher’s SHA-256. The AWS CLI ZIP requires
 
 `office.tools.<id>.package` selects a different derivation. A custom package
 without explicit provenance appears as `configured` in the manifest, admission
-and status. Its closure still undergoes the same acquisition checks. Specify
+and status. Admission records it without a stock claim and does not inspect
+its package closure. Specify
 `hold = "exact-version";` to reject any drift, including an input update.
 Setting a hold does not fetch that release. Nixpkgs versions may differ from
 former pins. A module needing just `jq` declares

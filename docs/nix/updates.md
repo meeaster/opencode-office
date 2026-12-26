@@ -296,9 +296,9 @@ and age before Nix can prefetch that exact revision. It must return
 `prefetchAllowed: true`. The helper merges the input's own lock as data.
 Full admission receives the immutable staged source as `DIR#PROFILE --json`
 and must exit successfully with `ok: true` and a positive verdict for each
-upstream selection. [Admission](acquisition.md) checks the selected closure,
-independent artifact age, source approval, integrity and required screening
-before staging payloads. Review pending or refused reasons in status.
+upstream selection. [Admission](acquisition.md) checks locked inputs and
+declarations, independent artifact age, source approval, integrity and
+required screening before staging payloads. Review pending or refused reasons in status.
 The frozen build runs offline on the same store snapshot. Before activation the updater compares its output with the single `profile <name>` row’s `evidence.outPath`; missing or mismatched results fail closed. A missing input or
 build dependency can still fail the build; prepare the approved store first.
 

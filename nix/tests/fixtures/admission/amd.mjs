@@ -43,7 +43,7 @@ if (scenario) {
   }
   const { default: admit } = await import(join(home, "helper/commands/policy.ts"))
   await admit({
-    stateDir, verified: load("verified"), gitEvidence: load("git"), releases: load("releases"),
+    stateDir, gitEvidence: load("git"), releases: load("releases"),
     policy: { minimumReleaseAgeHours: 72, ages: {}, sources: {
       releases: [base], flakes: ["github:NixOS/nixpkgs", "github:nix-community/home-manager"],
     } },
