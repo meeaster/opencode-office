@@ -72,9 +72,9 @@ map() {
   # Only at a package's top level: deeper ones ship as seeds and skills.
   if [[ $file =~ ^packages/[^/]+/(AGENTS|ARCHITECTURE|DESIGN|DOMAIN)\.md$ ]]; then return; fi
   case $file in
-    # Prose, and the TypeScript edition: no Nix build input reads these.
-    docs/*|AGENTS.md|INSTALL.md|LICENSE|README.md|VISION.md|nix/AGENTS.md|nix/tests/AGENTS.md|packages/AGENTS.md) ;;
-    .github/*|bin/*|examples/*|install.sh|src/*|template/*) ;;
+    # Prose and repository tooling: no Nix build input reads these.
+    docs/*|AGENTS.md|LICENSE|README.md|VISION.md|nix/AGENTS.md|nix/tests/AGENTS.md|packages/AGENTS.md) ;;
+    .github/*|bin/*) ;;
     mise.toml) add "project tool versions" 'tools-compat-*' ;;
 
     nix/tests/fast.txt|nix/tests/nightly.txt|nix/tests/runner-test.sh) add "test tiers" runner ;;
