@@ -11,13 +11,35 @@ let
     show_unselected_connectors = cfg.showUnselectedConnectors;
   };
   helper = pkgs.callPackage ../../pkgs/office.nix {};
+  runtime = ../desktop/runtime;
+  deps = assert (import ../../policy/coverage.nix { inherit (pkgs) lib; }).npm (runtime + "/package-lock.json");
+    pkgs.buildNpmPackage {
+      src = runtime;
+      pname = "desktop-runtime";
+      version = "1.0.0";
+      npmDeps = pkgs.importNpmLock { npmRoot = runtime; };
+      npmConfigHook = pkgs.importNpmLock.npmConfigHook;
+      npmFlags = [ "--ignore-scripts" ];
+      dontNpmBuild = true;
+      installPhase = "mkdir -p $out; cp -rL node_modules $out/";
+    };
+  bridge = pkgs.runCommand "chatgpt-apps-bridge" { nativeBuildInputs = [ pkgs.bun ]; } ''
+    export HOME="$TMPDIR/home"
+    mkdir -p "$HOME" build/chatgpt-apps build/node_modules/@office/core
+    cp -r ${../../../packages/chatgpt-apps}/{bridge,plugin,route.ts} build/chatgpt-apps/
+    cp -r ${../../../sdk} build/node_modules/@office/core/sdk
+    cp ${../../../package.json} build/node_modules/@office/core/package.json
+    cp -rL ${deps}/node_modules/. build/node_modules/
+    cd build
+    bun --no-install --no-env-file --config=/dev/null build chatgpt-apps/bridge/main.ts --target bun --minify --outfile "$out"
+  '';
   start = pkgs.writeShellScript "chatgpt-apps" ''
     set -eu
     export PATH=${lib.makeBinPath [ helper pkgs.coreutils pkgs.bash ]}:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}:$PATH
     export OFFICE_APPLIED_SETTINGS=${lib.escapeShellArg "${o.manifest.applied}/settings.json"}
     unset BUN_OPTIONS NODE_OPTIONS NODE_PATH
     cd ${lib.escapeShellArg o.manifest.applied}
-    exec ${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${../../../packages/chatgpt-apps/bridge/dist/main.js}
+    exec ${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${bridge}
   '';
   probe = pkgs.writeText "chatgpt-ready.js" ''
     const port = ${toString cfg.bridgePort}
