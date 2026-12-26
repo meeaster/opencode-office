@@ -4,7 +4,7 @@ Build a Linux workspace from a Home Manager configuration. Start with a few
 tools, add repositories and scheduled jobs, or run an OpenCode server with
 shared skills and plugins. Agents are optional.
 
-**[Install on x86-64 Linux or WSL2](INSTALL.md)** · [Configuration guide](docs/nix/README.md) · [Vision](VISION.md)
+[Configuration guide](docs/nix/README.md) · [Vision](VISION.md)
 
 ## What goes where
 
@@ -43,5 +43,4 @@ supported JSON modes such as `office update --check --json`. Set
 - [Write a module](docs/package-onboarding.md) · [Test in isolation](docs/nix/README.md#integration-harness)
 
 Migrating an older office? See the [command map](docs/nix/README.md#command-map).
-The `packages/` READMEs describe the legacy implementation. Some assets there
-still ship in generations; see the [retirement ledger](docs/nix/retirement.md).
+The `packages/` READMEs describe the legacy implementation.

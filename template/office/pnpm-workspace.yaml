@@ -1,6 +1,0 @@
-packages: ["packages/*"]
-autoInstallPeers: false
-strictPeerDependencies: true
-blockExoticSubdeps: true
-minimumReleaseAge: 4320
-saveExact: true

@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["packages/evals/src", "packages/evals/test", "packages/evals/fixture", "sdk", "bin/vendor-*.ts"]
+}
