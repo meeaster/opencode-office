@@ -140,6 +140,7 @@ map() {
     nix/modules/*/*)
       name=${file#nix/modules/}
       name=${name%%/*}
+      if [[ $file == nix/modules/desktop/runtime.nix || $file == nix/modules/desktop/runtime/* ]]; then add "bridge dependencies" services-tools; fi
       # Every profile imports every module, so also evaluate and build them together.
       if area "$name"; then add "module $name" foundation-diagnostics integration-all consumer-upgrade
       else everything "shared or unknown module"; fi ;;

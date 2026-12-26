@@ -25,6 +25,11 @@ floci=$(jq -r .compose.services.floci.source "$MANIFEST")
 grep -F '127.0.0.1:' "$floci"
 if grep -F 'docker.sock' "$floci"; then fail socket; fi
 pass "OAuth settings, four plugin bundles, TWG and Floci skills, catalog apps, socket-free emulator"
+jq -e --slurpfile lock /src/nix/modules/desktop/runtime/package-lock.json '
+  .acquisitions as $pins | $lock[0].packages | del(.[""]) |
+  all(.[]; . as $p | any($pins[]; .url == $p.resolved and .hash == $p.integrity))
+' "$MANIFEST"
+pass "bridge declares its locked build dependencies with Desktop disabled"
 unit=$(jq -r '.services."chatgpt-apps".unit' "$MANIFEST")
 start=$(sed -n 's/^ExecStart=//p' "$unit")
 probe=$(jq -r '.checks."chatgpt-apps"' "$MANIFEST")
