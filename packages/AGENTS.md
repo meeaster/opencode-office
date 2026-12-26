@@ -1,7 +1,7 @@
 # Packages in @office/core
 
 - Name the package for the capability the office selects; keep a recognizable tool name for what agents and operators interact with. For example, an office enables `design` but calls the `doop` MCP server and operates `doop` services and volumes. Package state still belongs to `design`.
-- Keep runtime assets here. [Add or configure a module](../docs/package-onboarding.md) under `nix/modules/` for shared behavior. Package READMEs describe the legacy implementation.
+- Keep runtime assets here. [Add or configure a module](../docs/package-onboarding.md) under `nix/modules/` for shared behavior.
 - Pin service images in the package’s `compose.yaml`. Follow [admission](../docs/nix/acquisition.md) and [service upgrades](../docs/nix/services.md) when changing images. Never downgrade Executor data.
 - For a typescript-lint preset update, change its root devDependency pins, run `pnpm install`, then `pnpm run vendor-typescript-lint` and check the `tools-lint` scenario.
 - For an artifact-share renderer update, change its root devDependency pin, run `pnpm install`, then `pnpm run vendor-artifact-share` and rebuild a site. The generator also refreshes the skill's diagram references from the matching Pele tag and needs network access.

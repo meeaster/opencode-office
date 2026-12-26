@@ -17,7 +17,8 @@ proposals before implementation.
    controls working trees, editable settings and persistent data.
 3. **Earn trust before execution.** Review sources and require evidence suited
    to each download. Explain refusals and keep exceptions narrow. Supply private
-   values at runtime, outside the store.
+   values at runtime, outside the store. Prefer guarantees Nix already gives. A
+   new check must name the failure it prevents and what it replaces.
 4. **Respect running work.** Separate a selected generation from a service's
    approved version. Show pending changes, verify readiness and keep a way back.
    Recovery plans must account for data written since the switch.
