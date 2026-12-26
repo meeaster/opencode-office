@@ -7,7 +7,7 @@ description: Build, debug or verify an OpenCode plugin or desktop app panel, inc
 
 For a server extension use `plugin/`. For a desktop panel or session control start with [Rune](#rune-desktop-plugins-opencode-263). The [server plugin docs](https://opencode.ai/v2/docs/build/plugins) cover the server API.
 
-When the docs run out, read the OpenCode source ([anomalyco/opencode](https://github.com/anomalyco/opencode)) at the tag of the version the plugin runs on: what the office's running server reports (`office check` shows it), else `opencode --version`.
+When the docs run out, read the OpenCode source ([anomalyco/opencode](https://github.com/anomalyco/opencode)) at the tag of the version the plugin runs on. For a managed server, `office check --wait` reports its version; for a local CLI use `opencode --version`.
 
 | Question | Start at |
 |---|---|
@@ -18,10 +18,11 @@ When the docs run out, read the OpenCode source ([anomalyco/opencode](https://gi
 
 ## Server plugins
 
-In Nix-native Office select `office.opencode.bundles.<name>` on the server. A core bundle reads `packages/<name>` by default; for a local module set `origin = "local"; source = ./server;` with `server/plugin/index.ts` exporting its short ID. The delivered ID is `office.core.<name>` for core, `office.<office-name>.<name>` for local and unchanged for external; `plugin.id` must match the short ID.
+Enable `office.opencode.enable` and declare `office.opencode.bundles.<name>` where the plugin runs. Core code comes from `packages/<name>`; for a local module set `origin = "local"; source = ./server;` with `server/plugin/index.ts`. The bundle's `id` defaults to `<name>` and must match the exported `plugin.id`. OpenCode receives `office.core.<id>` for core, `office.<office-name>.<id>` for local and the unchanged ID for external. Use `<name>` for settings and asset lookups.
 
-- **Loading.** `nix/lib/plugin.nix` bundles `plugin/index.ts` offline with Bun, leaving `effect` and `@opencode/plugin` external. `nix/modules/opencode/delivery.nix` builds the generation plan and Home Manager activation materializes each plugin's `settings.json`, `server.js` and linked assets under `<stateDir>/applied/<generation>/`. The generated OpenCode config points at that delivery; OpenCode reloads when it changes, while a running plugin can still hold its previous delivery. Activation applies changes, so there is no `office sync`. Private non-secret settings merge from `office.local.json`; increment `office.opencode.overlayRevision` on each edit.
-- **Assets and dependencies.** `skills` is retained by default when present, plus any `assets` listed on the bundle. Additional local or external dependencies go in the resolved `dependencies` tree; the bundle needs no network.
+- **Loading.** `nix/lib/plugin.nix` bundles `plugin/index.ts` offline with Bun. `nix/modules/opencode/delivery.nix` builds the plan. Activate the Home Manager generation to write `settings.json`, `server.js` and linked assets under `<stateDir>/applied/<generation>/<name>/`. With `office.opencode.projectConfig = true`, OpenCode watches the generated config and reloads in place. By default a managed server pins its approved config. Check `office status`; adopt held changes with `office up --upgrade` from outside the server.
+- **Assets and dependencies.** `assets` defaults to `[ "skills" ]` when that directory exists. An explicit list replaces the default, so include `"skills"` alongside other assets you need. For local or external bundles, `dependencies` takes a resolved `node_modules` tree without `@office/core`.
+- **Private settings.** Keep non-secret overrides in `<workspace>/office.local.json` (mode 600, keyed by bundle name) outside the flake. Increment `office.opencode.overlayRevision` on each edit.
 - **Imports.** Use the package's own files, `@office/core/sdk/applied-settings` and other collection exports, Node and Bun built-ins, and the host's `effect` and `@opencode/plugin` including subpaths. Keep definition modules out of the plugin.
 - **Package assets and settings.** Import `officeRootOf`, `packageFolderOf` and `readAppliedSettingsAs` from `@office/core/sdk/applied-settings`. Find the office with `yield* Effect.orDie(officeRootOf(import.meta.dirname))`. Resolve package-relative files under `yield* Effect.orDie(packageFolderOf(import.meta.dirname, "<name>"))`. Read settings once with `yield* readAppliedSettingsAs(office, name, Settings)` and the plugin's own `Schema.Struct`. In a delivered plugin these readers use the same retained delivery; a settings watch emits only the initial read. Keep live owner content, credentials and tool lookups separate. Standalone scripts without a plugin binding can watch the global applied snapshot.
 - **What it registers.** A plugin is `export default Plugin.define({ id, effect: ctx => Effect.gen(function* () { … }) })` from `@opencode/plugin/effect`. Every context method returns an Effect to `yield*`, and every registration belongs to the plugin's `Scope`, which OpenCode closes when it unloads the plugin: fork long-lived work into it and acquire with `Effect.acquireRelease`, never return a stop function.
@@ -34,7 +35,7 @@ In Nix-native Office select `office.opencode.bundles.<name>` on the server. A co
 
 ## Rune desktop plugins (OpenCode 2.6.3)
 
-Start with `packages/warming/rune/` in the Office collection. Check the **desktop** version separately from the server; the current contract is Rune 2.6.3. In matching OpenCode source see `packages/desktop/crates/opencode-plugin-spec/docs/writing-a-plugin.md`, `packages/desktop/plugins/opencode.d.ts` and the built-in plugins. Rune loads CommonJS Psychoscript source directly.
+Start with `packages/warming/rune/` in the Office collection. Check the **desktop** version separately from the server. The example targets OpenCode 2.6.3 with plugin contract `1.21`. In matching OpenCode source see `packages/desktop/crates/opencode-plugin-spec/docs/writing-a-plugin.md`, `packages/desktop/plugins/opencode.d.ts` and the built-in plugins. Rune loads CommonJS Psychoscript source directly.
 
 Ship a directory with `plugin.toml`, `init.js` and any local modules or `icons/*.svg`. For example, a session status control that will call the server:
 
@@ -82,11 +83,10 @@ Register the RPC with `ctx.rpc.register` in the server plugin. In the window get
 - **A plugin's own work re-enters the event stream.** Sessions it creates and messages it sends arrive as events. Remember the IDs of sessions the plugin owns and skip them; a `parentID` check misses top-level ones.
 - **It runs inside the `opencode` binary.** `process.execPath` is `opencode`, so start a script with `bun` or `node` by name.
 - **Mirror prompt changes into `generate`.** When a `context` hook adds messages or system text, register the same handler for `generate` (and `compaction` when it matters), or `ctx.session.generate` calls miss the session's prompt cache. `session.generate` runs no tool loop. Its result includes text, tokens and cost; capture usage before removing a temporary session.
-- **Verify the loaded delivery.** After activating the generation, check `/api/plugin` or run `office check --wait` against the managed server, then exercise the new behavior. A running instance can still use the previous bundle. Read the server log if the new entry failed to load.
 
 ## Verify
 
 A plugin is done when a fresh server lists it active and what it registers works when used. A panel is done when it has been seen rendering, with data from its RPC, and a source edit changes what is seen. Typechecks, a build and a listing prove none of that.
 
-1. **Server part.** Activate the generation, then `office check --wait` checks the managed server's loaded skills, plugins and MCP. Use what it registers: load the skill, run the command, call the RPC from the panel. Read OpenCode's log for the plugin's `Effect.logError` lines.
+1. **Server part.** Check `/api/plugin` or run `office check --wait` for a managed server's loaded skills, active plugins and connected MCP servers. A previous bundle can have the same ID. Exercise the change: load the skill, run the command or call the RPC from the panel. Read OpenCode's log for the plugin's `Effect.logError` lines.
 2. **Rune desktop.** Follow [headless Windows verification](references/headless-desktop.md). Report registration, rendering, RPC behavior and installed approval separately.

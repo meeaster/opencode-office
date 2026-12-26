@@ -96,7 +96,7 @@ test("every skill in the ignored folders is hidden, whatever skill of the office
   write(join(synced, "bucket-1/office/SKILL.md"));
   write(join(home, ".claude/skills/mine/SKILL.md"));
   // No folder of a package is read to guess which IDs to spare.
-  write(join(office, ".office/packages/office/skills/office/SKILL.md"));
+  write(join(office, ".office/packages/demo/skills/office/SKILL.md"));
 
   const found = Effect.runSync(ignoredSkills(office, ["~/.claude/skills/synced", "~/missing"], home));
 

@@ -144,7 +144,7 @@ the same run. A hard server exit can leave a running snapshot.
 - **`office check` warns**, without failing, about a missing README, a misplaced entrypoint, a workflow whose ID is also a skill in the office's or home's skill folders (`.opencode/skills`, `.claude/skills`, `.agents/skills`, `~/.config/opencode/skills`) or a package's `skills/`, at any depth; one without a description, which `workflow_search` can match only by ID and name; an `office/approval` other than `ask` or `allow`; and an `office/model` that isn't `provider/model` or `provider/model#effort`.
 
 ```text
-WARN package workflows: workflows/office/skill/SKILL.md: the ID office is also a skill in /home/me/office/.office/packages/office/skills; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder
+WARN package workflows: workflows/write-workflow/skill/SKILL.md: the ID write-workflow is also a skill in /home/me/office/.office/packages/workflows/skills; the workflow is left out when OpenCode registers that skill first. Rename the workflow's folder
 WARN package workflows: workflows/bare/skill/SKILL.md has no description, so workflow_search can match it only by its ID and name
 ```
 

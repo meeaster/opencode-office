@@ -1,6 +1,4 @@
-// The RPC the session header's warming button reads. The plugin registers it on the server; the panel imports this
-// file too, so it imports nothing: its schemas are minimal Standard Schemas (standardschema.dev), which OpenCode accepts
-// as they are.
+// Server RPC for the Rune session header's warming button. OpenCode accepts Standard Schemas (standardschema.dev).
 type Schema<Value> = {
   readonly "~standard": {
     readonly version: 1;
@@ -33,10 +31,6 @@ const isSet = (value: unknown): value is { readonly sessionID: string; readonly 
 /** Outputs pass through unchecked: the plugin builds them. */
 const output = <Value>() => schema((_value: unknown): _value is Value => true, "the plugin's answer");
 
-/**
- * Warming in one session: `off` when the owner turned it off there, `running` while a turn runs, `scheduled` with a
- * ping pending, `paused` after a stop until the owner's next prompt, `idle` otherwise (on, nothing pending).
- */
 /** A model as provider and model ID. */
 export interface ModelRef {
   readonly providerID: string;
@@ -51,17 +45,10 @@ export interface Spend {
   readonly net: number;
 }
 
-const cents = (amount: number) => (Math.abs(amount) < 0.01 ? "<$0.01" : "$" + Math.abs(amount).toFixed(2));
-
-/** An amount of USD as the tooltip shows it: `$0.38`, and under a cent `<$0.01`; signed, `+$1.52` or `−$0.20`. */
-export function formatMoney(amount: number, signed = false): string {
-  if (!signed || amount === 0) {
-    return amount === 0 ? "$0.00" : cents(amount);
-  }
-
-  return `${amount > 0 ? "+" : "−"}${cents(amount)}`;
-}
-
+/**
+ * Warming in one session: `off` when the owner turned it off there, `running` while a turn runs, `scheduled` with a
+ * ping pending, `paused` after a stop until the owner's next prompt, `idle` otherwise (on, nothing pending).
+ */
 export type WarmingState = "scheduled" | "running" | "paused" | "off" | "idle";
 
 export interface WarmingStatus {

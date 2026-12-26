@@ -10,9 +10,7 @@ const CacheTTL = Schema.String.check(Schema.makeFilter(text => (parseDuration(te
 const Model = Schema.String.check(Schema.isPattern(/^[^/#\s]+\/[^#\s]+$/));
 
 export default Package.define({
-  setup: ctx => Effect.gen(function* () {
-    yield* opencode.plugins.add(ctx, { directory: "plugin" });
-  }),
+  setup: ctx => opencode.plugins.add(ctx, { directory: "plugin" }),
   settings: Schema.Struct({
     cacheTTL: CacheTTL.annotate({ description: "How long the provider keeps the prompt cache; a ping goes out 30s before it expires, counted from the last request." }).pipe(Schema.withDecodingDefaultKey(Effect.succeed("5m"))),
     window: Duration.annotate({ description: "Stop warming a session this long after the owner's last prompt." }).pipe(Schema.withDecodingDefaultKey(Effect.succeed("30m"))),
