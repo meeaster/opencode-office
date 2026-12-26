@@ -2,14 +2,10 @@ fixture_admit AWS
 owner
 sed -i '$d' office.nix
 cat >>office.nix <<'NIX'
-  office.design = { enable = true; executorApp = true; };
+  office.atlassian = { enable = true; jira = { site = "https://example.atlassian.net"; boards = [ 2 2 ]; }; };
+  office.datadog = { enable = true; toolsets = [ "core" "core" ]; };
 }
 NIX
-commit missing-provider
-if build >"$HOME/eval.log" 2>&1; then fail "missing executor"; fi
-grep -F 'Executor apps require office.executor.enable' "$HOME/eval.log"
-pass "Doop Executor route requires provider"
-sed -i '/office.design/c\  office.atlassian = { enable = true; jira = { site = "https://example.atlassian.net"; boards = [ 2 2 ]; }; };\n  office.datadog = { enable = true; toolsets = [ "core" "core" ]; };' office.nix
 commit invalid
 if build >"$HOME/invalid.log" 2>&1; then fail "duplicate boards and toolsets"; fi
 grep -F 'jira.boards must be unique' "$HOME/invalid.log"

@@ -27,7 +27,7 @@ cat >>office.nix <<'NIX'
     aws = { enable = true; emulator = true; sam = true; cdk = true; };
     baku.enable = true;
     browser.enable = true;
-    chatgpt-apps = { enable = true; executorApp = true; opencodeMcp = true; };
+    chatgpt-apps = { enable = true; opencodeMcp = true; };
     claude = { enable = true; provision = true; acceptLicense = true; };
     codex.enable = true;
     commit-hooks.enable = true;
@@ -35,12 +35,12 @@ cat >>office.nix <<'NIX'
     cron.git = { name = "Fixture"; email = "dev@example.invalid"; };
     jobs.fixture = { schedule = "daily"; command = "true"; };
     datadog.enable = true;
-    design = { enable = true; executorApp = true; };
+    design = { enable = true; };
     desktop.enable = true;
     evals = { enable = true; web.enable = true; };
     executor = { enable = true; catalogApps = [ "whoop" ]; };
     fanout.enable = true;
-    github = { enable = true; executorApp = true; };
+    github = { enable = true; };
     hex.enable = true;
     knowledge.enable = true;
     knowledge.maintenance = {

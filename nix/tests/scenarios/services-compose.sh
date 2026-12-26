@@ -58,9 +58,6 @@ EOF
 chmod +x "$HOME/fake/docker"
 cat >"$HOME/fixture.ts" <<'EOF'
 import {appendFileSync, writeFileSync, existsSync, readFileSync} from "node:fs"
-const apps = []
-const sources = {}
-const linked = new Set()
 let owner, token
 const json = Response.json
 Bun.serve({ hostname: "127.0.0.1", port: 41440, async fetch(req) {
@@ -82,37 +79,14 @@ Bun.serve({ hostname: "127.0.0.1", port: 41440, async fetch(req) {
   }
   if (!token || req.headers.get("authorization")!==`Bearer ${token}`) return new Response("",{status:401})
   if (path==="/api/context") return json({organization:"org"})
-  if (path==="/framework/release") return json({version:"1.0.0"})
   if (path==="/catalog") return json([{id:"whoop",package:"@executor.sh/whoop"}])
   if (path==="/apps" && !post) {
-    if (existsSync("installed")) for (const slug of readFileSync("installed","utf8").trim().split(" ")) {
-      if (apps.some(a=>a.slug===slug)) continue
-      const app={slug,id:slug,activeVersion:"installed",requirements:{accounts:{opencode:{scope:"app",provider:"shared"}}}}
-      if (slug==="whoop") {
-        app.copiedFrom={name:"@executor.sh/whoop"}
-        linked.add(slug)
-        sources[slug]=[{path:"index.ts",content:"export const original=true"},{path:"package.json",content:'{"dependencies":{"apps":"1.0.0"}}'}]
-      } else if (slug==="assistant") app.requirements.accounts.email={scope:"app",provider:"mail"}
-      apps.push(app)
-    }
-    return json(apps)
-  }
-  const [, , id, op] = path.split("/")
-  if (op==="source") {
-    if (id==="whoop") return json({files:sources[id]})
-    const files=JSON.parse(readFileSync(id+".json","utf8"))
-    const file=name=>files.find(f=>f.path===name)?.content
-    if (id==="contributed" && !file("package.ts")?.includes('"port": 1234')) return new Response("",{status:422})
-    if (id==="opencode" && !file("office.ts")?.includes('"host.docker.internal:4096"')) return new Response("",{status:422})
-    return json({files})
-  }
-  if (op==="accounts") {
-    if (req.method==="PUT" && path.endsWith("/opencode/existing")) {linked.add(id);return json({})}
-    if (post && path.endsWith("email/connections")) {linked.add("mail");return json({url:"https://example.invalid/connect"})}
-    if (!post) return json([
-      ...(linked.has(id)?[{requirement:"opencode",account:{id:"existing",provider:"shared"}}]:[]),
-      ...(linked.has("mail")?[{requirement:"email",account:{id:"new",provider:"mail"}}]:[])
-    ])
+    const slugs = existsSync("installed") ? readFileSync("installed","utf8").trim().split(/\s+/).filter(Boolean) : []
+    return json(slugs.map(slug => ({
+      slug,
+      id: slug,
+      ...(slug==="whoop" ? { copiedFrom: { name: existsSync("mismatch") ? "@executor.sh/other" : "@executor.sh/whoop" } } : {}),
+    })))
   }
   return new Response("",{status:404})
 }})
@@ -207,81 +181,28 @@ if cmp -s "$envfile" "$HOME/first"; then fail key; fi
 office apps setup
 test "$(grep -c 'api-key/create' "$HOME/writes")" = 2
 pass "fresh encrypted login; lost login refused; clone recovers and reuses machine key"
-mkdir -p "$workspace/node_modules/apps"
-echo '{"version":"1.0.0","types":"index.d.ts"}' >"$workspace/node_modules/apps/package.json"
-echo 'export type App = string' >"$workspace/node_modules/apps/index.d.ts"
-for slug in assistant opencode; do
-  dir=$workspace/executor-apps/$slug
-  mkdir -p "$dir"
-  echo '{"dependencies":{"apps":"0.9.0"}}' >"$dir/package.json"
-  echo 'import type {App} from "apps"; export const ok: App = "yes"' >"$dir/index.ts"
-  echo 'export const host = "placeholder"' >"$dir/office.ts"
-done
 : >"$HOME/writes"
-echo 'const broken: string = 1' >>"$dir/index.ts"
-if office apps plan >err 2>&1; then fail typecheck; fi
-grep 'failed typecheck' err
-test ! -s "$HOME/writes"
-sed -i '$d' "$dir/index.ts"
 refuse_deploy() {
   if office apps deploy 2>err; then fail "permitted server install"; fi
   grep -F 'blocked: Executor' err
   test ! -s "$HOME/writes"
 }
 refuse_deploy
-office apps plan | jq -e '(.changed|sort) == ["assistant","opencode"] and .missing==["whoop"]'
-if office apps link; then fail "linked missing apps"; fi
+if office apps check >err 2>&1; then fail "missing catalog app"; fi
+grep 'pending apps: whoop' err
 test ! -s "$HOME/writes"
-# The fixture owner stores files separately. The server validates generated
-# settings and accepts account links but has no deploy or install endpoint.
-installed() {
-  bun --no-install -e '
-    import { upload } from "/src/nix/helper/commands/apps.ts"
-    const m = await Bun.file(process.env.OFFICE_MANIFEST).json()
-    const [slug,source] = process.argv.slice(1)
-    await Bun.write(process.env.HOME+"/"+slug+".json",JSON.stringify(upload(m.executor.apps[slug] ?? {source}, "1.0.0", false, m)))
-  ' "$1" "$2"
-}
-for slug in assistant opencode; do installed "$slug" "$workspace/executor-apps/$slug"; done
-echo 'whoop assistant opencode' >"$HOME/installed"
-office apps link
-test "$(grep -c /opencode/existing "$HOME/writes")" = 2
-test -s "$state/data/executor/connections/assistant-email"
-: >"$HOME/writes"
-office apps link
+echo whoop >"$HOME/installed"
 office apps check
 test ! -s "$HOME/writes"
-echo 'export const changed = true' >>"$dir/index.ts"
-office apps plan | jq -e '.changed==["opencode"] and .missing==[]'
-refuse_deploy
-installed opencode "$dir"
-office apps check
-pass "real tsc failure writes nothing; fixture catalog, two apps, link reuse and request; unchanged retry; one change"
-: >"$HOME/writes"
-mkdir "$HOME/contribution"
-echo '{"dependencies":{"apps":"1.0.0"}}' >"$HOME/contribution/package.json"
-echo 'export const settings = {port: "default"}' >"$HOME/contribution/package.ts"
-echo 'import {settings} from "./package.js"; export const port:number = settings.port' >"$HOME/contribution/index.ts"
-jq '.executor.apps.contributed = {source:"/home/dev/contribution", owner:"fixture", settings:{port:1234}}' "$HOME/next" >"$HOME/contributed"
-OFFICE_MANIFEST=$HOME/contributed office apps plan | jq -e '.changed==["contributed"]'
-OFFICE_MANIFEST=$HOME/contributed refuse_deploy
-OFFICE_MANIFEST=$HOME/contributed installed contributed "$HOME/contribution"
-echo 'whoop assistant opencode contributed' >"$HOME/installed"
-OFFICE_MANIFEST=$HOME/contributed office apps link
-OFFICE_MANIFEST=$HOME/contributed office apps check
-jq -e '.[0] == {slug:"contributed",owner:"fixture"}' "$workspace/.office/executor/contributed.json"
-if grep -E "/(deploy|install)" "$HOME/writes"; then fail "unexpected app write"; fi
-pass "contributed app sees generated settings during preflight and installed source comparison"
-: >"$HOME/writes"
-office apps adopt whoop
-test -s "$workspace/executor-apps/whoop/.office-catalog"
-office apps check
-refuse_deploy
+touch "$HOME/mismatch"
+if office apps check >err 2>&1; then fail "catalog mismatch"; fi
+grep 'catalog mismatch for whoop' err
 test ! -s "$HOME/writes"
-rm "$workspace/executor-apps/whoop/.office-catalog"
-if office apps check; then fail collision; fi
-test ! -s "$HOME/writes"
-pass "catalog adoption preserves upload bytes; accidental local replacement refused"
+rm "$HOME/mismatch"
+office apps check
+test "$(office apps credentials --password-only)" != ""
+office apps credentials | jq -e '.email == "owner@example.invalid"'
+pass "fixture catalog check, stored credentials and refused deploy"
 jq 'del(.compose.services.worker)' "$HOME/next" >"$HOME/withdrawn"
 OFFICE_MANIFEST=$HOME/withdrawn office compose up
 test ! -e "$(<"$HOME/current")"
