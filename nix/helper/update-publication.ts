@@ -1,7 +1,7 @@
 import { list, parse, string } from "./admission-json.ts"
 import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { run, write } from "./update-source.ts"
+import { Blocked, run, write } from "./update-source.ts"
 
 const allowed = new Set(["flake.lock", "tools.lock.json"])
 function paths(repository: string) {
@@ -17,7 +17,7 @@ function same(a: string, b: string) {
   return x && y && x.dev === y.dev && x.ino === y.ino
 }
 
-function conflict(): never { throw new Error("blocked: lock files locally modified") }
+function conflict(): never { throw new Blocked("lock files locally modified") }
 
 // Only recover a publication holding our own index lock. The ref decides
 // whether to finish installing the prepared index or restore the old files.
@@ -25,9 +25,9 @@ export function recoverPublication(repository: string) {
   const { git, dir, index, lock, token, journal } = paths(repository)
   if (!existsSync(dir)) { return }
   if (!same(token, lock)) {
-    if (existsSync(lock)) { throw new Error("blocked: foreign index lock") }
+    if (existsSync(lock)) { throw new Blocked("foreign index lock") }
     if (existsSync(journal) && !same(join(dir, "prepared"), index)) {
-      throw new Error("blocked: inspect interrupted publication")
+      throw new Blocked("inspect interrupted publication")
     }
   } else {
     if (existsSync(journal)) {
@@ -35,7 +35,7 @@ export function recoverPublication(repository: string) {
       const branch = string(record.branch), head = string(record.head), next = string(record.next)
       const files = list(record.files).map(string)
       if (!files.every((f: string) => allowed.has(f)) || git("symbolic-ref", "HEAD") !== branch) {
-        throw new Error("blocked: checkout changed during publication")
+        throw new Blocked("checkout changed during publication")
       }
       const tip = git("rev-parse", branch)
       if (tip === next) {
@@ -61,7 +61,7 @@ export function recoverPublication(repository: string) {
           if (!same(path, backup)) { linkSync(backup, path) }
         }
         rmSync(journal)
-      } else { throw new Error("blocked: publication ref diverged") }
+      } else { throw new Blocked("publication ref diverged") }
     }
     rmSync(lock)
   }
@@ -74,7 +74,7 @@ export async function publishLocks(repository: string, branch: string, head: str
   writeFileSync(token, "", { flag: "wx" })
   try { linkSync(token, lock) } catch (error) {
     rmSync(dir, { recursive: true })
-    throw new Error("blocked: checkout or index busy", { cause: error })
+    throw new Blocked("checkout or index busy", { cause: error })
   }
   const child = Bun.spawn(["git", "--no-replace-objects", "update-ref", "--no-deref", "--stdin"],
     { cwd: repository, stdin: "pipe", stdout: "pipe", stderr: "inherit" })
@@ -86,11 +86,11 @@ export async function publishLocks(repository: string, branch: string, head: str
     let reply = ""
     while (!reply.includes("prepare: ok\n")) {
       const chunk = await reader.read()
-      if (chunk.done) { throw new Error("blocked: workspace diverged") }
+      if (chunk.done) { throw new Blocked("workspace diverged") }
       reply += new TextDecoder().decode(chunk.value)
     }
     if (git("symbolic-ref", "HEAD") !== branch || git("rev-parse", "HEAD") !== head) {
-      throw new Error("blocked: workspace checkout changed")
+      throw new Blocked("workspace checkout changed")
     }
     const prepared = join(dir, "prepared")
     copyFileSync(index, prepared)
@@ -119,7 +119,7 @@ export async function publishLocks(repository: string, branch: string, head: str
     }
     await child.stdin.write("commit\n")
     await child.stdin.end()
-    if (await child.exited !== 0) { throw new Error("blocked: publication failed") }
+    if (await child.exited !== 0) { throw new Blocked("publication failed") }
   } finally {
     if (child.exitCode === null) {
       await child.stdin.end()

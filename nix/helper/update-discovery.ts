@@ -62,11 +62,15 @@ export function outcomeText(outcome: Outcome) {
   switch (outcome.kind) {
     case "held": return `held at ${outcome.detail}`
     case "deferred": return outcome.detail ? `deferred: ${outcome.detail}` : "deferred"
-    case "blocked": return outcome.detail.startsWith("blocked:") ? outcome.detail : `blocked: ${outcome.detail}`
-    case "skipped": return `skipped: ${outcome.detail}`
-    case "retry": return `retry: ${outcome.detail}`
+    case "blocked":
+    case "skipped":
+    case "retry": return `${outcome.kind}: ${outcome.detail}`
     default: return outcome.kind
   }
+}
+
+export function outcomeStrings(verdicts: Record<string, Outcome>) {
+  return Object.fromEntries(Object.entries(verdicts).map(([id, outcome]) => [id, outcomeText(outcome)]))
 }
 
 type Commit = { sha: string; commit: { committer: { date: string } } }
@@ -96,20 +100,15 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
   const deferred: Array<string> = []
   const inputs: Array<string> = []
   const hours = m.policy.minimumReleaseAgeHours
-  const outcomes: Record<string, string> = {}
   const verdicts: Record<string, Outcome> = {}
-  function recordOutcome(label: string, outcome: Outcome) {
-    verdicts[label] = outcome
-    outcomes[label] = outcomeText(outcome)
-  }
   function blocked(label: string, error: unknown) {
     const reason = error instanceof Error ? error.message : "metadata query failed"
-    recordOutcome(label, { kind: "blocked", detail: reason })
+    verdicts[label] = { kind: "blocked", detail: reason }
   }
   // Automatic inputs and AWS CLI keep their old version without stopping the run.
   function skipped(label: string, error: unknown) {
     const reason = error instanceof Error ? error.message : "metadata query failed"
-    recordOutcome(label, { kind: "skipped", detail: reason.replace(/^blocked: /, "") })
+    verdicts[label] = { kind: "skipped", detail: reason }
   }
   const candidates: Pins = {}
   const latestEligible: Record<string, string> = {}
@@ -126,14 +125,14 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
       if (best !== pin) {
         candidates[key] = best
         changes.push(`${id} ${pin.version} -> ${best.version}`)
-        recordOutcome(label, { kind: "available" })
+        verdicts[label] = { kind: "available" }
       } else {
-        recordOutcome(label, tool.hold ? { kind: "held", detail: tool.hold } : deferred.length > start ? { kind: "deferred" } : { kind: "current" })
+        verdicts[label] = tool.hold ? { kind: "held", detail: tool.hold } : deferred.length > start ? { kind: "deferred" } : { kind: "current" }
       }
     } catch (error) {
       const fresh = NewRelease.is(error)
       const retry = retryReason(fresh ? error.cause : error)
-      if (retry) { recordOutcome(label, { kind: "retry", detail: retry }) }
+      if (retry) { verdicts[label] = { kind: "retry", detail: retry } }
       else if (fresh) { skipped(label, error) }
       else { blocked(label, error) }
     }
@@ -141,21 +140,21 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
   for (const [id, source] of Object.entries(m.update.inputs)) {
     const label = "input " + id
     const automatic = m.update.automaticInputs?.includes(id)
-    recordOutcome(label, { kind: "current" })
+    verdicts[label] = { kind: "current" }
     try {
       const key = lock.nodes[lock.root].inputs?.[id]
       const node = typeof key === "string" && lock.nodes[key]
       if (!node || !m.policy.sources?.flakes.includes("github:" + source) || !/^[\w.-]+$/.test(id) || !/^[\w.-]+\/[\w.-]+$/.test(source) ||
           ![node.locked, node.original].every(r => r.type === "github" && !r.host && `${r.owner}/${r.repo}` === source) ||
-          !/^[0-9a-f]{40}$/.test(node.locked.rev ?? "")) { throw new Error("blocked: unexpected flake source") }
-      if (node.original.rev) { recordOutcome(label, { kind: "fixed" }); continue }
+          !/^[0-9a-f]{40}$/.test(node.locked.rev ?? "")) { throw new Error("unexpected flake source") }
+      if (node.original.rev) { verdicts[label] = { kind: "fixed" }; continue }
       const repository = "github:" + source
       if (automatic && (repository !== automaticRepo || node.original.ref !== automaticBranch)) {
-        throw new Error("blocked: automatic input requires NixOS/nixpkgs on nixos-unstable")
+        throw new Error("automatic input requires NixOS/nixpkgs on nixos-unstable")
       }
       const branch = automatic ? automaticBranch : approvedBranch(repository)
       if (node.original.ref && node.original.ref !== branch) {
-        throw new Error("blocked: branch requires owner review")
+        throw new Error("branch requires owner review")
       }
       // Anchor subsequent pages to the initial tip even if the branch moves.
       const history: Array<Commit> = []
@@ -169,7 +168,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
         if (page > 1 && commits[0]?.sha === history[0].sha) { throw new Error("non-advancing history") }
         history.push(...commits)
         current = history.findIndex(c => c.sha === node.locked.rev)
-        if (current < 0 && commits.length < 100) { throw new Error("blocked: baseline not in approved history") }
+        if (current < 0 && commits.length < 100) { throw new Error("baseline not in approved history") }
       }
       let selected: Commit | undefined
       let next = Infinity
@@ -178,14 +177,14 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
         const url = compareURL(repository, c.sha, branch)
         if (seen[identity]?.metadata !== url && c === history[0]) {
           const observed = await get(`${api}${source}/commits/${c.sha}`)
-          if (!commit(observed) || observed.sha !== c.sha) { throw new Error("blocked: GitHub revision mismatch") }
+          if (!commit(observed) || observed.sha !== c.sha) { throw new Error("GitHub revision mismatch") }
           // The branch listing, not the object lookup, establishes membership.
           seen[identity] = { kind: "first-seen", time: new Date(clock()).toISOString(), metadata: url }
         }
         const evidence = seen[identity]
         if (!evidence || evidence.kind !== "first-seen" || evidence.metadata !== url) { continue }
         const first = Date.parse(evidence.time)
-        if (!Number.isSafeInteger(first) || first <= 0) { throw new Error("blocked: invalid first-seen ledger") }
+        if (!Number.isSafeInteger(first) || first <= 0) { throw new Error("invalid first-seen ledger") }
         next = Math.min(next, first + hours * 3_600_000)
         if (first <= clock() - hours * 3_600_000) { selected = c; break }
       }
@@ -196,10 +195,10 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
         delete node.locked.narHash
         inputs.push(key)
         changes.push(`${id} -> ${selected.sha}`)
-        recordOutcome(label, { kind: "available" })
+        verdicts[label] = { kind: "available" }
       } else if (current) {
         const outcome: Outcome = { kind: "deferred", detail: `eligible from ${new Date(next).toISOString()}` }
-        recordOutcome(label, outcome)
+        verdicts[label] = outcome
         deferred.push(`${id}: ${outcomeText(outcome)}`)
       }
     } catch (error) {
@@ -207,5 +206,5 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
       else { blocked(label, error) }
     }
   }
-  return { changes, deferred, inputs, outcomes, verdicts, candidates, latestEligible }
+  return { changes, deferred, inputs, verdicts, outcomes: outcomeStrings(verdicts), candidates, latestEligible }
 }

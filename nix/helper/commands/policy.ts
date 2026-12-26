@@ -644,11 +644,8 @@ export default async function policy(m: Admission, args: Array<string>) {
       if (id && !tools[id]) { tools[id] = { status: "refused", reason } }
     }
   }
-  const pending = reasons.flatMap((reason, index) => {
-    const eligibleAt = delays.get(index)
-    return eligibleAt ? [{ reason, eligibleAt }] : []
-  })
   if (flags.includes("--json")) {
+    const pending = [...delays].map(([index, eligibleAt]) => ({ reason: reasons[index], eligibleAt }))
     process.stdout.write(JSON.stringify({ ok: ok && !prefetch, prefetchAllowed: prefetch && ok, paths, reasons, pending, traffic, tools }) + "\n")
   } else {
     process.stdout.write(`${traffic.metadata}\n${traffic.downloads}\n`)

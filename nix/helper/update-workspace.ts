@@ -1,7 +1,7 @@
 import { publishLocks } from "./update-publication.ts"
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
-import { run, write } from "./update-source.ts"
+import { Blocked, run, write } from "./update-source.ts"
 
 export interface Workspace {
   repository: string
@@ -21,7 +21,7 @@ function checkPaths(root: string, files: Array<string>) {
     for (const match of parsed.matchAll(/(?:^|[ (=[{])(\/(?!\/)[-+\w./]+)(?=[ )\];,]|$)/g)) {
       const path = match[1]
       if (!path.startsWith(root + "/") || !existsSync(path)) {
-        throw new Error("blocked: missing workspace path in " + file + ": " + path)
+        throw new Blocked("missing workspace path in " + file + ": " + path)
       }
     }
   }
@@ -67,7 +67,7 @@ export function workspace(config: Workspace, dir: string, requireClean = false) 
       files.push(file)
     }
     for (const path of paths) {
-      if (!existsSync(join(temp, path))) { throw new Error("blocked: missing workspace path: " + path) }
+      if (!existsSync(join(temp, path))) { throw new Blocked("missing workspace path: " + path) }
     }
     checkPaths(temp, files)
     digest = nar(temp)
@@ -85,7 +85,7 @@ export function workspace(config: Workspace, dir: string, requireClean = false) 
 
   function unchanged(stage?: string) {
     clean()
-    if (current() !== head) { throw new Error("blocked: workspace diverged") }
+    if (current() !== head) { throw new Blocked("workspace diverged") }
     if (nar(dir) !== digest) { throw new Error("conflict: workspace candidate changed") }
     if (stage) {
       cpSync(dir, stage, { recursive: true, errorOnExist: true, force: false })
@@ -108,7 +108,7 @@ export function workspace(config: Workspace, dir: string, requireClean = false) 
       }
       const next = index("commit-tree", index("write-tree"), "-p", head, "-m", "Update verified Office locks: " + files.join(", "))
       const changed = index("diff", "--name-only", head, next, "--", ...files).split("\n").filter(Boolean)
-      if (!changed.length) { throw new Error("blocked: no lock changes") }
+      if (!changed.length) { throw new Blocked("no lock changes") }
       await publishLocks(repository, branch, head, next, changed)
       return next
     } finally { rmSync(scratch, { recursive: true, force: true }) }

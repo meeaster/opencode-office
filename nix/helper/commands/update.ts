@@ -6,13 +6,13 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { guardProjectConfig, guardServiceChanges, reconcileServices, snapshotServices } from "../lifecycle.ts"
 import type { Lock, Office, Outcome, Seen } from "../update-discovery.ts"
-import { discover, github, outcomeText } from "../update-discovery.ts"
+import { discover, github, outcomeStrings, outcomeText } from "../update-discovery.ts"
 import { observationPath, observations } from "../admission-git.ts"
 import { retryReason } from "../admission-packages.ts"
 import { runNix, step, summary } from "../ui.ts"
 import { nixOptions } from "../admission-nix.ts"
 import { automaticPackages } from "../admission-profile.ts"
-import { checkout, importGraph, json, run, write, candidateManifest, sourceLock, reviewed, generationList } from "../update-source.ts"
+import { Blocked, checkout, importGraph, json, run, write, candidateManifest, sourceLock, reviewed, generationList } from "../update-source.ts"
 import { list, object, parse, string } from "../admission-json.ts"
 import type { Metadata, Pins } from "../update-tools.ts"
 import { NewRelease, lockText, readPins, releaseLimit, select } from "../update-tools.ts"
@@ -36,7 +36,7 @@ function linkedGeneration(value: unknown): value is { gen: string; profileLink: 
 
 class Deferred extends Error {
   static is(error: unknown): error is Deferred {
-    return error instanceof Deferred
+    return PendingTools.is(error) || (error instanceof Error && error.constructor === Deferred)
   }
 
   constructor(readonly detail: string) {
@@ -54,12 +54,6 @@ class PendingTools extends Deferred {
   }
 }
 
-class Blocked extends Error {
-  static is(error: unknown): error is Blocked {
-    return error instanceof Error && error.constructor === Blocked
-  }
-}
-
 function admit(m: Office, stage: string, beforePrefetch?: string, offline = false) {
   const args = beforePrefetch ? [`--before-prefetch=${beforePrefetch}`] : []
   if (offline) { args.push("--offline") }
@@ -69,54 +63,50 @@ function admit(m: Office, stage: string, beforePrefetch?: string, offline = fals
   if (beforePrefetch && child.success && verdict.prefetchAllowed === true) { return }
   const reasons = list(verdict.reasons ?? []).map(string)
   const tools = object(verdict.tools ?? {})
-  const delayed = new Map<string, string>()
-  for (const item of list(verdict.pending ?? [])) {
-    const row = object(item)
-    delayed.set(string(row.reason), string(row.eligibleAt))
-  }
   const pending = new Map<string, string>()
   if (!beforePrefetch) {
     for (const [id, tool] of Object.entries(m.tools)) {
       if (tool.source !== "upstream") { continue }
       if (!Object.hasOwn(tools, id) && reasons.length) { continue }
       const row = object(tools[id] ?? {})
-      const status = typeof row.status === "string" ? row.status : undefined
-      if (status === "admitted" || (status === "held" && tool.hold)) { continue }
-      const rowReason = typeof row.reason === "string" ? row.reason : undefined
-      const reason = `${id}: ${rowReason ?? "missing admission result"}`
-      if (status === "pending") {
-        // A minimal admission command may repeat one tool reason instead of
-        // the structured delayed list; policy admission sends both.
-        if (rowReason !== undefined && reasons.includes(rowReason) && !delayed.has(rowReason)) {
-          delayed.set(rowReason, typeof row.eligibleAt === "string" ? row.eligibleAt : "")
+      if (row.status === "admitted" || (row.status === "held" && tool.hold)) { continue }
+      if (row.status === "pending") {
+        const reason = string(row.reason)
+        // Custom admission commands can repeat a single wait without a pending array.
+        if (verdict.pending === undefined) {
+          const index = reasons.indexOf(reason)
+          if (index >= 0) { reasons.splice(index, 1) }
         }
-        pending.set(id, reason + (typeof row.eligibleAt === "string" && row.eligibleAt ? `; eligible from ${row.eligibleAt}` : ""))
-      } else if (rowReason === undefined || !reasons.includes(rowReason)) {
-        reasons.push(reason)
+        pending.set(id, `${id}: ${reason}` + (row.eligibleAt ? `; eligible from ${string(row.eligibleAt)}` : ""))
+      } else if (typeof row.reason !== "string" || !reasons.includes(row.reason)) {
+        reasons.push(`${id}: ${row.reason ?? "missing admission result"}`)
       }
     }
-  }
-  const blocking = reasons.filter(reason => !delayed.has(reason))
-  if (!blocking.length) {
-    if (pending.size) { throw new PendingTools(pending) }
-    if (reasons.length && delayed.size) {
-      throw new Deferred(`eligible from ${[...delayed.values()].sort().at(-1)}; ${reasons.join("; ")}`)
+    if (pending.size && !reasons.length) { throw new PendingTools(pending) }
+    if (child.success && verdict.ok === true && !reasons.length) {
+      const matches = list(verdict.paths ?? []).map(object).filter(row => row.path === `profile ${m.update.profile}`)
+      if (matches.length !== 1) { throw new Error("missing unique admitted profile") }
+      return string(object(matches[0].evidence).outPath)
     }
-  } else if (pending.size) {
-    reasons.splice(0, reasons.length, ...blocking, ...pending.values())
   }
-  if (!beforePrefetch && child.success && verdict.ok === true && !reasons.length) {
-    const matches = list(verdict.paths ?? []).map(object).filter(row => row.path === `profile ${m.update.profile}`)
-    if (matches.length !== 1) { throw new Error("missing unique admitted profile") }
-    return string(object(matches[0].evidence).outPath)
+  // Policy emits one delay per waiting reason in order. A hard refusal must
+  // still block even when its text is identical to a wait.
+  const delays = list(verdict.pending ?? []).map(object)
+  if (delays.length && delays.length === reasons.length && delays.every((row, i) => row.reason === reasons[i])) {
+    if (pending.size) { throw new PendingTools(pending) }
+    const latest = delays.map(row => string(row.eligibleAt)).sort().at(-1)
+    throw new Deferred(`eligible from ${latest}; ${reasons.join("; ")}`)
   }
-  const dates = list(verdict.paths ?? []).map(object).flatMap(path => {
-    if (!path.evidence || typeof path.evidence !== "object") { return [] }
-    const evidence = object(path.evidence)
-    return evidence.kind === "first-seen-pending" ? [string(evidence.eligibleFrom)] : []
-  })
-  if (!pending.size && dates.length && dates.length === reasons.length) {
-    throw new Deferred(`eligible from ${dates.sort().at(-1)}; ${reasons.join("; ")}`)
+  if (verdict.pending === undefined) {
+    reasons.push(...pending.values())
+    const dates = list(verdict.paths ?? []).map(object).flatMap(path => {
+      if (!path.evidence || typeof path.evidence !== "object") { return [] }
+      const evidence = object(path.evidence)
+      return evidence.kind === "first-seen-pending" ? [string(evidence.eligibleFrom)] : []
+    })
+    if (!pending.size && dates.length && dates.length === reasons.length) {
+      throw new Deferred(`eligible from ${dates.sort().at(-1)}; ${reasons.join("; ")}`)
+    }
   }
   throw new Error("policy admission refused: " + (reasons.join("; ") || "no verdict"))
 }
@@ -206,23 +196,22 @@ async function protectGeneration(m: Office, dir: string, old: string, options: A
   await runNix("Protect previous generation", ["nix-store", ...options, "--realise", old, "--add-root", root])
   const backup = join(dir, "approved")
   mkdirSync(backup)
-  const snapshot = await snapshotServices(m, backup, options)
-  return snapshot
+  return snapshotServices(m, backup, options)
 }
 
 async function activateGeneration(next: Office, gen: string, snapshot: Snapshot, options: Array<string>,
-  restart: ReadonlyArray<string>, afterActivation: () => void) {
+  afterActivation: () => void) {
   activate(gen)
   afterActivation()
-  const pending = await reconcileServices(next, snapshot, false, options, restart)
+  const pending = await reconcileServices(next, snapshot, false, options)
   if (realpathSync(profilePath(next)) !== gen) { throw new Error("candidate profile not active") }
   return pending
 }
 
 async function restoreGeneration(m: Office, profile: string, gen: string, old: string,
-  snapshot: Snapshot, options: Array<string>, restart: ReadonlyArray<string> = []) {
+  snapshot: Snapshot, options: Array<string>) {
   activate(old, true)
-  await reconcileServices(m, snapshot, true, options, restart)
+  await reconcileServices(m, snapshot, true, options)
   // A partial HM activation can advance the profile before updating its
   // current-home marker. Re-activating the old marker then skips the profile.
   if (realpathSync(profile) === gen && old !== gen) {
@@ -241,17 +230,18 @@ export async function transaction(m: Office, state: string, action: string, get 
   const seen: Seen = observations(m.stateDir)
   const result = { reason: "", latestEligible: {} as Record<string, string>, outcomes: {} as Record<string, string>, phase: "baseline", changes: [] as Array<string>, deferred: [] as Array<string>, pending: [] as Array<string>,
     outside: m.claude && !m.claude.provision ? ["owner-installed Claude"] : [] }
-  const verdicts = new Map<string, Outcome>()
+  let verdicts: Record<string, Outcome> = {}
   let current = m
   let discovered = false
   function report(status: string) {
     const at = new Date().toISOString()
+    result.outcomes = outcomeStrings(verdicts)
     const discovery = discovered ? { ...result, at, selections: selections(current) } : lastDiscovery(state)
     if (discovered) { write(join(state, "discovery.json"), discovery) }
     const record = { ...result, ...toolReport(current, discovery), status, at }
     write(join(state, "last.json"), record)
     const count = result.changes.length
-    const skipped = Object.entries(result.outcomes).filter(([id]) => verdicts.get(id)?.kind === "skipped")
+    const skipped = Object.entries(result.outcomes).filter(([id]) => verdicts[id].kind === "skipped")
     summary(`${status} · ${count} change${count === 1 ? "" : "s"} · ${result.deferred.length} deferred · ${result.pending.length} pending` +
       (skipped.length ? ` · ${skipped.length} skipped` : ""), record)
     for (const [id, outcome] of skipped) { summary(`${id} ${outcome}`) }
@@ -301,17 +291,12 @@ export async function transaction(m: Office, state: string, action: string, get 
     }
     result.latestEligible = plan.latestEligible
     discovered = !local
-    result.outcomes = plan.outcomes
+    verdicts = plan.verdicts
     result.changes = plan.changes
     result.deferred = plan.deferred
-    for (const [label, outcome] of Object.entries(plan.verdicts)) { verdicts.set(label, outcome) }
-    const setOutcome = (label: string, outcome: Outcome) => {
-      verdicts.set(label, outcome)
-      result.outcomes[label] = outcomeText(outcome)
-    }
-    if ([...verdicts.values()].some(outcome => outcome.kind === "blocked")) { throw new Blocked("blocked: discovery refused") }
+    if (Object.values(verdicts).some(outcome => outcome.kind === "blocked")) { throw new Blocked("discovery refused") }
     if (!local && !plan.changes.length) {
-      const retry = [...verdicts.values()].some(outcome => outcome.kind === "retry" || outcome.kind === "skipped")
+      const retry = Object.values(verdicts).some(outcome => outcome.kind === "retry" || outcome.kind === "skipped")
       return report(plan.deferred.length || retry ? "deferred" : "current")
     }
     if (action === "--check") { return report("available") }
@@ -362,8 +347,8 @@ export async function transaction(m: Office, state: string, action: string, get 
     const reject = (label: string, error: unknown) => {
       if (Deferred.is(error)) {
         plan.deferred.push(`${label}: ${message(error)}`)
-        setOutcome(label, { kind: "deferred", detail: error.detail })
-      } else { setOutcome(label, { kind: "blocked", detail: "blocked: " + message(error) }) }
+        verdicts[label] = { kind: "deferred", detail: error.detail }
+      } else { verdicts[label] = { kind: "blocked", detail: message(error) } }
     }
     const attempts = new Map<string, number>()
     async function adopt(candidates: Pins, skippable: boolean) {
@@ -392,7 +377,7 @@ export async function transaction(m: Office, state: string, action: string, get 
           })) {
             for (const [id, tool] of Object.entries(m.tools)) {
               if (!tool.recipe || !candidates[tool.recipe]) { continue }
-              if (skippable && !Deferred.is(error)) { setOutcome("pin " + id, { kind: "skipped", detail: message(error) }) }
+              if (skippable && !Deferred.is(error)) { verdicts["pin " + id] = { kind: "skipped", detail: message(error) } }
               else { reject("pin " + id, error) }
               delete plan.latestEligible[id]
             }
@@ -404,7 +389,7 @@ export async function transaction(m: Office, state: string, action: string, get 
             const below = candidates[key].version
             const label = "pin " + id
             const outcome: Outcome = { kind: "deferred", detail: wait }
-            setOutcome(label, outcome)
+            verdicts[label] = outcome
             plan.deferred.push(`${key} ${below}: ${outcomeText(outcome)}`)
             delete candidates[key]
             delete plan.latestEligible[id]
@@ -415,17 +400,17 @@ export async function transaction(m: Office, state: string, action: string, get 
               const next = await select(m, tool, pins[key], now, listing, plan.deferred, below)
               if (next !== pins[key]) {
                 candidates[key] = next
-                setOutcome(label, { kind: "available" })
+                verdicts[label] = { kind: "available" }
                 plan.latestEligible[id] = next.version
               }
             } catch (error_) {
               const retry = retryReason(NewRelease.is(error_) ? error_.cause : error_)
               if (retry) {
-                setOutcome(label, { kind: "retry", detail: retry })
+                verdicts[label] = { kind: "retry", detail: retry }
                 continue
               }
               if (skippable) {
-                setOutcome(label, { kind: "skipped", detail: message(error_) })
+                verdicts[label] = { kind: "skipped", detail: message(error_) }
                 continue
               }
               reject(label, error_)
@@ -479,10 +464,10 @@ export async function transaction(m: Office, state: string, action: string, get 
       } catch (error) {
         writeFileSync(lockPath, previous)
         if (!automatic || Deferred.is(error)) { reject("input " + name, error) }
-        else { setOutcome("input " + name, { kind: "skipped", detail: message(error) }) }
+        else { verdicts["input " + name] = { kind: "skipped", detail: message(error) } }
       }
     }
-    if ([...verdicts.values()].some(outcome => outcome.kind === "blocked")) { throw new Blocked("blocked: policy admission refused") }
+    if (Object.values(verdicts).some(outcome => outcome.kind === "blocked")) { throw new Blocked("policy admission refused") }
     if (!local && !accepted.length) {
       return report("deferred")
     }
@@ -505,7 +490,7 @@ export async function transaction(m: Office, state: string, action: string, get 
       }
     }
     const snapshot = await protectGeneration(m, dir, old, options)
-    guardServiceChanges(m, next, snapshot, [])
+    guardServiceChanges(m, next, snapshot)
     const receipt = { dir, old, gen, snapshot, head: owner.head, baseline: owner.digest, changes: accepted }
     write(join(dir, "receipt.json"), receipt)
     const generations: Array<string> = existsSync(history) ? json(history, generationList) : []
@@ -517,7 +502,7 @@ export async function transaction(m: Office, state: string, action: string, get 
       await restoreGeneration(m, profile, gen, old, snapshot, options)
       if (gen !== old) { await expire({ profileLink: failed, gen }) }
     }
-    result.pending = await activateGeneration(next, gen, snapshot, options, [], () => {
+    result.pending = await activateGeneration(next, gen, snapshot, options, () => {
       result.phase = "readiness"
       mark()
     })
@@ -529,11 +514,8 @@ export async function transaction(m: Office, state: string, action: string, get 
     current = next
     restore = undefined
     retain = true
-    for (const [id, outcome] of verdicts) {
-      if (outcome.kind === "available") {
-        verdicts.set(id, { kind: "updated" })
-        result.outcomes[id] = "updated"
-      }
+    for (const [id, outcome] of Object.entries(verdicts)) {
+      if (outcome.kind === "available") { verdicts[id] = { kind: "updated" } }
     }
     result.phase = "retention"
     write(join(dir, "receipt.json"), { ...receipt, profileLink, commit, pending: result.pending })

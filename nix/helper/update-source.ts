@@ -3,6 +3,16 @@ import { createHash } from "node:crypto"
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 
+export class Blocked extends Error {
+  static is(error: unknown): error is Blocked {
+    return error instanceof Error && error.constructor === Blocked
+  }
+
+  constructor(detail: string, options?: ErrorOptions) {
+    super("blocked: " + detail, options)
+  }
+}
+
 export function run(cmd: Array<string>, cwd?: string) {
   const result = Bun.spawnSync(cmd, { cwd, stderr: "inherit" })
   if (!result.success) { throw new Error(`failed: ${basename(cmd[0])}`) }
@@ -190,6 +200,6 @@ function same(a: string, b: string): boolean {
 
 export function reviewed(stage: string, source: string | null) {
   if (!source || !same(stage, source)) {
-    throw new Error("blocked: local configuration needs review; switch the reviewed profile before automatic updates")
+    throw new Blocked("local configuration needs review; switch the reviewed profile before automatic updates")
   }
 }
