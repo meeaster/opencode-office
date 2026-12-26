@@ -11,7 +11,11 @@ in {
     office.desktop.apis.workflows = lib.mkIf (config.office.desktop.enable) (import ../desktop/adapt.nix {
       inherit pkgs;
       name = "workflows";
-      prepare = "cp ${../../../packages/workflows/workflow.ts} workflow.ts";
+      prepare = ''
+        cp ${../../../sdk/skill.ts} skill.ts
+        substitute ${../../../packages/workflows/workflow.ts} workflow.ts \
+          --replace-fail '@office/core/sdk/skill' './skill.ts'
+      '';
     });
     warnings = lib.optional (!config.office.opencode.enable)
       "office.workflows: plugin undelivered; enable office.opencode.enable";
