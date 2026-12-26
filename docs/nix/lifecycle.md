@@ -112,16 +112,17 @@ outside another service. Readiness also requires a local IPv4 socket
 owner matching the selected executable; use a directly executable OpenCode
 binary, not a wrapper, as `office.opencode.package`. Stop any other supervisor explicitly first.
 
-`office up --upgrade --detach` is for upgrading pending held services,
-including the calling service, from inside a managed service. It checks the
-machine claim and existing services synchronously, then starts a transient
-`systemd-run --user --collect` unit outside the caller's cgroup, passing the
-current Bun executable and helper entry point with the needed environment.
-The detached worker waits briefly so the caller can finish, then runs the
-upgrade. It refuses to detach again when `OFFICE_DETACHED_UPGRADE=1`. The
-command prints the scheduled unit name; follow progress with
-`journalctl --user -u UNIT` and finish with `office status`. `--detach` is
-only accepted with `--upgrade`; other combinations fail with the usage error.
+Use `office up --upgrade --detach` inside a managed service to upgrade the
+calling service too. It checks the machine claim and service ownership, then
+starts a transient `systemd-run --user --collect` unit outside the caller's
+cgroup. Only one detached upgrade can run per office. The worker waits two
+seconds, then runs the full `up --upgrade`, including lifecycle providers
+such as Compose and Windows and first approvals for new services. It uses
+the caller's PATH, manifest selection and Docker host and context.
+
+The scheduling message confirms the worker started. Follow the unit with
+`journalctl --user -u UNIT -f` and verify the outcome with `office status`.
+`--detach` must follow `--upgrade`; the worker refuses recursive detachment.
 
 ## Contributing to the lifecycle
 

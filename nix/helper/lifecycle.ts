@@ -3,7 +3,7 @@ import { runNix } from "./ui.ts"
 import { nixOptions } from "./admission-nix.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, join, resolve } from "node:path"
 import type { Manifest, Server } from "./runtime.ts"
 import { ready } from "./runtime.ts"
 import { takeover, protectCaller } from "./takeover.ts"
@@ -172,15 +172,26 @@ export async function detachUpgrade(m: Manifest) {
   await claim(m)
   const approvals = records(m)
   for (const id of Object.keys(m.services)) { inspect(m, id, approvals[id]) }
-  const unit = `office-${m.name.replace(/[^a-zA-Z0-9-]/g, "-")}-upgrade-${Date.now()}`
+  // Let systemd reject overlapping workers before either can race on service receipts.
+  const unit = `office-upgrade@${m.name.replaceAll(/[^a-zA-Z0-9-]/g, "-")}.service`
+  const manifest = process.env.OFFICE_MANIFEST
   const variables = [
-    "OFFICE_DETACHED_UPGRADE=1",
-    ...["PATH", "OFFICE_MANIFEST", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
-      .flatMap(key => process.env[key] === undefined ? [] : [`${key}=${process.env[key]}`]),
+    "PATH", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "OFFICE_VERBOSE", "DOCKER_HOST", "DOCKER_CONTEXT", "WSL_INTEROP",
+  ].filter(key => process.env[key] !== undefined)
+  // The user manager has its own environment. Match the office wrapper and
+  // never pick a different manifest or Docker endpoint from that environment.
+  const unset = [
+    "BUN_OPTIONS", "NODE_OPTIONS", "NODE_PATH", "OFFICE_UPDATE_TRANSACTION", "OFFICE_UPDATE_ROLLBACK",
+    ...["OFFICE_MANIFEST", "DOCKER_HOST", "DOCKER_CONTEXT"].filter(key => process.env[key] === undefined),
   ]
   const command = [
     "systemd-run", "--user", "--collect", `--unit=${unit}`,
-    ...variables.map(value => `--setenv=${value}`),
+    // systemd-run 259 drops --working-directory=/, leaving user units in HOME.
+    "--service-type=exec", "--property=WorkingDirectory=/", `--property=UnsetEnvironment=${unset.join(" ")}`,
+    "--setenv=OFFICE_DETACHED_UPGRADE=1",
+    ...(manifest === undefined ? [] : [`--setenv=OFFICE_MANIFEST=${resolve(manifest)}`]),
+    ...variables.map(key => `--setenv=${key}`),
     "--",
     process.execPath, "--no-install", "--no-env-file", "--config=/dev/null", Bun.main,
     "up", "--upgrade",
@@ -189,7 +200,7 @@ export async function detachUpgrade(m: Manifest) {
   try {
     result = Bun.spawnSync(command, { stdout: "pipe", stderr: "pipe" })
   } catch (error) {
-    throw new Error(`failed: systemd-run: ${error instanceof Error ? error.message : String(error)}`)
+    throw new Error(`failed: systemd-run: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
   if (!result.success) {
     const detail = [result.exitCode === null ? "" : `exit ${result.exitCode}`, result.stderr.toString().trim()]
