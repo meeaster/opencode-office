@@ -68,7 +68,6 @@ else:
             read("git.json").get(key) == {k:v for k,v in proof.items() if k != "reachable"},
             f"verified age and reachability for {key}")
 
-    require(digest(policy / "ledger.json") == (policy / "ledger.sha256").read_text().strip(), "ledger checksum")
     ledger = read("ledger.json")
     sfw = read("sfw.json")["version"]
 registry = "index.crates.io-1949cf8c6b5b557f"

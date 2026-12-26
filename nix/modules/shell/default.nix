@@ -90,8 +90,10 @@ in {
           path=(${wrappers}/bin $path)
           export NPM_CONFIG_MIN_RELEASE_AGE=${toString days}
           export pnpm_config_minimum_release_age=${toString (hours * 60)}
-          export UV_EXCLUDE_NEWER="${toString hours} hours"
-          export PIP_UPLOADED_PRIOR_TO=P${toString days}D
+          ${lib.optionalString (hours > 0) ''
+            export UV_EXCLUDE_NEWER="${toString hours} hours"
+            export PIP_UPLOADED_PRIOR_TO=P${toString days}D
+          ''}
         }
         _office_screen
         autoload -Uz add-zsh-hook

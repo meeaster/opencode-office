@@ -138,7 +138,6 @@ pass "fixture observations: reviewed archive matures; unreviewed AWS platform st
   mkdir -p nix/modules/tools
   cp -R /src/nix/modules/tools/opencode-drive nix/modules/tools/
   echo '{"images":{"example.invalid/image@sha256:bad":{"metadata":"https://example.invalid","releaseDate":"2001-01-01T00:00:00Z"}}}' >nix/policy/ledger.json
-  sha256sum nix/policy/ledger.json | cut -d' ' -f1 >nix/policy/ledger.sha256
   commit locks
 )
 rev=$(git -C "$HOME/ticker" rev-parse HEAD)
@@ -148,4 +147,4 @@ mv lock candidate/flake.lock
 if office policy admit candidate --json >report; then fail "admitted unprotected module"; fi
 jq -e 'any(.reasons[]; startswith("input ticker nix/policy: missing or mismatched ledger entry")) and
   any(.reasons[]; startswith("input ticker: example.invalid/image@sha256:bad: modified or untrusted image receipt"))' report
-pass "sealed input ledger still needs trusted image receipts and transitive npm coverage"
+pass "input ledger still needs trusted image receipts and transitive npm coverage"

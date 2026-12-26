@@ -112,12 +112,6 @@ function readInputs(path: string, prefetch?: string, automatic: Array<string> = 
 }
 const hash = (p: Pin) => p.hash ?? p.sha256
 const digest = (data: string) => createHash("sha256").update(data).digest("hex")
-const knownBlocks = [
-  "remote pre-commit hooks and hook environment installation",
-  "unreviewable Compose builds and unadmitted images", "Executor catalog installs and app dependency deployment",
-  "Hex model installation", "vendor installers", "Claude native installation and upgrades", "runtime pip/uv acquisition",
-]
-
 function floor(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) { throw new Error("invalid age floor") }
   return value
@@ -243,7 +237,6 @@ export default async function policy(m: Admission, args: Array<string>) {
   const now = Date.now()
   const hours = m.policy.minimumReleaseAgeHours
   const paths: Array<{ path: string; classes: Array<string>; evidence?: unknown }> = []
-  const blocked = [...knownBlocks]
   const reasons: Array<string> = []
   const delays = new Map<number, string>()
   function refusal(start: number) {
@@ -323,7 +316,7 @@ export default async function policy(m: Admission, args: Array<string>) {
   }
 
   await check("policy", async () => {
-    if (!Number.isInteger(hours) || hours < 72) { throw new Error("minimum age must be at least 72 hours") }
+    if (!Number.isInteger(hours) || hours < 0) { throw new Error("minimum age must be a nonnegative whole number of hours") }
     const root = admit ? resolve(directory) : ""
     if (profile && realpathSync(root) !== root) { throw new Error("linked flake directory") }
     let options: Array<string> | undefined
@@ -386,12 +379,8 @@ export default async function policy(m: Admission, args: Array<string>) {
       const inspectImages = async (root: string, prefix: string, minimumReleaseAgeHours = hours) => {
         const folder = policyPath(root, "nix", "policy")
         const file = policyPath(folder, "ledger.json")
-        const seal = policyPath(folder, "ledger.sha256")
         const existing = existsSync(file) ? readFileSync(file, "utf8") : undefined
         const images = existing ? parse(existing).images : undefined
-        if (existing !== undefined && digest(existing) !== readFileSync(seal, "utf8").trim()) {
-          throw new Error("modified admission ledger")
-        }
         const records = object(images ?? {})
         for (const [image, value] of Object.entries(records)) {
           await check(prefix + image, async () => {
@@ -407,7 +396,7 @@ export default async function policy(m: Admission, args: Array<string>) {
         if (!prefix && Object.keys(m.imageLedger ?? {}).some(image => !Object.hasOwn(records, image))) {
           throw new Error("missing trusted image receipt")
         }
-        return { folder, file, seal, existing, images }
+        return { folder, file, existing, images }
       }
       if (profile && prefetch) { return }
       if (profile) {
@@ -549,7 +538,7 @@ export default async function policy(m: Admission, args: Array<string>) {
       const receipts = join(m.stateDir, "admission", "receipts")
       const inspect = async (root: string, prefix: string) => {
         const pins = inventory(root)
-        const { folder, file, seal, existing, images } = await inspectImages(root, prefix)
+        const { folder, file, existing, images } = await inspectImages(root, prefix)
         if (!prefix && flags.includes("--screen")) {
           if (realpathSync(folder) !== folder) { throw new Error("refusing symlinked ledger directory") }
           if (!m.admissionBin || !pins.length) { throw new Error("enable office.policy.screening and declare packages") }
@@ -577,12 +566,12 @@ export default async function policy(m: Admission, args: Array<string>) {
             await check(label, () => pin(label, parsePin(entry), candidateAge))
           }
         }
-        return { pins, images, folder, file, seal }
+        return { pins, images, folder, file }
       }
       for (const [id, path] of trees) {
         await check(`input ${id} nix/policy`, async () => { await inspect(path, `input ${id}: `) })
       }
-      const { pins, images, folder, file, seal } = await inspect(root, "")
+      const { pins, images, folder, file } = await inspect(root, "")
       if (!reasons.length && m.admissionBin && flags.includes("--screen")) {
         ledger = await screen(pins, m.admissionBin, candidateAge, undefined, folder)
         const data = JSON.stringify({ ...ledger, images }, null, 2) + "\n"
@@ -591,7 +580,6 @@ export default async function policy(m: Admission, args: Array<string>) {
           atomic(join(receipts, digest(encoded)), encoded)
         }
         atomic(file, data)
-        atomic(seal, digest(data) + "\n")
         for (const r of Object.values(ledger)) { row(r.url, [...classes, "screened"], { kind: "registry-publish-time", ...r }) }
       }
       return
@@ -634,7 +622,7 @@ export default async function policy(m: Admission, args: Array<string>) {
       }
     }
     if (m.executor) {
-      for (const id of m.executor.catalogApps) { await check(`Executor catalog ${id}`, () => { throw new Error("blocked: server-side installation") }) }
+      for (const id of m.executor.catalogApps) { row(`Executor catalog ${id}`, [], "managed by Executor") }
     }
     const installed = { ...m.ownerInstalled, Claude: m.claude && !m.claude.provision ? "claude" : "", Hex: m.hex?.executable }
     for (const [id, bin] of Object.entries(installed)) {
@@ -672,12 +660,11 @@ export default async function policy(m: Admission, args: Array<string>) {
     }
   }
   if (flags.includes("--json")) {
-    process.stdout.write(JSON.stringify({ ok: ok && !prefetch, prefetchAllowed: prefetch && ok, paths, blocked, reasons, traffic, tools }) + "\n")
+    process.stdout.write(JSON.stringify({ ok: ok && !prefetch, prefetchAllowed: prefetch && ok, paths, reasons, traffic, tools }) + "\n")
   } else {
     process.stdout.write(`${traffic.metadata}\n${traffic.downloads}\n`)
     process.stdout.write("Path\tEvidence classes\tEvidence\n")
     for (const p of paths) { process.stdout.write(`${p.path}\t${p.classes.join(", ")}\t${JSON.stringify(p.evidence ?? "")}\n`) }
-    for (const text of blocked) { process.stdout.write(`BLOCKED: ${text}\n`) }
     for (const reason of reasons) { process.stdout.write(`REJECT: ${reason}\n`) }
   }
   if (!ok) { process.exitCode = 1 }

@@ -43,11 +43,11 @@ export class Withdrawn extends Error {
   }
 }
 
-// Plain policy values always retain the third-party floor.
+// Plain policy values carry the configured wait; tool overrides name their own hours.
 export type Age = number | { toolHours: number }
 
 export function minimumHours(rule: Age) {
-  const hours = typeof rule === "number" ? Math.max(72, rule) : rule.toolHours
+  const hours = typeof rule === "number" ? rule : rule.toolHours
   if (!Number.isSafeInteger(hours) || hours < 0) { throw new Error("invalid age floor") }
   return hours
 }
@@ -159,8 +159,8 @@ export function covered(pin: Artifact, ledger: Ledger, hours: Age, now: number) 
   }
   const time = Date.parse(r.admitted)
   if (!Number.isFinite(time) || time > now) { throw new Error("invalid admission timestamp") }
-  // Stricter consumer waits apply at use; the receipt must still have been eligible when screened.
-  age(r.releaseDate, { toolHours: Math.min(72, minimumHours(hours)) }, time)
+  // Screening cannot predate publication. Apply the current wait at use.
+  age(r.releaseDate, 0, time)
   age(r.releaseDate, hours, now)
   return r
 }

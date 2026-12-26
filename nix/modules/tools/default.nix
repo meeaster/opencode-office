@@ -17,10 +17,6 @@ in {
     };
   };
   config = {
-    assertions = [{
-      assertion = cfg.policy.minimumReleaseAgeHours >= 72;
-      message = "office.policy.minimumReleaseAgeHours must be at least 72";
-    }];
     office.tools = lib.genAttrs cfg.catalog (id:
       let item = catalog.${id}; in {
         stock = lib.mkDefault item.package;

@@ -110,7 +110,10 @@ check | grep true
 sed -i '0,/sha512-/s//sha512-X/' tools/opencode-drive/package-lock.json
 if check >log 2>&1; then fail "accepted altered npm bytes"; fi
 grep 'mismatched Socket Firewall ledger entry' log
-sed -i '0,/allowed/s//blocked/' policy/ledger.json
+cp /src/nix/modules/tools/opencode-drive/package-lock.json tools/opencode-drive/package-lock.json
+check | grep true
+jq '.[input.packages["node_modules/@effect/platform-node"].resolved].verdict = "blocked"' policy/ledger.json tools/opencode-drive/package-lock.json >ledger
+mv ledger policy/ledger.json
 if check >log 2>&1; then fail "accepted altered ledger"; fi
-grep 'modified admission ledger' log
+grep 'mismatched Socket Firewall ledger entry' log
 pass "transitive lock and ledger mutations fail evaluation before package fetch"

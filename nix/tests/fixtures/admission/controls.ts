@@ -90,6 +90,13 @@ try {
   mkdirSync(".npm", { recursive: true })
   writeFileSync(".npm/archive", archive)
   assert.throws(() => covered(pin, {}, 72, now), /missing/)
+  const receipt = { ...pin, sfw: "1.16.0", verdict: "allowed" as const, releaseDate: iso(now), admitted: iso(now) }
+  const ledger = { [pin.url]: receipt }
+  covered(pin, ledger, 0, now)
+  assert.throws(() => covered(pin, ledger, 96, now + 96 * hours - 1), /younger/)
+  covered(pin, ledger, 96, now + 96 * hours)
+  assert.throws(() => covered(pin, { [pin.url]: { ...receipt, admitted: iso(now - 1) } }, 0, now), /future/)
+  process.stdout.write("PASS: simulated zero-wait receipt matures for a stricter consumer; screening before publication refused\n")
   await assert.rejects(screen([pin], bin, 72, query))
   firewall("echo blocked >&2; exit 1")
   await assert.rejects(screen([pin], bin, 72, query), /blocked/)

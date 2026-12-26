@@ -246,8 +246,8 @@ that provides `nix-direnv-rc`.
 
 Only a name in the **applied** `automaticInputs`, with the source
 `NixOS/nixpkgs` and the ref `nixos-unstable`, may use that branch and advance
-without `reviewedLocks`. The revision is one this machine first saw at least 72
-hours ago. Before admitting it, the updater fetches the four packages from the
+without `reviewedLocks`. The revision is one this machine first saw at least the
+configured policy age (72 hours by default) ago. Before admitting it, the updater fetches the four packages from the
 approved cache with local builds disabled, then builds the profile. A cache
 miss, a failed build or any other failure of that input keeps the old revision,
 lets other updates proceed and appears as `skipped: …`. An already applied
@@ -271,7 +271,7 @@ Adopt in this order:
 2. Add the input and settings above, and switch again **by hand**. The applied
    updater must already name the input.
 3. The next admission records the revision as first seen. Automatic updates are
-   pending until it is 72 hours old.
+   pending until it reaches the configured policy age (72 hours by default).
 
 Status lists these four as locked
 nixpkgs tools; with `requireToolUpdates`, give them an `updateExemption`.

@@ -53,7 +53,12 @@ pass "missing firewall fails closed and npm and cargo propagate refusal after ch
 grep -E '^cat=.*/bat$' "$HOME/output"
 pass "real prompt and four plugins, WSL fixture, no curl or wget at startup"
 sed -i '2i\  office.shell.theme = "disabled"; office.shell.plugins = [ "zsh-autosuggestions" "git" ];' office.nix
+sed -i '2i\  office.policy.minimumReleaseAgeHours = 0;' office.nix
 activate
+env -u UV_EXCLUDE_NEWER -u PIP_UPLOADED_PRIOR_TO zsh -ic '
+  [[ $NPM_CONFIG_MIN_RELEASE_AGE = 0 && $pnpm_config_minimum_release_age = 0 &&
+     -z $UV_EXCLUDE_NEWER && -z $PIP_UPLOADED_PRIOR_TO ]]'
+pass "zero release age sets the npm and pnpm waits without exporting Python cutoffs"
 zsh -ic '[[ "$plugins" = "zsh-autosuggestions git" && -z $ZSH_THEME ]] && (( !$+functions[p10k] ))'
 test ! -e "$HOME/.nix-profile/bin/bat"
 pass "plugin order, disabled theme and conditional bat"

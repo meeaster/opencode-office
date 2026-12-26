@@ -66,7 +66,7 @@ dependency; screening, release ages, fixed outputs and
    outside the recognized stock set can require extending the independent
    stock evaluation. No substitute availability or build success is implied.
 4. Check selected release evidence and screened package records, including
-   declared dependencies. When Compose is enabled also check the sealed
+   declared dependencies. When Compose is enabled also check the
    consumer image ledger as a group. The runtime checks still apply.
    Neither disabled HIP nor unused AWS catalog entries veto notes.
 5. For each selected upstream recipe, bind `tools.lock.json` to the trusted
@@ -138,8 +138,7 @@ invalid publisher responses block replay, including `--offline`, until
 the publisher confirms the evidence again.
 
 JSON includes `ok`, `paths` (including the activation derivation, output and
-fixed-output edges), `reasons`, `blocked` (unavailable operations, even when
-not requested), `traffic` and `tools`. Each selected tool reports `status`
+fixed-output edges), `reasons`, `traffic` and `tools`. Each selected tool reports `status`
 (`stock`, `admitted`, `held`, `pending` or `refused`), `reason` and, when
 known for a delay, `eligibleAt`. Once the closure matches, verified tools
 keep their individual results even if a different acquisition blocks the
@@ -181,7 +180,7 @@ admission state, store and daemon. A hash does not establish screening.
 | Direct releases | `source-approved` HTTPS directory, `locked` SHA-256, `age` from verified publication metadata or an eligible exact observation | See [release declarations](../../nix/policy/releases.json). GitHub release verification checks the release timestamp and asset URL, age and digest. Unknown or unsupported live authorities fail verification. Nix checks bytes when realizing the derivation. No Socket verdict. |
 | Git archives | Approved codeload path, content hash, independent evidence for full revisions | Commit dates in old pin descriptions aren't used. A missing observation blocks the path. |
 | Office npm and Cargo | `source-approved`, `locked`, `age` from registry publication, `screened` by Socket Firewall at admission for these bytes | [Receipts](../../nix/policy/ledger.json) include transitive lock entries. The Nix fetch of hash-identical bytes isn't a second screening. |
-| Compose `up` | Explicit registry, exact `@sha256:` image, sealed trusted ledger, digest confirmation and publication or local age | Checked on the selected definition including held groups and overrides before hooks or engine. Only [closed inline builds](services.md) with admitted bases are supported. Owner-installed local digests with `pull_policy: never` are inspected without acquisition (see services). Includes, extensions and unadmitted pulls are refused. `down` still works. |
+| Compose `up` | Explicit registry, exact `@sha256:` image, trusted ledger, digest confirmation and publication or local age | Checked on the selected definition including held groups and overrides before hooks or engine. Only [closed inline builds](services.md) with admitted bases are supported. Owner-installed local digests with `pull_policy: never` are inspected without acquisition (see services). Includes, extensions and unadmitted pulls are refused. `down` still works. |
 | Executor | Setup and checking installed apps are separate from deployment | `apps deploy` refuses before the API, including catalog and server-side dependency installs. |
 | Office pre-commit | Only `local` or `meta`, language `system` or `unsupported` (implicit system for built-in meta hooks), no additional dependencies | The dispatcher validates and runs one snapshot. Remote hooks and installing languages are refused before pre-commit runs. Review local commands separately. |
 | Workspace | `usage = "workspace"` for editable content only; existing origin checks, no age requirement | For scripts, hooks, plugins, code built, sourced, placed on PATH or delivered to agents use `usage = "executable"` or `usage = "both"` when also reading as content. Require an approved HTTPS GitHub reference ending in `.git`, exact 40-hex `ref`, independent age and clean checkout. Mutable executable repos refused. Prefer an admitted flake input for delivery. |
@@ -189,11 +188,13 @@ admission state, store and daemon. A hash does not establish screening.
 | Python / user package managers | No Office-owned pip lock. Office's interactive firewall wrappers refuse pip, pip3, uv and uvx except for `--version`. | Arbitrary user processes outside the wrappers are outside this boundary. Interactive wrappers aren't Nix build protection. |
 
 Agent guidance treats the global wait as a preference. An owner can approve a
-shorter wait for a specific release or tool, including zero hours. Approval in
-chat does not change enforcement or grant a permanent exception. Use the
-supported tool settings below and report any remaining block.
+shorter wait for the policy or a specific release or tool, including zero hours.
+Approval in chat does not change enforcement or grant a permanent exception. Use
+the supported settings below and report any remaining block.
 
-`office.policy.minimumReleaseAgeHours` defaults to 72 and cannot be lowered.
+`office.policy.minimumReleaseAgeHours` defaults to 72 and accepts any nonnegative
+whole number of hours, including `0`. Both the trusted controller and the
+selected profile enforce their configured value; the longer wait wins.
 For an owner-designated tool, set `office.tools.opencode.minAgeHours = 0;`
 (or another nonnegative whole number of hours) in both the trusted controller
 and the selected profile. Each side defaults to its global minimum; the longer
@@ -241,10 +242,9 @@ explicitly allowed publishers. Review the scope of any directory you add.
 For images use `images` in `nix/policy/ledger.json` keyed
 by the **exact** image string. `releaseDate` and `metadata` are declarations only.
 Review the full set separately in the trusted profile (`imageLedger`); an
-untrusted candidate cannot authorize its own images. Recompute `sha256sum
-nix/policy/ledger.json | cut -d' ' -f1 >nix/policy/ledger.sha256` after a reviewed
-edit. Even an image-only ledger needs the seal and the exact trusted records.
-Use the same private state directory for admission and runtime.
+untrusted candidate cannot authorize its own images. Even an image-only ledger
+needs the exact trusted records. Use the same private state directory for
+admission and runtime.
 
 For an input building its own tool, `{ source = "local"; inherit version; }`
 requires a same-name locked flake input and requires ordinary Git age even from an owner repository.
@@ -335,7 +335,7 @@ office.tools.aws-cli = {
 Generate the [first lock](updates.md#first-lock-or-changed-selection) with a
 controller that already knows the recipe. Discovery reads the newest 100 tags
 of `aws/aws-cli` (a hold skips the listing), takes the newest stable 2.x.y
-whose `.sig` Amazon published at least 72 hours ago (longer if configured),
+whose Amazon `.sig` meets the configured release age (72 hours by default),
 downloads that ZIP only, and locks its SHA-256 and the signature once the
 pinned key verifies them. No release needs an approval, and discovery never
 moves to an older version. The release is applied after the other tools and only
@@ -386,7 +386,7 @@ the fixed package.
 ### Other outstanding releases
 
 The [ROCm verifier](amd.md) covers comgr, hip-runtime-amd,
-hsa-rocr, rocm-core, rocminfo and rocprofiler-register. Each requires at least 72 hours from
+hsa-rocr, rocm-core, rocminfo and rocprofiler-register. Each requires the configured policy age (72 hours by default) from
 the signed InRelease Date or, without it, local observation. The stock AWS CLI ZIP and Browse 0.4.0 also need local observation when publication evidence is unavailable.
 Pending or unsupported pins block the **whole-collection audit** and affect
 profiles that select them. Unsupported URLs
@@ -424,9 +424,8 @@ office policy admit ./candidate --json
 ```
 
 `--screen` is explicit because it downloads packages and writes the candidate
-ledger and checksum. Ordinary admission **rejects** missing or changed receipts.
-Review and commit both files. The checksum catches edits; it is not an independent
-signature. Ordinary admission accepts only receipts matching the applied Office ledger
+ledger. Ordinary admission **rejects** missing or changed receipts.
+Review and commit it. Ordinary admission accepts only receipts matching the applied Office ledger
 or matching the exact bytes of a separate local observation under `<stateDir>/admission/receipts/`. Re-screen
 new pins on a second machine. Protect this state with the same care as the profile.
 

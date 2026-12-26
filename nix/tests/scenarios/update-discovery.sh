@@ -47,6 +47,11 @@ assert.equal(eligible.changes.length,2)
 assert.equal(eligible.candidates.opencode.version,"2.5.2")
 assert.equal(requests.length,7)
 console.log("PASS: fixture observations: backdated commit and release deferred at 71h59m, eligible at 72h from first sight/publication; metadata only")
+let tick = now
+const immediate = await discover({...m,policy:{...m.policy,minimumReleaseAgeHours:0}},
+  structuredClone(lock), pins.tools, {}, () => tick++, get)
+assert.equal(immediate.changes.length,2)
+console.log("PASS: zero wait admits both the release and a tip first observed after discovery started")
 // An owner-named nixpkgs input follows nixos-unstable; nothing else may.
 async function automatic(names, source, ref, fail) {
   const [owner, name] = source.split("/")

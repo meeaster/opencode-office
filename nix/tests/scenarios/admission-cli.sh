@@ -11,7 +11,7 @@ jq -e '.ok and any(.paths[]; .evidence.sfw == "1.16.0")' check
 pass "admit --screen records an independently trusted receipt accepted on the next admission"
 mkdir -p collection/nix/modules/tools collection/nix/policy
 cp /src/flake.lock collection/
-cp /src/nix/policy/{ledger.json,ledger.sha256,packages.json,*.lock} collection/nix/policy/
+cp /src/nix/policy/{ledger.json,packages.json,*.lock} collection/nix/policy/
 cp -r /src/nix/modules/tools/opencode-drive collection/nix/modules/tools/
 mkdir -p collection/nix/modules/desktop
 cp -r /src/nix/modules/desktop/runtime collection/nix/modules/desktop/

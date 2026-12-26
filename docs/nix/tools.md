@@ -313,7 +313,7 @@ Terraform `required_version`. A passing fixture is not a project override.
 `mkOffice` as the template does. Require a consumer lock and independent
 age evidence before acquisition. The default is 72 hours.
 Set `office.tools.<name>.minAgeHours` for an [explicit primary-release override](acquisition.md)
-(including `0` for no wait); raise `office.policy.minimumReleaseAgeHours` or add stricter consumer
+(including `0` for no wait); change `office.policy.minimumReleaseAgeHours` or add stricter consumer
 hours in `office.policy.ages`. Shared pins use the strictest floor consumer's
 age, including holds. Git author/committer times and `lastModified` do
 not establish publication age. Require independent evidence for the revision or wait the full age

@@ -21,7 +21,7 @@ grep -E 'input nixpkgs.*age.*forge-event' report
 pass "stricter consumer age enforced"
 jq '.tools.tsrs.provenance.releaseDate = (now-97*3600|todateiso8601)' fixture >old
 OFFICE_MANIFEST=$PWD/old office policy check --json >report
-jq -e '.ok and .reasons == [] and (.blocked|length>0) and
+jq -e '.ok and .reasons == [] and
   all(.paths[]; (.classes|length>0)) and
   ([.paths[]|select(.classes|index("screened"))]|length==2)' report
 jq 'del(.tools.tsrs.provenance.releaseDate)' old >bad

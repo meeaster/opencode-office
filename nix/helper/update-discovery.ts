@@ -79,7 +79,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
   const changes: Array<string> = []
   const deferred: Array<string> = []
   const inputs: Array<string> = []
-  const hours = Math.max(72, m.policy.minimumReleaseAgeHours)
+  const hours = m.policy.minimumReleaseAgeHours
   const outcomes: Record<string, string> = {}
   function blocked(label: string, error: unknown) {
     const reason = error instanceof Error ? error.message : "metadata query failed"
@@ -166,7 +166,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
         const first = Date.parse(evidence.time)
         if (!Number.isSafeInteger(first) || first <= 0) { throw new Error("blocked: invalid first-seen ledger") }
         next = Math.min(next, first + hours * 3_600_000)
-        if (first <= now - hours * 3_600_000) { selected = c; break }
+        if (first <= clock() - hours * 3_600_000) { selected = c; break }
       }
       if (selected) {
         const lastModified = date(selected.commit.committer.date) / 1000
