@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Config, Effect, Option, Queue, Ref, Result, Schema, Scope, Semaphore, Stream } from "effect";
+import { Config, Effect, Option, Queue, Ref, Schema, Scope, Semaphore, Stream } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { Location } from "@opencode/plugin/effect";
 import type { Registration } from "@opencode/plugin/effect/registration";
 import { officeRootAt, officeRootOf, packageFolderOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
+import { parseSkill } from "@office/core/sdk/skill";
 import { expandFolder, ignoredFolders, inFolders } from "./ignored-skills.ts";
 import type { ExploreHost } from "./explore.ts";
 import { explore } from "./explore.ts";
@@ -18,22 +19,15 @@ class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileErro
   message: Schema.String,
 }) {}
 
-const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-
-const FrontMatter = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
-
-const decodeFrontMatter = Schema.decodeUnknownResult(FrontMatter);
-
 const readSkill = Effect.fn("opencode.readSkill")(function* (id: string, path: string) {
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new SkillFileError({ path, message: error instanceof Error ? error.message : String(error) }) });
-  const header = frontMatter.exec(text);
-  const description = header ? Result.getOrUndefined(Result.try(() => Bun.YAML.parse(header[1])).pipe(Result.flatMap(decodeFrontMatter), Result.map(meta => meta.description))) : undefined;
+  const skill = parseSkill(text);
 
-  if (!header || description === undefined) {
+  if (skill === undefined) {
     return yield* new SkillFileError({ path, message: `${path} needs front matter with a description` });
   }
 
-  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id, name: id, description, path, content: text.slice(header[0].length) }).pipe(
+  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id, name: id, description: skill.description, path, content: skill.content }).pipe(
     Effect.mapError(error => new SkillFileError({ path, message: error.message })),
   );
 });

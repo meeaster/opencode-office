@@ -2,34 +2,21 @@
 // articles stay discoverable until the office explicitly migrates them. No knowledge is written.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
-import { Effect, Option, Ref, Result, Schema } from "effect";
+import { Effect, Option, Ref, Schema } from "effect";
 import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { MaintenanceHost } from "./maintenance.ts";
 import { startMaintenance } from "./maintenance.ts";
 import { officeRootOf, packageFolderOf } from "@office/core/sdk/applied-settings";
+import { parseSkill } from "@office/core/sdk/skill";
 
 class KnowledgeFileError extends Schema.TaggedError<KnowledgeFileError>()("KnowledgeFileError", {
   path: Schema.String,
   message: Schema.String,
 }) {}
 
-const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-
-const FrontMatter = Schema.Struct({
-  description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")),
-});
-
-const decodeFrontMatter = Schema.decodeUnknownResult(FrontMatter);
-
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
-
-// Bun's parser, not effect/encoding's Yaml: that one drops a folded description's final newline
-// and refuses front matter with a repeated key, which Bun reads.
-function description(header: string): string | undefined {
-  return Result.getOrUndefined(Result.try(() => Bun.YAML.parse(header)).pipe(Result.flatMap(decodeFrontMatter), Result.map(meta => meta.description)));
-}
 
 const readText = Effect.fn("knowledge.readText")(function* (path: string) {
   return yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new KnowledgeFileError({ path, message: errorMessage(error) }) });
@@ -38,14 +25,13 @@ const readText = Effect.fn("knowledge.readText")(function* (path: string) {
 /** The knowledge-base skill as OpenCode registers it, from the installed package's SKILL.md. */
 const readSkill = Effect.fn("knowledge.readSkill")(function* (path: string) {
   const text = yield* readText(path);
-  const header = frontMatter.exec(text);
-  const about = header ? description(header[1]) : undefined;
+  const skill = parseSkill(text);
 
-  if (!header || about === undefined) {
+  if (skill === undefined) {
     return yield* new KnowledgeFileError({ path, message: `${path} needs front matter with a description` });
   }
 
-  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id: "knowledge-base", name: "knowledge-base", description: about, path, content: text.slice(header[0].length) }).pipe(
+  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id: "knowledge-base", name: "knowledge-base", description: skill.description, path, content: skill.content }).pipe(
     Effect.mapError(error => new KnowledgeFileError({ path, message: error.message })),
   );
 });
@@ -71,8 +57,7 @@ const listing = Effect.fn("knowledge.listing")(function* (office: string, knowle
     }
 
     // Legacy files with invalid front matter are still listed by path.
-    const header = frontMatter.exec(yield* readText(join(knowledge, path)));
-    const about = header ? description(header[1]) : undefined;
+    const about = parseSkill(yield* readText(join(knowledge, path)))?.description;
     const location = relative(office, join(knowledge, path));
     const line = about === undefined ? `- \`${location}\`` : `- \`${location}\`: ${about}`;
 

@@ -17,6 +17,7 @@ import type { MCPDomain } from "@opencode/plugin/effect/mcp";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import { officeRootAt, officeRootOf, packageFolderOf, readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
+import { skillDescription, splitFrontMatter } from "@office/core/sdk/skill";
 import { sessionText } from "../session.ts";
 import { settingsSchema } from "../settings.ts";
 import { serveExecutor } from "./executor.ts";
@@ -25,10 +26,6 @@ class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileErro
   path: Schema.String,
   message: Schema.String,
 }) {}
-
-const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
-
-const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 type Settings = typeof settingsSchema.Type;
 
@@ -41,17 +38,18 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 /** The package's `executor` skill as OpenCode registers it. */
 const readSkill = Effect.fn("executor.readSkill")(function* (path: string) {
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new SkillFileError({ path, message: errorMessage(error) }) });
-  const header = frontMatter.exec(text);
+  const split = splitFrontMatter(text);
 
-  if (header === null) {
+  if (split === undefined) {
     return yield* new SkillFileError({ path, message: `${path} has no front matter` });
   }
-  const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new SkillFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(Header)),
-    Effect.mapError(() => new SkillFileError({ path, message: `${path} has no description` })),
-  );
+  const description = skillDescription(split.yaml);
 
-  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id: "executor", name: "executor", description: meta.description, path, content: text.slice(header[0].length) }).pipe(
+  if (description === undefined) {
+    return yield* new SkillFileError({ path, message: `${path} has no description` });
+  }
+
+  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id: "executor", name: "executor", description, path, content: split.content }).pipe(
     Effect.mapError(error => new SkillFileError({ path, message: error.message })),
   );
 });

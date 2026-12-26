@@ -1,6 +1,7 @@
 // A workflow's SKILL.md as the plugin registers it and office check reads it.
 import { join } from "node:path";
 import { Result, Schema } from "effect";
+import { parseFrontMatterYaml, splitFrontMatter } from "@office/core/sdk/skill";
 
 /** The office-relative folder the workflows are in. */
 export const folder = "workflows";
@@ -64,8 +65,6 @@ export type Workflow = {
   readonly content: string;
 };
 
-const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-
 const Header = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
@@ -76,15 +75,14 @@ const decodeHeader = Schema.decodeUnknownResult(Header);
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-// Bun's parser, as the knowledge and typescript-lint plugins use for their skills' frontmatter.
 export function parseWorkflow(id: string, text: string): Workflow {
-  const header = frontMatter.exec(text);
+  const split = splitFrontMatter(text);
 
-  if (!header) {
+  if (!split) {
     return { id, name: id, approval: "ask", content: text };
   }
-  const content = text.slice(header[0].length);
-  const decoded = Result.try({ try: () => Bun.YAML.parse(header[1]), catch: message }).pipe(Result.flatMap(yaml => decodeHeader(yaml).pipe(Result.mapError(message))));
+  const content = split.content;
+  const decoded = parseFrontMatterYaml(split.yaml).pipe(Result.flatMap(yaml => decodeHeader(yaml).pipe(Result.mapError(message))));
 
   if (Result.isFailure(decoded)) {
     return { id, name: id, approval: "ask", unreadable: decoded.failure, content };

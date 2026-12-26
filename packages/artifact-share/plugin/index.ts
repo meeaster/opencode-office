@@ -7,6 +7,7 @@ import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import { packageFolderOf } from "@office/core/sdk/applied-settings";
+import { skillDescription, splitFrontMatter } from "@office/core/sdk/skill";
 
 const guidance = "`artifacts/` holds only folders the user asked to share or publish. They may become public. Never put effort hubs, plans, evidence, checkouts or worker output there. Use `scratch/` for working files. Follow the `share-artifact` skill.";
 
@@ -15,28 +16,24 @@ class ArtifactShareFileError extends Schema.TaggedError<ArtifactShareFileError>(
   message: Schema.String,
 }) {}
 
-const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
-
-const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** The skill as OpenCode registers it: the description from its front matter and the body after it. */
 const readSkill = Effect.fn("artifact-share.readSkill")(function* (path: string) {
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new ArtifactShareFileError({ path, message: errorMessage(error) }) });
-  const header = frontMatter.exec(text);
+  const split = splitFrontMatter(text);
 
-  if (header === null) {
+  if (split === undefined) {
     return yield* new ArtifactShareFileError({ path, message: `${path} has no front matter` });
   }
-  // Bun's parser, not effect/encoding's Yaml, which drops a folded description's final newline.
-  const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new ArtifactShareFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(Header)),
-    Effect.mapError(() => new ArtifactShareFileError({ path, message: `${path} has no description` })),
-  );
+  const description = skillDescription(split.yaml);
+
+  if (description === undefined) {
+    return yield* new ArtifactShareFileError({ path, message: `${path} has no description` });
+  }
 
   // Its references/ are read relative to this path.
-  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id: "share-artifact", name: "share-artifact", description: meta.description, path, content: text.slice(header[0].length) }).pipe(
+  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id: "share-artifact", name: "share-artifact", description, path, content: split.content }).pipe(
     Effect.mapError(error => new ArtifactShareFileError({ path, message: error.message })),
   );
 });

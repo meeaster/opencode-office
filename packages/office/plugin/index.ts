@@ -18,6 +18,7 @@ import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { SessionDomain } from "@opencode/plugin/effect/session";
 import type { ToolDomain } from "@opencode/plugin/effect/tool";
 import { packageFolderOf } from "@office/core/sdk/applied-settings";
+import { skillDescription, splitFrontMatter } from "@office/core/sdk/skill";
 import { compactSessionTool } from "./compact-session.ts";
 import { officeInstructions } from "./instructions.ts";
 
@@ -25,10 +26,6 @@ class OfficeFileError extends Schema.TaggedError<OfficeFileError>()("OfficeFileE
   path: Schema.String,
   message: Schema.String,
 }) {}
-
-const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
-
-const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -40,18 +37,18 @@ const readText = Effect.fn("office.readText")(function* (path: string) {
 const readSkill = Effect.fn("office.readSkill")(function* (skillsDir: string, id: string) {
   const path = join(skillsDir, id, "SKILL.md");
   const text = yield* readText(path);
-  const header = frontMatter.exec(text);
+  const split = splitFrontMatter(text);
 
-  if (header === null) {
+  if (split === undefined) {
     return yield* new OfficeFileError({ path, message: `${path} has no front matter` });
   }
-  // Bun's parser, not effect/encoding's Yaml, which drops a folded description's final newline.
-  const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new OfficeFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(Header)),
-    Effect.mapError(() => new OfficeFileError({ path, message: `${path} has no description` })),
-  );
+  const description = skillDescription(split.yaml);
 
-  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id, name: id, description: meta.description, path, content: text.slice(header[0].length) }).pipe(
+  if (description === undefined) {
+    return yield* new OfficeFileError({ path, message: `${path} has no description` });
+  }
+
+  return yield* Schema.decodeUnknownEffect(Skill.Info)({ id, name: id, description, path, content: split.content }).pipe(
     Effect.mapError(error => new OfficeFileError({ path, message: error.message })),
   );
 });

@@ -18,6 +18,7 @@ import type { Mcp } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { MCPDomain } from "@opencode/plugin/effect/mcp";
 import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/core/sdk/applied-settings";
+import { skillDescription, splitFrontMatter } from "@office/core/sdk/skill";
 import { readSecret, watchSecret } from "@office/core/secrets/applied";
 import type { SecretState } from "@office/core/secrets/applied";
 
@@ -34,10 +35,6 @@ type Settings = typeof Settings.Type;
 const direct = (settings: Settings) => settings.opencode_mcp ?? !settings.executor_app;
 
 const agentKey = { package: "design", name: "DOOP_AGENT_KEY" } as const;
-
-const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
-
-const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -120,22 +117,23 @@ function withoutSections(body: string, omit: ReadonlyArray<string>): string {
 /** The skill as OpenCode registers it, with where this office's Doop opens. */
 const readSkill = Effect.fn("design.readSkill")(function* (path: string, settings: Settings, key: SecretState) {
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new DesignFileError({ path, message: errorMessage(error) }) });
-  const header = frontMatter.exec(text);
+  const split = splitFrontMatter(text);
 
-  if (header === null) {
+  if (split === undefined) {
     return yield* new DesignFileError({ path, message: `${path} has no front matter` });
   }
-  const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new DesignFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(Header)),
-    Effect.mapError(() => new DesignFileError({ path, message: `${path} has no description` })),
-  );
+  const description = skillDescription(split.yaml);
+
+  if (description === undefined) {
+    return yield* new DesignFileError({ path, message: `${path} has no description` });
+  }
 
   return yield* Schema.decodeUnknownEffect(Skill.Info)({
     id: "doop",
     name: "doop",
-    description: meta.description,
+    description,
     path,
-    content: `${withoutSections(text.slice(header[0].length), route(settings).omit).trimEnd()}\n\n## This office's Doop\n\nThe user opens it at ${browserAddress(settings)}. ${connection(settings, key)}\n`,
+    content: `${withoutSections(split.content, route(settings).omit).trimEnd()}\n\n## This office's Doop\n\nThe user opens it at ${browserAddress(settings)}. ${connection(settings, key)}\n`,
   }).pipe(Effect.mapError(error => new DesignFileError({ path, message: error.message })));
 });
 

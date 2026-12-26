@@ -17,6 +17,7 @@ import type { Mcp } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { MCPDomain } from "@opencode/plugin/effect/mcp";
 import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/core/sdk/applied-settings";
+import { skillDescription, splitFrontMatter } from "@office/core/sdk/skill";
 import { readSecret, watchSecret } from "@office/core/secrets/applied";
 import type { SecretState } from "@office/core/secrets/applied";
 
@@ -33,10 +34,6 @@ const token = { package: "github", name: "GITHUB_TOKEN" } as const;
 
 /** GitHub's remote MCP server, with its default toolsets. */
 const serverUrl = "https://api.githubcopilot.com/mcp/";
-
-const Header = Schema.Struct({ description: Schema.String.check(Schema.makeFilter(text => text.trim() !== "")) });
-
-const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -106,22 +103,23 @@ function withoutSections(body: string, omit: ReadonlyArray<string>): string {
 /** The skill as OpenCode registers it, with the routes this office's sessions have. */
 const readSkill = Effect.fn("github.readSkill")(function* (path: string, settings: Settings, state: SecretState) {
   const text = yield* Effect.try({ try: () => readFileSync(path, "utf8"), catch: error => new GitHubFileError({ path, message: errorMessage(error) }) });
-  const header = frontMatter.exec(text);
+  const split = splitFrontMatter(text);
 
-  if (header === null) {
+  if (split === undefined) {
     return yield* new GitHubFileError({ path, message: `${path} has no front matter` });
   }
-  const meta = yield* Effect.try({ try: () => Bun.YAML.parse(header[1]), catch: error => new GitHubFileError({ path, message: `${path}: ${errorMessage(error)}` }) }).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(Header)),
-    Effect.mapError(() => new GitHubFileError({ path, message: `${path} has no description` })),
-  );
+  const description = skillDescription(split.yaml);
+
+  if (description === undefined) {
+    return yield* new GitHubFileError({ path, message: `${path} has no description` });
+  }
 
   return yield* Schema.decodeUnknownEffect(Skill.Info)({
     id: "github",
     name: "github",
-    description: meta.description,
+    description,
     path,
-    content: `${withoutSections(text.slice(header[0].length), omitted(settings)).trimEnd()}\n\n## This office's GitHub\n\n${connection(settings, state)}\n`,
+    content: `${withoutSections(split.content, omitted(settings)).trimEnd()}\n\n## This office's GitHub\n\n${connection(settings, state)}\n`,
   }).pipe(Effect.mapError(error => new GitHubFileError({ path, message: error.message })));
 });
 

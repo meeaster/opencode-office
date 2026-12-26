@@ -8,6 +8,7 @@
   "exports": {
     "./sdk": "./sdk/index.ts",
     "./sdk/applied-settings": "./sdk/applied-settings.ts",
+    "./sdk/skill": "./sdk/skill.ts",
     "./desktop/handles": "./packages/desktop/handles.ts",
     "./office/floors": "./packages/office/floors.ts",
     "./opencode/prices": "./sdk/prices.ts",
