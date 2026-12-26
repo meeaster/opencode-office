@@ -1,7 +1,6 @@
 import { Effect, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { mise } from "@office/core/mise-integration/handles";
-import { opencode } from "@office/core/opencode/handles";
 import { Package, PackageError } from "@office/core/sdk";
 import { tools } from "@office/core/tools/handles";
 import { settingsSchema } from "./settings.ts";
@@ -47,7 +46,6 @@ export default Package.define({
       executable: true,
       script: "scripts/install.ts",
     });
-    yield* opencode.plugins.add(ctx, { directory: "plugin" });
   }),
   up: ({ office, settings, upgrade }) => Effect.gen(function* () {
     const lines = yield* bakuSetup(office.dir, "install", settings.wsl_hip);

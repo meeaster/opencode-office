@@ -1,6 +1,5 @@
 import { Effect, Schema } from "effect";
 import { mise } from "@office/core/mise-integration/handles";
-import { opencode } from "@office/core/opencode/handles";
 import { Package } from "@office/core/sdk";
 import { tools } from "@office/core/tools/handles";
 import releases from "./releases.json";
@@ -17,6 +16,5 @@ export default Package.define({
       releases: () => releases,
       bin: "agent-desktop.exe",
     });
-    yield* opencode.plugins.add(ctx, { directory: "plugin" });
   }),
 });

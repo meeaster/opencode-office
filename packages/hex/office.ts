@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { mise } from "@office/core/mise-integration/handles";
-import { opencode } from "@office/core/opencode/handles";
 import { Package, PackageError } from "@office/core/sdk";
 import type { Problem } from "@office/core/sdk";
 import { tools } from "@office/core/tools/handles";
@@ -86,7 +85,6 @@ export default Package.define({
       executable: true,
       script: "scripts/install.ts",
     });
-    yield* opencode.plugins.add(ctx, { directory: "plugin" });
   }),
   up: ({ office, settings }) => Effect.gen(function* () {
     const lines: Array<string> = [];

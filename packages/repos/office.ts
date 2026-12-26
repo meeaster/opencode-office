@@ -1,11 +1,10 @@
 // The repos package: the office's working repositories, declared under its settings, each a
 // checkout at `repos/<name>/`. A full `office sync` clones a missing one with a URL and fetches
 // the others without advancing them, one item each, so one unavailable remote stops no other work;
-// `office sync --packages` and `office packages update` touch none. Its OpenCode plugin gives every
-// session the inventory, missing checkouts included. Withdrawing an entry, or the package, leaves its checkout.
+// `office sync --packages` and `office packages update` touch none. Withdrawing an entry, or the package,
+// leaves its checkout.
 import { join } from "node:path";
 import { Effect, Result } from "effect";
-import { opencode } from "@office/core/opencode/handles";
 import { Package, PackageError } from "@office/core/sdk";
 import type { Problem } from "@office/core/sdk";
 import { inspect, originProblem, syncCheckout } from "./checkouts.ts";
@@ -40,7 +39,6 @@ export default Package.define({
   // no package set is published, so no checkout's Git runs and sessions keep the last inventory.
   setup: ctx => Effect.gen(function* () {
     yield* listed(ctx.settings.entries);
-    yield* opencode.plugins.add(ctx, { directory: "plugin" });
   }),
   fullSync: ({ office, settings, verbose }) => Effect.gen(function* () {
     const entries = yield* listed(settings.entries);

@@ -1,7 +1,6 @@
 import { Effect, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { join } from "node:path";
-import { opencode } from "@office/core/opencode/handles";
 import { Package, PackageError } from "@office/core/sdk";
 import { mise } from "@office/core/mise-integration/handles";
 import { tools } from "@office/core/tools/handles";
@@ -46,7 +45,6 @@ export default Package.define({
     system_chrome: Schema.Boolean.annotate({ description: "Whether an office on Ubuntu 24.04 or 26.04 amd64 under WSL has agent-browser launch Google Chrome Stable from Google's apt repository, /usr/bin/google-chrome-stable (the Chrome WSLg runs, with a temporary profile of its own each launch), which `office setup` offers to install once (mise asks for sudo) and unattended-upgrades keeps patched. Independent of browse" }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   }),
   setup: ctx => Effect.gen(function* () {
-    yield* opencode.plugins.add(ctx, { directory: "plugin" });
     yield* tools.require(ctx, agentBrowser);
 
     if (ctx.settings.browse) {

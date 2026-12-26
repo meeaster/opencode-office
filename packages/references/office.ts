@@ -2,11 +2,10 @@
 // settings and others that packages add to its registry. Its sync records the combined list in
 // `.office/data/references/resolved.json`; a full `office sync`, and the daily job's `office
 // references update`, clone a missing one and update the others, one item each; `office sync
-// --packages` touches none. Its plugin lists them in every session. Withdrawing an entry leaves its checkout.
+// --packages` touches none. Withdrawing an entry leaves its checkout.
 import { join } from "node:path";
 import { Effect, Result } from "effect";
 import { cron } from "@office/core/cron/handles";
-import { opencode } from "@office/core/opencode/handles";
 import { Package, PackageError } from "@office/core/sdk";
 import type { Entries, Problem } from "@office/core/sdk";
 import { checkoutPath, checkoutRoot, inspect, originProblem, refresh } from "./checkouts.ts";
@@ -45,7 +44,6 @@ export default Package.define({
   },
   setup: ctx => Effect.gen(function* () {
     yield* ctx.registry(references);
-    yield* opencode.plugins.add(ctx, { directory: "plugin" });
     yield* cron.jobs.add(ctx, { name: "update", schedule: "0 6 * * *", script: "scripts/update.sh" });
   }),
   // .office/ is already out of commits, and a package can't exclude inside it.

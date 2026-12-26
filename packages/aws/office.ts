@@ -1,5 +1,4 @@
 import { Effect, Schema } from "effect";
-import { opencode } from "@office/core/opencode/handles";
 import { Package } from "@office/core/sdk";
 import { references } from "@office/core/references/handles";
 import { tools } from "@office/core/tools/handles";
@@ -35,8 +34,6 @@ export default Package.define({
     if (!ctx.settings.emulator) {
       return;
     }
-
-    yield* opencode.plugins.add(ctx, { directory: "plugin" });
 
     if (ctx.settings.source_reference) {
       yield* references.add(ctx, {

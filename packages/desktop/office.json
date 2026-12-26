@@ -7,9 +7,6 @@
   },
   "office": {
     "definition": "./office.ts",
-    "dependencies": ["@office/mise-integration", "@office/systemd", "@office/tools"],
-    "integrations": {
-      "@office/opencode": "./opencode.ts"
-    }
+    "dependencies": ["@office/mise-integration", "@office/systemd", "@office/tools"]
   }
 }

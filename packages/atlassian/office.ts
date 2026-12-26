@@ -36,7 +36,6 @@ export default Package.define({
       yield* tools.provide(ctx, { name: "twg", versionSetting: "twg_version", install: mise.task("stage-twg"), releases, bin: "twg" });
       if (ctx.settings.enable_skills) {
         yield* tools.require(ctx, { name: "twg", minimum: "1.5.0", bin: "twg", postinstall: "collect-skills.sh" });
-        yield* opencode.plugins.add(ctx, { directory: "plugin" });
       }
     }
   }),
