@@ -34,7 +34,7 @@ interface Pin {
   metadata?: string
 }
 type Admission = GitPolicy & Images & {
-  policy: { zeroDayBundles?: Record<string, Array<string>>; ages: Record<string, number>; sources: { releases: Array<string> } }
+  policy: { ages: Record<string, number>; sources: { releases: Array<string> } }
   admissionRecipes: ReturnType<typeof object>
   admissionRecipeSources?: { defaults: Array<string>; scoped: Array<string>; lock: ReturnType<typeof object> }
   admissionLibrary: string
@@ -42,7 +42,7 @@ type Admission = GitPolicy & Images & {
   admissionLedger: string
   admissionBin?: string
   lockedInputs: Record<string, Lock>
-  releases: Record<string, Pin>
+  releases: Record<string, Pin & { sourceArchive?: string }>
   tools: Record<string, { source?: string; minAgeHours?: number | null; recipe?: string | null; floors: Record<string, string>; provenance: Pin; version: string }>
   acquisitions?: Record<string, Pin>
   workspace?: Record<"repos" | "references", Record<string, { usage: string; ref: string; url: string }>>
@@ -112,16 +112,6 @@ function readInputs(path: string, prefetch?: string, automatic: Array<string> = 
 const hash = (p: Pin) => p.hash ?? p.sha256
 const sourceKind = (from?: string) => from === "nixpkgs" || from === "upstream" ? from : "packaged"
 const digest = (data: string) => createHash("sha256").update(data).digest("hex")
-// Match the whole reviewed binary/source pair. A new URL or even one extra
-// dependency restores normal waits. The applied controller must opt in first.
-function zeroDayBundle(m: Admission, id: string, p: Pin, selected: unknown) {
-  const source = p.dependencies?.[0]
-  if (p.source !== "upstream-release" || p.dependencies?.length !== 1 ||
-      source?.source !== "upstream-release" || source.dependencies?.length ||
-      source.version !== p.version || p.artifacts?.length || source.artifacts?.length) { return false }
-  const urls = [p.url, source.url]
-  return isDeepStrictEqual(m.policy.zeroDayBundles?.[id], urls) && isDeepStrictEqual(selected, urls)
-}
 
 function floor(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) { throw new Error("invalid age floor") }
@@ -328,7 +318,16 @@ export default async function policy(m: Admission, args: Array<string>) {
         row(label, classes, await release(m, p, floor, dependencies, now, verify, admit && !offline, offline, request))
       }
     }, p.source === "upstream-release" ? "declared-unverified" : "blocked")
-    for (const [i, child] of (p.dependencies ?? []).entries()) { await pin(`${id} dependency ${i + 1}`, child, dependencies, dependencies, undefined, requireReceipt) }
+    for (const [i, child] of (p.dependencies ?? []).entries()) {
+      // Only the applied release ledger can pair a binary with its exact source.
+      // Pass a number so the override cannot propagate to another generation.
+      const paired = typeof floor !== "number" && !request && p.source === "upstream-release" &&
+        child.source === "upstream-release" && child.version === p.version &&
+        p.dependencies?.length === 1 && !child.dependencies?.length && !child.artifacts?.length &&
+        m.releases[p.url]?.sourceArchive === child.url
+      const wait = paired ? floor.toolHours : dependencies
+      await pin(`${id} dependency ${i + 1}`, child, wait, wait, undefined, requireReceipt)
+    }
   }
 
   await check("policy", async () => {
@@ -491,10 +490,7 @@ export default async function policy(m: Admission, args: Array<string>) {
             const p = parsePin(provenance)
             if (t.source !== "upstream") { declare(p) }
             else if (t.recipe !== "rust") { for (const child of p.dependencies ?? []) { declare(child) } }
-            const bundle = !request && t.minAgeHours === 0 && (trusted?.minAgeHours ?? 0) === 0 &&
-              zeroDayBundle(m, id, p, object(policy.zeroDayBundles ?? {})[id])
-            if (bundle) { await pin(id, p, consumer, { toolHours: consumer }) }
-            else { await pin(id, p, required, primary, request) }
+            await pin(id, p, required, primary, request)
           })
           tools[id] = reasons.length > start ? refusal(start) :
             { status: t.hold ? "held" : provenance.source === "nixpkgs" ? "stock" : "admitted", reason: "selected evidence verified" }
@@ -589,9 +585,7 @@ export default async function policy(m: Admission, args: Array<string>) {
       const consumer = Math.max(0, ...Object.keys(t.floors).map(k => floor(m.policy.ages[k] ?? 0)))
       await check(id, async () => {
         const scope = m.admissionRecipeSources
-        const bundle = t.source !== "upstream" && t.minAgeHours === 0 &&
-          zeroDayBundle(m, id, t.provenance, m.policy.zeroDayBundles?.[id])
-        const dependencies = bundle ? consumer : Math.max(hours, consumer)
+        const dependencies = Math.max(hours, consumer)
         const wrangler = id === "wrangler" && t.source === "upstream"
         const request = t.source === "upstream" && t.recipe === id && scope && Object.hasOwn(object(scope.lock.tools), id)
           ? lockedRequest(scope.lock, id, m.admissionRecipes, string(m.update?.system), object(t.provenance))

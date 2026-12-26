@@ -66,7 +66,7 @@ let
         minAgeHours = mkOption {
           type = types.nullOr types.ints.unsigned;
           default = null;
-          description = "Minimum hours for this tool's primary release only; null inherits the office policy.";
+          description = "Minimum hours for the tool release and its reviewed source archive; null inherits the office policy.";
         };
         hold = mkOption { type = types.nullOr types.str; default = null; };
         updateExemption = mkOption {

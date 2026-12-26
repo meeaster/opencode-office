@@ -5,6 +5,7 @@
 - Add a rule here only when agents can't work it out themselves, or to protect something that can't be undone. If code can enforce it, put it there instead.
 - Read [VISION.md](VISION.md) before design or architecture work. For brainstorming, explain the user-visible tradeoff, recommend an option and wait for a choice before building. Delegate only with approval for that work.
 - Prefer deep modules with narrow interfaces. Give each shared rule one owner. Use native APIs for OpenCode plugins, Executor apps and other integrations.
+- Before adding a configuration option, compare how the owner configures the same choice elsewhere. Reuse its path, type, units and defaults. Add a setting only for a decision the owner can make independently.
 - For each new guard, state file or abstraction, say what it deletes or replaces. Protect data, running sessions and secrets. Block execution of unreviewed code. Remove other guards when they cost more than they save.
 - During exploration, test the main path. Stop on failures and name the cause. Identify deferred hardening. Keep migrations outside the CLI.
 - Build owner-specific integrations in the consuming flake. Keep modules opt-in, including agents, working repositories and Executor. Put reusable defaults in modules and presets. The template is copied once; document any adoption steps for existing consumers.

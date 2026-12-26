@@ -189,18 +189,13 @@ and the selected profile. Each side defaults to its global minimum; the longer
 wait wins. The tool name and recipe must match, or for a fixed release like
 `browse`, the name and reviewed URL must match. Zero still requires independent
 time evidence, approved sources, exact hashes and all applicable signature and
-Socket Firewall checks. Only the primary release gets the override. Dependencies,
-companion archives, Git inputs, images and directory-wide audits keep their floors.
-The OpenCode Desktop installer on Windows is the same release, so it follows
-`office.tools.opencode.minAgeHours` too.
-
-Blood and Bloodshot have separate [zero-day options](tools.md) for a fixed
-binary and its single matching source archive. Each option sets the tool wait
-to zero and records both reviewed URLs even when the tool is disabled.
-Admission requires the same pair on the applied and selected sides, the same
-version for both files and no other dependencies. Consumer floors, source,
-hash and timestamp checks still apply. A Git snapshot qualifies only at its
-exact archive URL; the repository and other Git inputs keep their waits.
+Socket Firewall checks. The tool wait also covers a single matching source archive
+when the applied controller’s `nix/policy/releases.json` lists its exact URL
+as `sourceArchive` on the binary release. Both files must have the same version
+and pass their own provenance checks. Blood and Bloodshot use this pairing.
+Other dependencies, Git inputs, images and directory-wide audits keep their
+normal waits. The OpenCode Desktop installer on Windows is the same release,
+so it follows `office.tools.opencode.minAgeHours` too.
 
 Moving a tool between nixpkgs, a packaged release and its publisher channel
 adds no wait of its own. The new release must clear the longer of the applied

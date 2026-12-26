@@ -52,14 +52,16 @@ the log. For software rendering on Ubuntu, set `BLOODSHOT_TRACE=cpu` and
 Upgrade the pins together through Office. Admission checks the GitHub
 release assets and source revision. Nix checks hashes and verifies the viewer's
 Ed25519 signature before extraction. `office.tools.blood.minAgeHours` and
-`office.tools.bloodshot.minAgeHours` apply to the primary releases. Source
-archives retain the [dependency wait](acquisition.md) by default.
+`office.tools.bloodshot.minAgeHours` each cover the tool and its [reviewed source archive](acquisition.md).
+For example, to allow immediate installation of both releases:
 
-To admit the reviewed binaries and matching sources immediately, first apply
-`office.blood.zeroDay = true;` and `office.bloodshot.zeroDay = true;` with
-the tools disabled. Then enable Bloodshot. Each switch is independent:
-Bloodshot needs Blood, so set both when both are new. A changed URL requires
-the controller to adopt the new pair before the shorter wait applies.
+```nix
+office.tools.blood.minAgeHours = 0;
+office.tools.bloodshot.minAgeHours = 0;
+```
+
+The longer of the applied and selected waits wins. A new tool without
+an applied setting starts with the Office default.
 
 ## Select and update tools
 

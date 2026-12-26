@@ -2,7 +2,7 @@ owner
 sed -i '2i\
   office.skills.enable = true;\
   office.policy.ownerRepositories = [ "file:///src" ];\
-  office.blood.zeroDay = true; office.bloodshot.zeroDay = true;\
+  office.tools.blood.minAgeHours = 0; office.tools.bloodshot.minAgeHours = 0;\
   office.bloodshot.enable = true; office.bloodshot.wslGpu = true;' office.nix
 commit enabled
 admit_film() {
@@ -15,10 +15,15 @@ admit_film() {
 }
 admit_film
 # Force a long wait independent of the test date. Only the exact source pair qualifies.
-jq '.policy.minimumReleaseAgeHours=1000000 | .policy.zeroDayBundles.blood[1]="other"' "$HOME/controller" >"$HOME/mismatch"
+jq '.policy.minimumReleaseAgeHours=1000000 | .releases[.tools.blood.provenance.url].sourceArchive="other"' "$HOME/controller" >"$HOME/mismatch"
 if OFFICE_MANIFEST="$HOME/mismatch" bun /src/nix/helper/main.ts policy check --json > /out/mismatch.json; then fail "wrong companion admitted"; fi
 jq -e 'any(.reasons[]; startswith("blood dependency 1") and contains("younger")) and
   all(.reasons[]; startswith("bloodshot") | not)' /out/mismatch.json
+# A longer tool wait applies even if the default would admit the source.
+jq '.policy.minimumReleaseAgeHours=0 | .tools.blood.minAgeHours=1000000' "$HOME/controller" >"$HOME/strict"
+if OFFICE_MANIFEST="$HOME/strict" bun /src/nix/helper/main.ts policy check --json >/out/strict.json; then fail "tool wait ignored"; fi
+jq -e 'any(.reasons[]; startswith("blood dependency 1") and contains("1000000 hours")) and
+  all(.reasons[]; startswith("bloodshot") | not)' /out/strict.json
 activate
 skill="$HOME/office/.agents/skills/bloodshot"
 lang="$HOME/office/.agents/skills/blood"
@@ -47,7 +52,7 @@ if bloodshot-new "$HOME/test-film"; then fail "overwrote workspace"; fi
 )
 bloodshot --version | grep -F '0.1.1'
 bloodshot --help | grep -i bloodshot
-sed -i 's/office.bloodshot.enable = true;.*/office.blood.enable = true;/' office.nix
+sed -i 's/ office.tools.bloodshot.minAgeHours = 0;//;s/office.bloodshot.enable = true;.*/office.blood.enable = true;/' office.nix
 commit standalone
 admit_film
 activate
@@ -55,7 +60,7 @@ blood --version | grep -F '0.0.23'
 test -s "$lang/SKILL.md"
 test ! -L "$skill"
 if command -v bloodshot-run || command -v bloodshot || command -v bloodshot-new; then fail 'Bloodshot still installed'; fi
-sed -i '/office.blood.enable/d' office.nix
+sed -i '/office.blood.enable/d; /office.tools.blood.minAgeHours/d' office.nix
 commit disabled
 activate
 if command -v bloodshot; then fail "Bloodshot still installed"; fi
