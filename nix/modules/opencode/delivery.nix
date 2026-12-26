@@ -4,7 +4,6 @@ let
   o = config.office;
   cfg = o.opencode;
   json = pkgs.formats.json {};
-  sops = if (o.tools ? sops) && (o.tools.sops ? package) then o.tools.sops.package else pkgs.sops;
   helper = pkgs.callPackage ../../pkgs/office.nix {};
   bundle = types.submodule ({ name, config, ... }: {
     options = {
@@ -23,8 +22,7 @@ let
     id = prefix + b.id;
     entry = import ../../lib/plugin.nix {
       inherit pkgs name prefix;
-      patch = b.patch;
-      inherit (b) source dependencies id;
+      inherit (b) source dependencies id patch;
       core = b.origin == "core";
     };
   in {
@@ -38,8 +36,8 @@ let
     inherit (cfg) serviceSettings;
     inherit (o) dir stateDir name;
     inherit (cfg) overlayRevision;
-    binding = {
-      sops = "${sops}/bin/sops";
+    binding = lib.optionalAttrs (cfg.bundles != {}) {
+      sops = o.tools.sops.executables.sops or "${pkgs.sops}/bin/sops";
       inherit (o.secretStore) identity;
       secretsDir = o.secretStore.directory;
       officeBin = "${helper}/bin/office";

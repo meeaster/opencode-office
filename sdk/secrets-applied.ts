@@ -1,4 +1,4 @@
-// A secret the owner provided, as a plugin or script reads it: `readSecret(officeRoot, { package,
+// A secret the owner provided, as a delivered plugin reads it: `readSecret(officeRoot, { package,
 // name })`, through `@office/core/secrets/applied`. It runs the office's applied SOPS directly, with the
 // office's configured age identity from its binding, and imports only `effect`, Node's built-ins
 // and what a plugin bundles, so a plugin runs it with no platform services. It waits for SOPS, so

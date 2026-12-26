@@ -94,7 +94,7 @@ office.opencode.bundles.notes = {
 
 The key is the package name for `readAppliedSettings` and `packageFolderOf`. `id` defaults to that name and must match the original exported ID. The server receives `office.core.<id>` for `origin = "core"` (default, code from the collection), `office.<office-name>.<id>` for `local`, and the unchanged ID for `external`. Keep these stable for plugin storage. Public assets default to `skills` when present. For core plugins, `source` selects assets, not replacement code.
 
-Each bundle gets its own package and the collection's `sdk/`. Check the target of an `@office/core` export before importing it: other packages under `packages/` are absent from the build. Each delivered plugin is bound to the office's configured SOPS executable, age identity, secrets directory and launcher, so secrets and credential reads need no build-time patching.
+Each bundle gets its own package and the collection's `sdk/`. Check the target of an `@office/core` export before importing it: other packages under `packages/` are absent from the build. Delivered plugins receive paths to SOPS, the age identity file, the secrets directory and the Office launcher. `@office/core/secrets/applied` uses those paths at runtime. Identity contents and decrypted values stay out of the plan and JavaScript.
 
 Bun builds offline without macros or environment inlining. The collection's dependencies are local modules, built-ins and the host's `effect` and `@opencode/plugin` externals; the build checks both pins against `pnpm-lock.yaml`. Additional dependencies for local or external packages go in `dependencies` as an already resolved node_modules tree (without @office/core); any fetch needs its own pin, hash, age and screening evidence.
 

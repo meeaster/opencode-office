@@ -16,7 +16,7 @@ import { Plugin, Skill } from "@opencode/plugin/effect";
 import type { Mcp } from "@opencode/plugin/effect";
 import type { SkillDomain } from "@opencode/plugin/effect/skill";
 import type { MCPDomain } from "@opencode/plugin/effect/mcp";
-import { officeRootOf, packageFolderOf, watchAppliedSettingsAs, watchPackageFolder } from "@office/core/sdk/applied-settings";
+import { officeRootOf, packageFolderOf, watchAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import { readSecret, watchSecret } from "@office/core/secrets/applied";
 import type { SecretState } from "@office/core/secrets/applied";
 
@@ -193,12 +193,6 @@ export default Plugin.define({
       Stream.runForEach(() => refreshKey.pipe(Effect.andThen(Deferred.succeed(keyRead, undefined)))),
       Effect.catch(error => Effect.logError(`github plugin: stopped following the encrypted token: ${error.message}`)),
       Effect.ensuring(Deferred.succeed(keyRead, undefined)),
-      Effect.forkScoped({ startImmediately: true }),
-    );
-    // A new package set can bring new skill text.
-    yield* watchPackageFolder(office, "github").pipe(
-      Stream.runForEach(() => reload),
-      Effect.catch(error => Effect.logError(`github plugin: stopped following the package's replacement: ${error.message}`)),
       Effect.forkScoped({ startImmediately: true }),
     );
     yield* Deferred.await(keyRead);
