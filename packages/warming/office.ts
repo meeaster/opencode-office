@@ -12,7 +12,6 @@ const Model = Schema.String.check(Schema.isPattern(/^[^/#\s]+\/[^#\s]+$/));
 export default Package.define({
   setup: ctx => Effect.gen(function* () {
     yield* opencode.plugins.add(ctx, { directory: "plugin" });
-    yield* opencode.panels.add(ctx, { file: "gui/dist/gui-experimental.cjs" });
   }),
   settings: Schema.Struct({
     cacheTTL: CacheTTL.annotate({ description: "How long the provider keeps the prompt cache; a ping goes out 30s before it expires, counted from the last request." }).pipe(Schema.withDecodingDefaultKey(Effect.succeed("5m"))),

@@ -28,4 +28,3 @@ proposals before implementation.
    is running and what needs attention. Preserve structured results for scripts.
 
 The [collection](docs/nix/README.md) implements these goals in stages.
-The [retirement ledger](docs/nix/retirement.md) tracks dependencies on earlier code.

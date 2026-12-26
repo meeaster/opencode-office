@@ -71,7 +71,7 @@ Below them, once the session has pinged, a row says its pings, what they cost an
 
 The button talks to the plugin through the `office.warming` RPC on the session's server: `status({ sessionID, model? })` (which reports the model's `cacheTTL` and the interval derived from it, the session's and today's `{ pings, spent, net }`, and takes the composer's model for a session without one), `set({ sessionID, on })`, and a `changed` event whenever a ping is armed, sent or cancelled, a turn starts or ends, a ping's cost is counted or a gap settled, warming stops, the switch changes, the composer's model changes or a sync applies new settings.
 
-**The panel's sources** are in `gui/`; the build writes `gui/dist/gui-experimental.cjs`, which is committed and is all an office gets of `gui/`. After changing them, run `pnpm install` and `pnpm run build` in `gui/` and commit the bundle.
+**The button's sources** are in `rune/`: a Rune 2.6.3 desktop plugin (`plugin.toml`, `init.js` and icons), selected with `office.warming.desktopPlugin` and installed by Home Manager. The server plugin is in `plugin/`.
 
 ## Logs
 

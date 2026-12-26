@@ -19,7 +19,6 @@ Run the few scenarios that cover your change; the [test guide](nix/tests/AGENTS.
 - For initial installation follow [bootstrap](docs/nix/bootstrap.md). Review trust roots before evaluation. For acquisition and `office update`, enforce [admission](docs/nix/acquisition.md) before building and preserve owner edits and rollback roots. Never substitute a hash for screening or age evidence.
 - Use `nix/helper/ui.ts` for Clack-style progress on stderr. Keep JSON stdout clean and noninteractive paths usable by timers. For Windows OpenCode installation and Rune delivery see [Windows profile delivery](docs/nix/windows.md#windows-profile-delivery).
 - For native tests use only the [isolated harness](docs/nix/README.md#integration-harness). Give each worker a dedicated store and output directory.
-- Check the [retirement ledger](docs/nix/retirement.md) before removing legacy assets. Some plugin sources, settings readers, skills and build inputs still ship. Edit their sources, never generated deliveries.
 
 ## Documentation
 
