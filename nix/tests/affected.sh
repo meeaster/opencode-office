@@ -74,7 +74,7 @@ map() {
   case $file in
     # Prose, and the TypeScript edition: no Nix build input reads these.
     docs/*|AGENTS.md|INSTALL.md|LICENSE|README.md|VISION.md|nix/AGENTS.md|nix/tests/AGENTS.md|packages/AGENTS.md) ;;
-    .github/*|bin/*|examples/*|install.sh|src/*|template/*|test/e2e/*|test/support/*) ;;
+    .github/*|bin/*|examples/*|install.sh|src/*|template/*) ;;
     mise.toml) add "project tool versions" 'tools-compat-*' ;;
 
     nix/tests/fast.txt|nix/tests/nightly.txt|nix/tests/runner-test.sh) add "test tiers" runner ;;

@@ -8,6 +8,6 @@
 
 `office up` runs this package's `up` before the packages that use it: it installs, holds, upgrades and removes units, then makes every package's timers match its resolver. `office check` reports each unit, and each timer that is missing, inactive, on another schedule or no longer wanted, on `package systemd:` lines. `office down` removes every unit and timer it recorded, each on its own, so one it can't remove doesn't keep the others; that one keeps its record and `down` fails naming it. Its records are in its machine data, `<state>/data/systemd/`: a receipt per unit in `units/`, and `timers.json`. `office sync --release-machine` refuses while this package's down hook is pending, so run `office down` first.
 
-The package runs `systemctl --user` through `UserSystemd` (`user-systemd.ts`), the one place that does; its tests provide the in-memory manager in `test/user-systemd.fixture.ts`.
+The package runs `systemctl --user` through `UserSystemd` (`user-systemd.ts`), the one place that does.
 
 See [Host services](../../README.md#host-services) for declarations, ownership, readiness and timers, and [Applied package commands](../../docs/applied-commands.md) for package-scoped upgrades.

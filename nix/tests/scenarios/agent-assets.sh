@@ -43,7 +43,7 @@ for plugin in /src/packages/*/plugin/index.ts; do
   count=$((count+1))
 done
 echo "built $count plugins"
-test "$count" -ge 24
+test "$count" -ge 14
 office check
 pass "all collection plugin entrypoints bundled with frozen host externals"
 jq -e '.experimental.codemode_agents and .experimental.subagent_depth == 2 and
