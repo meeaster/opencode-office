@@ -4,7 +4,7 @@ Build a Linux workspace from a Home Manager configuration. Start with a few
 tools, add repositories and scheduled jobs, or run an OpenCode server with
 shared skills and plugins. Agents are optional.
 
-[Configuration guide](docs/nix/README.md) · [Vision](VISION.md)
+[Bootstrap Linux or WSL2](docs/nix/bootstrap.md) · [Configuration guide](docs/nix/README.md) · [Vision](VISION.md)
 
 ## What goes where
 
