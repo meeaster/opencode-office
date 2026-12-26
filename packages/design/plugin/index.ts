@@ -66,7 +66,7 @@ const bothConnection =
   "Sessions reach it two ways: as the `doop` MCP server, with the agent key the office keeps encrypted, and through Executor, as the `doop` app's tools; both are described below. Use the `doop` MCP server's tools when this session has them: they are called directly, without Executor's search and approvals. Use the Executor app when the server has no tools and the user doesn't want to save a key, or when they ask for it. Keep to one of them within a task: they may connect different Doop accounts, and Doop attributes edits to the account that made them.";
 
 const noConnection =
-  "This office connects no sessions to it: there is no `doop` MCP server and no `doop` Executor app, so this session has no Doop tools. The user designs in the browser. To give sessions the tools, the office turns on `opencode_mcp` (the `doop` MCP server, with an agent key) or `executor_app` (the `doop` Executor app, with the executor package) in the design package's settings in office.ts, and runs office sync.";
+  "This office connects no sessions to it: there is no `doop` MCP server, so this session has no Doop tools. The user designs in the browser. To give sessions the tools, set `office.design.opencodeMcp = true` in the committed `office.nix` (the `doop` MCP server, with an agent key), then run `office apply`.";
 
 interface Route {
   readonly connection: string;

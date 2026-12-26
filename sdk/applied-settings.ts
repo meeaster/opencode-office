@@ -1,6 +1,7 @@
-// The settings an office last applied, read from disk. `office sync` publishes every selected
+// The settings an office last applied, read from disk. `office apply` publishes every selected
 // package's resolved settings in one snapshot per office; a plugin, script or bridge reads its own
-// package's entry here, without loading package definitions, evaluating office.ts or reading secrets.
+// package's entry here, without loading package definitions, evaluating office.nix or reading
+// secrets.
 // It imports only `effect` and Node built-ins and uses only erasable TypeScript, so Bun runs it as
 // it is and a bundler takes it whole, leaving `effect` to the runtime that supplies it:
 // `@office/core/sdk/applied-settings`. A plugin can run without platform services, so its
@@ -108,7 +109,7 @@ export const appliedSettingsFile = Effect.fn("AppliedSettings.appliedSettingsFil
     const info = yield* Effect.try({ try: () => lstatSync(path, { throwIfNoEntry: false }), catch: error => unreadable(file, error) });
 
     if (info !== undefined && !(wanted === "folder" ? info.isDirectory() : info.isFile())) {
-      return yield* new AppliedSettingsError({ problem: "redirected-snapshot", path: file, message: `${path} is a link or not a ${wanted === "folder" ? "folder" : "regular file"}, so the office's applied settings aren't read or written through it; move it aside and run office sync` });
+      return yield* new AppliedSettingsError({ problem: "redirected-snapshot", path: file, message: `${path} is a link or not a ${wanted === "folder" ? "folder" : "regular file"}, so the office's applied settings aren't read or written through it; move it aside and run office apply` });
     }
   }
 
@@ -141,7 +142,7 @@ const decodeEntry = Schema.decodeUnknownResult(Schema.Record(Schema.String, Sche
 
 /** Every package's entry in a snapshot's text, or `malformed-snapshot` for text that isn't one. */
 export function parseAppliedSnapshot(text: string, path: string): Result.Result<Map<string, AppliedSettings>, AppliedSettingsError> {
-  const malformed = (why: string) => Result.fail(new AppliedSettingsError({ problem: "malformed-snapshot", path, message: `${path} is malformed: ${why}; run office sync to publish it again` }));
+  const malformed = (why: string) => Result.fail(new AppliedSettingsError({ problem: "malformed-snapshot", path, message: `${path} is malformed: ${why}; run office apply to publish it again` }));
   // The parser's message quotes the text, which holds other packages' settings: it isn't repeated.
   const json = decodeJson(text);
 
@@ -177,7 +178,7 @@ const readSnapshot = Effect.fnUntraced(function* (source: SettingsSource) {
   const text = yield* Effect.try({
     try: () => readFileSync(path, "utf8"),
     catch: error => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR"
-      ? new AppliedSettingsError({ problem: "missing-snapshot", path, message: `no applied settings at ${path}; office sync publishes them once every selected package loads` })
+      ? new AppliedSettingsError({ problem: "missing-snapshot", path, message: `no applied settings at ${path}; office apply publishes them once every selected package loads` })
       : unreadable(path, error),
   });
 
@@ -234,7 +235,7 @@ export const packageFolderOf = Effect.fn("AppliedSettings.packageFolderOf")(func
   }
   const path = join(binding.state, binding.assets, "package");
   if (binding.package !== packageName || !lstatSync(path, { throwIfNoEntry: false })?.isDirectory() || realpathSync(path) !== path) {
-    return yield* new PackageFolderError({ path, message: `no bound assets for package ${packageName} at ${path}; run office sync` });
+    return yield* new PackageFolderError({ path, message: `no bound assets for package ${packageName} at ${path}; run office apply` });
   }
 
   return path;
@@ -278,7 +279,7 @@ function folderEvents(folder: string, purpose: string, wanted: (event: WatchEven
 
           return watcher;
         },
-        catch: error => new AppliedSettingsWatchError({ path: folder, message: `can't watch ${folder} for ${purpose}: ${errorMessage(error)}; office sync makes it` }),
+        catch: error => new AppliedSettingsWatchError({ path: folder, message: `can't watch ${folder} for ${purpose}: ${errorMessage(error)}; office apply makes it` }),
       }),
       watcher => Effect.sync(() => watcher.close()),
     ));

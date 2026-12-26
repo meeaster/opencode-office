@@ -14,7 +14,7 @@ const claudeSyncedSkills = "~/.claude/skills/synced";
 type FolderSettings = { ignore_claude_synced_skills?: unknown; ignore_skill_folders?: unknown };
 
 /**
- * The folders the two settings name, as `office sync` last applied them; only the Claude app's
+ * The folders the two settings name, as `office apply` last applied them; only the Claude app's
  * before it has applied any.
  */
 export function ignoredFolders(settings: FolderSettings | undefined): Array<string> {

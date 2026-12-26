@@ -81,7 +81,7 @@ Set `office.executor.catalogOnlyContext = true;` to list only catalog selections
 
 `office apps check` reads installed apps and the catalog; every selected `catalogApps` entry must already be installed from the matching catalog package. Office does not upload, typecheck, deploy or link apps.
 
-When upgrading, remove `apps`, `modules` and `opencodeApp` from `office.executor`, `executorApp` from GitHub, Doop and ChatGPT Apps, and `office.design.oauth` (used only by the Doop Executor app). Set `opencodeMcp = false;` on any of those integrations where you want to keep the direct route off.
+Direct routes default on: set `opencodeMcp = false;` on an integration where you want to keep the direct route off.
 
 | Enable under `office` | Settings and delivery |
 |---|---|

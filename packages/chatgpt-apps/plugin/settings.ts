@@ -3,7 +3,7 @@ import { readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
 import type { SettingsSource } from "@office/core/sdk/applied-settings";
 import { routes } from "../route.ts";
 
-/** The package's settings the plugin and bridge read, as office sync publishes them. */
+/** The package's settings the plugin and bridge read, as `office apply` publishes them. */
 export const Settings = Schema.Struct({
   connectors: Schema.optionalKey(Schema.Array(Schema.String)),
   show_unselected_connectors: Schema.optionalKey(Schema.Boolean),

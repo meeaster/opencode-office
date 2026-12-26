@@ -177,7 +177,7 @@ impl Desktop {
             content.child(office_ui::empty(
                 k,
                 "No pages yet",
-                "Enable a package with a desktop page, then run office sync.",
+                "Enable a package with a desktop page in office.nix, then run office apply.",
             ))
         };
         row().w_full().h_full().fill(k.c.bg_base).child(self.sidebar(k, rail)).child(content)
