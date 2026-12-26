@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -29,11 +29,10 @@ function office(settings: Partial<Record<string, Schema.Json>>) {
   return dir;
 }
 
-test("sync delivers the bundled plugin and the panel's built bundle without its sources, and applies the settings with their defaults", async () => {
+test("sync delivers the bundled plugin and applies the settings with their defaults", async () => {
   const dir = office({ models: { "claude-agent/opus": {}, "amazon-bedrock/claude-sonnet": { window: "1h" } } });
   await syncUnit(dir);
   expect(existsSync(join(dir, ".opencode/plugins/warming/index.js"))).toBe(true);
-  expect(readdirSync(join(dir, ".office/packages/warming/gui"), { recursive: true })).toEqual(["dist", join("dist", "gui-experimental.cjs")]);
   expect(JSON.parse(readFileSync(join(dir, ".office/runtime/settings.json"), "utf8")).packages.warming).toEqual({
     cacheTTL: "5m",
     window: "30m",

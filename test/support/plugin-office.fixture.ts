@@ -83,7 +83,7 @@ export async function officePlugin<Host = never>(name: string, office: string, p
   mkdirSync(packageDir, { recursive: true });
   mkdirSync(plugin, { recursive: true });
   writeFileSync(join(office, "package.json"), '{"office":{"format":1}}');
-  cpSync(toolPath(`packages/${name}/skills`), join(packageDir, "skills"), { recursive: true });
+  cpSync(toolPath(name === "office" ? "nix/modules/office/skills" : `packages/${name}/skills`), join(packageDir, "skills"), { recursive: true });
   const binding = digest ? `const __officeBinding = ${JSON.stringify({ package: name, assets: join(".office/runtime/plugins", name, digest) })};\n` : "";
   writeFileSync(join(plugin, "index.js"), binding + await run(bundlePlugin(name)));
   if (retained) {

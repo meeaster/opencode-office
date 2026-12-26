@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { estimate, ledgerOf, loadModelsDev, modelsDevPrices, pricesFor, rebuildAvoided, withLedger } from "../plugin/cost.ts";
 import type { Price } from "../plugin/cost.ts";
-import { formatMoney } from "../plugin/rpc.ts";
 
 const api = JSON.stringify({
   anthropic: { models: {
@@ -94,15 +93,4 @@ test("the ledger reads what metadata holds, and a change keeps every other key",
   // A fork copies its parent's metadata: it keeps the switch, and its totals start from nothing.
   expect(ledgerOf(metadata, "ses_fork")).toEqual({ off: true, pings: 0, spent: 0, net: 0 });
   expect(withLedger(metadata, "ses_fork", ledger => ({ ...ledger, pings: ledger.pings + 1 })).warming).toEqual({ note: 1, off: true, session: "ses_fork", pings: 1, spent: 0, net: 0 });
-});
-
-test("money reads in cents, signed for a net, and under a cent as <$0.01", () => {
-  expect(formatMoney(0.38)).toBe("$0.38");
-  expect(formatMoney(1.523, true)).toBe("+$1.52");
-  expect(formatMoney(-0.2, true)).toBe("−$0.20");
-  expect(formatMoney(0.004)).toBe("<$0.01");
-  expect(formatMoney(0.009)).toBe("<$0.01");
-  expect(formatMoney(0.01)).toBe("$0.01");
-  expect(formatMoney(-0.004, true)).toBe("−<$0.01");
-  expect(formatMoney(0, true)).toBe("$0.00");
 });

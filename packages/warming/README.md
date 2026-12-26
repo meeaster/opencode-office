@@ -4,7 +4,9 @@ An `office` package: its OpenCode plugin keeps the prompt cache of idle main ses
 
 ## Install
 
-In `office.ts`, add `import { Warming } from "@office/core/warming"` at module scope. Inside the generator after `Standard`, add or edit this call:
+For native Office, enable `office.opencode.enable` and `office.warming.enable`, then set `office.warming.models` and activate the Home Manager generation. This also enables the [Rune button](#the-button-in-the-desktop-app) by default. See [agent delivery](../../docs/nix/agents.md#module-switches).
+
+For the legacy server plugin only, add `import { Warming } from "@office/core/warming"` in `office.ts`. Inside the generator after `Standard`, add or edit this call:
 
 ```ts
 yield* Warming({
@@ -17,7 +19,7 @@ yield* Warming({
 });
 ```
 
-Run `office sync` after editing settings. The running plugin keeps its previous settings until OpenCode loads the new bundle.
+Run `office sync` after editing `office.ts`. The running plugin keeps its previous settings until OpenCode loads the new bundle.
 
 | Setting | |
 |---|---|
@@ -52,7 +54,7 @@ These are estimates: on `claude-agent` a request's cache counts come from its la
 
 ## The button in the desktop app
 
-The package adds a flame button to the desktop app's session header, between context usage and session details. It shows warming's state for that session, its tooltip says what is happening, and clicking it turns warming off for that session alone, then back on.
+The Rune plugin adds a flame button to the desktop app's session header. It shows warming's state for that session, its tooltip says what is happening, and clicking it turns warming off for that session alone, then back on.
 
 | Button | Means | Tooltip |
 |---|---|---|
@@ -63,15 +65,15 @@ The package adds a flame button to the desktop app's session header, between con
 | Slashed flame, greyed | The model selected in the composer isn't listed under `models` | Not set up for provider/model |
 | Slashed flame, greyed | A subagent's session, which is never warmed | Not warmed: a subagent's session |
 
-Below them, once the session has pinged, a row says its pings, what they cost and the net so far (`7 pings · $0.38 · net +$1.52`), and a faint row today's across sessions (`today $1.12 · net +$3.80`), once any session has pinged or settled a gap today. Amounts under a cent show as `<$0.01`.
+Once the session has pinged, the tooltip shows its pings, cost and net so far (`7 pings · $0.38 · net +$1.52`). It also shows today's totals across sessions (`Today $1.12 · net +$3.80`) once any session has pinged or settled a gap today. Amounts under a cent show as `<$0.01`.
 
-"Every" is the session's model's `cacheTTL` less 30s, the time from a request to its ping. Before a session's first prompt, it has no model of its own, and the button times it by the model selected in the composer. Times are relative, in whole minutes ("in <1m" for the last one). A failed switch adds a row saying why. The button is pressed while warming is on, and its accessible label is the tooltip's text. A greyed button can still be reached with Tab, so its tooltip shows on keyboard focus too.
+"Every" is the session's model's `cacheTTL` less 30s, the time from a request to its ping. Before a session's first prompt, it has no model of its own, and the button times it by the model selected in the composer. Times are relative, in whole minutes ("in <1m" for the last one). A failed switch adds a row saying why. The button is pressed while warming is on, and its accessible label is the tooltip's text.
 
 **The switch** is per session and on by default. Turning it off cancels a pending ping, and nothing arms while it is off. Turning it on arms a ping when the session is idle, inside its window and its last request's cache hasn't expired. The choice is kept in the session's metadata as `{ "warming": { "off": true } }`, beside the totals above, so it holds across restarts of OpenCode and of the app; the plugin merges it into the metadata the session already has.
 
 The button talks to the plugin through the `office.warming` RPC on the session's server: `status({ sessionID, model? })` (which reports the model's `cacheTTL` and the interval derived from it, the session's and today's `{ pings, spent, net }`, and takes the composer's model for a session without one), `set({ sessionID, on })`, and a `changed` event whenever a ping is armed, sent or cancelled, a turn starts or ends, a ping's cost is counted or a gap settled, warming stops, the switch changes, the composer's model changes or a sync applies new settings.
 
-**The panel's sources** are in `gui/`; the build writes `gui/dist/gui-experimental.cjs`, which is committed and is all an office gets of `gui/`. After changing them, run `pnpm install` and `pnpm run build` in `gui/` and commit the bundle.
+**The button's sources** are in `rune/`: a Rune 2.6.3 desktop plugin (`plugin.toml`, `init.js` and icons), selected with `office.warming.desktopPlugin` and installed by Home Manager. The server plugin is in `plugin/`.
 
 ## Logs
 

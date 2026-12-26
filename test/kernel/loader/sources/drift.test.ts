@@ -25,7 +25,7 @@ test("check distinguishes changed installation, owner input and delivered conten
 test("unreadable ownership evidence cannot authorize replacement of a Git delivery", async () => {
   using p = project();
   await run(p.sync);
-  const file = ".office/packages/office/skills/office/SKILL.md";
+  const file = ".office/packages/opencode/skills/opencode-sessions/SKILL.md";
   p.write(file, "edited");
   writeFileSync(await run(p.isolated(recordPath(p.root))), "{");
   expectOfficeError(await failureOf(p.sync), "Invalid application ownership");
