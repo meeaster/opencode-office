@@ -1,14 +1,13 @@
 // What every office needs from OpenCode, for every session in any folder of the office:
 //
-// - the office's guidance for the session's folder, from instructions.ts, which `office
-//   instructions [folder]` also runs. It is attached as a session instruction entry, refreshed on
-//   each prompt, so it follows the applied guidance and reaches every provider (claude-agent included);
+// - the office's guidance for the session's folder, also available via `office-instructions [folder]`.
+//   It is refreshed on each prompt and reaches every provider (claude-agent included);
 // - every skill in this package's skills/ directory;
 // - the `compact_session` tool, from compact-session.ts, which compacts the session calling it.
 //
-// Nix bundles this plugin and its imports into index.js, leaving `effect` and `@opencode/plugin` to
-// OpenCode; `office apply` publishes that bundle. OpenCode gives a plugin no platform services, so
-// its file reads are Node's, inside named Effects.
+// Nix bundles this plugin and its imports, leaving `effect` and `@opencode/plugin` to OpenCode.
+// Activation publishes the bound bundle as server.js. OpenCode gives a plugin no platform
+// services, so its file reads are Node's, inside named Effects.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Option, Ref, Schema } from "effect";

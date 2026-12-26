@@ -47,7 +47,7 @@ const both =
   "Sessions reach it two ways: as the `github` MCP server, with the token the office keeps encrypted, and through Executor, as the `github` app's tools; both are described above. Use the `github` MCP server's tools when this session has them: they are called directly, without Executor's search and approvals. Use the Executor app when the server has no tools, when they don't cover the task, or when the user asks for it.";
 
 const neither =
-  "This office connects no sessions to it: there is no `github` MCP server, so this session has no tools for GitHub's API. To give sessions those tools, set `office.github.opencodeMcp = true` in the committed `office.nix` (the `github` MCP server, with a token), then run `office apply`.";
+  "The `github` MCP server is disabled. To enable it, set `office.github.opencodeMcp = true;` in `office.nix`, commit the change and run `office apply`. If a token is needed, the owner saves it in their own terminal with `office secrets set github GITHUB_TOKEN`.";
 
 interface Route {
   readonly connection: string;

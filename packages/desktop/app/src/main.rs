@@ -177,7 +177,7 @@ impl Desktop {
             content.child(office_ui::empty(
                 k,
                 "No pages yet",
-                "Enable a package with a desktop page in office.nix, then run office apply.",
+                "Enable a page in office.nix, commit, then run office apply.\nSee docs/nix/windows.md to update the service and rebuild Desktop.",
             ))
         };
         row().w_full().h_full().fill(k.c.bg_base).child(self.sidebar(k, rail)).child(content)

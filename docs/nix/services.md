@@ -81,7 +81,7 @@ Set `office.executor.catalogOnlyContext = true;` to list only catalog selections
 
 `office apps check` reads installed apps and the catalog; every selected `catalogApps` entry must already be installed from the matching catalog package. Office does not upload, typecheck, deploy or link apps.
 
-Direct routes default on: set `opencodeMcp = false;` on an integration where you want to keep the direct route off.
+Integrations with an `opencodeMcp` option enable direct MCP access by default. To disable it for one integration, set that option to `false`, for example `office.github.opencodeMcp = false;`.
 
 | Enable under `office` | Settings and delivery |
 |---|---|

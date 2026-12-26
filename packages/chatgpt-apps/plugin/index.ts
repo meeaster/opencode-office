@@ -54,7 +54,7 @@ export default Plugin.define({
       editor.add({
         name: "list_connectors",
         options: { namespace: "chatgpt-apps", codemode: true },
-        description: "List available ChatGPT connector IDs, display names and slugs for `office.chatgpt-apps.connectors`, including unselected connectors. selected reflects the configured connectors.",
+        description: "List available ChatGPT connector IDs, display names and slugs, including unselected connectors. `selected` indicates a match in the applied `office.chatgpt-apps.connectors` list.",
         input: Schema.Struct({}),
         output: Schema.Struct({ connectors: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, slug: Schema.String, selected: Schema.Boolean })) }),
         execute: () => Effect.gen(function* () {

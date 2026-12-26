@@ -1,12 +1,11 @@
-// The settings an office last applied, read from disk. `office apply` publishes every selected
-// package's resolved settings in one snapshot per office; a plugin, script or bridge reads its own
-// package's entry here, without loading package definitions, evaluating office.nix or reading
-// secrets.
+// Activation publishes plugin and service settings in .office/runtime/settings.json.
+// Each bound plugin reads its own retained snapshot. A service can pin a generation's
+// snapshot explicitly. Neither reader evaluates office.nix or reads secrets.
 // It imports only `effect` and Node built-ins and uses only erasable TypeScript, so Bun runs it as
 // it is and a bundler takes it whole, leaving `effect` to the runtime that supplies it:
 // `@office/core/sdk/applied-settings`. A plugin can run without platform services, so its
 // file work is Node's, inside named Effects that need no services. Node won't strip types under
-// node_modules, so a plain Node reader bundles it or runs `office settings get`.
+// node_modules, so a plain Node reader bundles it or reads the JSON directly.
 import { lstatSync, readFileSync, realpathSync, watch } from "node:fs";
 import type { WatchEventType } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
@@ -41,7 +40,7 @@ function validAssets(assets: string): boolean {
 /** Where an office keeps its applied settings, relative to the office's folder. Never committed. */
 export const appliedSettingsPath = ".office/runtime/settings.json";
 
-/** One package's applied settings: its settings checked against its schema, with defaults applied. */
+/** One package's applied settings, before decoding with the reader's schema. */
 export type AppliedSettings = Schema.JsonObject;
 
 /**
@@ -109,7 +108,7 @@ export const appliedSettingsFile = Effect.fn("AppliedSettings.appliedSettingsFil
     const info = yield* Effect.try({ try: () => lstatSync(path, { throwIfNoEntry: false }), catch: error => unreadable(file, error) });
 
     if (info !== undefined && !(wanted === "folder" ? info.isDirectory() : info.isFile())) {
-      return yield* new AppliedSettingsError({ problem: "redirected-snapshot", path: file, message: `${path} is a link or not a ${wanted === "folder" ? "folder" : "regular file"}, so the office's applied settings aren't read or written through it; move it aside and run office apply` });
+      return yield* new AppliedSettingsError({ problem: "redirected-snapshot", path: file, message: `refusing to read ${file}: expected ${path} to be a ${wanted === "folder" ? "directory" : "regular file"} without following links` });
     }
   }
 
@@ -142,7 +141,7 @@ const decodeEntry = Schema.decodeUnknownResult(Schema.Record(Schema.String, Sche
 
 /** Every package's entry in a snapshot's text, or `malformed-snapshot` for text that isn't one. */
 export function parseAppliedSnapshot(text: string, path: string): Result.Result<Map<string, AppliedSettings>, AppliedSettingsError> {
-  const malformed = (why: string) => Result.fail(new AppliedSettingsError({ problem: "malformed-snapshot", path, message: `${path} is malformed: ${why}; run office apply to publish it again` }));
+  const malformed = (why: string) => Result.fail(new AppliedSettingsError({ problem: "malformed-snapshot", path, message: `${path} is malformed: ${why}; run office check to verify the active generation` }));
   // The parser's message quotes the text, which holds other packages' settings: it isn't repeated.
   const json = decodeJson(text);
 
@@ -178,25 +177,25 @@ const readSnapshot = Effect.fnUntraced(function* (source: SettingsSource) {
   const text = yield* Effect.try({
     try: () => readFileSync(path, "utf8"),
     catch: error => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR"
-      ? new AppliedSettingsError({ problem: "missing-snapshot", path, message: `no applied settings at ${path}; office apply publishes them once every selected package loads` })
+      ? new AppliedSettingsError({ problem: "missing-snapshot", path, message: `no applied settings at ${path}; run office check to verify the active generation` })
       : unreadable(path, error),
   });
 
   return { path, packages: yield* Effect.fromResult(parseAppliedSnapshot(text, path)) };
 });
 
-/** Every package's applied settings. Fails with `missing-snapshot` before the office's first complete sync. */
+/** All entries in the requested snapshot. Fails with `missing-snapshot` if it is absent. */
 export const readAppliedSnapshot = Effect.fn("AppliedSettings.readAppliedSnapshot")(function* (source: SettingsSource) {
   return (yield* readSnapshot(source)).packages;
 });
 
-/** One package's applied settings. Fails with `missing-package` when the last complete sync didn't select it. */
+/** One package's applied settings. Fails with `missing-package` if the snapshot omits it. */
 export const readAppliedSettings = Effect.fn("AppliedSettings.readAppliedSettings")(function* (source: SettingsSource, packageName: string) {
   const { path, packages } = yield* readSnapshot(source);
   const settings = packages.get(packageName);
 
   if (settings === undefined) {
-    return yield* new AppliedSettingsError({ problem: "missing-package", path, message: `${path} has no settings for package ${packageName}: the office's last complete sync didn't select it` });
+    return yield* new AppliedSettingsError({ problem: "missing-package", path, message: `${path} has no settings for package ${packageName}` });
   }
 
   return settings;
@@ -235,7 +234,7 @@ export const packageFolderOf = Effect.fn("AppliedSettings.packageFolderOf")(func
   }
   const path = join(binding.state, binding.assets, "package");
   if (binding.package !== packageName || !lstatSync(path, { throwIfNoEntry: false })?.isDirectory() || realpathSync(path) !== path) {
-    return yield* new PackageFolderError({ path, message: `no bound assets for package ${packageName} at ${path}; run office apply` });
+    return yield* new PackageFolderError({ path, message: `no bound assets for package ${packageName} at ${path}; run office check to verify the active generation` });
   }
 
   return path;
@@ -279,7 +278,7 @@ function folderEvents(folder: string, purpose: string, wanted: (event: WatchEven
 
           return watcher;
         },
-        catch: error => new AppliedSettingsWatchError({ path: folder, message: `can't watch ${folder} for ${purpose}: ${errorMessage(error)}; office apply makes it` }),
+        catch: error => new AppliedSettingsWatchError({ path: folder, message: `can't watch ${folder} for ${purpose}: ${errorMessage(error)}` }),
       }),
       watcher => Effect.sync(() => watcher.close()),
     ));
@@ -294,11 +293,9 @@ export function watchPackageFolder(_officeRoot: string, _packageName: string): S
 }
 
 /**
- * Watches one package's applied settings: the snapshot's folder, `.office/runtime/`, which sync
- * makes before it links any plugin, so a replacement by rename is seen. It starts watching before
- * it reads, so no sync is missed between the two. Its first element is that read; then one each
- * time the entry differs from the last one read: a sync that applies it for the first time, or
- * changes it. Another package's change, or the same values written again, emits nothing.
+ * An unbound reader watches `.office/runtime/` before reading the snapshot, so it sees
+ * replacements by rename. It emits the initial read and each subsequent change to this
+ * package's entry. Another package's change, or the same values written again, emits nothing.
  *
  * A failed read, at the start too, is an element, a `Result` failure, and doesn't end the watch
  * or replace the last settings, so an entry that comes back unchanged emits nothing either: a
