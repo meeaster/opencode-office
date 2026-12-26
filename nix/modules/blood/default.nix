@@ -47,13 +47,20 @@ let
   tool = config.office.tools.blood;
 in {
   options.office.blood.enable = lib.mkEnableOption "Blood compiler, standard library, packages and coding skill";
-  config = lib.mkIf cfg.enable {
-    office.tools.blood = {
-      inherit stock;
-      bins = [ "blood" "blood-${version}" ];
-      floors.blood = version;
-    };
-    office.agent.skills.blood.source = "${tool.package}/share/blood/${version}/skills/blood";
-    office.checks.blood = ''${tool.executables.blood} --version'';
-  };
+  options.office.blood.zeroDay = lib.mkEnableOption "zero-hour admission for the reviewed blood binary and matching source";
+  config = lib.mkMerge [
+    (lib.mkIf cfg.zeroDay {
+      office.policy.zeroDayBundles.blood = [ compiler.url source.url ];
+    })
+    (lib.mkIf cfg.enable {
+      office.tools.blood = {
+        inherit stock;
+        minAgeHours = lib.mkIf cfg.zeroDay 0;
+        bins = [ "blood" "blood-${version}" ];
+        floors.blood = version;
+      };
+      office.agent.skills.blood.source = "${tool.package}/share/blood/${version}/skills/blood";
+      office.checks.blood = ''${tool.executables.blood} --version'';
+    })
+  ];
 }

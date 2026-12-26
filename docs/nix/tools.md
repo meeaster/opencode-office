@@ -53,7 +53,13 @@ Upgrade the pins together through Office. Admission checks the GitHub
 release assets and source revision. Nix checks hashes and verifies the viewer's
 Ed25519 signature before extraction. `office.tools.blood.minAgeHours` and
 `office.tools.bloodshot.minAgeHours` apply to the primary releases. Source
-archives retain the [dependency wait](acquisition.md).
+archives retain the [dependency wait](acquisition.md) by default.
+
+To admit the reviewed binaries and matching sources immediately, first apply
+`office.blood.zeroDay = true;` and `office.bloodshot.zeroDay = true;` with
+the tools disabled. Then enable Bloodshot. Each switch is independent:
+Bloodshot needs Blood, so set both when both are new. A changed URL requires
+the controller to adopt the new pair before the shorter wait applies.
 
 ## Select and update tools
 

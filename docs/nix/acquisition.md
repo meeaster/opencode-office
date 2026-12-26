@@ -194,6 +194,14 @@ companion archives, Git inputs, images and directory-wide audits keep their floo
 The OpenCode Desktop installer on Windows is the same release, so it follows
 `office.tools.opencode.minAgeHours` too.
 
+Blood and Bloodshot have separate [zero-day options](tools.md) for a fixed
+binary and its single matching source archive. Each option sets the tool wait
+to zero and records both reviewed URLs even when the tool is disabled.
+Admission requires the same pair on the applied and selected sides, the same
+version for both files and no other dependencies. Consumer floors, source,
+hash and timestamp checks still apply. A Git snapshot qualifies only at its
+exact archive URL; the repository and other Git inputs keep their waits.
+
 Moving a tool between nixpkgs, a packaged release and its publisher channel
 adds no wait of its own. The new release must clear the longer of the applied
 and selected waits for that tool: from the publisher's verified release time
