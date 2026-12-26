@@ -1,5 +1,5 @@
 // A secret the owner provided, as a plugin or script reads it: `readSecret(officeRoot, { package,
-// name })`, through `@office/secrets/applied`. It runs the office's applied SOPS directly, with this
+// name })`, through `@office/core/secrets/applied`. It runs the office's applied SOPS directly, with this
 // process's age identity, and imports only `effect`, Node's built-ins and what a plugin bundles, so
 // a plugin runs it with no platform services. It waits for SOPS, so it can't run inside a
 // synchronous transform: a plugin reads in its effect, again each time `watchSecret` says the file
