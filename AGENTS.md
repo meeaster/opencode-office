@@ -23,8 +23,4 @@ Run the few scenarios that cover your change; the [test guide](nix/tests/AGENTS.
 
 ## Documentation
 
-- `docs/` describes the tool as it is now, for someone learning it: how to use it and its features, and how it is built. Update a doc in the same change as the behavior it describes. The same holds for every `AGENTS.md` (root, `src/`, `packages/`, `.github/workflows/`): when a change makes a line stale, fix or remove it in that change. Designs, plans, handoffs and research live outside the repository; carry a lasting rule they produce into the nearest `AGENTS.md`, as `src/AGENTS.md` does for terminal rendering.
-
-## Legacy TypeScript
-
-Before changing the retained TypeScript in `src/`, `packages/`, `sdk/`, `test/` or `bin/`, read its [development and test rules](src/AGENTS.md#legacy-typescript-development-and-verification).
+- `docs/` describes the tool as it is now, for someone learning it: how to use it and its features, and how it is built. Update docs and any affected `AGENTS.md` in the same change as the behavior they describe. Designs, plans, handoffs and research live outside the repository; carry a lasting rule they produce into the nearest `AGENTS.md`.

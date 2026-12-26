@@ -1,3 +1,0 @@
-[test]
-# The launcher isolates HOME before Bun starts; the preload, run for each test file, isolates its machine state.
-preload = ["./test/support/test-preload.ts"]

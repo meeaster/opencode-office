@@ -1,6 +1,6 @@
 {
   "files": [],
-  "references": [{ "path": "./tsconfig.office.json" }, { "path": "./tsconfig.plugins.json" }],
+  "references": [{ "path": "./tsconfig.evals.json" }, { "path": "./tsconfig.plugins.json" }],
   "compilerOptions": {
     "target": "esnext",
     "module": "preserve",
