@@ -124,8 +124,9 @@ invalid publisher responses block replay, including `--offline`, until
 the publisher confirms the evidence again.
 
 JSON includes `ok`, `paths` (the activation derivation and output plus each
-checked declaration or staged publisher path), `reasons`, `traffic` and
-`tools`. Each selected tool reports `status`
+checked declaration or staged publisher path), `reasons`, `pending` (each
+delayed failure reason with its `eligibleAt`), `traffic` and `tools`. Each
+selected tool reports `status`
 (`stock`, `admitted`, `held`, `pending` or `refused`), `reason` and, when
 known for a delay, `eligibleAt`. Once inputs and declarations are checked,
 verified tools keep their individual results even if a different acquisition

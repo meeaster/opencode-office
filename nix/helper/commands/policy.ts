@@ -637,15 +637,19 @@ export default async function policy(m: Admission, args: Array<string>) {
   if (profile && !ok) {
     for (const [id, tool] of Object.entries(tools)) {
       if (verifiedTools.has(id)) { continue }
-      if (tool.status !== "refused" && tool.status !== "pending") { tool.status = "refused"; tool.reason = `profile blocked before verification: ${reasons[0]}` }
+      if (tool.status !== "refused" && tool.status !== "pending") { tool.status = "refused"; tool.reason = reasons[0] }
     }
     for (const reason of reasons) {
       const id = reason.match(/office\.tools(?:\.|: )([\w-]+)/)?.[1]
       if (id && !tools[id]) { tools[id] = { status: "refused", reason } }
     }
   }
+  const pending = reasons.flatMap((reason, index) => {
+    const eligibleAt = delays.get(index)
+    return eligibleAt ? [{ reason, eligibleAt }] : []
+  })
   if (flags.includes("--json")) {
-    process.stdout.write(JSON.stringify({ ok: ok && !prefetch, prefetchAllowed: prefetch && ok, paths, reasons, traffic, tools }) + "\n")
+    process.stdout.write(JSON.stringify({ ok: ok && !prefetch, prefetchAllowed: prefetch && ok, paths, reasons, pending, traffic, tools }) + "\n")
   } else {
     process.stdout.write(`${traffic.metadata}\n${traffic.downloads}\n`)
     process.stdout.write("Path\tEvidence classes\tEvidence\n")

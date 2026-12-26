@@ -53,6 +53,22 @@ export interface Lock {
   nodes: Record<string, { flake?: boolean; inputs?: Record<string, string | Array<string>>; original: Revision; locked: Revision }>
 }
 export type Seen = Record<string, GitRecord>
+export type Outcome =
+  | { kind: "current" | "available" | "fixed" | "updated" }
+  | { kind: "held" | "blocked" | "skipped" | "retry"; detail: string }
+  | { kind: "deferred"; detail?: string }
+
+export function outcomeText(outcome: Outcome) {
+  switch (outcome.kind) {
+    case "held": return `held at ${outcome.detail}`
+    case "deferred": return outcome.detail ? `deferred: ${outcome.detail}` : "deferred"
+    case "blocked": return outcome.detail.startsWith("blocked:") ? outcome.detail : `blocked: ${outcome.detail}`
+    case "skipped": return `skipped: ${outcome.detail}`
+    case "retry": return `retry: ${outcome.detail}`
+    default: return outcome.kind
+  }
+}
+
 type Commit = { sha: string; commit: { committer: { date: string } } }
 const api = "https://api.github.com/repos/"
 function record(value: unknown): value is { sha?: unknown; commit?: unknown; committer?: unknown; date?: unknown } {
@@ -81,14 +97,19 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
   const inputs: Array<string> = []
   const hours = m.policy.minimumReleaseAgeHours
   const outcomes: Record<string, string> = {}
+  const verdicts: Record<string, Outcome> = {}
+  function recordOutcome(label: string, outcome: Outcome) {
+    verdicts[label] = outcome
+    outcomes[label] = outcomeText(outcome)
+  }
   function blocked(label: string, error: unknown) {
     const reason = error instanceof Error ? error.message : "metadata query failed"
-    outcomes[label] = reason.startsWith("blocked:") ? reason : "blocked: " + reason
+    recordOutcome(label, { kind: "blocked", detail: reason })
   }
   // Automatic inputs and AWS CLI keep their old version without stopping the run.
   function skipped(label: string, error: unknown) {
     const reason = error instanceof Error ? error.message : "metadata query failed"
-    outcomes[label] = "skipped: " + reason.replace(/^blocked: /, "")
+    recordOutcome(label, { kind: "skipped", detail: reason.replace(/^blocked: /, "") })
   }
   const candidates: Pins = {}
   const latestEligible: Record<string, string> = {}
@@ -105,14 +126,14 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
       if (best !== pin) {
         candidates[key] = best
         changes.push(`${id} ${pin.version} -> ${best.version}`)
-        outcomes[label] = "available"
+        recordOutcome(label, { kind: "available" })
       } else {
-        outcomes[label] = tool.hold ? `held at ${tool.hold}` : deferred.length > start ? "deferred" : "current"
+        recordOutcome(label, tool.hold ? { kind: "held", detail: tool.hold } : deferred.length > start ? { kind: "deferred" } : { kind: "current" })
       }
     } catch (error) {
       const fresh = NewRelease.is(error)
       const retry = retryReason(fresh ? error.cause : error)
-      if (retry) { outcomes[label] = "retry: " + retry }
+      if (retry) { recordOutcome(label, { kind: "retry", detail: retry }) }
       else if (fresh) { skipped(label, error) }
       else { blocked(label, error) }
     }
@@ -120,14 +141,14 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
   for (const [id, source] of Object.entries(m.update.inputs)) {
     const label = "input " + id
     const automatic = m.update.automaticInputs?.includes(id)
-    outcomes[label] = "current"
+    recordOutcome(label, { kind: "current" })
     try {
       const key = lock.nodes[lock.root].inputs?.[id]
       const node = typeof key === "string" && lock.nodes[key]
       if (!node || !m.policy.sources?.flakes.includes("github:" + source) || !/^[\w.-]+$/.test(id) || !/^[\w.-]+\/[\w.-]+$/.test(source) ||
           ![node.locked, node.original].every(r => r.type === "github" && !r.host && `${r.owner}/${r.repo}` === source) ||
           !/^[0-9a-f]{40}$/.test(node.locked.rev ?? "")) { throw new Error("blocked: unexpected flake source") }
-      if (node.original.rev) { outcomes[label] = "fixed"; continue }
+      if (node.original.rev) { recordOutcome(label, { kind: "fixed" }); continue }
       const repository = "github:" + source
       if (automatic && (repository !== automaticRepo || node.original.ref !== automaticBranch)) {
         throw new Error("blocked: automatic input requires NixOS/nixpkgs on nixos-unstable")
@@ -175,15 +196,16 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
         delete node.locked.narHash
         inputs.push(key)
         changes.push(`${id} -> ${selected.sha}`)
-        outcomes[label] = "available"
+        recordOutcome(label, { kind: "available" })
       } else if (current) {
-        outcomes[label] = `deferred: eligible from ${new Date(next).toISOString()}`
-        deferred.push(`${id}: ${outcomes[label]}`)
+        const outcome: Outcome = { kind: "deferred", detail: `eligible from ${new Date(next).toISOString()}` }
+        recordOutcome(label, outcome)
+        deferred.push(`${id}: ${outcomeText(outcome)}`)
       }
     } catch (error) {
       if (automatic) { skipped(label, error) }
       else { blocked(label, error) }
     }
   }
-  return { changes, deferred, inputs, outcomes, candidates, latestEligible }
+  return { changes, deferred, inputs, outcomes, verdicts, candidates, latestEligible }
 }
