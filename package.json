@@ -13,8 +13,8 @@
     "./sdk/redact-url": "./sdk/redact-url.ts",
     "./desktop/handles": "./packages/desktop/handles.ts",
     "./office/floors": "./packages/office/floors.ts",
-    "./opencode/prices": "./packages/opencode/prices.ts",
-    "./secrets/applied": "./packages/secrets/applied.ts",
+    "./opencode/prices": "./sdk/prices.ts",
+    "./secrets/applied": "./sdk/secrets-applied.ts",
     "./tools/applied": "./packages/tools/applied.ts"
   },
   "files": [

@@ -9,8 +9,12 @@ in pkgs.runCommand "office-plugin-${name}" {
 } ''
   export HOME="$TMPDIR/home"
   mkdir -p "$HOME" core
-  cp -r ${root}/{packages,sdk,package.json,pnpm-lock.yaml} core/
+  cp -r ${root}/{sdk,package.json,pnpm-lock.yaml} core/
   cp ${root}/test/plugin-host/package.json core/host.json
+  ${if core then ''
+    mkdir -p core/packages
+    cp -r ${root}/packages/${name} core/packages/${name}
+  '' else ""}
   chmod -R u+w core
   cd core
   ${if core then "" else ''
