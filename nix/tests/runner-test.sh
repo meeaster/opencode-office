@@ -66,7 +66,7 @@ expect nix/bootstrap/admin.sh eval bootstrap-build bootstrap-recorder bootstrap-
 expect nix/tests/scenarios/bootstrap-stage.sh eval bootstrap-stage
 for file in flake.lock flake.nix pnpm-lock.yaml sdk/index.ts nix/policy/releases.json nix/lib/tool.nix nix/tests/lib.sh \
   nix/tests/run.sh nix/tests/container/boot.sh nix/helper/lifecycle.ts nix/modules/core/default.nix nix/modules/invented/default.nix \
-  nix/helper/invented.ts packages/invented/index.ts packages/index.ts invented; do
+  nix/helper/invented.ts packages/invented/index.ts packages/invented.ts invented; do
   expect "$file" "${everything[@]}"
 done
 expect packages/knowledge/seed/knowledge/AGENTS.md eval agent-assets agent-runtime windows-desktop windows-desktop-api

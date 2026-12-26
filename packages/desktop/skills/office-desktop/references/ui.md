@@ -1,6 +1,6 @@
 # Native pages
 
-Register a package-relative directory through `desktop.pages.add`. Make it a self-contained Cargo library with a unique package name. Desktop stages the crate in its generated workspace with a stable dependency alias. Keep `target` outside the package. The host supplies these direct dependencies:
+Register the crate directory under `office.desktop.pages.<id>` in the [contributing module](api.md). Make it a self-contained Cargo library with a unique package name. Desktop stages the crate in its generated workspace with a dependency alias. Keep `target` outside the package. The host supplies these direct dependencies:
 
 ```toml
 [package]
