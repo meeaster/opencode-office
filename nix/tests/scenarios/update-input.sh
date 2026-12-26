@@ -1,5 +1,6 @@
-# A fresh Git repo and TLS endpoints, no live forge. Keep simulated authority
-# responses and the Nix fetcher's URL cache private to this container.
+# Stage the real Claude release before redirecting GitHub to the fixture.
+(source "$TESTS/fixtures/n3/claude.sh" claude)
+# Keep simulated authority responses and the Nix fetcher's URL cache private to this container.
 echo "127.0.0.1 api.github.com github.com codeload.github.com static.rust-lang.org" >>/etc/hosts
 ssl=$(nix build --no-link --print-out-paths --impure --expr '(builtins.getFlake "git+file:///src").inputs.nixpkgs.legacyPackages.x86_64-linux.openssl.bin')
 "$ssl/bin/openssl" req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=api.github.com \
@@ -18,8 +19,6 @@ bun --no-install "$TESTS/fixtures/update-forge.mjs" &
 server=$!
 trap 'kill "$server" 2>/dev/null || :' EXIT
 timeout 10 bash -c 'until test -f "$HOME/listening"; do sleep .05; done'
-# Claude's controller admission also queries the simulated GitHub API.
-(source "$TESTS/fixtures/n3/claude.sh" claude)
 export NIX_CACHE_HOME="$HOME/forge-cache"
 mkdir config
 cd config
