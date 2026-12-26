@@ -61,7 +61,7 @@ export function workspace(config: Workspace, dir: string, requireClean = false) 
       const [, mode, oid, file] = match
       const dest = join(temp, file)
       mkdirSync(dirname(dest), { recursive: true })
-      const blob = Bun.spawnSync([...readGit, "cat-file", "blob", oid], { cwd: repository })
+      const blob = Bun.spawnSync([...readGit, "cat-file", "blob", oid], { cwd: repository, env: process.env })
       if (!blob.success) { throw new Error("missing workspace blob") }
       writeFileSync(dest, blob.stdout, { flag: "wx", mode: mode === "100755" ? 0o755 : 0o644 })
       files.push(file)

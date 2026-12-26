@@ -77,7 +77,7 @@ export async function publishLocks(repository: string, branch: string, head: str
     throw new Error("blocked: checkout or index busy", { cause: error })
   }
   const child = Bun.spawn(["git", "--no-replace-objects", "update-ref", "--no-deref", "--stdin"],
-    { cwd: repository, stdin: "pipe", stdout: "pipe", stderr: "inherit" })
+    { cwd: repository, env: process.env, stdin: "pipe", stdout: "pipe", stderr: "inherit" })
   try {
     // Preparing the branch update also locks HEAD when it points at the branch.
     await child.stdin.write("start\nupdate " + branch + " " + next + " " + head + "\nprepare\n")
@@ -98,7 +98,7 @@ export async function publishLocks(repository: string, branch: string, head: str
       if (!allowed.has(file) || git("ls-files", "-s", "--", file) !== "100644 " + git("rev-parse", head + ":" + file) + " 0\t" + file) { conflict() }
       const oid = git("rev-parse", next + ":" + file)
       run(["env", "GIT_INDEX_FILE=" + prepared, "git", "update-index", "--cacheinfo", "100644," + oid + "," + file], repository)
-      const blob = Bun.spawnSync(["git", "--no-replace-objects", "cat-file", "blob", oid], { cwd: repository })
+      const blob = Bun.spawnSync(["git", "--no-replace-objects", "cat-file", "blob", oid], { cwd: repository, env: process.env })
       if (!blob.success) { throw new Error("missing lock blob") }
       writeFileSync(join(dir, file + ".new"), blob.stdout, { flag: "wx" })
     }

@@ -4,7 +4,7 @@ import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, 
 import { basename, dirname, join } from "node:path"
 
 export function run(cmd: Array<string>, cwd?: string) {
-  const result = Bun.spawnSync(cmd, { cwd, stderr: "inherit" })
+  const result = Bun.spawnSync(cmd, { cwd, env: process.env, stderr: "inherit" })
   if (!result.success) { throw new Error(`failed: ${basename(cmd[0])}`) }
   return result.stdout.toString().trimEnd()
 }

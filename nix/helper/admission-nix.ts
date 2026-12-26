@@ -4,7 +4,7 @@ const cache = "https://cache.nixos.org/"
 const key = "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
 
 function settings(options: Array<string>) {
-  const child = Bun.spawnSync(["nix", ...options, "config", "show", "--json"], { stderr: "ignore" })
+  const child = Bun.spawnSync(["nix", ...options, "config", "show", "--json"], { env: process.env, stderr: "ignore" })
   if (!child.success) { throw new Error("cannot verify effective Nix settings") }
   const config = parse(child.stdout.toString())
   const paths = object(config["nix-path"]).value

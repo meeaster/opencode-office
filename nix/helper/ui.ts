@@ -54,7 +54,7 @@ export async function runNix(label: string, cmd: Array<string>, cwd?: string, fa
     log = path
     let tail = ""
     try {
-      const child = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" })
+      const child = Bun.spawn(cmd, { cwd, env: process.env, stdout: "pipe", stderr: "pipe" })
       const stdout = new Response(child.stdout).text()
       for await (const chunk of child.stderr) {
         writeFileSync(fd, chunk)

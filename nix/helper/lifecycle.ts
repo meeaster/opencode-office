@@ -29,7 +29,7 @@ async function retain(...args: Array<string>) {
 }
 
 function run(...cmd: Array<string>) {
-  const result = Bun.spawnSync(cmd, { stderr: "inherit" })
+  const result = Bun.spawnSync(cmd, { env: process.env, stderr: "inherit" })
   if (!result.success) { throw new Error(`failed: ${cmd.join(" ")}`) }
   return result.stdout.toString().trim()
 }

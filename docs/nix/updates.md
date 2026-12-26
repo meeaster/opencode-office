@@ -120,7 +120,12 @@ the running service definition during activation. Inspect
 `journalctl --user -u office-<name>-job-office-update.service` for failures.
 Another firing while a switch owns the lock is refused.
 Have Git identity, Nix with flakes, `nix-store` and user systemd available in
-the timer environment. `manual` (default) contributes no timer. `notify` needs
+the timer environment. For both manual and scheduled updates, the updater
+searches generation tools and the Home Manager profile first, then
+`/nix/office/bin`, `/nix/var/nix/profiles/default/bin` and
+`/run/current-system/sw/bin` before the caller's PATH.
+
+`manual` (default) contributes no timer. `notify` needs
 `office.update.notifyCommand`, for example `[ "/home/dev/bin/notify" ]`.
 The timer passes one extra argument containing only selected tool/input IDs,
 versions and revisions. Nonzero delivery is a failure. It never activates.

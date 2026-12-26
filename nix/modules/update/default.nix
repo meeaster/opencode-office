@@ -59,8 +59,10 @@ in {
         system = pkgs.stdenv.hostPlatform.system;
         reviewedSource = if u.mode == "automatic" && args ? inputs.self then args.inputs.self.outPath else null;
         profilePath = "${config.home.homeDirectory}/.local/state/nix/profiles/home-manager";
-        path = lib.makeBinPath [ pkgs.gh config.home.path pkgs.gitMinimal pkgs.bash pkgs.coreutils pkgs.util-linux pkgs.systemd ]
-          + ":/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin";
+        path = lib.makeBinPath [
+          pkgs.gh config.home.path pkgs.gitMinimal pkgs.bash pkgs.coreutils pkgs.util-linux pkgs.systemd
+          "/nix/office" "/nix/var/nix/profiles/default" "/run/current-system/sw"
+        ];
         flock = "${pkgs.util-linux}/bin/flock";
       };
     }
@@ -68,7 +70,7 @@ in {
       office.jobs.office-update = {
         inherit (u) schedule;
         command = ''
-          export PATH="${lib.makeBinPath [ pkgs.util-linux pkgs.systemd ]}:$PATH:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin:/usr/bin"
+          export PATH="$PATH:/usr/bin"
           exec "$OFFICE_CRON_COMMAND" update --timer
         '';
       };

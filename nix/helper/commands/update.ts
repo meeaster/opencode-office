@@ -48,7 +48,7 @@ function admit(m: Office, stage: string, beforePrefetch?: string, offline = fals
   const args = beforePrefetch ? [`--before-prefetch=${beforePrefetch}`] : []
   if (offline) { args.push("--offline") }
   const source = `${stage}#${m.update.profile}`
-  const child = Bun.spawnSync([...m.update.admitCommand, source, "--json", ...args], { stderr: "inherit" })
+  const child = Bun.spawnSync([...m.update.admitCommand, source, "--json", ...args], { env: process.env, stderr: "inherit" })
   const verdict = parse(child.stdout.toString() || "{}")
   if (beforePrefetch && child.success && verdict.prefetchAllowed === true) { return }
   const reasons = list(verdict.reasons ?? []).map(string)
@@ -604,11 +604,12 @@ export default async function update(m: Office, args: Array<string>, get = githu
 
 export async function withUpdateLock(m: Office, work: (state: string) => Promise<void>) {
   if (process.env.OFFICE_MANIFEST) { throw new Error("update requires the activated profile") }
+  // Bun spawns use the startup PATH unless passed the current environment explicitly.
   process.env.PATH = `${m.update.path}:${process.env.PATH}`
   const state = join(m.stateDir, "updates")
   mkdirSync(state, { recursive: true, mode: 0o700 })
   const lock = Bun.spawn([m.update.flock, "-n", "-E", "75", join(state, "lock"), "sh", "-c", "echo locked; cat >/dev/null"],
-    { stdin: "pipe", stdout: "pipe", stderr: "inherit" })
+    { env: process.env, stdin: "pipe", stdout: "pipe", stderr: "inherit" })
   try {
     if ((await lock.stdout.getReader().read()).done) {
       throw new Error(await lock.exited === 75 ? "update already running" : "cannot lock updates")
