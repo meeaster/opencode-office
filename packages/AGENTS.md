@@ -1,11 +1,11 @@
 # Packages in @office/core
 
 - Name the package for the capability the office selects; keep a recognizable tool name for what agents and operators interact with. For example, an office enables `design` but calls the `doop` MCP server and operates `doop` services and volumes. Package state still belongs to `design`.
-- Keep runtime assets here. [Add or configure a module](../docs/package-onboarding.md) under `nix/modules/` for shared behavior. Package READMEs describe the legacy implementation.
+- Keep runtime assets here and [shared behavior](../docs/package-onboarding.md) in `nix/modules/`. Package READMEs describe the old system.
 - Pin service images in the package’s `compose.yaml`. Follow [admission](../docs/nix/acquisition.md) and [service upgrades](../docs/nix/services.md) when changing images. Never downgrade Executor data.
 - For a typescript-lint preset update, change its root devDependency pins, run `pnpm install`, then `pnpm run vendor-typescript-lint` and check the `tools-lint` scenario.
 - For an artifact-share renderer update, change its root devDependency pin, run `pnpm install`, then `pnpm run vendor-artifact-share` and rebuild a site. The generator also refreshes the skill's diagram references from the matching Pele tag and needs network access.
-- For browser work, agent-browser is for headless automation; Browse is for the user's Chrome. Keep one relay for that browser. Let Browse update with its extension: pinning just the relay breaks protocol compatibility.
+- Use agent-browser for headless automation and Browse for the user's Chrome. Keep one pinned relay and [check pairing](../docs/nix/windows.md#commands-and-settings) when the extension updates.
 
 ## Plugins and scripts
 
