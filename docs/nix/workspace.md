@@ -21,6 +21,8 @@ Add `welcome.md` to the flake and Git, then build and activate. Review `office r
 
 ## Commands and ownership
 
+`office repos sync` and `office repos check` cover both inventories, even when you configure only references.
+
 | Previous selection or command | Now |
 |---|---|
 | Repos / References `entries`, package-added references | `office.workspace.repos.<name>` / `references.<name>`; a contributing module sets `owner` to identify itself. Each name has one definition. |

@@ -24,7 +24,7 @@ let
         mkdir -p "$root/node_modules/${native}"
         tar xzf ${fetch binding} -C "$root/node_modules/${native}" --strip-components=1
       '' + lib.concatMapStrings (bin: ''
-        makeWrapper ${pkgs.nodejs_26}/bin/node "$out/bin/${bin}" --add-flags "$root/bin/${bin}"
+        makeWrapper ${pkgs.nodejs_26}/bin/node "$out/bin/${bin}" --add-flags "$root/bin/${bin}"${lib.optionalString (pname == "aws-cdk") " --set CDK_DISABLE_VERSION_CHECK 1"}
       '') bins;
     };
 in {
