@@ -166,7 +166,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
         const first = Date.parse(evidence.time)
         if (!Number.isSafeInteger(first) || first <= 0) { throw new Error("blocked: invalid first-seen ledger") }
         next = Math.min(next, first + hours * 3_600_000)
-        if (first <= now - hours * 3_600_000) { selected = c; break }
+        if (first <= clock() - hours * 3_600_000) { selected = c; break }
       }
       if (selected) {
         const lastModified = date(selected.commit.committer.date) / 1000

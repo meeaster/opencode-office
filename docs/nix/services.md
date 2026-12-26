@@ -139,7 +139,8 @@ the checkout needs the following [acquisition evidence](acquisition.md) under
   and `verified.json`. Set `WASM_BINDGEN_ARCHIVE` to the verified local tarball.
   Use an admitted Rust toolchain with the WASM target already installed.
 
-Require at least the configured policy age (72 hours by default) per third-party input. Once admitted, set
+The standalone viewer build checks a fixed 72 hours per third-party input.
+It does not read the Office profile. Once admitted, set
 `RUNE_SOURCE` to that checkout, and run `packages/evals/web/build.sh <office>/evals/web`
 from the collection with Python 3.11+, Bash and GNU tools. The build stages
 the pinned tree, checks receipts and archive hashes, builds locked and offline,

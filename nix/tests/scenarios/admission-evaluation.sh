@@ -112,7 +112,7 @@ if check >log 2>&1; then fail "accepted altered npm bytes"; fi
 grep 'mismatched Socket Firewall ledger entry' log
 cp /src/nix/modules/tools/opencode-drive/package-lock.json tools/opencode-drive/package-lock.json
 check | grep true
-jq '.["https://registry.npmjs.org/@effect/platform-node/-/platform-node-4.0.1.tgz"].verdict = "blocked"' policy/ledger.json >ledger
+jq '.[input.packages["node_modules/@effect/platform-node"].resolved].verdict = "blocked"' policy/ledger.json tools/opencode-drive/package-lock.json >ledger
 mv ledger policy/ledger.json
 if check >log 2>&1; then fail "accepted altered ledger"; fi
 grep 'mismatched Socket Firewall ledger entry' log

@@ -335,7 +335,7 @@ office.tools.aws-cli = {
 Generate the [first lock](updates.md#first-lock-or-changed-selection) with a
 controller that already knows the recipe. Discovery reads the newest 100 tags
 of `aws/aws-cli` (a hold skips the listing), takes the newest stable 2.x.y
-whose `.sig` Amazon published at least the configured policy age (72 hours by default),
+whose Amazon `.sig` meets the configured release age (72 hours by default),
 downloads that ZIP only, and locks its SHA-256 and the signature once the
 pinned key verifies them. No release needs an approval, and discovery never
 moves to an older version. The release is applied after the other tools and only

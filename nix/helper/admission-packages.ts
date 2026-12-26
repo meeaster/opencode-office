@@ -159,8 +159,8 @@ export function covered(pin: Artifact, ledger: Ledger, hours: Age, now: number) 
   }
   const time = Date.parse(r.admitted)
   if (!Number.isFinite(time) || time > now) { throw new Error("invalid admission timestamp") }
-  // Stricter consumer waits apply at use; the receipt must still have been eligible when screened.
-  age(r.releaseDate, hours, time)
+  // Screening cannot predate publication. Apply the current wait at use.
+  age(r.releaseDate, 0, time)
   age(r.releaseDate, hours, now)
   return r
 }
