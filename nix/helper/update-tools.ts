@@ -353,38 +353,32 @@ export async function select(m: Office, tool: Office["tools"][string], previous:
     const template = Object.values(assets)[0].split("/")[0]
     const first = new Set<string>()
     const pageSize = 100
+    const installedTag = previous && template.replace("{version}", previous.version)
     let foundBaseline = false
     const pageLimit = releaseLimit / pageSize
     let truncated = false
     const candidates: Array<{ version: string; release: PublisherRecord }> = []
-    function published(release: PublisherRecord) {
-      const tag = string(release.tag_name)
-      const version = id === "imagemagick" ? tag : tag.match(/\d+\.\d+\.\d+/)?.[0]
-      return release.draft === false && release.prerelease === false && version &&
-        template.replace("{version}", version) === tag && stable.test(versionOf(id, version)) ? [{ version, release }] : []
-    }
     for (let page = 1; ; page++) {
       const releases = list(await releasePage(get, feed, page, pageSize)).map(object)
-      const rows = releases.flatMap(published).filter(row => wanted(row.version))
-      candidates.push(...rows)
-      const baseline = previous ? releases.findIndex(r => r.tag_name === template.replace("{version}", previous.version)) : -1
-      if (baseline >= 0) { foundBaseline = true }
-      if (releases.length) {
-        const tag = string(releases[0].tag_name)
+      for (const release of releases) {
+        if (release.draft !== false || release.prerelease !== false) { continue }
+        const tag = string(release.tag_name)
+        if (tag === installedTag) { foundBaseline = true }
+        const version = id === "imagemagick" ? tag : tag.match(/\d+\.\d+\.\d+/)?.[0]
+        if (version && template.replace("{version}", version) === tag && wanted(version)) {
+          candidates.push({ version, release })
+        }
+      }
+      const head = releases.find(r => r.draft !== true)
+      if (head) {
+        const tag = string(head.tag_name)
         if (first.has(tag)) { throw new Error("non-advancing releases") }
         first.add(tag)
       }
-      if (releases.length < pageSize || (tool.hold && rows.length)) { break }
-      // Later pages hold older releases. A higher version can hide there if the
-      // installed one was a later backport, so stop only if the releases below it
-      // exist and descend in version.
-      if (previous && !tool.hold && baseline >= 0) {
-        const older = [previous.version, ...releases.slice(baseline + 1).flatMap(published).map(row => row.version)]
-        if (older.length > 1 && older.every((version, i) => !i || order(id, version, older[i - 1]) < 0)) { break }
-      }
+      // Even a descending page of backports can precede a higher version.
+      if (releases.length < pageSize || (tool.hold && candidates.length)) { break }
       if (page === pageLimit) { truncated = true; break }
     }
-    // GitHub orders publications, not versions. A backport can fill the first page.
     candidates.sort((a, b) => order(id, b.version, a.version))
     for (const { version, release } of candidates) {
       const published = string(release.published_at)

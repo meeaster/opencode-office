@@ -138,11 +138,14 @@ async function counted(pages, tool = {}, previous = pins.tools.opencode) {
 }
 const full = (...first) => [...first,...Array.from({length:100-first.length},(_,i)=>dated("2.4."+(99-i),240))]
 const top = full(dated("2.5.2",144),dated("2.5.1",156))
-assert.deepEqual(await counted([top,[dated("2.3.0",300)]]),["2.5.2",1])
+assert.deepEqual(await counted([top,[dated("2.3.0",300)]]),["2.5.2",2])
 const newer = Array.from({length:100},(_,i)=>dated("2.6."+(99-i),100))
 assert.deepEqual(await counted([newer,[dated("2.5.1",156),dated("2.5.0",168)]]),["2.6.99",2])
 // Page two outranks page one: the installed release was published after a higher one.
 for (const page of [
+  top,
+  full({draft:true,tag_name:null},dated("2.5.1",100)),
+  full(dated("2.5.1",100),{...dated("3.0.0",120),draft:true},{...dated("2.9.0",130),prerelease:true}),
   full(dated("2.5.1",100),dated("2.6.0",144)),
   full(dated("2.5.1",100),dated("2.4.0",110),dated("2.4.100",120)),
   [...newer.slice(1),dated("2.5.1",156)],
@@ -150,7 +153,13 @@ for (const page of [
 assert.deepEqual(await counted([top,[dated("2.3.0",300)]],{},null),["2.5.2",2])
 assert.deepEqual(await counted([top,[dated("2.6.0",192)]],{hold:"2.6.0"}),["2.6.0",2])
 assert.deepEqual(await counted([top,[]],{hold:"2.5.2"}),["2.5.2",1])
-console.log("PASS: one listing request when page one orders the installed release; backports, first lock and hold read on")
+assert.deepEqual(await counted([],{hold:"2.5.1"}),["2.5.1",0])
+for (const flag of ["draft","prerelease"]) {
+  const hidden = full({...dated("2.5.1",100),[flag]:true})
+  const older = Array.from({length:100},(_,i)=>dated("2.3."+i,300))
+  await assert.rejects(counted([hidden,older]),/no eligible opencode release found within 2 pages/)
+}
+console.log("PASS: full pages read on even for descending versions; exact holds stop early")
 for (failure of [429, 500, 504, 403, 404]) {
   requests.length = 0
   const result = await check(now)
