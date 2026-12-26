@@ -54,7 +54,6 @@ cat >office.nix <<'NIX'
   office = {
     name = "personal";
     executor.enable = true;
-    workspace.repos.demo.description = "Local checkout";
     workspace.references.demo.url = "/home/dev/source.git";
     windows.enable = true;
     opencode = { enable = true; windowsDesktop = true; };
@@ -69,4 +68,4 @@ nix eval --offline --no-update-lock-file --json .#homeConfigurations.personal.co
 jq -e 'keys == ["apps","compose","references","repos","secrets"]' commands
 jq --slurpfile commands commands '.cli.commands = $commands[0]' "$MANIFEST" >typical.json
 OFFICE_MANIFEST="$PWD/typical.json" office --help
-pass "enabled built-in modules contribute their own commands"
+pass "enabled modules contribute commands, including repos for a references-only workspace"

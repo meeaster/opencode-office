@@ -37,7 +37,7 @@ in {
     (lib.mkIf active {
       assertions = checkEntries "repos" "[A-Za-z0-9][A-Za-z0-9._-]*" repos ++
         checkEntries "references" "[a-z0-9][a-z0-9-]*" references;
-      office.cli.commands.repos = lib.mkIf (repos != {} || references != {} || hooks.enable || o.workspace.checkWorktrees) {
+      office.cli.commands.repos = {
         description = "Sync and check repositories and references";
         executable = "${helper}/libexec/office-repos";
       };
