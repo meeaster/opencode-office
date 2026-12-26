@@ -3,6 +3,7 @@ import { strict as assert } from "node:assert"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { githubFixture } from "./github.mjs"
 
 const home = process.cwd()
 assert.equal(home, "/home/dev")
@@ -25,6 +26,8 @@ if (scenario) {
   const calls = []
   globalThis.fetch = async (url, init) => {
     assert.equal(init.redirect, "error")
+    const github = githubFixture(url)
+    if (github) { return github }
     calls.push([init.method, url])
     const file = {
       "https://repo.radeon.com/rocm/rocm.gpg.key": scenario === "rotation" ? "wrong.asc" : scenario === "bundle" ? "bundle.asc" : "keys.asc",

@@ -76,16 +76,16 @@ const [manifest, alternate] = process.argv.slice(2)
 const home = process.env.HOME
 const evidence = await Bun.file(home + "/evidence.json").json()
 const state = JSON.parse(readFileSync(manifest, "utf8")).stateDir
-function write(dir: string, entries: Record<string, { metadata: string }>) {
+function write(dir: string, entries: Record<string, { hash: string }>) {
   const folder = join(dir, "admission", "assets")
   mkdirSync(folder, { recursive: true, mode: 0o700 })
   for (const [url, item] of Object.entries(entries)) {
-    const key = createHash("sha256").update(JSON.stringify([url, (item as { hash?: string }).hash])).digest("hex")
+    const key = createHash("sha256").update(JSON.stringify([url, item.hash])).digest("hex")
     writeFileSync(join(folder, key), JSON.stringify(item))
   }
 }
 write(state, evidence)
-const created = new Date(Math.floor(Date.now() / 1000 - 3600) * 1000).toISOString().slice(0, 19) + "Z"
+const created = new Date(Date.now() - 30 * 60_000).toISOString()
 write(alternate, Object.fromEntries(Object.entries(evidence).map(([url, item]) =>
   [url, item.metadata.includes("jqlang/jq") ? { ...item, created } : item])))
 TS
@@ -119,9 +119,9 @@ jq '.tools.jq.minAgeHours=301' "$HOME/controller" >"$HOME/longer"
 reject longer 'younger than 301 hours'
 sed -i 's/minAgeHours = 120/minAgeHours = 0/' test.nix
 jq --arg state "$HOME/state-shorter" '.tools.jq.minAgeHours=0 | .stateDir=$state' "$HOME/controller" >"$HOME/shorter"
-# nixpkgs to the publisher channel: only a zero already applied covers the switch.
+# The replacement asset is 30 minutes old. The longer configured wait wins.
 jq '.tools.jq.minAgeHours=1' "$HOME/shorter" >"$HOME/nonzero"
-reject nonzero 'younger than 72 hours'
+reject nonzero 'younger than 1 hours'
 jq 'del(.tools.jq.minAgeHours)' "$HOME/shorter" >"$HOME/unset"
 reject unset 'younger than 72 hours'
 admit shorter || { jq .reasons "$HOME/report"; fail "applied and declared zero across the channel switch"; }

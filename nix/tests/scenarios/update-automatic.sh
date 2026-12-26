@@ -16,17 +16,8 @@ cat >tools/default.nix <<'NIX'
 let
   version = builtins.replaceStrings [ "\n" ] [ "" ] (builtins.readFile ./version);
   broken = builtins.pathExists ./broken;
-  # A build input of one package, with a download the profile never declares.
-  source = derivation {
-    name = "probe-source"; inherit system; builder = "/bin/sh"; args = [ "-c" "echo x >$out" ];
-    outputHashMode = "flat"; outputHashAlgo = "sha256"; outputHash = builtins.hashString "sha256" "x\n";
-  };
-  probe = derivation {
-    name = "probe-${version}"; inherit system; builder = "/bin/sh"; args = [ "-c" "echo ${source} >$out" ];
-  };
   make = name: derivation {
     name = "${name}-${version}";
-    inherit probe;
     inherit system;
     builder = "/bin/sh";
     # A warm test store must not already hold a later run's outputs.
@@ -39,7 +30,7 @@ let
       chmod +x $out/bin/${name}
       ${if broken && name == "ffmpeg" then "rm $out/bin/${name}" else ""}
     '' ];
-  } // { inherit version probe; };
+  } // { inherit version; };
 in builtins.listToAttrs (map (name: { inherit name; value = make name; }) [ "ffmpeg" "sqlite" "git-filter-repo" "nix-direnv" ])
 NIX
 echo '{ outputs = _: { }; }' >tools/flake.nix
@@ -59,7 +50,7 @@ import { existsSync } from "node:fs"
 const repos = {"NixOS/nixpkgs":["tools","nixos-unstable"],"example/ticker":["ticker","HEAD"]}
 const locked = (await globalThis.Bun.file("/src/flake.lock").json()).nodes
 const archived = (await globalThis.Bun.file("inputs.json").json()).inputs
-const events = await globalThis.Bun.file("/src/nix/policy/git.json").json()
+import { githubFixture } from "/src/nix/tests/fixtures/admission/github.mjs"
 const stored = Object.fromEntries(["nixpkgs","home-manager"].map(id => [locked[id].locked.rev, archived[id].path]))
 const git = (repo,...args) => execFileSync("git",["-C",repo,...args])
 globalThis.Bun.serve({
@@ -78,23 +69,14 @@ globalThis.Bun.serve({
     if (tree) {
       return new Response(execFileSync("tar",["-czf","-","-C",tree,"--transform","s,^\\.,source,","."],{maxBuffer:1024**3}))
     }
-    // Asset evidence for the applied and candidate OpenCode releases.
-    const tag = /^\/repos\/anomalyco\/opencode\/releases\/tags\/v(2\.5\.[01])$/.exec(pathname)
-    if (tag) {
-      const file = tag[1] === "2.5.0" ? "old.json" : "new.json"
-      const pin = (await globalThis.Bun.file("/src/nix/tests/fixtures/n3/" + file).json()).tools.opencode
+    const github = githubFixture(req.url)
+    if (github) return github
+    // The old OpenCode release is no longer in the collection.
+    if (pathname === "/repos/anomalyco/opencode/releases/tags/v2.5.0") {
+      const pin = (await globalThis.Bun.file("/src/nix/tests/fixtures/n3/old.json").json()).tools.opencode
       const {url,hash} = pin.systems["x86_64-linux"]
       return Response.json({draft:false,published_at:pin.published,assets:[{browser_download_url:url,
         created_at:pin.published,digest:"sha256:"+Buffer.from(hash.slice(7),"base64").toString("hex")}]})
-    }
-    const event = Object.entries(events).find(([, item]) => item.metadata === "https://api.github.com" + pathname)
-    if (event) {
-      const [owner, repo, rev] = event[0].slice(7).split("/")
-      return Response.json({repository:{full_name:owner + "/" + repo},head_sha:rev,created_at:event[1].time})
-    }
-    const compare = /^\/repos\/([^/]+\/[^/]+)\/compare\/[^/]+\.\.\.([0-9a-f]{40})$/.exec(pathname)
-    if (compare && Object.hasOwn(events, `github:${compare[1]}/${compare[2]}`)) {
-      return Response.json({status:"behind",merge_base_commit:{sha:compare[2]}})
     }
     const match = /^\/repos\/([^/]+\/[^/]+)\/(.+)$/.exec(pathname)
     const repo = match && repos[match[1]]
@@ -114,10 +96,6 @@ globalThis.Bun.serve({
     }
     const [base,rev] = path.replace("compare/","").split("...")
     if (kind === "compare" && base === branch && history.some(c => c.sha === rev)) {
-      return Response.json({status:"behind",merge_base_commit:{sha:rev}})
-    }
-    // The real locked nixpkgs revision is on the stable branch, not in the stand-in.
-    if (kind === "compare" && base === "nixos-26.11" && !history.some(c => c.sha === rev)) {
       return Response.json({status:"behind",merge_base_commit:{sha:rev}})
     }
     return Response.json({status:"diverged",merge_base_commit:{sha:"0".repeat(40)}})

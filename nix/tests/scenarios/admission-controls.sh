@@ -35,10 +35,17 @@ SCRIPT
 done
 cat >"$HOME/record-network.js" <<'SCRIPT'
 import { appendFileSync } from "node:fs"
-globalThis.fetch = new Proxy(fetch, { apply() {
+import { githubFixture } from "/src/nix/tests/fixtures/admission/github.mjs"
+// Directory audits verify the two pinned inputs online. Simulate only
+// those forge calls and keep rejecting any other network request.
+globalThis.fetch = async url => {
+  if (/^https:\/\/api\.github\.com\/repos\/(NixOS\/nixpkgs|nix-community\/home-manager)\//.test(url)) {
+    const github = githubFixture(url)
+    if (github) return github
+  }
   appendFileSync(process.env.HOME + "/invoked", "unexpected metadata or artifact request\n")
   throw Error("unexpected network")
-} })
+}
 SCRIPT
 offline() {
   bun --no-install --no-env-file --preload "$HOME/record-network.js" /src/nix/helper/main.ts "$@"

@@ -1,10 +1,9 @@
 # A fresh Git repo and TLS endpoints, no live forge. Keep simulated authority
 # responses and the Nix fetcher's URL cache private to this container.
-(source "$TESTS/fixtures/n3/claude.sh" claude)
 ssl=$(nix build --no-link --print-out-paths --impure --expr '(builtins.getFlake "git+file:///src").inputs.nixpkgs.legacyPackages.x86_64-linux.openssl.bin')
 "$ssl/bin/openssl" req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=api.github.com \
   -addext subjectAltName=DNS:api.github.com,DNS:github.com,DNS:codeload.github.com,DNS:static.rust-lang.org -keyout key -out cert 2>/dev/null
-export NODE_EXTRA_CA_CERTS="$HOME/cert" NIX_CACHE_HOME="$HOME/forge-cache"
+export NODE_EXTRA_CA_CERTS="$HOME/cert"
 cat /etc/ssl/certs/ca-certificates.crt cert >ca
 export NIX_SSL_CERT_FILE="$HOME/ca"
 git init -q upstream
@@ -18,6 +17,9 @@ bun --no-install "$TESTS/fixtures/update-forge.mjs" &
 server=$!
 trap 'kill "$server" 2>/dev/null || :' EXIT
 timeout 10 bash -c 'until test -f "$HOME/listening"; do sleep .05; done'
+# Claude's controller admission also queries the simulated GitHub API.
+(source "$TESTS/fixtures/n3/claude.sh" claude)
+export NIX_CACHE_HOME="$HOME/forge-cache"
 mkdir config
 cd config
 cp -R /src/{flake.nix,flake.lock,nix,packages} .

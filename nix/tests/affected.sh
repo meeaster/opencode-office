@@ -103,6 +103,7 @@ map() {
     nix/tests/fixtures/admission/amd.mjs) add fixture admission-amd ;;
     nix/tests/fixtures/admission/aws.mjs) add fixture admission-aws ;;
     nix/tests/fixtures/admission/controls.ts) add fixture admission-controls ;;
+    nix/tests/fixtures/admission/github.mjs) add fixture admission-amd admission-controls admission-tool-age update-automatic update-input ;;
     nix/tests/fixtures/admission/publication.mjs|nix/tests/fixtures/admission/ghcr.mjs) add fixture admission-publication ;;
     nix/tests/*) everything "shared harness" ;;
 
