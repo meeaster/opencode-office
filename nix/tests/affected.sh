@@ -111,6 +111,7 @@ map() {
       integration-all lifecycle-jobs admission-boundaries admission-controls cli ;;
     nix/helper/commands/seeds.ts) add "seed helper" 'workspace-*' integration-all evals agent-assets tools-hooks ;;
     nix/helper/commands/apply.ts) add "apply helper" apply update-workspace cli ;;
+    nix/helper/commands/up.ts) add "up helper" up-detach; everything "up helper" ;;
     nix/helper/commands/update.ts|nix/helper/update-*.ts) add updater 'update-*' 'native-*' apply lifecycle-held \
       admission-tool-age integration-all consumer-upgrade ;;
     nix/helper/commands/status.ts) add "status helper" 'update-*' 'foundation*' 'services-*' 'lifecycle-*' \

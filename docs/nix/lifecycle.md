@@ -67,7 +67,7 @@ effects and check resumed subagents before sending more work.
 | `Systemd()`, package `userUnits.add` | Define `office.services.<id>.unit` as a string pointing to a complete store unit, e.g. `"${pkgs.writeText "demo.service" text}"`. Include `[Install]` with `WantedBy=default.target`, a long-running main PID and a store `ExecStart`. Reserve `job-*` for timers. |
 | `opencode.server.url`, `listen_host`, upgrade policy | `office.opencode.server.port`, `hostname` (default `127.0.0.1`), `afterUpgrade` (`hold` or `restart`). The probe always uses loopback. The server registers with the declared private password. Use `environment` for public settings only. |
 | `sync`, `opencode upgrade` | Select reviewed package/lock changes and switch. `office status` compares activated **desired**, **approved**, manager invocation (`units`) and OpenCode's response (`running`). Source edits are not visible until activation. There is no native self-updater. |
-| `up`, `up --upgrade` | `office up` approves the first definition and starts approved services; `office up --upgrade` also adopts changed definitions. `afterUpgrade = "restart"` does this for an already-running changed service during activation. |
+| `up`, `up --upgrade` | `office up` approves the first definition and starts approved services; `office up --upgrade` also adopts changed definitions. `afterUpgrade = "restart"` does this for an already-running changed service during activation. `office up --upgrade --detach` schedules that upgrade outside the calling service. |
 | `check` | `office check` compares recorded units with systemd, checks timers and probes desired OpenCode. `office check --wait [--timeout SECONDS]` checks only the authenticated server, including loaded skills, plugins and MCP. |
 | `down`, `sync --release-machine` | `office down` stops schedules and removes approved services and roots. `office release` does that and drops the matching machine claim. Neither evaluates the owner project. Switch to an empty profile to withdraw Home Manager files, including inactive timer definitions. |
 | `Cron()`, `cron list`, `applied cron run ID` | Define `office.jobs.<id>`, read `.jobs` in `~/.local/share/office/current.json`, inspect `systemctl --user list-timers`, or use `~/.nix-profile/libexec/office-run-job ID`. |
@@ -111,6 +111,17 @@ selected binary, its socket owner and authenticated API PID agree, and it is
 outside another service. Readiness also requires a local IPv4 socket
 owner matching the selected executable; use a directly executable OpenCode
 binary, not a wrapper, as `office.opencode.package`. Stop any other supervisor explicitly first.
+
+`office up --upgrade --detach` is for upgrading pending held services,
+including the calling service, from inside a managed service. It checks the
+machine claim and existing services synchronously, then starts a transient
+`systemd-run --user --collect` unit outside the caller's cgroup, passing the
+current Bun executable and helper entry point with the needed environment.
+The detached worker waits briefly so the caller can finish, then runs the
+upgrade. It refuses to detach again when `OFFICE_DETACHED_UPGRADE=1`. The
+command prints the scheduled unit name; follow progress with
+`journalctl --user -u UNIT` and finish with `office status`. `--detach` is
+only accepted with `--upgrade`; other combinations fail with the usage error.
 
 ## Contributing to the lifecycle
 

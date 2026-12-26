@@ -15,6 +15,7 @@ update-channels
 update-combined
 update-discovery
 update-modes
+up-detach
 workspace-diagnostics
 
 # Everything else under scenarios/*.sh is slow by default, except nightly.txt and

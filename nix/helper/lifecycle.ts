@@ -164,6 +164,41 @@ function releaseRoots(m: Manifest, approvals: Records, units: Array<string>) {
   }
 }
 
+export async function detachUpgrade(m: Manifest) {
+  if (process.env.OFFICE_DETACHED_UPGRADE === "1") {
+    throw new Error("refusing recursive detached upgrade")
+  }
+  if (!m.machine.managing) { return }
+  await claim(m)
+  const approvals = records(m)
+  for (const id of Object.keys(m.services)) { inspect(m, id, approvals[id]) }
+  const unit = `office-${m.name.replace(/[^a-zA-Z0-9-]/g, "-")}-upgrade-${Date.now()}`
+  const variables = [
+    "OFFICE_DETACHED_UPGRADE=1",
+    ...["PATH", "OFFICE_MANIFEST", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
+      .flatMap(key => process.env[key] === undefined ? [] : [`${key}=${process.env[key]}`]),
+  ]
+  const command = [
+    "systemd-run", "--user", "--collect", `--unit=${unit}`,
+    ...variables.map(value => `--setenv=${value}`),
+    "--",
+    process.execPath, "--no-install", "--no-env-file", "--config=/dev/null", Bun.main,
+    "up", "--upgrade",
+  ]
+  let result: ReturnType<typeof Bun.spawnSync>
+  try {
+    result = Bun.spawnSync(command, { stdout: "pipe", stderr: "pipe" })
+  } catch (error) {
+    throw new Error(`failed: systemd-run: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (!result.success) {
+    const detail = [result.exitCode === null ? "" : `exit ${result.exitCode}`, result.stderr.toString().trim()]
+      .filter(Boolean).join(": ")
+    throw new Error(`failed: systemd-run${detail ? `: ${detail}` : ""}`)
+  }
+  process.stdout.write(`scheduled ${unit}; check journalctl --user -u ${unit} and office status\n`)
+}
+
 export async function up(m: Manifest, mode?: string) {
   if (!m.machine.managing) { return }
   await claim(m)
