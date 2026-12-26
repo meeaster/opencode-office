@@ -26,7 +26,6 @@
   "scripts": {
     "typecheck": "effect-tsgo tsc -p tsconfig.evals.json --noEmit && effect-tsgo tsc -p tsconfig.plugins.json --noEmit",
     "lint:effect": "pnpm run typecheck",
-    "build:chatgpt-apps": "bun build packages/chatgpt-apps/bridge/main.ts --target bun --minify --outfile packages/chatgpt-apps/bridge/dist/main.js",
     "vendor-artifact-share": "bun bin/vendor-artifact-share.ts",
     "vendor-typescript-lint": "bun bin/vendor-typescript-lint.ts"
   },

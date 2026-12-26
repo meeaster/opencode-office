@@ -11,13 +11,23 @@ let
     show_unselected_connectors = cfg.showUnselectedConnectors;
   };
   helper = pkgs.callPackage ../../pkgs/office.nix {};
+  runtime = import ../desktop/runtime.nix { inherit pkgs; };
+  bridge = pkgs.runCommand "chatgpt-apps-bridge" { nativeBuildInputs = [ pkgs.bun ]; } ''
+    export HOME="$TMPDIR/home"
+    mkdir -p "$HOME"
+    cp ${../../../package.json} package.json
+    cp -r ${../../../sdk} sdk
+    cp -r ${../../../packages/chatgpt-apps} chatgpt-apps
+    ln -s ${runtime.deps}/node_modules node_modules
+    bun --no-install --no-env-file --config=/dev/null build chatgpt-apps/bridge/main.ts --target bun --minify --outfile "$out"
+  '';
   start = pkgs.writeShellScript "chatgpt-apps" ''
     set -eu
     export PATH=${lib.makeBinPath [ helper pkgs.coreutils pkgs.bash ]}:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}:$PATH
     export OFFICE_APPLIED_SETTINGS=${lib.escapeShellArg "${o.manifest.applied}/settings.json"}
     unset BUN_OPTIONS NODE_OPTIONS NODE_PATH
     cd ${lib.escapeShellArg o.manifest.applied}
-    exec ${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${../../../packages/chatgpt-apps/bridge/dist/main.js}
+    exec ${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${bridge}
   '';
   probe = pkgs.writeText "chatgpt-ready.js" ''
     const port = ${toString cfg.bridgePort}
@@ -52,6 +62,7 @@ in {
           "chatgpt-apps.CHATGPT_APPS_OPENCODE_KEY".generate = "hex";
         };
         office.opencode.serviceSettings.chatgpt-apps = settings;
+        office.manifest.acquisitions = runtime.acquisitions;
         office.services.chatgpt-apps.unit = "${pkgs.writeText "chatgpt-apps.service" ''
           [Unit]
           Description=ChatGPT connector MCP service

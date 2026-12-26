@@ -109,11 +109,7 @@ in {
     home.packages = [ command ];
     office.manifest.acquisitions = lib.mkIf
       (lib.any (name: cfg.apis ? ${name}) [ "github" "atlassian" "knowledge" "workflows" "opencode" ])
-      (lib.mapAttrs' (_: pin: lib.nameValuePair ("desktop-" + pin.name) {
-        inherit (pin) source version url releaseDate;
-        hash = pin.integrity;
-      }) (lib.mapAttrs (_: p: (lib.importJSON ../../policy/ledger.json).${p.resolved})
-        (removeAttrs (lib.importJSON ./runtime/package-lock.json).packages [ "" ])));
+      (import ./runtime.nix { inherit pkgs; }).acquisitions;
     office.manifest.desktop = {
       inherit connection;
       inherit (cfg) port;
