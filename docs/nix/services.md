@@ -21,8 +21,6 @@ read -rp 'Owner email: ' EXECUTOR_OWNER_EMAIL
 export EXECUTOR_OWNER_EMAIL
 office apps setup
 unset EXECUTOR_OWNER_EMAIL
-office apps plan
-office apps link  # only after independent installation and source verification
 office compose status
 office apps check
 ```
@@ -38,7 +36,7 @@ This initializes a **new** Executor on `http://localhost:41440` and checks for a
 | Shared server environment, `service: true`, generated secrets | Explicit `file = true` and `office secrets apply` for private runtime paths (`office.secrets."owner.NAME".path`); `office secrets clear` removes that delivery. Select just the needed secret in `office.agent.mcp.<id>.secretEnv`. No implicit server-wide export. For Compose use `secretFiles` or `generated` below. |
 | `up`, `up --upgrade`, `down` for Compose | `office compose up`, `office compose up --upgrade`, `office compose down`. Or use `office up [--upgrade]`, `office down`, `office release`, `office status`, `office check` for both Compose and host units. Set `office.compose.dockerDirectory` if Docker lives outside `/usr/bin` during withdrawal. `office compose status` reports desired groups, applied groups and running service names. `office compose check` fails on pending changes, missing processes or failed Executor health. |
 | `executor setup`, `executor credentials` | `office apps setup` creates or recovers the local key. `office apps credentials [--password-only]` reveals the stored login offline, only for the owner's terminal. `EXECUTOR_TOKEN` overrides the key for API operations; an invalid override fails. |
-| `apps deploy`, `apps adopt ID` | `office apps deploy` is blocked before API access. `office apps adopt ID` reads an installed app. `office apps check` compares desired uploads with active source using reads only. |
+| `apps deploy` | `office apps deploy` is blocked before API access. `office apps check` verifies selected catalog apps are installed from the matching catalog package using reads only. |
 | `sync`, rollback, release | Switch generations for desired state. Reconcile group removals with `office up`. Disabling the entire provider stops its recorded project during activation. Use `office release` to stop services and clear delivered plaintext in `secrets/files` before dropping the claim. Encrypted files and the identity stay. For a configuration withdrawal without release run `office secrets clear` first. Keep the same office name and state root. Rollback does not undo data migrations, accounts, remote deployments or generated credentials. |
 
 `office.secretStore.entries."worker.PASSWORD" = {};` declares a provided value. Optional `pattern` is a JavaScript regular expression. SOPS JSON lives at `secrets/provided/worker.enc.json` under `office.dir`. Set `office.secretStore.directory = "secrets";` to use `secrets/worker.enc.json` for both commands and plugin watches. Stage ciphertext at both paths before switching, and retain the old paths for rollback. Writes verify decryption before replacing it. Git can share ciphertext and public recipients. Set `office.secretStore.recipients` to a list including the current **and** new machines' public age keys, switch, then `office secrets rekey worker.PASSWORD` (once per owner file) and `office apps rekey` for the Executor owner file. Verify the new identity before removing the old recipient and rekeying again. With no list, writes target only this machine. Rotate provided values with `set`, reapply service changes with `compose up`; GitHub and Doop plugins watch encrypted files. A running process can retain its old value until reloaded.
@@ -79,23 +77,23 @@ Ordinary `up` adds new groups, holds existing changed definitions and removes dr
 
 `office.executor.port`, `ownerStore` (default `secrets/executor-owner.enc.json`) and `catalogApps` replace `port`, `owner_store` and `catalog_apps`. A 0600 key in `data/executor/office-executor.env` stays on this machine. The workspace pointer `.office/executor/connection.json` contains only a local URL and key path. The OpenCode plugin watches both files.
 
-Set `office.executor.catalogOnlyContext = true;` to list only catalog selections in session guidance when old app folders remain. This changes discovery in prompts only; it does not uninstall apps or change the app planner.
+Set `office.executor.catalogOnlyContext = true;` to list only catalog selections in session guidance when old app folders remain. This changes discovery in prompts only; it does not uninstall apps.
 
-Use editable `executor-apps/<slug>/{package.json,index.ts,...}` under the workspace or contribute public `office.executor.apps.<slug> = { source = ./app; settings = { ... }; };`. Every regular file except `.git`, `node_modules` and the adoption marker is upload material; keep credentials entirely outside. `package.ts` receives contributed public settings, `office.ts` receives the configured OpenCode host and workspace, and `dependencies.apps` is pinned in the upload to the served release. `opencodeApp = true` selects the starter app; do not also supply a local `opencode` app. `apps adopt ID` copies a selected installed catalog app into an absent directory and marks its origin. Adopted source bytes are preserved.
+`office apps check` reads installed apps and the catalog; every selected `catalogApps` entry must already be installed from the matching catalog package. Office does not upload, typecheck, deploy or link apps.
 
-`office apps plan` compares the server's installed source and typechecks changed apps locally. Supply **screened**, compatible dependencies under `office.executor.modules` (default `<workspace>/node_modules`), including the exact served `apps` version. No dependency installer runs. `office apps link` requires matching installed sources, reuses matching OpenCode accounts and requests other missing app-scoped connections. Open private links from `data/executor/connections/` only in the owner's browser; rerun `office apps link` to refresh expired links.
+When upgrading, remove `apps`, `modules` and `opencodeApp` from `office.executor`, `executorApp` from GitHub, Doop and ChatGPT Apps, and `office.design.oauth` (used only by the Doop Executor app). Set `opencodeMcp = false;` on any of those integrations where you want to keep the direct route off.
 
 | Enable under `office` | Settings and delivery |
 |---|---|
 | `evals.web.enable` | Held [evals-web service](#evals-viewer) on loopback port 8789. API only until a viewer is installed. |
-| `design.enable` | Doop + Postgres, generated keys, `port` 41441, `url`, `oauth`, `executorApp`, `opencodeMcp`. Direct route: `office secrets set design DOOP_AGENT_KEY`. |
-| `chatgpt-apps.enable` | Held loopback bridge (`bridgePort` 41442), `connectors`, `showUnselectedConnectors`, `executorApp`, `opencodeMcp`. Run `office up` for the unit; `office check` probes authenticated routes. Requires Codex on the service PATH for discovery. Direct defaults to the opposite of `executorApp`, as for Doop. |
-| `github.enable` | `actionlint`, `shellcheck`, `zizmor`, optional `act` (default on), `jira` mappings. Direct `opencodeMcp` defaults on: `office secrets set github GITHUB_TOKEN`. `readonly` requests read tools; choose token permissions independently. `executorApp` is separate. |
+| `design.enable` | Doop + Postgres, generated keys, `port` 41441, `url`, `opencodeMcp`. Direct route: `office secrets set design DOOP_AGENT_KEY`. |
+| `chatgpt-apps.enable` | Held loopback bridge (`bridgePort` 41442), `connectors`, `showUnselectedConnectors`, `opencodeMcp`. Run `office up` for the unit; `office check` probes authenticated routes. Requires Codex on the service PATH for discovery. Direct defaults on, as for Doop. |
+| `github.enable` | `actionlint`, `shellcheck`, `zizmor`, optional `act` (default on), `jira` mappings. Direct `opencodeMcp` defaults on: `office secrets set github GITHUB_TOKEN`. `readonly` requests read tools; choose token permissions independently. |
 | `atlassian.enable` | OAuth `opencodeMcp`, `twg` CLI and extracted `skills` (formerly `enable_skills`), optional `jira = { site = ...; boards = [ 1 ]; };`. TWG uses the screened `@atlassian/twg-cli-linux-x64` archive in `nix/policy/packages.json`. Before installation its binary must match the same version’s publisher SHA-256 in `packages/atlassian/releases.json`. Override `office.tools.twg.package` for another reviewed build. |
 | `datadog.enable` | Independent `pup` and OAuth `opencodeMcp`, `site` and optional `toolsets` list. |
 | `aws.enable` | `aws`, optional `sam`, `cdk`, `emulator`. Floci `port` 4566, `uiPort` 4500, `storage`, `sourceReference` with the workspace module. Use an explicit endpoint; AWS is not redirected. `dockerSocket` defaults **off**. Turning it on gives Floci control of Docker, including spawned services whose upstream port bindings are not all configurable. |
 
-`executorApp` requires `office.executor.enable`. Enable `office.opencode.enable` for OpenCode delivery. Native tool logins remain separate from OAuth MCP, Executor and Desktop. Plugins use the [shared applied generation](agents.md). The ChatGPT bridge starts inside its approved generation so a crash restart retains the approved port and settings.
+Enable `office.opencode.enable` for OpenCode delivery. Native tool logins remain separate from OAuth MCP, Executor and Desktop. Plugins use the [shared applied generation](agents.md). The ChatGPT bridge starts inside its approved generation so a crash restart retains the approved port and settings.
 
 ## Evals viewer
 
@@ -190,7 +188,7 @@ startup timeout suffices for a cold host.
 ### Not verified here
 
 - On an isolated configured host: `office compose up && office compose check`; verify Doop via `curl -fsS http://127.0.0.1:41441/ >/dev/null`, Floci via `AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws --region us-east-1 --endpoint-url http://127.0.0.1:4566 s3 ls`. Socket-dependent resource spawning and Doop/Floci backup restore need separate engine tests.
-- Real Executor onboarding, catalog, local and contributed apps: run the startup commands above with disposable accounts and screened dependencies. Verify account consent in the dashboard; run `office apps plan` again and expect no changes.
+- Real Executor onboarding and catalog: run the startup commands above with disposable accounts and an independently installed catalog app. Verify account consent in the dashboard; run `office apps check` again and expect success.
 - Real systemd bridge ownership and connector access: `codex login`, `office up --upgrade`, `office check`, then `tools["chatgpt-apps"].list_connectors({})` in OpenCode. Real OAuth, Desktop, `twg login`, `pup auth login`, `gh auth status` and remote API access need owner verification. In OpenCode use `/mcps` to connect the OAuth servers.
 
 A Compose group can set `hook = ./compose.ts;` to a trusted, self-contained Bun module. Its default export takes a phase (`before` prior to stopping or starting, `after` following up, `check` for running services, `removed` when the group leaves the selected project) and `HookContext` from `nix/helper/commands/compose.ts`. This exposes public group configuration, runtime directories and an atomic writer. Hook-managed services reject overrides. The receipt records the hook store path: retain the applied Home Manager generation through reconciliation. Shutdown does not load hooks. See `nix/modules/executor/compose.ts` for version, readiness and connection publication.

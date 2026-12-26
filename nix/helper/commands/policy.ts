@@ -48,7 +48,7 @@ type Admission = GitPolicy & Images & {
   acquisitions?: Record<string, Pin>
   workspace?: Record<"repos" | "references", Record<string, { usage: string; ref: string; url: string }>>
   compose?: Project
-  executor?: { catalogApps: Array<string>; apps: Record<string, { source: string }> }
+  executor?: { catalogApps: Array<string> }
   ownerInstalled?: Record<string, string>
   claude?: { provision: boolean }
   hex?: { executable: string; model?: string }
@@ -635,7 +635,6 @@ export default async function policy(m: Admission, args: Array<string>) {
     }
     if (m.executor) {
       for (const id of m.executor.catalogApps) { await check(`Executor catalog ${id}`, () => { throw new Error("blocked: server-side installation") }) }
-      for (const id of Object.keys(m.executor.apps)) { await check(`Executor app ${id}`, () => { throw new Error("blocked: dependency deployment") }) }
     }
     const installed = { ...m.ownerInstalled, Claude: m.claude && !m.claude.provision ? "claude" : "", Hex: m.hex?.executable }
     for (const [id, bin] of Object.entries(installed)) {

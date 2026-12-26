@@ -4,13 +4,13 @@ with_opencode
 sed -i '$d' office.nix
 cat >>office.nix <<'EOF'
   office.opencode.enable = true;
-  office.github = { enable = true; readonly = true; executorApp = true; };
+  office.github = { enable = true; readonly = true; };
   office.atlassian.enable = true;
   office.datadog = { enable = true; toolsets = [ "core" "apm" ]; };
   office.aws = { enable = true; emulator = true; storage = "persistent"; sam = true; cdk = true; };
   office.executor = { enable = true; catalogApps = [ "whoop" ]; };
-  office.design = { enable = true; executorApp = true; };
-  office.chatgpt-apps = { enable = true; executorApp = true; opencodeMcp = true; };
+  office.design = { enable = true; };
+  office.chatgpt-apps = { enable = true; opencodeMcp = true; };
 }
 EOF
 commit providers
@@ -20,11 +20,11 @@ pass "real provider tool versions"
 cfg=$(jq -r .opencodeConfig "$MANIFEST")
 jq -e '.mcp.servers.atlassian.type=="remote" and .mcp.servers.datadog.url=="https://mcp.datadoghq.com/v1/mcp?toolsets=core,apm" and (.plugins|length)==4' "$cfg/opencode.json"
 for s in floci twg twg-jira twg-confluence; do test -s "$cfg/skills/$s/SKILL.md"; done
-jq -e '.executor.apps|keys == ["chatgpt-apps","doop","github"]' "$MANIFEST"
+jq -e '.executor.catalogApps == ["whoop"] and (.executor|has("apps")|not) and (.executor|has("tsc")|not)' "$MANIFEST"
 floci=$(jq -r .compose.services.floci.source "$MANIFEST")
 grep -F '127.0.0.1:' "$floci"
 if grep -F 'docker.sock' "$floci"; then fail socket; fi
-pass "OAuth settings, four plugin bundles, TWG and Floci skills, contributed apps, socket-free emulator"
+pass "OAuth settings, four plugin bundles, TWG and Floci skills, catalog apps, socket-free emulator"
 unit=$(jq -r '.services."chatgpt-apps".unit' "$MANIFEST")
 start=$(sed -n 's/^ExecStart=//p' "$unit")
 probe=$(jq -r '.checks."chatgpt-apps"' "$MANIFEST")

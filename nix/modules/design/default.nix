@@ -3,7 +3,7 @@ let
   o = config.office;
   inherit (lib) mkOption types;
   cfg = config.office.design;
-  settings = { inherit (cfg) port url oauth; executor_app = cfg.executorApp; opencode_mcp = cfg.opencodeMcp; };
+  settings = { inherit (cfg) port url; oauth = true; executor_app = false; opencode_mcp = cfg.opencodeMcp; };
   keys = {
     DOOP_DB_PASSWORD.generate = "hex";
     DOOP_SECRETS_ENCRYPTION_KEYS = { generate = "base64"; prefix = "k1:"; };
@@ -14,9 +14,7 @@ in {
     enable = lib.mkEnableOption "Doop";
     port = mkOption { type = types.port; default = 41441; };
     url = mkOption { type = types.str; default = ""; };
-    executorApp = lib.mkEnableOption "Doop Executor app";
-    oauth = mkOption { type = types.bool; default = true; };
-    opencodeMcp = mkOption { type = types.bool; default = !cfg.executorApp; };
+    opencodeMcp = mkOption { type = types.bool; default = true; };
   };
   config = lib.mkMerge [
     { office.opencode.corePatches.design = lib.mkIf (o.opencode.bundles ? design) (import ../secrets/plugin.nix { inherit o pkgs lib; }); }
@@ -31,14 +29,13 @@ in {
           environment = {
             DOOP_PORT = toString cfg.port;
             DOOP_URL = cfg.url;
-            DOOP_EXECUTOR_APP = lib.boolToString cfg.executorApp;
-            DOOP_OAUTH = lib.boolToString cfg.oauth;
+            DOOP_EXECUTOR_APP = "false";
+            DOOP_OAUTH = lib.boolToString settings.oauth;
           };
         };
         office.secretStore.enable = lib.mkDefault true;
         office.secretStore.entries = lib.mapAttrs' (name: v: lib.nameValuePair "design.${name}" v) keys //
           lib.optionalAttrs cfg.opencodeMcp { "design.DOOP_AGENT_KEY".pattern = "^dpk_"; };
-        office.executor.apps.doop = lib.mkIf cfg.executorApp { owner = "design"; source = ../../../packages/design/executor-app; inherit settings; };
       }
     ]))
   ];

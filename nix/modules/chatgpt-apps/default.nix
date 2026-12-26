@@ -6,7 +6,7 @@ let
   settings = {
     inherit (cfg) connectors;
     bridge_port = cfg.bridgePort;
-    executor_app = cfg.executorApp;
+    executor_app = false;
     opencode_mcp = cfg.opencodeMcp;
     show_unselected_connectors = cfg.showUnselectedConnectors;
   };
@@ -29,15 +29,13 @@ let
       if (method === "GET" ? response.status !== 204 : (await response.json()).result?.serverInfo?.name !== "chatgpt-apps") process.exit(1)
     }
     await probe("/ready", "CHATGPT_APPS_OPENCODE_KEY", "GET")
-    ${lib.optionalString cfg.executorApp ''await probe("/mcp", "CHATGPT_APPS_BRIDGE_KEY")''}
     ${lib.optionalString cfg.opencodeMcp ''await probe("/mcp/office-readiness", "CHATGPT_APPS_OPENCODE_KEY")''}
   '';
 in {
   options.office.chatgpt-apps = {
     enable = lib.mkEnableOption "ChatGPT connector bridge";
     bridgePort = mkOption { type = types.ints.between 1024 65535; default = 41442; };
-    executorApp = lib.mkEnableOption "ChatGPT Executor app";
-    opencodeMcp = mkOption { type = types.bool; default = !cfg.executorApp; };
+    opencodeMcp = mkOption { type = types.bool; default = true; };
     connectors = mkOption { type = types.listOf types.nonEmptyStr; default = []; };
     showUnselectedConnectors = lib.mkEnableOption "other linked connectors in the MCP picker";
   };
@@ -51,7 +49,6 @@ in {
       { office.opencode.bundles.chatgpt-apps = lib.mkIf o.opencode.enable { inherit settings; }; }
       {
         assertions = [{ assertion = lib.unique cfg.connectors == cfg.connectors; message = "office.chatgpt-apps.connectors must be unique"; }];
-        office.executor.apps.chatgpt-apps = lib.mkIf cfg.executorApp { source = ../../../packages/chatgpt-apps/executor-app; inherit settings; };
         office.secretStore.enable = lib.mkDefault true;
         office.secretStore.entries = {
           "chatgpt-apps.CHATGPT_APPS_BRIDGE_KEY".generate = "hex";
