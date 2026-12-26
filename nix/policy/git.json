@@ -25,5 +25,10 @@
     "kind": "forge-event",
     "time": "2026-12-13T23:32:18Z",
     "metadata": "https://api.github.com/repos/anomalyco/baku/actions/runs/49179316962"
+  },
+  "github:anomalyco/blood/f3fc22cb0beab5bef698feaf274a7d472deb61af": {
+    "kind": "forge-event",
+    "time": "2026-12-25T08:18:06Z",
+    "metadata": "https://api.github.com/repos/anomalyco/blood/actions/runs/51754000275"
   }
 }

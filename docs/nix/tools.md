@@ -17,6 +17,44 @@ Build and switch as in [Start with no agents](README.md). Run `office check`,
 Resolve acquisition failures before building. An eligible publication
 date alone does not establish Socket Firewall coverage.
 
+## Blood and Bloodshot
+
+Set `office.blood.enable = true;` for Blood 0.0.23 on Linux x86-64-v3.
+`blood` and `blood-0.0.23` select the same compiler and standard library.
+The matching source snapshot provides `pkg/` and the upstream `blood` skill.
+
+Set `office.bloodshot.enable = true;` for Bloodshot 0.1.1, including Blood,
+the viewer CLI and the [film skill](https://github.com/anomalyco/bloodshot/tree/v0.1.1/skills/bloodshot).
+Enabled agents receive both skills. Enable `office.skills.enable` for standalone links.
+
+```sh
+blood --version
+bloodshot --version
+bloodshot-new my-film
+cd my-film
+skills/bloodshot/scripts/shot cue f90 --fps 60 --deg 180 --taps 8 --step 18
+BLOODSHOT_GPU_INFO=1 bloodshot-run celadon --stills target/picks --at f56,f57,f58 --size 1920x1080
+```
+
+`bloodshot-new` creates a writable workspace with matching packages and refuses
+an existing path. From the project root, `bloodshot-run` builds changed film
+sources with Office's Clang, wgpu-native and media libraries. Batch frames
+in one process to reuse the GPU setup. Disabling leaves your projects intact.
+
+On WSL2 with Mesa Dozen, set `office.bloodshot.wslGpu = true;` before
+creating the workspace. This opts new film builds into experimental Vulkan
+adapters. Existing projects and the stock `bloodshot demo` binary keep their
+original renderer. The launcher selects the host's `dzn_icd.json` when
+`/dev/dxg` is available. Check for a hardware adapter and `trace: wgpu` in
+the log. For software rendering on Ubuntu, set `BLOODSHOT_TRACE=cpu` and
+`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` for that command.
+
+Upgrade the pins together through Office. Admission checks the GitHub
+release assets and source revision. Nix checks hashes and verifies the viewer's
+Ed25519 signature before extraction. `office.tools.blood.minAgeHours` and
+`office.tools.bloodshot.minAgeHours` apply to the primary releases. Source
+archives retain the [dependency wait](acquisition.md).
+
 ## Select and update tools
 
 `office.catalog` replaces machine-wide mise selections. The [catalog](../../nix/modules/tools/catalog.nix)

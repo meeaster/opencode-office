@@ -31,6 +31,7 @@ area() {
     artifact-share) add "$1" agent-assets agent-runtime ;;
     atlassian) add "$1" services-tools services-providers agent-skills windows-desktop-api admission-cli ;;
     aws) add "$1" services-tools services-providers 'admission-*' 'tools-catalog*' update-lock update-aws update-combined ;;
+    blood|bloodshot) add "$1" bloodshot ;;
     baku) add "$1" windows-baku windows-desktop admission-amd admission-selected admission-evaluation agent-skills update-migration ;;
     browser) add "$1" windows-browser admission-tool-age admission-selected admission-boundaries update-migration ;;
     chatgpt-apps) add "$1" services-tools ;;

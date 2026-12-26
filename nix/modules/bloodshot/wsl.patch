@@ -1,0 +1,26 @@
+--- a/src/linux/compute.c
++++ b/src/linux/compute.c
+@@ -52,6 +52,10 @@
+   if (g.device) { g.error[0]=0; return &g; }
+   if (g.error[0]) return &g;
+   WGPUInstanceDescriptor desc=WGPU_INSTANCE_DESCRIPTOR_INIT;
++  WGPUInstanceExtras extras = {
++      .chain = {.sType = (WGPUSType)WGPUSType_InstanceExtras},
++      .flags = WGPUInstanceFlag_AllowUnderlyingNoncompliantAdapter};
++  desc.nextInChain = &extras.chain;
+   g.instance=wgpuCreateInstance(&desc);
+   if (!g.instance) { strcpy(g.error,"cannot initialize wgpu"); return &g; }
+   WGPURequestAdapterOptions options=WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -720,6 +720,10 @@
+     pthread_mutex_lock(&g_instance_mu);
+     if (!g_instance) {
+         WGPUInstanceDescriptor idesc = WGPU_INSTANCE_DESCRIPTOR_INIT;
++        WGPUInstanceExtras extras = {
++            .chain = {.sType = (WGPUSType)WGPUSType_InstanceExtras},
++            .flags = WGPUInstanceFlag_AllowUnderlyingNoncompliantAdapter};
++        idesc.nextInChain = &extras.chain;
+         g_instance = wgpuCreateInstance(&idesc);
+     }
+     WGPUInstance instance = g_instance;

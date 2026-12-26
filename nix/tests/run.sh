@@ -232,7 +232,7 @@ run() {
     apply) set -- --network=none "$@" ;;
     # These build publisher tool recipes, so sandbox the builds as hosts do. Nix needs
     # user namespaces for that, which Docker's default seccomp profile blocks.
-    native-releases|tools-upstream) set -- --security-opt seccomp=unconfined -e NIX_OFFICE_SANDBOX=true "$@" ;;
+    bloodshot|native-releases|tools-upstream) set -- --security-opt seccomp=unconfined -e NIX_OFFICE_SANDBOX=true "$@" ;;
     prepare)
       if [[ $kind == warm ]] && docker run --rm --label office.run="$id" -v "$store:/nix:ro" "$image" test -f /nix/.office-dev-store; then
         set -- --user 1000:1000 -e HOME=/tmp -e USER=dev --tmpfs /src:uid=1000,gid=1000 "$@"

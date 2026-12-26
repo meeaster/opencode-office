@@ -23,6 +23,14 @@
     "url": "https://codeload.github.com/anomalyco/baku/tar.gz/6f66abc372071d192bc8875b97ec1c2caf73a1df",
     "metadata": "https://api.github.com/repos/anomalyco/baku/actions/runs/49179316962"
   },
+  "https://codeload.github.com/anomalyco/blood/tar.gz/f3fc22cb0beab5bef698feaf274a7d472deb61af": {
+    "source": "upstream-release",
+    "version": "0.0.23",
+    "releaseDate": "2026-12-25T08:18:06Z",
+    "hash": "c60354962c04f70e8a442c07977edf244d5383e2d626469df023f9e4fc55b4f9",
+    "url": "https://codeload.github.com/anomalyco/blood/tar.gz/f3fc22cb0beab5bef698feaf274a7d472deb61af",
+    "metadata": "https://api.github.com/repos/anomalyco/blood/actions/runs/51754000275"
+  },
   "https://codeload.github.com/anomalyco/rune/tar.gz/5f247285e0524a0dce00b1ab65682428e6e19eb3": {
     "source": "upstream-release",
     "version": "5f247285e0524a0dce00b1ab65682428e6e19eb3",
@@ -70,6 +78,30 @@
     "hash": "182d3aaf7a930e3e9af3e64d5513d037b9e275691b5fc99cd3aec47c413281c3",
     "url": "https://github.com/anomalyco/baku/releases/download/v0.6.1/baku-0.6.1-linux-x64.tar.zst",
     "metadata": "https://api.github.com/repos/anomalyco/baku/releases/tags/v0.6.1"
+  },
+  "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz": {
+    "source": "upstream-release",
+    "version": "0.0.23",
+    "releaseDate": "2026-12-25T08:48:55Z",
+    "hash": "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a",
+    "url": "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz",
+    "metadata": "https://api.github.com/repos/anomalyco/blood/releases/tags/v0.0.23"
+  },
+  "https://github.com/anomalyco/bloodshot/releases/download/v0.1.1/bloodshot-0.1.1-linux-x64.tar.gz": {
+    "source": "upstream-release",
+    "version": "0.1.1",
+    "releaseDate": "2026-12-25T23:58:42Z",
+    "hash": "81e318b5fcd81b150e132d4a982801979933cabb27cb2b17d537fe5045decb1f",
+    "url": "https://github.com/anomalyco/bloodshot/releases/download/v0.1.1/bloodshot-0.1.1-linux-x64.tar.gz",
+    "metadata": "https://api.github.com/repos/anomalyco/bloodshot/releases/tags/v0.1.1"
+  },
+  "https://github.com/anomalyco/bloodshot/releases/download/v0.1.1/bloodshot-source-0.1.1.tar.gz": {
+    "source": "upstream-release",
+    "version": "0.1.1",
+    "releaseDate": "2026-12-25T23:58:42Z",
+    "hash": "07a71dce12b05cf6eaecdfd7b53761c0291294b045ffbea80108f553305e95ff",
+    "url": "https://github.com/anomalyco/bloodshot/releases/download/v0.1.1/bloodshot-source-0.1.1.tar.gz",
+    "metadata": "https://api.github.com/repos/anomalyco/bloodshot/releases/tags/v0.1.1"
   },
   "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-x64.tar.gz": {
     "source": "upstream-release",
