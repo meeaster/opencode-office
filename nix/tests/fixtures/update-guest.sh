@@ -119,15 +119,19 @@ jq -e '.status == "notified"' "$state/last.json"
 pass "single catch-up after missed calendar events"
 # Keep the notification schedule out of the manual failure injections.
 "$quiet/activate"
-office update
+running=$(invocation)
+INVOCATION_ID=$running office update --check
+jq -e '.status == "available"' "$state/last.json"
+INVOCATION_ID=$running office update
 test "$(pid)" = "$old"
 office status | jq -e '.running.version == "2.5.0" and .desired.version == "2.5.1" and .updates.pending == ["opencode"]'
 touch "$HOME"/attempt
 kill -9 "$old"
 OFFICE_MANIFEST=$v1 office check --wait --timeout 150 | jq -e '.version == "2.5.0" and .problems == []'
-grep 'refusing to restart the calling service' "$HOME"/attempt-result
+grep -q '^0:' "$HOME"/attempt-result
+! grep -F 'refusing to restart the calling service' "$HOME"/attempt-result
 rm "$HOME"/attempt
-pass "2.5.0 held through crash with 2.5.1 desired and in-unit update refused"
+pass "in-unit check and held update keep 2.5.0 running; crash restart with 2.5.1 desired allowed"
 "$quiet/activate"
 git -C config revert --no-edit HEAD
 cp /tests/broken.nix config/flake.nix
@@ -138,6 +142,13 @@ office status | jq -e '.running.version == "2.5.0" and .running.problems == [] a
 pass "missing skill triggers verified automatic rollback from 2.5.1 to 2.5.0"
 cp /tests/restart.nix config/flake.nix
 before=$(invocation)
+before_pid=$(pid)
+before_profile=$(realpath "$manifest")
+refuse 'refusing to restart the calling service' env INVOCATION_ID="$before" office update
+test "$(pid)" = "$before_pid"
+test "$(realpath "$manifest")" = "$before_profile"
+jq -e '.status == "failed" and .phase == "activation"' "$state/last.json"
+git -C config diff --exit-code HEAD -- tools.lock.json
 office update
 test "$before" != "$(invocation)"
 office status | jq -e '.running.version == "2.5.1" and .running.problems == [] and

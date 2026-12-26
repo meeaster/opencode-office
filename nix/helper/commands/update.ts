@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import { cpSync, readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { guardProjectConfig, guardUpdate, reconcileServices, snapshotServices } from "../lifecycle.ts"
+import { guardProjectConfig, guardServiceChanges, reconcileServices, snapshotServices } from "../lifecycle.ts"
 import type { Lock, Office, Seen } from "../update-discovery.ts"
 import { discover, github } from "../update-discovery.ts"
 import { observationPath, observations } from "../admission-git.ts"
@@ -196,7 +196,6 @@ async function activateGeneration(next: Office, gen: string, snapshot: Snapshot,
 
 async function restoreGeneration(m: Office, next: Office, profile: string, gen: string, old: string,
   snapshot: Snapshot, options: Array<string>, restart: ReadonlyArray<string> = []) {
-  guardUpdate(next)
   activate(old, true)
   await reconcileServices(m, snapshot, true, options, restart)
   // A partial HM activation can advance the profile before updating its
@@ -221,6 +220,7 @@ export async function switchReviewed(m: Office, stage: string, dir: string, rest
   const pins = readPins(join(admitted.snapshot, "tools.lock.json"))
   const { gen, next } = await buildGeneration(m, admitted, dir, options, pins, () => {})
   const snapshot = await protectGeneration(m, dir, old, options)
+  guardServiceChanges(m, next, snapshot, restart)
   if (restart.some(id => !snapshot.active[id])) { throw new Error("requested service is inactive") }
   const receipt = { dir, old, gen, snapshot, phase: "reviewed switch" }
   write(join(dir, "receipt.json"), receipt)
@@ -505,6 +505,7 @@ export async function transaction(m: Office, state: string, action: string, get 
       }
     }
     const snapshot = await protectGeneration(m, dir, old, options)
+    guardServiceChanges(m, next, snapshot, [])
     const receipt = { dir, old, gen, snapshot, head: owner.head, baseline: owner.digest, changes: accepted }
     write(join(dir, "receipt.json"), receipt)
     const generations: Array<string> = existsSync(history) ? json(history, generationList) : []
@@ -604,7 +605,6 @@ export default async function update(m: Office, args: Array<string>, get = githu
 export async function withUpdateLock(m: Office, work: (state: string) => Promise<void>) {
   if (process.env.OFFICE_MANIFEST) { throw new Error("update requires the activated profile") }
   process.env.PATH = `${m.update.path}:${process.env.PATH}`
-  guardUpdate(m)
   const state = join(m.stateDir, "updates")
   mkdirSync(state, { recursive: true, mode: 0o700 })
   const lock = Bun.spawn([m.update.flock, "-n", "-E", "75", join(state, "lock"), "sh", "-c", "echo locked; cat >/dev/null"],

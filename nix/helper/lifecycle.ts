@@ -323,17 +323,20 @@ export async function down(m: Manifest, next?: Withdrawal) {
   providers(m, next ? "withdraw" : "down", undefined, same ? next.lifecycle : undefined)
 }
 
-export function guardUpdate(m: Manifest) {
-  for (const id of Object.keys(m.services)) { protectCaller(process.pid, name(m, id)) }
-  for (const [id, approval] of Object.entries(records(m))) {
-    const state = inspect(m, id, approval)
-    protectCaller(Number(state.MainPID), name(m, id), state.InvocationID)
+export function guardServiceChanges(m: Manifest, next: Manifest,
+  snapshot: Awaited<ReturnType<typeof snapshotServices>>, restart: ReadonlyArray<string>) {
+  for (const [id, old] of Object.entries(snapshot.approvals)) {
+    const desired = next.services[id]
+    if (!desired || (snapshot.active[id] &&
+      (restart.includes(id) || (desired.afterUpgrade === "restart" && old.unit !== desired.unit)))) {
+      const state = inspect(m, id, old)
+      protectCaller(Number(state.MainPID), name(m, id), state.InvocationID)
+    }
   }
 }
 
 export async function snapshotServices(m: Manifest, backup: string, options: Array<string>) {
   if (m.machine.managing) { await claim(m) }
-  guardUpdate(m)
   const approvals = records(m)
   const active: Record<string, string> = {}
   for (const [id, approval] of Object.entries(approvals)) {
