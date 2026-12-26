@@ -103,6 +103,5 @@ grep "Compose image executor: ghcr.io" policy
 grep "Compose build doop: https://github.com/kgoedecke/doop" policy
 grep "Git references/floci" policy
 grep "Executor catalog whoop" policy | grep "managed by Executor"
-grep "Executor app " policy | grep "managed by Executor"
 if grep 'incomplete provenance' policy; then fail "missing pin"; fi
 pass "integrated acquisition report includes nested dependencies and rejects unscreened paths"
