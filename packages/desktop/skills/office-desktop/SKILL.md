@@ -14,6 +14,6 @@ Start in the contributing package. Follow its existing model and access rules. R
 - [Design system](references/design-system.md) — choose Rune Kit components, theme colors and layout.
 - [Windows testing from WSL](references/testing.md) — use Rune's headless runner for screenshots, keyboard and click journeys against the installed backend. No Agent Desktop required. Also covers scratch installs, API checks and live windows.
 
-Use the Workflows package as a complete example: `desktop.ts` and `desktop/` in its source. Inspect installed copies under `.office/packages/` for reference only. A second package must be able to use the same host without teaching the host about its domain.
+For a complete example in the Office collection, see `nix/modules/workflows/default.nix` for registration, `nix/modules/workflows/desktop.mjs` for the adapter and `packages/workflows/desktop/` for the handlers and page. Keep the host independent of the contributor's domain.
 
 Verify a feature both with Desktop selected and with it absent. Report what ran against real data, which interactions you saw and any untested platform.

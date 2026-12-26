@@ -105,7 +105,7 @@ in {
     office.desktop.apis.office = ./packages.mjs;
     office.tools.cargo-xwin = { stock = fixedXwin; companions = workspace.provenance; bins = [ "cargo-xwin" ]; floors.desktop = "0.24.2"; };
     office.agent.skills.office-desktop.source = ../../../packages/desktop/skills/office-desktop;
-    office.agent.instructions.desktop = "Use office-desktop and docs/nix/windows.md for Nix builds, API contributions and paths instead of the legacy package registration instructions.";
+    office.agent.instructions.desktop = "Use office-desktop and docs/nix/windows.md for Nix builds, API contributions and paths.";
     home.packages = [ command ];
     office.manifest.acquisitions = lib.mkIf
       (lib.any (name: cfg.apis ? ${name}) [ "github" "atlassian" "knowledge" "workflows" "opencode" ])
