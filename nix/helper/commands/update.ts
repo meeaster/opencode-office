@@ -194,7 +194,7 @@ async function activateGeneration(next: Office, gen: string, snapshot: Snapshot,
   return pending
 }
 
-async function restoreGeneration(m: Office, next: Office, profile: string, gen: string, old: string,
+async function restoreGeneration(m: Office, profile: string, gen: string, old: string,
   snapshot: Snapshot, options: Array<string>, restart: ReadonlyArray<string> = []) {
   activate(old, true)
   await reconcileServices(m, snapshot, true, options, restart)
@@ -230,7 +230,7 @@ export async function switchReviewed(m: Office, stage: string, dir: string, rest
     if (pending.length) { throw new Error("unapproved service changes: " + pending.join(", ")) }
     await verify(gen, snapshot)
   } catch (error) {
-    await restoreGeneration(m, next, profile, gen, old, snapshot, options, restart)
+    await restoreGeneration(m, profile, gen, old, snapshot, options, restart)
     rmSync(journal)
     throw error
   }
@@ -514,7 +514,7 @@ export async function transaction(m: Office, state: string, action: string, get 
     mark()
     restore = async () => {
       const failed = readlinkSync(profile)
-      await restoreGeneration(m, next, profile, gen, old, snapshot, options)
+      await restoreGeneration(m, profile, gen, old, snapshot, options)
       if (gen !== old) { await expire({ profileLink: failed, gen }) }
     }
     result.pending = await activateGeneration(next, gen, snapshot, options, [], () => {

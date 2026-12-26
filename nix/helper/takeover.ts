@@ -11,10 +11,10 @@ function groups(pid: number) {
 }
 
 export function protectCaller(pid: number, unit?: string, invocation?: string) {
-  if (pid <= 1) { return }
   if ((invocation && process.env.INVOCATION_ID === invocation) || (unit && groups(process.pid).includes(unit))) {
     throw new Error("refusing to restart the calling service")
   }
+  if (!(pid > 1)) { return }
   for (let parent = process.ppid; parent > 1;) {
     if (pid === parent) { throw new Error("refusing to stop the calling server") }
     const stat = readFileSync(`/proc/${parent}/stat`, "utf8")

@@ -74,6 +74,27 @@ bun metadata.js &
 "$gen/activate"
 office update --check
 jq -e '.status == "available"' "$state/last.json"
+# The OpenCode fixture plugin starts this child in the actual service.
+cat >attempt-update <<'SH'
+set -eu
+exec >attempt-log 2>&1
+trap 'echo "$?" >attempt-result' EXIT
+while test ! -f run-update; do sleep 1; done
+state=$HOME/.local/state/office/personal/updates
+manifest=$HOME/.local/share/office/current.json
+office update --check
+jq -e '.status == "available"' "$state/last.json"
+before=$(realpath "$manifest")
+cp /tests/restart.nix config/flake.nix
+if office update >refusal 2>&1; then exit 1; fi
+grep -F 'refusing to restart the calling service' refusal
+jq -e '.status == "failed" and .phase == "preflight"' "$state/last.json"
+test "$(realpath "$manifest")" = "$before"
+test ! -e "$state/transaction.json"
+git -C config diff --exit-code HEAD -- tools.lock.json
+cp /tests/hold.nix config/flake.nix
+office update
+SH
 touch pause
 office up
 old=$(pid)
@@ -119,19 +140,15 @@ jq -e '.status == "notified"' "$state/last.json"
 pass "single catch-up after missed calendar events"
 # Keep the notification schedule out of the manual failure injections.
 "$quiet/activate"
-running=$(invocation)
-INVOCATION_ID=$running office update --check
-jq -e '.status == "available"' "$state/last.json"
-INVOCATION_ID=$running office update
+touch run-update
+for _ in {1..240}; do [[ -s attempt-result ]] && break; sleep 1; done
+grep -qx 0 attempt-result || { cat attempt-log refusal; fail "in-service update"; }
+rm attempt-update run-update
 test "$(pid)" = "$old"
 office status | jq -e '.running.version == "2.5.0" and .desired.version == "2.5.1" and .updates.pending == ["opencode"]'
-touch "$HOME"/attempt
 kill -9 "$old"
 OFFICE_MANIFEST=$v1 office check --wait --timeout 150 | jq -e '.version == "2.5.0" and .problems == []'
-grep -q '^0:' "$HOME"/attempt-result
-! grep -F 'refusing to restart the calling service' "$HOME"/attempt-result
-rm "$HOME"/attempt
-pass "in-unit check and held update keep 2.5.0 running; crash restart with 2.5.1 desired allowed"
+pass "in-service check and held update succeed, self-restart refused before activation, hold survives crash"
 "$quiet/activate"
 git -C config revert --no-edit HEAD
 cp /tests/broken.nix config/flake.nix
@@ -142,13 +159,6 @@ office status | jq -e '.running.version == "2.5.0" and .running.problems == [] a
 pass "missing skill triggers verified automatic rollback from 2.5.1 to 2.5.0"
 cp /tests/restart.nix config/flake.nix
 before=$(invocation)
-before_pid=$(pid)
-before_profile=$(realpath "$manifest")
-refuse 'refusing to restart the calling service' env INVOCATION_ID="$before" office update
-test "$(pid)" = "$before_pid"
-test "$(realpath "$manifest")" = "$before_profile"
-jq -e '.status == "failed" and .phase == "activation"' "$state/last.json"
-git -C config diff --exit-code HEAD -- tools.lock.json
 office update
 test "$before" != "$(invocation)"
 office status | jq -e '.running.version == "2.5.1" and .running.problems == [] and

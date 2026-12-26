@@ -138,10 +138,14 @@ GitHub API metadata requests use `gh auth token --hostname github.com`
 once per helper process when available, otherwise anonymous limits apply.
 
 With no configured directory, run manual commands from the configuration
-root. Applying updates requires the actual active Home Manager profile, not
-an `OFFICE_MANIFEST` override. It refuses calls from a managed service and locks
-per office without waiting. Owner-installed Claude is outside this updater;
-no native agent updater is called.
+root. Use the active Home Manager profile without an `OFFICE_MANIFEST`
+override. The updater locks per office without waiting. You can run
+`office update --check` and `office apply --check` inside OpenCode.
+`office update` and `office apply` can switch generations from a managed
+service when it stays running, including on a hold. A switch that would
+restart the calling service fails before activation. Service removals and
+renames require a manual switch. Owner-installed Claude is outside this
+updater; no native agent updater is called.
 
 ## What can advance
 

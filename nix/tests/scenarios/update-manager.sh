@@ -5,7 +5,6 @@ cp "$TESTS"/fixtures/lifecycle-{vm.nix,init.sh} .
 cp "$TESTS/fixtures/lifecycle-office.nix" office.nix
 cp -r "$TESTS/fixtures/third-party/skill" .
 cp -r "$TESTS/fixtures/lifecycle-caller" .
-sed -i 's/"up", "--upgrade"/"update"/' lifecycle-caller/server.ts
 sed -i '/agent.skills/i\    agent.plugins."example.caller".opencode.source = ./lifecycle-caller;' office.nix
 sed -i '/jobs.sample = {/,$d' office.nix
 notify_interval=15
