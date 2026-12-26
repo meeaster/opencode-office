@@ -27,4 +27,4 @@ It finds `oxlint` and `tsrs-lint` on `PATH`, where an office puts its pinned cop
 - `skills/typescript-lint/vendor/packages/`: `@cloudflare/oxlint-config` (Apache-2.0), `@nkzw/oxlint-config` (MIT; its `quality/` rules, ported from anti-slop, carry their own MIT licence), `@nkzw/eslint-plugin` (MIT) and `eslint-plugin-no-only-tests` (MIT), copied as published with their licences.
 - `skills/typescript-lint/vendor/effect/`: four Effect rules from [dmmulroy/anti-slop](https://github.com/dmmulroy/anti-slop) (MIT) as plain JavaScript.
 
-[`vendor/README.md`](skills/typescript-lint/vendor/README.md) lists their versions and npm integrities. To move the preset, change its pins in the repository's root `package.json`, run `pnpm install` and `pnpm run vendor-typescript-lint`, then the package's tests (`./bin/test ./packages/typescript-lint/test`), which run the repository's pinned `oxlint` and `tsrs`.
+[`vendor/README.md`](skills/typescript-lint/vendor/README.md) lists their versions and npm integrities. To move the preset, change its pins in the repository's root `package.json`, run `pnpm install` and `pnpm run vendor-typescript-lint`, then run the `tools-lint` scenario.

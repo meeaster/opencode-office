@@ -53,4 +53,4 @@ The systemd user service `office-<office>-pkg-chatgpt-apps.bridge.service` liste
 
 ## Development
 
-From the repository root, run `pnpm run build:chatgpt-apps` after changing the bridge or its imports. Commit `bridge/dist/main.js` with the source. The delivered service needs no dependency install. Run `./bin/test ./packages/chatgpt-apps/test` and `pnpm run typecheck`. Executor checks the app against its running version at deploy time.
+From the repository root, run `pnpm run build:chatgpt-apps` after changing the bridge or its imports. Commit `bridge/dist/main.js` with the source. The delivered service needs no dependency install. Run `bun test ./packages/chatgpt-apps/test` and `pnpm run typecheck`. Executor checks the app against its running version at deploy time.
