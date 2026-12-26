@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Clock, Effect, Redacted, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import type { AppliedSettings } from "@office/core/sdk/applied-settings";
-import { appliedSettingsPath } from "@office/core/sdk/applied-settings";
 import { makeApps } from "../bridge/apps.ts";
 import { serveBridge } from "../bridge/main.ts";
 
@@ -14,8 +13,7 @@ const decode = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.Number, metho
 
 test("the Executor endpoint authorizes before discovery and enforces the synced selection on calls", async () => {
   const dir = mkdtempSync(join(tmpdir(), "chatgpt-bridge-"));
-
-  mkdirSync(join(dir, ".office/runtime"), { recursive: true });
+  const snapshot = join(dir, "settings.json");
 
   type Applied = { connectors: Array<string>; bridge_port: number; executor_app?: boolean; opencode_mcp?: boolean; show_unselected_connectors?: boolean };
 
@@ -23,7 +21,7 @@ test("the Executor endpoint authorizes before discovery and enforces the synced 
   const apply = (settings: Applied, executor = true) => {
     const own = { "chatgpt-apps": settings } satisfies Record<string, AppliedSettings>;
     const packages = executor ? { ...own, executor: {} } : own;
-    writeFileSync(join(dir, appliedSettingsPath), JSON.stringify({ packages }));
+    writeFileSync(snapshot, JSON.stringify({ packages }));
   };
 
   const configure = (executor: boolean, connectors: Array<string>) => apply({
@@ -46,7 +44,7 @@ test("the Executor endpoint authorizes before discovery and enforces the synced 
 
   const program = Effect.gen(function* () {
     const apps = yield* makeApps(upstream.url.href, login);
-    const server = yield* serveBridge(apps, join(dir, appliedSettingsPath), Redacted.make("fixture"), Redacted.make("plugin"), 0);
+    const server = yield* serveBridge(apps, snapshot, Redacted.make("fixture"), Redacted.make("plugin"), 0);
 
     const rpc = (method: string, params = {}, key = "fixture") => fetch(new URL("/mcp", server.url), {
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
@@ -89,6 +87,9 @@ test("the Executor endpoint authorizes before discovery and enforces the synced 
       expect((await direct("plugin", "/mcp/office-readiness")).status).toBe(404);
       expect((await direct("fixture", "/ready", "GET")).status).toBe(401);
       expect((await direct("plugin", "/ready", "GET")).status).toBe(204);
+      renameSync(snapshot, join(dir, "other.json"));
+      symlinkSync("other.json", snapshot);
+      expect((await direct("plugin", "/ready", "GET")).status).toBe(502);
       expect(calls).toEqual(["tools/list", "tools/call"]);
     });
   });

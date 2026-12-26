@@ -5,7 +5,7 @@ import { Mac } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChatGPT, layer, serveMcp, slug } from "./apps.ts";
 import type { Apps } from "./apps.ts";
-import { readSelectionAt } from "../plugin/settings.ts";
+import { readSelection } from "../plugin/settings.ts";
 import { credential } from "../plugin/credential.ts";
 
 const encoder = new TextEncoder();
@@ -41,7 +41,7 @@ export const serveBridge = Effect.fn("chatgptApps.serveBridge")(function* (apps:
     if (authorization.length !== expected.length || !Mac.timingSafeEqual(authorization, expected)) {
       return new Response(null, { status: 401 });
     }
-    const settings = yield* readSelectionAt(settingsPath);
+    const settings = yield* readSelection({ snapshot: settingsPath });
 
     if (settings.port !== port) {
       return new Response(null, { status: 404 });
@@ -88,7 +88,7 @@ const main = Effect.gen(function* () {
   if (settingsPath === undefined) {
     return yield* Effect.fail(new Error("OFFICE_APPLIED_SETTINGS is not set"));
   }
-  const settings = yield* readSelectionAt(settingsPath);
+  const settings = yield* readSelection({ snapshot: settingsPath });
   const apps = yield* ChatGPT;
 
   yield* serveBridge(apps, settingsPath, yield* credential(directory, "CHATGPT_APPS_BRIDGE_KEY"), yield* credential(directory, "CHATGPT_APPS_OPENCODE_KEY"), settings.port);

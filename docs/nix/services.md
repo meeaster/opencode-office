@@ -93,7 +93,7 @@ When upgrading, remove `apps`, `modules` and `opencodeApp` from `office.executor
 | `datadog.enable` | Independent `pup` and OAuth `opencodeMcp`, `site` and optional `toolsets` list. |
 | `aws.enable` | `aws`, optional `sam`, `cdk`, `emulator`. Floci `port` 4566, `uiPort` 4500, `storage`, `sourceReference` with the workspace module. Use an explicit endpoint; AWS is not redirected. `dockerSocket` defaults **off**. Turning it on gives Floci control of Docker, including spawned services whose upstream port bindings are not all configurable. |
 
-Enable `office.opencode.enable` for OpenCode delivery. Native tool logins remain separate from OAuth MCP, Executor and Desktop. Plugins use the [shared applied generation](agents.md). The ChatGPT bridge starts inside its approved generation so a crash restart retains the approved port and settings.
+Enable `office.opencode.enable` for OpenCode delivery. Native tool logins remain separate from OAuth MCP, Executor and Desktop. Plugins use the [shared applied generation](agents.md). The ChatGPT bridge launcher sets `OFFICE_APPLIED_SETTINGS` to its approved generation's `settings.json`. A held bridge keeps that port and connector selection across switches and crash restarts.
 
 ## Evals viewer
 

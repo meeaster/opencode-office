@@ -8,7 +8,7 @@
 // node_modules, so a plain Node reader bundles it or runs `office settings get`.
 import { lstatSync, readFileSync, realpathSync, watch } from "node:fs";
 import type { WatchEventType } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { Cause, Effect, Option, Queue, Result, Schema, Stream } from "effect";
 
 /**
@@ -81,19 +81,27 @@ const errorCode = (error: unknown) => error instanceof Error && "code" in error 
 
 const unreadable = (path: string, error: unknown) => new AppliedSettingsError({ problem: "unreadable-snapshot", path, message: `${path} can't be read: ${errorMessage(error)}` });
 
-/**
- * The snapshot of the office in `officeRoot`, absolute. In a delivered plugin the snapshot is the
- * one retained for that plugin under its binding; otherwise it is the office's own. Fails with
- * `redirected-snapshot` when `.office` or `.office/runtime` is there but isn't a real folder, or
- * the snapshot isn't a regular file: the snapshot is only ever read or written in the office's own
- * folders.
- */
-export const appliedSettingsFile = Effect.fn("AppliedSettings.appliedSettingsFile")(function* (officeRoot: string) {
-  const root = binding ? binding.state : resolve(officeRoot);
-  if (binding && !validAssets(binding.assets)) {
-    return yield* new AppliedSettingsError({ problem: "redirected-snapshot", path: root, message: "Bound assets must be a normalized relative path inside the office" });
+/** An office root, or the specific snapshot retained for a standalone service. */
+export type SettingsSource = string | { readonly snapshot: string };
+
+function snapshotLocation(source: SettingsSource) {
+  if (binding) {
+    return { root: binding.state, parts: [...binding.assets.split("/"), "settings.json"] };
   }
-  const parts = (binding ? `${binding.assets}/settings.json` : appliedSettingsPath).split("/");
+  if (typeof source === "string") {
+    return { root: resolve(source), parts: appliedSettingsPath.split("/") };
+  }
+  const file = resolve(source.snapshot);
+  const root = parse(file).root;
+  return { root, parts: file.slice(root.length).split(sep) };
+}
+
+/** Refuse redirected snapshots. Delivered plugins always use their own retained settings. */
+export const appliedSettingsFile = Effect.fn("AppliedSettings.appliedSettingsFile")(function* (source: SettingsSource) {
+  if (binding && !validAssets(binding.assets)) {
+    return yield* new AppliedSettingsError({ problem: "redirected-snapshot", path: binding.state, message: "Bound assets must be a normalized relative path inside the office" });
+  }
+  const { root, parts } = snapshotLocation(source);
   const file = join(root, ...parts);
   let path = root;
   for (const part of parts) {
@@ -165,7 +173,9 @@ export function parseAppliedSnapshot(text: string, path: string): Result.Result<
   return Result.succeed(packages);
 }
 
-const readSnapshotAt = Effect.fnUntraced(function* (path: string) {
+const readSnapshot = Effect.fnUntraced(function* (source: SettingsSource) {
+  const path = yield* appliedSettingsFile(source);
+
   const text = yield* Effect.try({
     try: () => readFileSync(path, "utf8"),
     catch: error => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR"
@@ -176,11 +186,14 @@ const readSnapshotAt = Effect.fnUntraced(function* (path: string) {
   return { path, packages: yield* Effect.fromResult(parseAppliedSnapshot(text, path)) };
 });
 
-const readSnapshot = Effect.fnUntraced(function* (officeRoot: string) {
-  return yield* readSnapshotAt(yield* appliedSettingsFile(officeRoot));
+/** Every package's applied settings. Fails with `missing-snapshot` before the office's first complete sync. */
+export const readAppliedSnapshot = Effect.fn("AppliedSettings.readAppliedSnapshot")(function* (source: SettingsSource) {
+  return (yield* readSnapshot(source)).packages;
 });
 
-const settingsOf = Effect.fnUntraced(function* (path: string, packages: Map<string, AppliedSettings>, packageName: string) {
+/** One package's applied settings. Fails with `missing-package` when the last complete sync didn't select it. */
+export const readAppliedSettings = Effect.fn("AppliedSettings.readAppliedSettings")(function* (source: SettingsSource, packageName: string) {
+  const { path, packages } = yield* readSnapshot(source);
   const settings = packages.get(packageName);
 
   if (settings === undefined) {
@@ -190,37 +203,16 @@ const settingsOf = Effect.fnUntraced(function* (path: string, packages: Map<stri
   return settings;
 });
 
-/** Every package's applied settings in the office in `officeRoot`. Fails with `missing-snapshot` before the office's first complete sync. */
-export const readAppliedSnapshot = Effect.fn("AppliedSettings.readAppliedSnapshot")(function* (officeRoot: string) {
-  return (yield* readSnapshot(officeRoot)).packages;
-});
-
-/** One package's applied settings in the office in `officeRoot`. Fails with `missing-package` when the last complete sync didn't select it. */
-export const readAppliedSettings = Effect.fn("AppliedSettings.readAppliedSettings")(function* (officeRoot: string, packageName: string) {
-  const { path, packages } = yield* readSnapshot(officeRoot);
-
-  return yield* settingsOf(path, packages, packageName);
-});
-
 /**
  * One package's applied settings decoded with `schema`, such as the plugin's own
  * `Schema.Struct` of the settings it uses: keys it doesn't name are ignored, and settings that
  * don't match it fail with the `Schema.SchemaError` naming every mismatch.
  */
-export const readAppliedSettingsAs = <A>(officeRoot: string, packageName: string, schema: Schema.Decoder<A>): Effect.Effect<A, AppliedSettingsError | Schema.SchemaError> =>
-  readAppliedSettings(officeRoot, packageName).pipe(
+export const readAppliedSettingsAs = <A>(source: SettingsSource, packageName: string, schema: Schema.Decoder<A>): Effect.Effect<A, AppliedSettingsError | Schema.SchemaError> =>
+  readAppliedSettings(source, packageName).pipe(
     Effect.flatMap(settings => Schema.decodeUnknownEffect(schema)(settings, { errors: "all" })),
     Effect.withSpan("AppliedSettings.readAppliedSettingsAs"),
   );
-
-/** One package's applied settings in the snapshot JSON file at `path`, decoded with `schema`. */
-export const readAppliedSettingsAtAs = <A>(path: string, packageName: string, schema: Schema.Decoder<A>): Effect.Effect<A, AppliedSettingsError | Schema.SchemaError> =>
-  Effect.gen(function* () {
-    const { packages } = yield* readSnapshotAt(path);
-    const settings = yield* settingsOf(path, packages, packageName);
-
-    return yield* Schema.decodeUnknownEffect(schema)(settings, { errors: "all" });
-  }).pipe(Effect.withSpan("AppliedSettings.readAppliedSettingsAtAs"));
 
 /**
  * The office a delivered plugin belongs to: the office folder in its binding. A source plugin has
