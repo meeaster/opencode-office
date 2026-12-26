@@ -20,7 +20,10 @@ jq -e '.tools.opencode.version=="2.5.2" and .tools.mock.version=="1.0.0"' "$stag
 cp "$stage/tools.lock.json" "$HOME/proposed"
 if test -e "$HOME/incomplete"; then echo '{"ok":true}'; exit 0; fi
 if test -e "$HOME/pending"; then
-  echo '{"ok":false,"reasons":["opencode: waiting for evidence"],"tools":{"opencode":{"status":"pending","reason":"opencode: waiting for evidence","eligibleAt":"2099-01-01T00:00:00Z"},"mock":{"status":"held","reason":"explicit hold"}}}'
+  jq -n --arg wait 'opencode: waiting; check later' --arg date '2099-01-01T00:00:00Z' '{
+    ok:false,reasons:[$wait],pending:[{reason:$wait,eligibleAt:$date}],
+    tools:{opencode:{status:"pending",reason:$wait,eligibleAt:$date},mock:{status:"held",reason:"explicit hold"}}
+  }'
   exit 1
 fi
 if test -e "$HOME/allow"; then
@@ -128,7 +131,7 @@ grep -Fx 'Office updates: opencode 2.5.1 -> 2.5.2' "$HOME/message"
 test ! -e "$HOME/proposed"
 echo changed >>flake.nix
 if run automatic --timer; then fail "unreviewed module accepted"; fi
-status | jq -e '.updates.last.reason|contains("needs review")'
+status | jq -e '.updates.last | .status=="blocked" and .phase=="stage" and (.reason|contains("needs review"))'
 test ! -e "$HOME/proposed"
 git restore flake.nix
 pass "manual, check and notify never apply; automatic rejects changed local source before admission"

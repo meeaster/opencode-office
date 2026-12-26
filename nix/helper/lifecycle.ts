@@ -324,11 +324,10 @@ export async function down(m: Manifest, next?: Withdrawal) {
 }
 
 export function guardServiceChanges(m: Manifest, next: Manifest,
-  snapshot: Awaited<ReturnType<typeof snapshotServices>>, restart: ReadonlyArray<string>) {
+  snapshot: Awaited<ReturnType<typeof snapshotServices>>) {
   for (const [id, old] of Object.entries(snapshot.approvals)) {
     const desired = next.services[id]
-    if (!desired || (snapshot.active[id] &&
-      (restart.includes(id) || (desired.afterUpgrade === "restart" && old.unit !== desired.unit)))) {
+    if (!desired || (snapshot.active[id] && desired.afterUpgrade === "restart" && old.unit !== desired.unit)) {
       const state = inspect(m, id, old)
       protectCaller(Number(state.MainPID), name(m, id), state.InvocationID)
     }
@@ -351,7 +350,7 @@ export async function snapshotServices(m: Manifest, backup: string, options: Arr
 }
 
 export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnType<typeof snapshotServices>>,
-  rollback: boolean, options: Array<string>, restart: ReadonlyArray<string> = []) {
+  rollback: boolean, options: Array<string>) {
   if (m.machine.managing) { await claim(m) }
   const approvals = records(m)
   const pending: Array<string> = []
@@ -363,12 +362,11 @@ export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnTyp
     const state = inspect(m, id, current)
     const active = state.ActiveState === "active"
     const expected = snapshot.active[id]
-    const renew = !!expected && restart.includes(id)
-    const replace = !rollback && expected && (renew || desired.afterUpgrade === "restart")
+    const replace = !rollback && expected && desired.afterUpgrade === "restart"
     const target: Approval = replace ? { unit: desired.unit, server: id === "opencode" ? m.opencode : undefined } : { ...old }
     const changed = current.unit !== target.unit
     if (!rollback && (current.unit !== old.unit || !!expected !== active)) { throw new Error(`${id}: service changed during update`) }
-    if (renew || changed || active !== !!expected) { protectCaller(Number(state.MainPID), unit, state.InvocationID) }
+    if (changed || active !== !!expected) { protectCaller(Number(state.MainPID), unit, state.InvocationID) }
     if (changed) {
       for (const path of [target.unit, ...(target.retained ?? [])]) {
         await retain(...options, "--realise", path, "--add-root", root(m, path))
@@ -381,8 +379,8 @@ export async function reconcileServices(m: Manifest, snapshot: Awaited<ReturnTyp
       inspect(m, id, target)
     }
     if (expected) {
-      if (renew || changed || !active) { ctl("restart", unit) }
-      target.verified = await verify(m, id, target, changed || renew ? state.InvocationID : undefined)
+      if (changed || !active) { ctl("restart", unit) }
+      target.verified = await verify(m, id, target, changed ? state.InvocationID : undefined)
     } else if (active) { ctl("stop", unit) }
     approvals[id] = target
     save(m, approvals)

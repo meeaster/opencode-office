@@ -1,18 +1,18 @@
 import { lastDiscovery, selections, toolReport } from "../update-report.ts"
 import { workspace } from "../update-workspace.ts"
 import { createHash } from "node:crypto"
-import { cpSync, readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { guardProjectConfig, guardServiceChanges, reconcileServices, snapshotServices } from "../lifecycle.ts"
-import type { Lock, Office, Seen } from "../update-discovery.ts"
-import { discover, github } from "../update-discovery.ts"
+import type { Lock, Office, Outcome, Seen } from "../update-discovery.ts"
+import { discover, github, outcomeStrings, outcomeText } from "../update-discovery.ts"
 import { observationPath, observations } from "../admission-git.ts"
 import { retryReason } from "../admission-packages.ts"
 import { runNix, step, summary } from "../ui.ts"
 import { nixOptions } from "../admission-nix.ts"
 import { automaticPackages } from "../admission-profile.ts"
-import { checkout, importGraph, json, run, write, candidateManifest, sourceLock, reviewed, generationList } from "../update-source.ts"
+import { Blocked, checkout, importGraph, json, run, write, candidateManifest, sourceLock, reviewed, generationList } from "../update-source.ts"
 import { list, object, parse, string } from "../admission-json.ts"
 import type { Metadata, Pins } from "../update-tools.ts"
 import { NewRelease, lockText, readPins, releaseLimit, select } from "../update-tools.ts"
@@ -34,13 +34,23 @@ function linkedGeneration(value: unknown): value is { gen: string; profileLink: 
     "profileLink" in value && typeof value.profileLink === "string"
 }
 
-class PendingTools extends Error {
+class Deferred extends Error {
+  static is(error: unknown): error is Deferred {
+    return PendingTools.is(error) || (error instanceof Error && error.constructor === Deferred)
+  }
+
+  constructor(readonly detail: string) {
+    super("deferred: " + detail)
+  }
+}
+
+class PendingTools extends Deferred {
   static is(error: unknown): error is PendingTools {
     return error instanceof Error && error.constructor === PendingTools
   }
 
   constructor(readonly waits: Map<string, string>) {
-    super("deferred: " + [...waits.values()].join("; "))
+    super([...waits.values()].join("; "))
   }
 }
 
@@ -54,42 +64,49 @@ function admit(m: Office, stage: string, beforePrefetch?: string, offline = fals
   const reasons = list(verdict.reasons ?? []).map(string)
   const tools = object(verdict.tools ?? {})
   const pending = new Map<string, string>()
-  const firstReason = reasons[0]
   if (!beforePrefetch) {
     for (const [id, tool] of Object.entries(m.tools)) {
       if (tool.source !== "upstream") { continue }
       if (!Object.hasOwn(tools, id) && reasons.length) { continue }
       const row = object(tools[id] ?? {})
       if (row.status === "admitted" || (row.status === "held" && tool.hold)) { continue }
-      // A pending age can stop the entire profile before other tools are staged.
-      // Such a verdict never authorizes a build. A smaller proposal needs full re-admission.
-      if (firstReason && row.status === "refused" && row.reason === `profile blocked before verification: ${firstReason}`) { continue }
-      const reason = `${id}: ${row.reason ?? "missing admission result"}`
       if (row.status === "pending") {
-        // Profile admission repeats the same pending failures in the global list.
-        const messages = string(row.reason).split("; ")
-        for (const message of messages) {
-          const index = reasons.indexOf(message)
+        const reason = string(row.reason)
+        // Custom admission commands can repeat a single wait without a pending array.
+        if (verdict.pending === undefined) {
+          const index = reasons.indexOf(reason)
           if (index >= 0) { reasons.splice(index, 1) }
         }
-        pending.set(id, reason + (row.eligibleAt ? `; eligible from ${row.eligibleAt}` : ""))
-      } else if (!reasons.includes(String(row.reason))) { reasons.push(reason) }
+        pending.set(id, `${id}: ${reason}` + (row.eligibleAt ? `; eligible from ${string(row.eligibleAt)}` : ""))
+      } else if (typeof row.reason !== "string" || !reasons.includes(row.reason)) {
+        reasons.push(`${id}: ${row.reason ?? "missing admission result"}`)
+      }
     }
     if (pending.size && !reasons.length) { throw new PendingTools(pending) }
-    reasons.push(...pending.values())
     if (child.success && verdict.ok === true && !reasons.length) {
       const matches = list(verdict.paths ?? []).map(object).filter(row => row.path === `profile ${m.update.profile}`)
       if (matches.length !== 1) { throw new Error("missing unique admitted profile") }
       return string(object(matches[0].evidence).outPath)
     }
   }
-  const dates = list(verdict.paths ?? []).map(object).flatMap(path => {
-    if (!path.evidence || typeof path.evidence !== "object") { return [] }
-    const evidence = object(path.evidence)
-    return evidence.kind === "first-seen-pending" ? [string(evidence.eligibleFrom)] : []
-  })
-  if (dates.length && dates.length === reasons.length) {
-    throw new Error(`deferred: eligible from ${dates.sort().at(-1)}; ${reasons.join("; ")}`)
+  // Policy emits one delay per waiting reason in order. A hard refusal must
+  // still block even when its text is identical to a wait.
+  const delays = list(verdict.pending ?? []).map(object)
+  if (delays.length && delays.length === reasons.length && delays.every((row, i) => row.reason === reasons[i])) {
+    if (pending.size) { throw new PendingTools(pending) }
+    const latest = delays.map(row => string(row.eligibleAt)).sort().at(-1)
+    throw new Deferred(`eligible from ${latest}; ${reasons.join("; ")}`)
+  }
+  if (verdict.pending === undefined) {
+    reasons.push(...pending.values())
+    const dates = list(verdict.paths ?? []).map(object).flatMap(path => {
+      if (!path.evidence || typeof path.evidence !== "object") { return [] }
+      const evidence = object(path.evidence)
+      return evidence.kind === "first-seen-pending" ? [string(evidence.eligibleFrom)] : []
+    })
+    if (!pending.size && dates.length && dates.length === reasons.length) {
+      throw new Deferred(`eligible from ${dates.sort().at(-1)}; ${reasons.join("; ")}`)
+    }
   }
   throw new Error("policy admission refused: " + (reasons.join("; ") || "no verdict"))
 }
@@ -111,7 +128,6 @@ function preflight(m: Office, next: Office, gen: string, pins: Pins) {
     if (tool.source === "upstream" && (!tool.recipe || pins[tool.recipe]?.version !== tool.version)) {
       throw new Error(`${id}: lock not selected by candidate`)
     }
-    for (const bin of Object.values(tool.bins)) { run(["test", "-x", bin]) }
     if (tool.recipe === "agent-desktop-windows") {
       const actual = windowsVersion(tool.bins["agent-desktop"])
       if (!actual.split(/\s+/).includes(tool.version)) { throw new Error("unexpected Windows Agent Desktop version") }
@@ -138,7 +154,6 @@ function activate(gen: string, rollback = false) {
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : "admission failed"
-const waiting = (error: unknown) => PendingTools.is(error) || message(error).startsWith("deferred:")
 
 // Substitute only, from the approved cache: a scheduled run never compiles these.
 async function fetchCached(tree: string, system: string, options: Array<string>) {
@@ -181,60 +196,28 @@ async function protectGeneration(m: Office, dir: string, old: string, options: A
   await runNix("Protect previous generation", ["nix-store", ...options, "--realise", old, "--add-root", root])
   const backup = join(dir, "approved")
   mkdirSync(backup)
-  const snapshot = await snapshotServices(m, backup, options)
-  return snapshot
+  return snapshotServices(m, backup, options)
 }
 
 async function activateGeneration(next: Office, gen: string, snapshot: Snapshot, options: Array<string>,
-  restart: ReadonlyArray<string>, afterActivation: () => void) {
+  afterActivation: () => void) {
   activate(gen)
   afterActivation()
-  const pending = await reconcileServices(next, snapshot, false, options, restart)
+  const pending = await reconcileServices(next, snapshot, false, options)
   if (realpathSync(profilePath(next)) !== gen) { throw new Error("candidate profile not active") }
   return pending
 }
 
 async function restoreGeneration(m: Office, profile: string, gen: string, old: string,
-  snapshot: Snapshot, options: Array<string>, restart: ReadonlyArray<string> = []) {
+  snapshot: Snapshot, options: Array<string>) {
   activate(old, true)
-  await reconcileServices(m, snapshot, true, options, restart)
+  await reconcileServices(m, snapshot, true, options)
   // A partial HM activation can advance the profile before updating its
   // current-home marker. Re-activating the old marker then skips the profile.
   if (realpathSync(profile) === gen && old !== gen) {
     await runNix("Restore generation", ["nix-env", ...options, "--profile", profile, "--set", old])
   }
   if (realpathSync(profilePath(m)) !== old) { throw new Error("previous profile not restored") }
-}
-
-// A reviewed migration supplies its own staging and final health gates under the updater lock.
-export async function switchReviewed(m: Office, stage: string, dir: string, restart: ReadonlyArray<string>,
-  verify: (gen: string, snapshot: Snapshot) => Promise<void>) {
-  const journal = join(m.stateDir, "updates/transaction.json")
-  if (existsSync(journal)) { throw new Error("interrupted update; inspect transaction") }
-  const profile = profilePath(m)
-  const old = realpathSync(profile)
-  const options = nixOptions()
-  const source = join(dir, "source")
-  cpSync(stage, source, { recursive: true, force: false, errorOnExist: true })
-  const admitted = await admitGeneration(m, source, options)
-  const pins = readPins(join(admitted.snapshot, "tools.lock.json"))
-  const { gen, next } = await buildGeneration(m, admitted, dir, options, pins, () => {})
-  const snapshot = await protectGeneration(m, dir, old, options)
-  guardServiceChanges(m, next, snapshot, restart)
-  if (restart.some(id => !snapshot.active[id])) { throw new Error("requested service is inactive") }
-  const receipt = { dir, old, gen, snapshot, phase: "reviewed switch" }
-  write(join(dir, "receipt.json"), receipt)
-  write(journal, receipt)
-  try {
-    const pending = await activateGeneration(next, gen, snapshot, options, restart, () => {})
-    if (pending.length) { throw new Error("unapproved service changes: " + pending.join(", ")) }
-    await verify(gen, snapshot)
-  } catch (error) {
-    await restoreGeneration(m, profile, gen, old, snapshot, options, restart)
-    rmSync(journal)
-    throw error
-  }
-  rmSync(journal)
 }
 
 export async function transaction(m: Office, state: string, action: string, get = github) {
@@ -247,16 +230,18 @@ export async function transaction(m: Office, state: string, action: string, get 
   const seen: Seen = observations(m.stateDir)
   const result = { reason: "", latestEligible: {} as Record<string, string>, outcomes: {} as Record<string, string>, phase: "baseline", changes: [] as Array<string>, deferred: [] as Array<string>, pending: [] as Array<string>,
     outside: m.claude && !m.claude.provision ? ["owner-installed Claude"] : [] }
+  let verdicts: Record<string, Outcome> = {}
   let current = m
   let discovered = false
   function report(status: string) {
     const at = new Date().toISOString()
+    result.outcomes = outcomeStrings(verdicts)
     const discovery = discovered ? { ...result, at, selections: selections(current) } : lastDiscovery(state)
     if (discovered) { write(join(state, "discovery.json"), discovery) }
     const record = { ...result, ...toolReport(current, discovery), status, at }
     write(join(state, "last.json"), record)
     const count = result.changes.length
-    const skipped = Object.entries(result.outcomes).filter(([, outcome]) => outcome.startsWith("skipped:"))
+    const skipped = Object.entries(result.outcomes).filter(([id]) => verdicts[id].kind === "skipped")
     summary(`${status} · ${count} change${count === 1 ? "" : "s"} · ${result.deferred.length} deferred · ${result.pending.length} pending` +
       (skipped.length ? ` · ${skipped.length} skipped` : ""), record)
     for (const [id, outcome] of skipped) { summary(`${id} ${outcome}`) }
@@ -295,7 +280,7 @@ export async function transaction(m: Office, state: string, action: string, get 
       return value
     }
     const plan: Awaited<ReturnType<typeof discover>> = local
-      ? { inputs: [], changes: [], deferred: [], candidates: {}, latestEligible: {}, outcomes: {} }
+      ? { inputs: [], changes: [], deferred: [], candidates: {}, latestEligible: {}, outcomes: {}, verdicts: {} }
       : await step("Check releases", () => discover(m, lock, pins, seen, Date.now, listing,
           action !== "--check" && !(action === "--timer" && u.mode === "notify")))
     if (!local && (plan.inputs.length || Object.keys(m.update.inputs).length)) {
@@ -306,12 +291,12 @@ export async function transaction(m: Office, state: string, action: string, get 
     }
     result.latestEligible = plan.latestEligible
     discovered = !local
-    result.outcomes = plan.outcomes
+    verdicts = plan.verdicts
     result.changes = plan.changes
     result.deferred = plan.deferred
-    if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: discovery refused") }
+    if (Object.values(verdicts).some(outcome => outcome.kind === "blocked")) { throw new Blocked("discovery refused") }
     if (!local && !plan.changes.length) {
-      const retry = Object.values(plan.outcomes).some(s => /^(retry|skipped):/.test(s))
+      const retry = Object.values(verdicts).some(outcome => outcome.kind === "retry" || outcome.kind === "skipped")
       return report(plan.deferred.length || retry ? "deferred" : "current")
     }
     if (action === "--check") { return report("available") }
@@ -351,7 +336,7 @@ export async function transaction(m: Office, state: string, action: string, get 
         writeFileSync(path, previous)
         admitted = before
         // Anything wrong without the change still stops the run.
-        if (!before && !waiting(error)) { await approve() }
+        if (!before && !Deferred.is(error)) { await approve() }
         throw error
       }
     }
@@ -360,10 +345,10 @@ export async function transaction(m: Office, state: string, action: string, get 
     result.changes = accepted
     if (local) { await approve() }
     const reject = (label: string, error: unknown) => {
-      if (waiting(error)) {
+      if (Deferred.is(error)) {
         plan.deferred.push(`${label}: ${message(error)}`)
-        plan.outcomes[label] = message(error)
-      } else { plan.outcomes[label] = "blocked: " + message(error) }
+        verdicts[label] = { kind: "deferred", detail: error.detail }
+      } else { verdicts[label] = { kind: "blocked", detail: message(error) } }
     }
     const attempts = new Map<string, number>()
     async function adopt(candidates: Pins, skippable: boolean) {
@@ -392,7 +377,7 @@ export async function transaction(m: Office, state: string, action: string, get 
           })) {
             for (const [id, tool] of Object.entries(m.tools)) {
               if (!tool.recipe || !candidates[tool.recipe]) { continue }
-              if (skippable && !waiting(error)) { plan.outcomes["pin " + id] = "skipped: " + message(error) }
+              if (skippable && !Deferred.is(error)) { verdicts["pin " + id] = { kind: "skipped", detail: message(error) } }
               else { reject("pin " + id, error) }
               delete plan.latestEligible[id]
             }
@@ -403,9 +388,9 @@ export async function transaction(m: Office, state: string, action: string, get 
             const key = string(tool.recipe)
             const below = candidates[key].version
             const label = "pin " + id
-            const reason = `deferred: ${wait}`
-            plan.outcomes[label] = reason
-            plan.deferred.push(`${key} ${below}: ${reason}`)
+            const outcome: Outcome = { kind: "deferred", detail: wait }
+            verdicts[label] = outcome
+            plan.deferred.push(`${key} ${below}: ${outcomeText(outcome)}`)
             delete candidates[key]
             delete plan.latestEligible[id]
             const count = (attempts.get(key) ?? 0) + 1
@@ -415,17 +400,17 @@ export async function transaction(m: Office, state: string, action: string, get 
               const next = await select(m, tool, pins[key], now, listing, plan.deferred, below)
               if (next !== pins[key]) {
                 candidates[key] = next
-                plan.outcomes[label] = "available"
+                verdicts[label] = { kind: "available" }
                 plan.latestEligible[id] = next.version
               }
             } catch (error_) {
               const retry = retryReason(NewRelease.is(error_) ? error_.cause : error_)
               if (retry) {
-                plan.outcomes[label] = "retry: " + retry
+                verdicts[label] = { kind: "retry", detail: retry }
                 continue
               }
               if (skippable) {
-                plan.outcomes[label] = "skipped: " + message(error_)
+                verdicts[label] = { kind: "skipped", detail: message(error_) }
                 continue
               }
               reject(label, error_)
@@ -478,11 +463,11 @@ export async function transaction(m: Office, state: string, action: string, get 
         accepted.push(`${name} -> ${input.rev}`)
       } catch (error) {
         writeFileSync(lockPath, previous)
-        if (!automatic || waiting(error)) { reject("input " + name, error) }
-        else { plan.outcomes["input " + name] = "skipped: " + message(error) }
+        if (!automatic || Deferred.is(error)) { reject("input " + name, error) }
+        else { verdicts["input " + name] = { kind: "skipped", detail: message(error) } }
       }
     }
-    if (Object.values(plan.outcomes).some(s => s.startsWith("blocked:"))) { throw new Error("blocked: policy admission refused") }
+    if (Object.values(verdicts).some(outcome => outcome.kind === "blocked")) { throw new Blocked("policy admission refused") }
     if (!local && !accepted.length) {
       return report("deferred")
     }
@@ -505,7 +490,7 @@ export async function transaction(m: Office, state: string, action: string, get 
       }
     }
     const snapshot = await protectGeneration(m, dir, old, options)
-    guardServiceChanges(m, next, snapshot, [])
+    guardServiceChanges(m, next, snapshot)
     const receipt = { dir, old, gen, snapshot, head: owner.head, baseline: owner.digest, changes: accepted }
     write(join(dir, "receipt.json"), receipt)
     const generations: Array<string> = existsSync(history) ? json(history, generationList) : []
@@ -517,7 +502,7 @@ export async function transaction(m: Office, state: string, action: string, get 
       await restoreGeneration(m, profile, gen, old, snapshot, options)
       if (gen !== old) { await expire({ profileLink: failed, gen }) }
     }
-    result.pending = await activateGeneration(next, gen, snapshot, options, [], () => {
+    result.pending = await activateGeneration(next, gen, snapshot, options, () => {
       result.phase = "readiness"
       mark()
     })
@@ -529,8 +514,8 @@ export async function transaction(m: Office, state: string, action: string, get 
     current = next
     restore = undefined
     retain = true
-    for (const [id, status] of Object.entries(result.outcomes)) {
-      if (status === "available") { result.outcomes[id] = "updated" }
+    for (const [id, outcome] of Object.entries(verdicts)) {
+      if (outcome.kind === "available") { verdicts[id] = { kind: "updated" } }
     }
     result.phase = "retention"
     write(join(dir, "receipt.json"), { ...receipt, profileLink, commit, pending: result.pending })
@@ -560,7 +545,7 @@ export async function transaction(m: Office, state: string, action: string, get 
   } catch (error) {
     const reason = error instanceof Error ? error.message : "unknown failure"
     result.reason = reason
-    let status = result.phase === "publish" ? "updated, refresh or push failed" : result.phase === "retention" ? "updated, retention failed" : reason.startsWith("conflict:") ? "conflict" : result.phase === "admission" || reason.startsWith("blocked:")
+    let status = result.phase === "publish" ? "updated, refresh or push failed" : result.phase === "retention" ? "updated, retention failed" : reason.startsWith("conflict:") ? "conflict" : result.phase === "admission" || Blocked.is(error)
       ? "blocked" : result.phase === "notification" ? "delivery failed" : "failed"
     if (restore) {
       try {

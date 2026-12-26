@@ -84,7 +84,8 @@ pass "warm fixed output cannot authorize a different publisher or digest"
 cp "$HOME/original" tools.lock.json
 jq '.policy.ages.test=100000' "$OFFICE_MANIFEST" >"$HOME/strict"
 if OFFICE_MANIFEST="$HOME/strict" admit >"$HOME/report"; then fail "unused age floor"; fi
-jq -e '.tools.xurl.status=="pending" and .tools.xurl.eligibleAt' "$HOME/report"
+jq -e '.tools.xurl.status=="pending" and .tools.xurl.eligibleAt and
+  .pending==[{reason:.tools.xurl.reason,eligibleAt:.tools.xurl.eligibleAt}]' "$HOME/report"
 pass "independent publisher evidence must clear the selected consumer age before reuse"
 
 # npm-kind fixture with the real public declaration but no staged receipt or
