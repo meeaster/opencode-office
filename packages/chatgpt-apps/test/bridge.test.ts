@@ -82,6 +82,13 @@ test("the Executor endpoint authorizes before discovery and enforces the synced 
       apply({ connectors: ["mail"], bridge_port: 0, executor_app: true, opencode_mcp: true });
       expect((await rpc("tools/list")).status).toBe(200);
       expect((await direct("plugin", "/mcp/id-mail")).status).toBe(200);
+
+      // The Nix service probes /ready even when both MCP routes are disabled.
+      apply({ connectors: [], bridge_port: 0, executor_app: false, opencode_mcp: false });
+      expect((await rpc("tools/list")).status).toBe(404);
+      expect((await direct("plugin", "/mcp/office-readiness")).status).toBe(404);
+      expect((await direct("fixture", "/ready", "GET")).status).toBe(401);
+      expect((await direct("plugin", "/ready", "GET")).status).toBe(204);
       expect(calls).toEqual(["tools/list", "tools/call"]);
     });
   });
