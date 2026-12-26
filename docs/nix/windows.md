@@ -97,7 +97,7 @@ For a missing or mismatched version the explicit upgrade selects the x64 or
 ARM64 Windows asset from the allowlisted
 [official release](https://github.com/anomalyco/opencode/releases).
 Both release and asset must meet the policy age
-(at least 72 hours). Windows verifies the GitHub SHA-256 and Anomaly Innovations
+(72 hours by default). Windows verifies the GitHub SHA-256 and Anomaly Innovations
 Authenticode signature before running `/S /currentuser`. The helper removes
 the temporary download and checks the registered version. Manage removal in
 Windows; a generation rollback does not uninstall the app. This is separate
@@ -174,7 +174,7 @@ generation for rollback; Windows app state lives outside the generation.
 [publisher channels](tools.md#opt-in-to-scheduled-tool-updates). Their
 packaged versions below remain the defaults.
 
-Nix substitutes and `fetchurl` downloads are **not Socket Firewall screened**. See the source, date and SHA-256 in each module and the tool provenance (including `dependencies` for companion assets). See [acquisition controls](acquisition.md) for their required evidence. The pins are agent-browser 0.43.0, Browse 0.4.0, [Agent Desktop releases](../../packages/agent-desktop/releases.json), cargo-xwin 0.24.2, Rune `5f247285`, Baku 0.6.1 binary and `style-pack` from the corresponding [revision with forge-event evidence](../../nix/policy/git.json) `6f66abc372071d192bc8875b97ec1c2caf73a1df` and optional [ROCm 7.2.4 and librocdxg 1.2.2](../../packages/baku/scripts/hip.sha256). The six [ROCm pins](amd.md) require signed repository verification and individual 72-hour observations. Review age for **each** dependency, not just the parent tool. External Windows apps, model downloads, Deadbolt/Chrome extensions, system Chrome, GPU drivers, Cargo cache and Microsoft SDK/sysroot are outside Nix acquisition and screening. They need separate owner review. No compatibility or release-age guarantee for these external supplies.
+Nix substitutes and `fetchurl` downloads are **not Socket Firewall screened**. See the source, date and SHA-256 in each module and the tool provenance (including `dependencies` for companion assets). See [acquisition controls](acquisition.md) for their required evidence. The pins are agent-browser 0.43.0, Browse 0.4.0, [Agent Desktop releases](../../packages/agent-desktop/releases.json), cargo-xwin 0.24.2, Rune `5f247285`, Baku 0.6.1 binary and `style-pack` from the corresponding [revision with forge-event evidence](../../nix/policy/git.json) `6f66abc372071d192bc8875b97ec1c2caf73a1df` and optional [ROCm 7.2.4 and librocdxg 1.2.2](../../packages/baku/scripts/hip.sha256). The six [ROCm pins](amd.md) require signed repository verification and individual policy-age observations. Review age for **each** dependency, not just the parent tool. External Windows apps, model downloads, Deadbolt/Chrome extensions, system Chrome, GPU drivers, Cargo cache and Microsoft SDK/sysroot are outside Nix acquisition and screening. They need separate owner review. No compatibility or release-age guarantee for these external supplies.
 
 ## Not verified here
 

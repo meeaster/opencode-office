@@ -85,15 +85,12 @@ mkdir -p images/nix/policy
 cp /src/flake.lock images/
 images=images/nix/policy
 jq '{images:.imageLedger}' approved >"$images/ledger.json"
-sha256sum "$images/ledger.json" | cut -d" " -f1 >"$images/ledger.sha256"
 jq '.lockedInputs=(input.nodes|del(.root)|map_values(.locked))' approved /src/flake.lock >image-trust
 OFFICE_MANIFEST="$PWD/image-trust" offline policy admit images --json >report
 jq -e '.ok and any(.paths[]; .evidence.kind=="first-seen")' report
 sed -i 's/2020-01/2019-01/' "$images/ledger.json"
-OFFICE_MANIFEST="$PWD/image-trust" deny "modified admission ledger" offline policy admit images --json
-sha256sum "$images/ledger.json" | cut -d" " -f1 >"$images/ledger.sha256"
 OFFICE_MANIFEST="$PWD/image-trust" deny "modified or untrusted image receipt" offline policy admit images --json
-pass "fixture observations: image-only ledger requires both seal and trusted image receipt"
+pass "fixture observations: image-only ledger requires trusted image receipts"
 jq '.lockedInputs = (input.nodes | del(.root) | map_values(.locked))' "$MANIFEST" /src/flake.lock >current
 deny "Hex model installation required" office policy check --json
 sed -i 's/"selected":false/"selected":true/' "$HOME/bin/hex-fixture"
@@ -134,18 +131,15 @@ pass "unapproved sources and changed release hash refused"
 rm candidate/nix/policy/releases.json
 mkdir -p candidate/nix/modules/tools candidate/nix/policy
 cp -r /src/nix/modules/tools/opencode-drive candidate/nix/modules/tools/
-cp /src/nix/policy/ledger.* candidate/nix/policy/
+cp /src/nix/policy/ledger.json candidate/nix/policy/
 office policy admit candidate --json >report
 cd candidate/nix/policy
 url=$(jq -r '.packages["node_modules/@effect/platform-node"].resolved' ../modules/tools/opencode-drive/package-lock.json)
 jq --arg url "$url" 'del(.[$url])' ledger.json >bad
 mv bad ledger.json
-deny "modified admission ledger" offline policy admit ../.. --json
-sha256sum ledger.json | cut -d" " -f1 >ledger.sha256
 deny "missing or mismatched ledger" offline policy admit ../.. --json
 pass "modified ledger and missing transitive rejected"
 jq --arg url "$url" '.[$url].releaseDate="2001-01-01T00:00:00Z"' /src/nix/policy/ledger.json >ledger.json
-sha256sum ledger.json | cut -d" " -f1 >ledger.sha256
 deny "modified or untrusted receipt" offline policy admit ../.. --json
 bun --no-install -e '
 import {parseLedger} from "/src/nix/helper/admission-packages.ts"

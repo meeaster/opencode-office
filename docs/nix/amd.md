@@ -63,7 +63,7 @@ trusted state's `admission/first-seen.json` via `observeExact`. Each key is
 `{"kind":"first-seen","time":"<UTC observation time>","metadata":"<exact URL>"}`.
 Use the same protected state on subsequent admissions. Ordinary `policy admit`
 reconfirms the signed metadata even for an existing observation. Fallback requires
-at least 72 hours from the actual observation, or longer under stricter policy.
+the configured policy age (72 hours by default) from the actual observation, or longer under stricter policy.
 `policy check` does not write observations. Research captures cannot start this clock.
 
 Run `nix/tests/run.sh --plan admission-amd` then `nix/tests/run.sh admission-amd`

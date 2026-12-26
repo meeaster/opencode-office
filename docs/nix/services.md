@@ -132,14 +132,14 @@ the checkout needs the following [acquisition evidence](acquisition.md) under
   `verified.json`. The Desktop pin lacks the required web features.
 - Every registry archive in [Cargo.lock](../../packages/evals/web/Cargo.lock):
   verify sparse index checksums and publication times first, then obtain
-  cold Socket Firewall receipts and commit the reviewed ledger and checksum.
+  cold Socket Firewall receipts and commit the reviewed ledger.
   Use an isolated, screened sparse Cargo cache (`VIEWER_CARGO_HOME`).
 - `wasm-bindgen` 0.2.129 Linux x86-64 musl release archive:
   record its URL, SHA-256 in hex, release and asset times in `releases.json`
   and `verified.json`. Set `WASM_BINDGEN_ARCHIVE` to the verified local tarball.
   Use an admitted Rust toolchain with the WASM target already installed.
 
-Require at least 72 hours of age per third-party input. Once admitted, set
+Require at least the configured policy age (72 hours by default) per third-party input. Once admitted, set
 `RUNE_SOURCE` to that checkout, and run `packages/evals/web/build.sh <office>/evals/web`
 from the collection with Python 3.11+, Bash and GNU tools. The build stages
 the pinned tree, checks receipts and archive hashes, builds locked and offline,

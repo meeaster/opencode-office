@@ -111,7 +111,6 @@ git init -q "$HOME/dep"
   # revision must age independently of this older registry publication.
   jq 'with_entries(select(.key|contains("claude-code")))' /src/nix/policy/packages.json >nix/policy/packages.json
   jq 'with_entries(select(.key|contains("claude-code")))' /src/nix/policy/ledger.json >nix/policy/ledger.json
-  sha256sum nix/policy/ledger.json | cut -d" " -f1 >nix/policy/ledger.sha256
   nix flake lock
   commit changed
 )

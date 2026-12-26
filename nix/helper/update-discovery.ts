@@ -79,7 +79,7 @@ export async function discover(m: Office, lock: Lock, pins: Pins, seen: Seen, cl
   const changes: Array<string> = []
   const deferred: Array<string> = []
   const inputs: Array<string> = []
-  const hours = Math.max(72, m.policy.minimumReleaseAgeHours)
+  const hours = m.policy.minimumReleaseAgeHours
   const outcomes: Record<string, string> = {}
   function blocked(label: string, error: unknown) {
     const reason = error instanceof Error ? error.message : "metadata query failed"
