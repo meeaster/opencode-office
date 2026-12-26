@@ -37,8 +37,6 @@ function validAssets(assets: string): boolean {
     assets.split("/").every(part => part !== "" && part !== "." && part !== "..");
 }
 
-export { readDesired, readSynced } from "./inspection.ts";
-
 /** Where an office keeps its applied settings, relative to the office's folder. Never committed. */
 export const appliedSettingsPath = ".office/runtime/settings.json";
 
