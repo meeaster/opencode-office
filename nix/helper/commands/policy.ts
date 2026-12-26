@@ -32,7 +32,6 @@ interface Pin {
   dependencies?: Array<Pin>
   artifacts?: Array<string>
   metadata?: string
-  fetchName?: string
 }
 type Admission = GitPolicy & Images & {
   policy: { ages: Record<string, number>; sources: { releases: Array<string> } }
@@ -111,6 +110,7 @@ function readInputs(path: string, prefetch?: string, automatic: Array<string> = 
   return inputs
 }
 const hash = (p: Pin) => p.hash ?? p.sha256
+const sourceKind = (from?: string) => from === "nixpkgs" || from === "upstream" ? from : "packaged"
 const digest = (data: string) => createHash("sha256").update(data).digest("hex")
 function floor(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) { throw new Error("invalid age floor") }
@@ -154,7 +154,7 @@ function recipeRelease(m: Admission, pin: Pin) {
 async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: number, verify: boolean, observe: boolean, offline: boolean, request?: Request) {
   releaseURL(m, p, request)
   const known = m.releases[p.url]
-  if (known && ((known.url !== undefined && known.url !== p.url) || sri(hash(known) ?? "") !== sri(hash(p) ?? "") ||
+  if (known && (known.url !== p.url || sri(hash(known) ?? "") !== sri(hash(p) ?? "") ||
       known.version !== p.version || known.releaseDate !== p.releaseDate)) {
     throw new Error("changed release hash or provenance")
   }
@@ -175,16 +175,17 @@ async function release(m: Admission, p: Pin, hours: Age, gitHours: number, now: 
     const authority = `https://api.github.com/repos/${gh[1]}/releases/tags/${gh[2]}`
     const file = join(m.stateDir, "admission", "assets", digest(JSON.stringify([p.url, hex])))
     const receipt = existsSync(file) ? parse(readFileSync(file, "utf8")) : undefined
-    const stored = receipt ?? (offline && known ? {
-      kind: "github-release-api-time", metadata: authority, hash: hex, time: p.releaseDate, created: p.releaseDate,
-    } : undefined)
-    if (offline && !stored) { throw new Error("missing offline release receipt") }
-    const evidence = verify || !stored ? await assetEvidence(p.url, authority, hex, p.releaseDate) : stored
+    if (offline && !receipt) {
+      if (!known) { throw new Error("missing offline release receipt") }
+      age(known.releaseDate, hours, now)
+      return { kind: "reviewed-release", time: known.releaseDate, hash: hex, url: known.url }
+    }
+    const evidence = verify || !receipt ? await assetEvidence(p.url, authority, hex, p.releaseDate) : receipt
     if (evidence.kind !== "github-release-api-time" || evidence.metadata !== authority ||
         evidence.hash !== hex || evidence.time !== p.releaseDate) { throw new Error("release metadata mismatch") }
     age(evidence.time, hours, now)
     age(string(evidence.created), hours, now)
-    if (observe && (verify || !stored)) { atomic(file, JSON.stringify(evidence)) }
+    if (observe && (verify || !receipt)) { atomic(file, JSON.stringify(evidence)) }
     return evidence
   }
   const locked = request?.pin && object(Object.values(object(object(request.pin).systems))[0]).signature
@@ -416,10 +417,8 @@ export default async function policy(m: Admission, args: Array<string>) {
         if (selected.compose) { await inspectImages(root, "", minimum) }
         const upstream = new Map<string, Array<{ request: Request; hours: Age }>>()
         ledger = parseLedger(readFileSync(m.admissionLedger, "utf8"))
-        function declare(p: Pin, staged = false) {
-          if (!staged && (p.source === "upstream-release" || p.source === "npm" || p.source === "cargo")) {
-            if (p.source === "upstream-release" && !m.releases[p.url]) { throw new Error(`unreviewed release: ${p.url}`) }
-          }
+        function declare(p: Pin) {
+          if (p.source === "upstream-release" && !m.releases[p.url]) { throw new Error(`unreviewed release: ${p.url}`) }
           if (p.artifacts?.length && p.source !== "npm" && p.source !== "cargo") { throw new Error("unexpected package artifacts") }
           for (const url of p.artifacts ?? []) { string(ledger[url]?.integrity) }
           for (const child of p.dependencies ?? []) { declare(child) }
@@ -441,8 +440,7 @@ export default async function policy(m: Admission, args: Array<string>) {
             // A tool moving between nixpkgs, a packaged release and its publisher
             // channel keeps its own wait: the new release's age decides. Another
             // release from the same kind of source gets the global minimum.
-            const kind = (from?: string) => from === "nixpkgs" || from === "upstream" ? from : "packaged"
-            const moved = trusted !== undefined && kind(trusted.source) !== kind(t.source)
+            const moved = trusted !== undefined && sourceKind(trusted.source) !== sourceKind(t.source)
             const applied = floor(trusted?.minAgeHours ?? hours)
             const primary = { toolHours: Math.max(consumer, applied, sameTool || moved ? 0 : hours, floor(t.minAgeHours ?? policy.minimumReleaseAgeHours)) }
             if (string(t.version) !== provenance.version || (t.hold !== undefined && t.hold !== null && t.hold !== t.version)) { throw new Error("version or hold mismatch") }
@@ -463,7 +461,7 @@ export default async function policy(m: Admission, args: Array<string>) {
               if (provenance.source === "npm") { return }
               if (provenance.source === "cargo") {
                 const p = parsePin(provenance)
-                declare(p, true)
+                declare(p)
                 for (const url of p.artifacts ?? []) {
                   const receipt = covered(ledger[url], ledger, required, now)
                   row(url, [...classes, "screened"], { kind: "registry-publish-time", ...receipt })
@@ -510,10 +508,10 @@ export default async function policy(m: Admission, args: Array<string>) {
           const start = reasons.length
           await check(id, async () => {
             for (const { request, hours } of requests) {
-              const leaf = matches.get(request)
-              if (!leaf) { throw new Error("missing selected fixed output") }
-              const evidence = await stage(m, request, hours, leaf.path, settings, verify, offline)
-              row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path: leaf.path, receipt: evidence })
+              const path = matches.get(request)
+              if (!path) { throw new Error("missing selected fixed output") }
+              const evidence = await stage(m, request, hours, path, settings, verify, offline)
+              row(request.url, [...classes, "staged", ...(evidence ? ["screened"] : [])], { path, receipt: evidence })
             }
             verifiedTools.add(id)
           })

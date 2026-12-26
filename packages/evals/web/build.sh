@@ -33,7 +33,7 @@ mkdir "$project"
 # Check collection evidence before running any build tool. Use fresh extraction
 # to exclude local Rune edits, patched Cargo sources and prior build scripts.
 python3 - "$here" "$revision" "$stage" <<'PY'
-import datetime, hashlib, json, os, pathlib, shutil, sys, tomllib
+import datetime, hashlib, json, os, pathlib, re, shutil, sys, tomllib
 
 here, revision, stage = sys.argv[1:]
 here, stage = pathlib.Path(here), pathlib.Path(stage)
@@ -63,10 +63,10 @@ if preview:
     require(revision == "e323a403da718f63503731d787a38fae4de230af", "pinned Rune preview revision")
 else:
     key = f"github:anomalyco/rune/{revision}"
-    proof = read("verified.json").get(key, {})
-    require(proof.get("kind") == "forge-event" and proof.get("reachable") and aged(proof.get("time")) and
-            read("git.json").get(key) == {k:v for k,v in proof.items() if k != "reachable"},
-            f"verified age and reachability for {key}")
+    event = read("git.json").get(key, {})
+    require(event.get("kind") == "forge-event" and aged(event.get("time")) and
+            re.fullmatch(r"https://api\.github\.com/repos/anomalyco/rune/(actions/runs|pulls)/[0-9]+", event.get("metadata", "")),
+            f"reviewed forge event for {key}")
 
     ledger = read("ledger.json")
     sfw = read("sfw.json")["version"]
@@ -97,9 +97,7 @@ if not preview:
     version = "0.2.129"
     url = f"https://github.com/wasm-bindgen/wasm-bindgen/releases/download/{version}/wasm-bindgen-{version}-x86_64-unknown-linux-musl.tar.gz"
     release = read("releases.json").get(url, {})
-    evidence = read("verified.json").get(url, {})
-    require(evidence.get("kind") == "github-release-api-time" and aged(evidence.get("created")) and
-            evidence.get("hash") == release.get("hash") and evidence.get("time") == release.get("releaseDate") and
+    require(re.fullmatch(r"[0-9a-f]{64}", release.get("hash", "")) and
             release.get("version") == version and release.get("url") == url and aged(release.get("releaseDate")),
             f"admission for {url}")
     require(os.getenv("WASM_BINDGEN_ARCHIVE"), "WASM_BINDGEN_ARCHIVE")

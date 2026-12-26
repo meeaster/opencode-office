@@ -22,13 +22,16 @@ export async function reachable(repo: string, rev: string, query = metadata, bra
   return url
 }
 
-export async function forge(repo: string, rev: string, url: string, query = metadata) {
+export function eventType(repo: string, url: string) {
   const api = `https://api.github.com/repos/${repo.slice(7)}/`
-  if (!url.startsWith(api) || !/^(pulls|actions\/runs)\/\d+$/.test(url.slice(api.length))) {
-    throw new Error("unapproved event authority")
-  }
+  const match = url.startsWith(api) && /^(pulls|actions\/runs)\/\d+$/.exec(url.slice(api.length))
+  if (!match) { throw new Error("unapproved event authority") }
+  return match[1]
+}
+
+export async function forge(repo: string, rev: string, url: string, query = metadata) {
+  const merge = eventType(repo, url) === "pulls"
   const data = parse(await query(url))
-  const merge = url.startsWith(api + "pulls/")
   const origin = merge ? object(object(data.base).repo) : object(data.repository)
   if (string(origin.full_name).toLowerCase() !== repo.slice(7).toLowerCase() ||
       (merge ? data.merge_commit_sha : data.head_sha) !== rev) { throw new Error("forge event mismatch") }

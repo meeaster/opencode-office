@@ -242,6 +242,7 @@ requires a same-name locked flake input and requires ordinary Git age even from 
 | --- | --- | --- |
 | `registry-publish-time` | npm registry `time[version]` and matching `dist` URL/integrity, or crates.io sparse-index `pubtime` and checksum; captured during screening | No claim about the upstream source commit or future safety |
 | `github-release-api-time` | GitHub API published release time plus asset creation time, exact asset URL and SHA-256 digest; **both** times must clear the floor | Not a tag date, source archive time or an OCI upload time |
+| `reviewed-release` | Offline replay of a GitHub release with an exact reviewed URL, version, digest and release date | Used only without a saved API receipt; the pin has no separate asset creation time |
 | `forge-event` | GitHub Actions run creation in the approved repository at that head SHA, or GitHub PR merge time for that base repository and merge SHA; separately verified ancestry | The event establishes existence, not how long the commit was on that branch or whether it passed CI |
 | `upstream-publication` | Publisher metadata bound to the exact archive or registry digest | Does not confer source approval, screening or integrity |
 | `first-seen` | This installation observed the exact revision, URL + SHA-256 or registry digest at the approved source, then waited the whole interval | Not the original publish time; requires protected state and a trusted clock |
@@ -254,11 +255,13 @@ API must report the revision behind or identical to that ref, with the exact
 revision as merge base. Shared fork-network presence and an Actions run alone
 are insufficient. Local Git requires an ancestor of HEAD with lazy fetching
 and replacements disabled. Reachability is as of verification, not forever.
-Online admission queries these authorities again; `--verify-metadata` forces
-it even when local evidence exists. Offline admission (`office apply`) trusts
-only exact matching reviewed `git.json` events and declared `releases.json`
-release pins. Unknown GitHub assets need a live match; an unavailable verifier
-never promotes a declaration.
+Online admission checks forge events live. It can reuse saved GitHub asset
+receipts; `--verify-metadata` forces a fresh check. Offline admission
+(`office apply`) trusts reviewed [forge events](../../nix/policy/git.json)
+for the exact repository and revision, including the NAR hash for flake inputs.
+Without a saved API receipt, a GitHub asset must match the controller's
+[release pin](../../nix/policy/releases.json) and clear the configured wait.
+Other publishers retain their own signature, observation and screening requirements.
 
 Admission confirms Rust's exact `.sha256` sidecar, Browse's hash-addressed
 URL (HEAD), or the registry's manifest HEAD by digest with a matching

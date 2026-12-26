@@ -37,26 +37,31 @@ OFFICE_MANIFEST="$HOME/wrapper.json" bun --no-install /src/nix/helper/main.ts st
   jq -e '.tools.jq | .source=="configured" and .reason=="managed by the configured package"'
 pass "configured jq admitted and reported without a stock claim"
 admit cpu || { cat /out/cpu.json; fail "CPU admission"; }
-jq -e '.ok and .tools.baku.status=="admitted" and any(.paths[]; .path=="profile cpu" and .evidence.outPath)' /out/cpu.json
+jq -e '.ok and .tools.baku.status=="admitted" and
+  any(.paths[]; .path=="profile cpu" and .evidence.outPath) and
+  ([.paths[] | select(.path|contains("https://")) | .evidence.kind] | sort)==["forge-event","github-release-api-time"]' /out/cpu.json
 pass "CPU selects approved releases and no HIP edges"
 admit stock || { jq .reasons /out/stock.json; fail "shell and browser admission"; }
 jq -e '.ok and .tools.bat.status=="stock" and .tools["agent-browser"].status=="admitted" and
   ([.paths[]|select(.classes==["signed-cache"] and (.path|endswith("(nixpkgs)")))|.path|split(" ")[0]]|sort)==["chromium","shell-font"] and
+  any(.paths[]; (.path|contains("fdellwing/zsh-bat/")) and .evidence.kind=="forge-event") and
   any(.paths[]; .path=="profile stock" and .evidence.outPath)' /out/stock.json
 pass "stock Chromium and shell font and real browser release admitted"
 admit aws
 admit gpu
 for name in hidden recursive; do
   admit "$name" || { jq .reasons "/out/$name.json"; fail "$name admission"; }
-  jq -e --arg name "$name" '.ok and any(.paths[]; .path=="profile \($name)" and .evidence.outPath)' "/out/$name.json"
+  jq -e --arg name "$name" '.ok and any(.paths[]; .path=="profile \($name)" and .evidence.outPath) and
+    all(.paths[]; (.classes|index("staged"))==null)' "/out/$name.json"
 done
 if admit falseStock; then fail "admitted false stock metadata"; fi
 jq -e 'any(.reasons[]; contains("false stock claim"))' /out/falseStock.json
 pass "unreviewed closure downloads do not block admission; false stock metadata refused"
 jq -e '.tools.ripgrep.status=="stock" and .tools["aws-cli"].status=="admitted" and any(.paths[]; .path=="profile aws" and .evidence.outPath) and any(.paths[]; (.path|contains("awscli.amazonaws.com")) and .evidence.kind=="upstream-publication")' /out/aws.json
 jq -e '.tools.baku.status=="admitted" and any(.paths[]; .path=="profile gpu" and .evidence.outPath) and ([.paths[]|select((.path|contains("https://repo.radeon.com/")) and .evidence.kind=="upstream-publication")]|length)==6' /out/gpu.json
-jq -e '.ok and any(.paths[]; .path=="profile hidden" and .evidence.outPath)' /out/hidden.json
 pass "same lock: AWS and WSL HIP admitted; hidden home.packages fetch out of scope"
 admit bot || { jq .reasons /out/bot.json; fail "cloud bot admission"; }
-jq -e '.ok and .tools.opencode.status=="admitted" and any(.paths[]; .path=="profile bot" and .evidence.outPath)' /out/bot.json
+jq -e --slurpfile lock nix/tests/fixtures/n3/new.json '.ok and .tools.opencode.status=="admitted" and
+  any(.paths[]; .path=="profile bot" and .evidence.outPath) and
+  [.paths[]|select(.classes|index("staged"))|.path]==[$lock[0].tools.opencode.systems["x86_64-linux"].url]' /out/bot.json
 pass "cloud bot admitted with its exact publisher lock"

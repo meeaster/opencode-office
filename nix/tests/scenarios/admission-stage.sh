@@ -18,10 +18,9 @@ cat >>flake.nix <<'NIX'
     inherit recipe;
     homeConfigurations.test = {
       config.office.toolsLock = ./tools.lock.json;
-      activationPackage = pkgs.runCommand "fixture" { src = tool.src; extra = import ./extra.nix pkgs; } "cp $src $out";
+      activationPackage = pkgs.runCommand "fixture" { src = tool.src; } "cp $src $out";
       config.office.manifest = {
         inherit policy;
-        acquisitions = builtins.fromJSON (builtins.readFile ./acquisitions.json);
         tools.xurl = {
           inherit (pin) version;
           recipe = recipe.id;
@@ -38,8 +37,6 @@ bun --no-install -e '
 const pin=Object.values(await Bun.file("/src/nix/policy/releases.json").json()).find(p=>p.url.includes("/xurl/"))
 const hash="sha256-"+Buffer.from(pin.hash,"hex").toString("base64")
 await Bun.write("tools.lock.json", JSON.stringify({version:1,tools:{xurl:{published:pin.releaseDate,version:pin.version,systems:{"x86_64-linux":{hash,url:pin.url}}}}},null,2)+"\n")'
-echo '_: [ ]' >extra.nix
-echo '{}' >acquisitions.json
 export OFFICE_MANIFEST="$HOME/applied"
 jq -n --slurpfile git /src/nix/policy/git.json \
   --slurpfile releases /src/nix/policy/releases.json --slurpfile sources /src/nix/policy/sources.json \
@@ -51,12 +48,31 @@ jq -n --slurpfile git /src/nix/policy/git.json \
 admit() {
   local snapshot
   snapshot=$(nix-store --add "$PWD")
-  bun --no-install --no-env-file /src/nix/helper/main.ts policy admit "$snapshot#test" --json
+  bun --no-install --no-env-file /src/nix/helper/main.ts policy admit "$snapshot#test" --json "$@"
 }
 admit >/out/xurl.json || { cat /out/xurl.json; fail "xurl lock"; }
 path=$(jq -er 'select(.ok and .tools.xurl.status=="admitted") | .paths[]|select(.classes|index("staged"))|.evidence.path' /out/xurl.json)
 test "$(nix hash file "$path")" = "$(jq -r '.tools.xurl.systems."x86_64-linux".hash' tools.lock.json)"
+jq -e 'any(.paths[]; .evidence.kind=="github-release-api-time" and .evidence.created)' /out/xurl.json
 pass "fixture recipe, real xurl age, hash and staged Nix fixed output"
+
+# The store stays warm, but there are no local API receipts in this state.
+jq '.stateDir="/home/dev/replay"' "$OFFICE_MANIFEST" >"$HOME/offline"
+OFFICE_MANIFEST="$HOME/offline" admit --offline >"$HOME/report"
+jq -e --arg path "$path" '.ok and any(.paths[]; .evidence.kind=="reviewed-release") and
+  any(.paths[]; .evidence.path==$path and (.classes|index("staged")))' "$HOME/report"
+for change in 'del(.url)' '.version="9.9.9"' '.releaseDate="2001-01-01T00:00:00Z"' '.hash=("0"*64)'; do
+  jq "(.releases[] | select(.url|contains(\"/xurl/\"))) |= ($change)" "$HOME/offline" >"$HOME/modified"
+  if OFFICE_MANIFEST="$HOME/modified" admit --offline >"$HOME/report"; then fail "accepted $change"; fi
+  jq -e 'any(.reasons[]; contains("changed release hash or provenance"))' "$HOME/report"
+done
+jq '.tools.xurl={recipe:"xurl",minAgeHours:100000}' "$HOME/offline" >"$HOME/modified"
+if OFFICE_MANIFEST="$HOME/modified" admit --offline >"$HOME/report"; then fail "ignored tool wait"; fi
+jq -e '.tools.xurl.status=="pending" and (.tools.xurl.reason|contains("younger than 100000 hours"))' "$HOME/report"
+jq '(.gitEvidence[]|select(.narHash)).narHash="sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="' "$HOME/offline" >"$HOME/modified"
+if OFFICE_MANIFEST="$HOME/modified" admit --offline >"$HOME/report"; then fail "changed offline NAR hash"; fi
+jq -e 'any(.reasons[]; contains("changed input narHash"))' "$HOME/report"
+pass "offline replay binds the reviewed input tree and exact release, including its configured wait"
 
 cp tools.lock.json "$HOME/original"
 for change in 's|github.com|example.invalid|' 's|sha256-.|sha256-X|'; do

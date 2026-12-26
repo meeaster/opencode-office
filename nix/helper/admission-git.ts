@@ -1,4 +1,4 @@
-import { compareURL, forge, reachable } from "./admission-authority.ts"
+import { compareURL, eventType, forge, reachable } from "./admission-authority.ts"
 import { object, parse, string } from "./admission-json.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { atomic } from "./commands/secrets.ts"
@@ -117,12 +117,9 @@ export async function gitAge(m: GitPolicy, repo: string, rev: string, observe: b
   const event = m.gitEvidence[key]
   if (!local && !branch && event?.kind === "forge-event") {
     if (offline) {
-      const api = `https://api.github.com/repos/${repo.slice(7)}/`
-      if (!event.metadata.startsWith(api) || !/^(pulls|actions\/runs)\/\d+$/.test(event.metadata.slice(api.length))) {
-        throw new Error("unapproved event authority")
-      }
+      eventType(repo, event.metadata)
       if (narHash !== undefined && event.narHash !== narHash) { throw new Error("changed input narHash") }
-      return eligible({ ...event, reachable: url }, m.policy.minimumReleaseAgeHours, now())
+      return eligible(event, m.policy.minimumReleaseAgeHours, now())
     }
     const checked = await forge(repo, rev, event.metadata, query)
     if (checked.kind !== "forge-event" || checked.time !== event.time || checked.metadata !== event.metadata ||

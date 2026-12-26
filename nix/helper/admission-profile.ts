@@ -40,23 +40,18 @@ export function evaluate(root: string, profile: string, inputs: Record<string, L
     }`]))
 }
 
-export interface Leaf {
-  path: string
-}
-
 export function sri(hash: string) {
   return /^[0-9a-f]{64}$/.test(hash) ? "sha256-" + Buffer.from(hash, "hex").toString("base64") : hash
 }
 
-// The only packages an automatic input may supply as stock.
+// Packages that must be cached before advancing the automatic input.
 export const automaticPackages = ["ffmpeg", "sqlite", "git-filter-repo", "nix-direnv"]
 
 export interface Request {
   url: string
   hash: string
-  name?: string
-  recipe?: object
-  pin?: object
+  recipe: object
+  pin: object
   dependencies?: Array<Request>
   unchanged?: boolean
   warmOnly?: boolean
@@ -64,23 +59,23 @@ export interface Request {
 
 // Compute the exact fixed output paths for the upstream recipes staged below.
 export function stagePaths(requests: Array<Request>, library: string, nixpkgs: string, system: string, options: Array<string>) {
-  const paths = new Map<Request, Leaf>()
+  const paths = new Map<Request, string>()
   if (!requests.length) { return paths }
   if (!/^\/nix\/store\/[a-z0-9]{32}-lib$/.test(library)) { throw new Error("missing trusted recipe library") }
   if (!/^\/nix\/store\/[a-z0-9]{32}-source$/.test(nixpkgs) || !/^(x86_64|aarch64)-linux$/.test(system)) {
     throw new Error("unsupported stock input or system")
   }
-  if (requests.some(request => !request.recipe)) { throw new Error("missing publisher recipe") }
-  const json = JSON.stringify(JSON.stringify(requests)).replaceAll("${", "\\${")
+  const recipes = requests.map(({ recipe, pin }) => ({ recipe, pin }))
+  const json = JSON.stringify(JSON.stringify(recipes)).replaceAll("${", "\\${")
   const expression = `let
     pkgs = import ${nixpkgs} { system = "${system}"; config = {}; overlays = []; };
-    leaf = r: (import ${library}/tool.nix { inherit pkgs; inherit (r) recipe pin; sourceOnly = true; }).src.outPath;
-  in map leaf (builtins.fromJSON ${json})`
-  const list_ = list(JSON.parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--file", "-"], expression)))
+    path = r: (import ${library}/tool.nix { inherit pkgs; inherit (r) recipe pin; sourceOnly = true; }).src.outPath;
+  in map path (builtins.fromJSON ${json})`
+  const outputs = list(JSON.parse(run(["nix", ...options, ...offline, "eval", "--impure", "--json", "--file", "-"], expression)))
   requests.forEach((request, i) => {
-    const path = string(list_[i])
+    const path = string(outputs[i])
     if (!/^\/nix\/store\/[a-z0-9]{32}-[^/]+$/.test(path)) { throw new Error("invalid fixed output path") }
-    paths.set(request, { path })
+    paths.set(request, path)
   })
   return paths
 }
