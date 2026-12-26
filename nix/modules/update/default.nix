@@ -59,7 +59,8 @@ in {
         system = pkgs.stdenv.hostPlatform.system;
         reviewedSource = if u.mode == "automatic" && args ? inputs.self then args.inputs.self.outPath else null;
         profilePath = "${config.home.homeDirectory}/.local/state/nix/profiles/home-manager";
-        path = lib.makeBinPath [ pkgs.gh config.home.path pkgs.gitMinimal pkgs.bash pkgs.coreutils pkgs.util-linux pkgs.systemd ];
+        path = lib.makeBinPath [ pkgs.gh config.home.path pkgs.gitMinimal pkgs.bash pkgs.coreutils pkgs.util-linux pkgs.systemd ]
+          + ":/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin";
         flock = "${pkgs.util-linux}/bin/flock";
       };
     }
