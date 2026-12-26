@@ -8,9 +8,6 @@
   "exports": {
     "./sdk": "./sdk/index.ts",
     "./sdk/applied-settings": "./sdk/applied-settings.ts",
-    "./sdk/copy-tree": "./sdk/copy-tree.ts",
-    "./sdk/git-tags": "./sdk/git-tags.ts",
-    "./sdk/redact-url": "./sdk/redact-url.ts",
     "./desktop/handles": "./packages/desktop/handles.ts",
     "./office/floors": "./packages/office/floors.ts",
     "./opencode/prices": "./sdk/prices.ts",

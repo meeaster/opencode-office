@@ -22,7 +22,6 @@ in {
     };
   };
   config = lib.mkMerge [
-    { office.opencode.corePatches.github = lib.mkIf (o.opencode.bundles ? github) (import ../secrets/plugin.nix { inherit o pkgs lib; }); }
     (lib.mkIf cfg.enable (lib.mkMerge [
       { warnings = lib.optional (!o.opencode.enable) "office.github: plugin undelivered; enable office.opencode.enable"; }
       { office.opencode.bundles.github = lib.mkIf o.opencode.enable { inherit settings; }; }

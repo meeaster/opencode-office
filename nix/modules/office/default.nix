@@ -19,10 +19,6 @@ let
 in {
   options.office.office.enable = lib.mkEnableOption "workspace guidance";
   config = lib.mkMerge [
-    { office.opencode.corePatches.office = lib.mkIf (o.opencode.bundles ? office) (''
-      test -f packages/office/plugin/instructions.ts
-      cp ${../../lib/guidance.mjs} packages/office/plugin/instructions.ts
-    ''); }
     (lib.mkIf o.office.enable {
       warnings = lib.optional (!o.opencode.enable) "office.office: plugin undelivered; enable office.opencode.enable";
       office.opencode.bundles.office = lib.mkIf o.opencode.enable {

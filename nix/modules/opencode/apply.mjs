@@ -6,7 +6,8 @@ import { basename, dirname, join } from "node:path"
 import { randomUUID } from "node:crypto"
 
 const [file, action] = process.argv.slice(2)
-const { plugins, serviceSettings, stateDir, dir, name } = JSON.parse(readFileSync(file, "utf8"))
+const plan = JSON.parse(readFileSync(file, "utf8"))
+const { plugins, serviceSettings, stateDir, dir, name } = plan
 const checking = action === "check"
 const generation = basename(file)
 const applied = join(stateDir, "applied")
@@ -88,19 +89,12 @@ function materialize(root, create) {
   }
   directory(root)
   put(join(root, "settings.json"), snapshot)
-  // Standalone services use the unmodified SDK and start in this generation.
-  if (Object.keys(serviceSettings).length) {
-    const runtime = join(root, ".office/runtime")
-    directory(runtime)
-    put(join(root, "package.json"), JSON.stringify({ office: { format: 1 } }))
-    put(join(runtime, "settings.json"), snapshot)
-  }
   for (const [key, plugin] of Object.entries(plugins)) {
     const folder = join(root, key)
     const assets = join(folder, "package")
     if (create) { mkdirSync(assets, { recursive: true, mode: 0o700 }) }
     directory(assets)
-    const binding = { package: key, state: stateDir, root: dir, assets: "applied/" + generation + "/" + key }
+    const binding = { package: key, state: stateDir, root: dir, assets: "applied/" + generation + "/" + key, ...plan.binding }
     put(join(folder, "settings.json"), JSON.stringify({ root: dir, packages: { [key]: packages[key] } }))
     put(join(folder, "server.js"), "const __officeBinding = " + JSON.stringify(binding) + ";\n" + regular(plugin.bundle))
     for (const [asset, source] of Object.entries(plugin.assets)) {

@@ -17,7 +17,6 @@ in {
     opencodeMcp = mkOption { type = types.bool; default = true; };
   };
   config = lib.mkMerge [
-    { office.opencode.corePatches.design = lib.mkIf (o.opencode.bundles ? design) (import ../secrets/plugin.nix { inherit o pkgs lib; }); }
     (lib.mkIf cfg.enable (lib.mkMerge [
       { warnings = lib.optional (!o.opencode.enable) "office.design: plugin undelivered; enable office.opencode.enable"; }
       { office.opencode.bundles.design = lib.mkIf o.opencode.enable { inherit settings; }; }

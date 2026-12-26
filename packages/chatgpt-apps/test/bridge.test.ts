@@ -46,7 +46,7 @@ test("the Executor endpoint authorizes before discovery and enforces the synced 
 
   const program = Effect.gen(function* () {
     const apps = yield* makeApps(upstream.url.href, login);
-    const server = yield* serveBridge(apps, dir, Redacted.make("fixture"), Redacted.make("plugin"), 0);
+    const server = yield* serveBridge(apps, join(dir, appliedSettingsPath), Redacted.make("fixture"), Redacted.make("plugin"), 0);
 
     const rpc = (method: string, params = {}, key = "fixture") => fetch(new URL("/mcp", server.url), {
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),

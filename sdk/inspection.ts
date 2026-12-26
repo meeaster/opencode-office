@@ -1,9 +1,6 @@
-import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Effect, FileSystem, Schema } from "effect";
-
-import { WorkspaceMembers, auxiliaryMembers } from "./workspace-members.ts";
+import { Effect, Schema } from "effect";
 
 const name = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,127}$/));
 const fingerprint = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
@@ -97,59 +94,3 @@ function reader<A>(kind: "desired" | "synced", schema: Schema.Decoder<A>) {
 
 export const readDesired = reader("desired", Desired);
 export const readSynced = reader("synced", Synced);
-
-const inputFiles = new Set(["office.ts", "packages.ts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]);
-export const isInputFile = (file: string) => inputFiles.has(file) || /^tsconfig(?:\.[^/]+)?\.json$/.test(file);
-const members = Schema.decodeUnknownSync(Schema.Struct({ packages: WorkspaceMembers }));
-export const inputTrees = Effect.fn("inspection.inputTrees")(function* (dir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = join(dir, "pnpm-workspace.yaml");
-  const trees = ["config", "packages"];
-  if (yield* fs.exists(path)) {
-    if ((yield* fs.lstat(path)).type !== "File") {
-      return yield* new InspectionError({ message: "Cannot inspect linked workspace manifest" });
-    }
-    const yaml = yield* fs.readFileString(path);
-    const workspace = yield* Effect.try({
-      try: () => members(Bun.YAML.parse(yaml)),
-      catch: () => new InspectionError({ message: "Cannot read workspace members in pnpm-workspace.yaml" }),
-    });
-    trees.push(...auxiliaryMembers(workspace.packages));
-  }
-  return trees;
-});
-const excluded = new Set(["node_modules", ".git", ".office", "target", ".pnpm-store", ".turbo", "coverage"]);
-
-export const inspectionFingerprint = Effect.fn("inspection.fingerprint")(function* (dir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const hash = createHash("sha256");
-  const visit = (file: string): Effect.Effect<void, InspectionError> => Effect.gen(function* () {
-    const path = join(dir, file);
-    const stat = yield* fs.lstat(path);
-    hash.update(JSON.stringify([file, stat.type, stat.mode]));
-    if (stat.type === "Directory") {
-      for (const child of (yield* fs.readDirectory(path)).sort()) {
-        if (!excluded.has(child) && !child.endsWith(".tsbuildinfo")) {
-          yield* visit(join(file, child));
-        }
-      }
-    } else if (stat.type === "File") {
-      const bytes = yield* fs.readFile(path);
-      hash.update(`${bytes.length}:`).update(bytes);
-    } else {
-      return yield* new InspectionError({ message: `Unsupported inspection input: ${file}` });
-    }
-  }).pipe(Effect.mapError(() => new InspectionError({ message: `Cannot fingerprint ${file}` })));
-  const files = (yield* fs.readDirectory(dir)).filter(isInputFile).sort();
-  const trees = yield* inputTrees(dir);
-  const testDir = join(dir, "test");
-  if (trees.some(path => path.startsWith("test/")) && (yield* fs.exists(testDir)) && (yield* fs.lstat(testDir)).type !== "Directory") {
-    return yield* new InspectionError({ message: "Expected a directory without links: test" });
-  }
-  for (const file of [...files, ...trees]) {
-    if (yield* fs.exists(join(dir, file))) {
-      yield* visit(file);
-    }
-  }
-  return hash.digest("hex");
-}, Effect.catchTag("PlatformError", () => Effect.fail(new InspectionError({ message: "Cannot inspect project inputs" }))));

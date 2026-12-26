@@ -5,15 +5,31 @@
 // it is and a bundler takes it whole, leaving `effect` to the runtime that supplies it:
 // `@office/core/sdk/applied-settings`. A plugin can run without platform services, so its
 // file work is Node's, inside named Effects that need no services. Node won't strip types under
-// node_modules, so a plain Node reader bundles it or runs `office settings get`. The re-exported
-// inspection helpers inputTrees and inspectionFingerprint use Bun.YAML to read workspace membership.
+// node_modules, so a plain Node reader bundles it or runs `office settings get`.
 import { lstatSync, readFileSync, realpathSync, watch } from "node:fs";
 import type { WatchEventType } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { Cause, Effect, Option, Queue, Result, Schema, Stream } from "effect";
 
+/**
+ * The paths a delivered plugin bundle is bound to. `state` is the office's state directory, where
+ * the retained generation lives under `assets`; `root` is the office folder. `sops`, `identity`,
+ * `secretsDir` and `officeBin` let secrets readers and the office launcher work without patching the
+ * plugin's source at build time.
+ */
+export type OfficeBinding = {
+  readonly package: string;
+  readonly state: string;
+  readonly root: string;
+  readonly assets: string;
+  readonly sops: string;
+  readonly identity: string;
+  readonly secretsDir: string;
+  readonly officeBin: string;
+};
+
 // Bundlers inject this name lexically; an unbound reader can also see a host global of the same name.
-declare const __officeBinding: { readonly package: string; readonly assets: string } | undefined;
+declare const __officeBinding: OfficeBinding | undefined;
 const binding = typeof __officeBinding === "object" ? __officeBinding : undefined;
 
 function validAssets(assets: string): boolean {
@@ -21,7 +37,7 @@ function validAssets(assets: string): boolean {
     assets.split("/").every(part => part !== "" && part !== "." && part !== "..");
 }
 
-export { readDesired, readSynced, inspectionFingerprint, isInputFile, inputTrees } from "./inspection.ts";
+export { readDesired, readSynced } from "./inspection.ts";
 
 /** Where an office keeps its applied settings, relative to the office's folder. Never committed. */
 export const appliedSettingsPath = ".office/runtime/settings.json";
@@ -52,7 +68,7 @@ export class AppliedSettingsWatchError extends Schema.TaggedError<AppliedSetting
   message: Schema.String,
 }) {}
 
-/** A package folder with no office above it, or one that can't be resolved. */
+/** A package folder with no office binding, or one that can't be resolved. */
 export class PackageFolderError extends Schema.TaggedError<PackageFolderError>()("PackageFolderError", {
   /** The path that was read. */
   path: Schema.String,
@@ -66,12 +82,14 @@ const errorCode = (error: unknown) => error instanceof Error && "code" in error 
 const unreadable = (path: string, error: unknown) => new AppliedSettingsError({ problem: "unreadable-snapshot", path, message: `${path} can't be read: ${errorMessage(error)}` });
 
 /**
- * The snapshot of the office in `officeRoot`, absolute. Fails with `redirected-snapshot` when
- * `.office` or `.office/runtime` is there but isn't a real folder, or the snapshot isn't a regular
- * file: the snapshot is only ever read or written in the office's own folders.
+ * The snapshot of the office in `officeRoot`, absolute. In a delivered plugin the snapshot is the
+ * one retained for that plugin under its binding; otherwise it is the office's own. Fails with
+ * `redirected-snapshot` when `.office` or `.office/runtime` is there but isn't a real folder, or
+ * the snapshot isn't a regular file: the snapshot is only ever read or written in the office's own
+ * folders.
  */
 export const appliedSettingsFile = Effect.fn("AppliedSettings.appliedSettingsFile")(function* (officeRoot: string) {
-  const root = resolve(officeRoot);
+  const root = binding ? binding.state : resolve(officeRoot);
   if (binding && !validAssets(binding.assets)) {
     return yield* new AppliedSettingsError({ problem: "redirected-snapshot", path: root, message: "Bound assets must be a normalized relative path inside the office" });
   }
@@ -147,9 +165,7 @@ export function parseAppliedSnapshot(text: string, path: string): Result.Result<
   return Result.succeed(packages);
 }
 
-const readSnapshot = Effect.fnUntraced(function* (officeRoot: string) {
-  const path = yield* appliedSettingsFile(officeRoot);
-
+const readSnapshotAt = Effect.fnUntraced(function* (path: string) {
   const text = yield* Effect.try({
     try: () => readFileSync(path, "utf8"),
     catch: error => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR"
@@ -160,6 +176,20 @@ const readSnapshot = Effect.fnUntraced(function* (officeRoot: string) {
   return { path, packages: yield* Effect.fromResult(parseAppliedSnapshot(text, path)) };
 });
 
+const readSnapshot = Effect.fnUntraced(function* (officeRoot: string) {
+  return yield* readSnapshotAt(yield* appliedSettingsFile(officeRoot));
+});
+
+const settingsOf = Effect.fnUntraced(function* (path: string, packages: Map<string, AppliedSettings>, packageName: string) {
+  const settings = packages.get(packageName);
+
+  if (settings === undefined) {
+    return yield* new AppliedSettingsError({ problem: "missing-package", path, message: `${path} has no settings for package ${packageName}: the office's last complete sync didn't select it` });
+  }
+
+  return settings;
+});
+
 /** Every package's applied settings in the office in `officeRoot`. Fails with `missing-snapshot` before the office's first complete sync. */
 export const readAppliedSnapshot = Effect.fn("AppliedSettings.readAppliedSnapshot")(function* (officeRoot: string) {
   return (yield* readSnapshot(officeRoot)).packages;
@@ -168,13 +198,8 @@ export const readAppliedSnapshot = Effect.fn("AppliedSettings.readAppliedSnapsho
 /** One package's applied settings in the office in `officeRoot`. Fails with `missing-package` when the last complete sync didn't select it. */
 export const readAppliedSettings = Effect.fn("AppliedSettings.readAppliedSettings")(function* (officeRoot: string, packageName: string) {
   const { path, packages } = yield* readSnapshot(officeRoot);
-  const settings = packages.get(packageName);
 
-  if (settings === undefined) {
-    return yield* new AppliedSettingsError({ problem: "missing-package", path, message: `${path} has no settings for package ${packageName}: the office's last complete sync didn't select it` });
-  }
-
-  return settings;
+  return yield* settingsOf(path, packages, packageName);
 });
 
 /**
@@ -188,63 +213,52 @@ export const readAppliedSettingsAs = <A>(officeRoot: string, packageName: string
     Effect.withSpan("AppliedSettings.readAppliedSettingsAs"),
   );
 
+/** One package's applied settings in the snapshot JSON file at `path`, decoded with `schema`. */
+export const readAppliedSettingsAtAs = <A>(path: string, packageName: string, schema: Schema.Decoder<A>): Effect.Effect<A, AppliedSettingsError | Schema.SchemaError> =>
+  Effect.gen(function* () {
+    const { packages } = yield* readSnapshotAt(path);
+    const settings = yield* settingsOf(path, packages, packageName);
+
+    return yield* Schema.decodeUnknownEffect(schema)(settings, { errors: "all" });
+  }).pipe(Effect.withSpan("AppliedSettings.readAppliedSettingsAtAs"));
+
 /**
- * The office a package belongs to: the nearest folder above the package folder's real location
- * marked office.format: 1 in package.json. Pass a plugin or script its own folder, never the
- * process's working folder, which can be in another office or a repository nested in this one.
+ * The office a delivered plugin belongs to: the office folder in its binding. A source plugin has
+ * no binding and isn't read this way.
  */
 export const officeRootOf = Effect.fn("AppliedSettings.officeRootOf")(function* (packageDir: string) {
-  const start = yield* Effect.try({ try: () => realpathSync(packageDir), catch: error => new PackageFolderError({ path: packageDir, message: `${packageDir} can't be resolved: ${errorMessage(error)}` }) });
-  const office = yield* officeRootAt(start);
-
-  if (Option.isNone(office)) {
-    return yield* new PackageFolderError({ path: start, message: `no package.json marked office.format: 1 above ${start}` });
+  if (!binding) {
+    return yield* new PackageFolderError({ path: packageDir, message: `${packageDir} has no office binding; deliver the plugin through office.opencode.bundles` });
   }
 
-  return office.value;
+  return binding.root;
 });
 
-/** A bound plugin reads its retained assets. A source entry resolves its original or delivered package. */
+/** A bound plugin reads its retained assets under its generation. */
 export const packageFolderOf = Effect.fn("AppliedSettings.packageFolderOf")(function* (pluginDir: string, packageName: string) {
-  const office = yield* officeRootOf(pluginDir);
-  if (binding) {
-    if (!validAssets(binding.assets)) {
-      return yield* new PackageFolderError({ path: office, message: "Bound assets must be a normalized relative path inside the office" });
-    }
-    const path = join(office, binding.assets, "package");
-    if (binding.package !== packageName || !lstatSync(path, { throwIfNoEntry: false })?.isDirectory() || realpathSync(path) !== path) {
-      return yield* new PackageFolderError({ path, message: `no bound assets for package ${packageName} at ${path}; run office sync` });
-    }
-    return path;
+  if (!binding) {
+    return yield* new PackageFolderError({ path: pluginDir, message: `${pluginDir} has no office binding; package folders are only available in a delivered plugin` });
   }
-  const real = realpathSync(pluginDir);
-  const local = join(office, "packages", packageName);
-  const inside = relative(local, real);
-  const folder = inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)) ? local : join(office, ".office/packages", packageName);
-
-  if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
-    return yield* new PackageFolderError({ path: folder, message: `package ${packageName}'s folder ${folder} isn't there; run office sync` });
+  if (!validAssets(binding.assets)) {
+    return yield* new PackageFolderError({ path: binding.root, message: "Bound assets must be a normalized relative path inside the office" });
+  }
+  const path = join(binding.state, binding.assets, "package");
+  if (binding.package !== packageName || !lstatSync(path, { throwIfNoEntry: false })?.isDirectory() || realpathSync(path) !== path) {
+    return yield* new PackageFolderError({ path, message: `no bound assets for package ${packageName} at ${path}; run office sync` });
   }
 
-  return folder;
+  return path;
 });
 
-const marker = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ office: Schema.Struct({ format: Schema.Literal(1) }) })));
-
-function marked(dir: string) {
-  const path = join(dir, "package.json");
-  try {
-    return lstatSync(path, { throwIfNoEntry: false })?.isFile() && Option.isSome(marker(readFileSync(path, "utf8")));
-  } catch {
-    return false;
-  }
-}
-
-/** The office containing a caller's location, retaining the path through any linked checkout. */
+/** The office containing a caller's location: the bound office when the location is inside it. */
 export const officeRootAt = (location: string): Effect.Effect<Option.Option<string>> => Effect.sync(() => {
+  if (!binding) {
+    return Option.none<string>();
+  }
+  const root = resolve(binding.root);
   for (let dir = resolve(location); ; dir = dirname(dir)) {
-    if (marked(dir)) {
-      return Option.some(dir);
+    if (dir === root) {
+      return Option.some(binding.root);
     }
 
     if (dirname(dir) === dir) {
@@ -281,30 +295,11 @@ function folderEvents(folder: string, purpose: string, wanted: (event: WatchEven
 }
 
 /**
- * Replacements of a package's folder, `.office/packages/<name>`, which sync swaps by rename: one
- * element each time a different folder is there. Watches the parent so the watch survives the
- * replacement; the watcher closes with the stream's scope.
+ * Delivered plugins are bound to one retained package folder; a replacement arrives as a new
+ * plugin load, so there is nothing to watch.
  */
-export function watchPackageFolder(officeRoot: string, packageName: string): Stream.Stream<void, AppliedSettingsWatchError> {
-  if (binding) {
-    return Stream.empty;
-  }
-  const parent = join(officeRoot, ".office/packages");
-  const path = join(parent, packageName);
-
-  const identity = Effect.sync(() => {
-    const entry = lstatSync(path, { throwIfNoEntry: false });
-
-    return entry?.isDirectory() ? entry.ino : undefined;
-  });
-
-  // The folder there before the watch starts is the one replacements are told from; the element
-  // the watch starts with checks it again, so a replacement while it starts isn't missed.
-  return Stream.unwrap(Effect.map(identity, start =>
-    folderEvents(parent, `package ${packageName}'s replacement`, (event, name) => event === "rename" && (name === null || name === packageName)).pipe(
-      Stream.mapEffect(() => identity),
-      Stream.mapAccum(() => start, (last, next): readonly [number | undefined, ReadonlyArray<void>] => next === undefined || next === last ? [last, []] : [next, [undefined]]),
-    )));
+export function watchPackageFolder(_officeRoot: string, _packageName: string): Stream.Stream<void, AppliedSettingsWatchError> {
+  return Stream.empty;
 }
 
 /**
@@ -320,7 +315,8 @@ export function watchPackageFolder(officeRoot: string, packageName: string): Str
  * can't be watched, or is reached through a link (refused before watching, since it would report
  * another office's writes). It never writes. Its watcher closes with the stream's scope.
  *
- * `watchAppliedSettingsAs` decodes each entry with the plugin's own schema.
+ * A bound plugin reads its retained snapshot once; `watchAppliedSettingsAs` decodes each entry
+ * with the plugin's own schema.
  */
 export function watchAppliedSettings(officeRoot: string, packageName: string): Stream.Stream<Result.Result<AppliedSettings, AppliedSettingsError>, AppliedSettingsError | AppliedSettingsWatchError> {
   const folder = dirname(join(resolve(officeRoot), appliedSettingsPath));

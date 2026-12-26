@@ -1,8 +1,13 @@
 // The plugin and the bridge run where no Effect platform layer is installed (OpenCode supplies
 // `effect` alone, and the bridge is a Bun bundle of it), so the office launcher runs through Node's
-// child_process, inside a named Effect.
+// child_process, inside a named Effect. The delivered plugin takes the configured launcher from its
+// binding; the standalone bridge finds `office` on its service PATH.
 import { execFile } from "node:child_process";
 import { Effect, Redacted, Schema } from "effect";
+
+// Bundlers inject this name lexically for a delivered plugin.
+declare const __officeBinding: { readonly officeBin: string } | undefined;
+const binding = typeof __officeBinding === "object" ? __officeBinding : undefined;
 
 export class CredentialError extends Schema.TaggedError<CredentialError>()("CredentialError", { message: Schema.String }) {}
 
@@ -15,7 +20,7 @@ export const credential = Effect.fn("chatgptApps.credential")(function* (directo
   const invalid = new CredentialError({ message: `Invalid ${name} in office package state.` });
 
   const key = yield* Effect.callback<string, CredentialError>(resume => {
-    const child = execFile("office", ["secrets", "get", "chatgpt-apps", name], { cwd: directory, encoding: "utf8" }, (error, stdout) =>
+    const child = execFile(binding ? binding.officeBin : "office", ["secrets", "get", "chatgpt-apps", name], { cwd: directory, encoding: "utf8" }, (error, stdout) =>
       resume(error === null ? Effect.succeed(stdout) : Effect.fail(new CredentialError({ message: error.message }))));
 
     child.stdin?.end();

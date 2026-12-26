@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { readAppliedSettingsAs } from "@office/core/sdk/applied-settings";
+import { readAppliedSettingsAs, readAppliedSettingsAtAs } from "@office/core/sdk/applied-settings";
 import { routes } from "../route.ts";
 
 /** The package's settings the plugin and bridge read, as office sync publishes them. */
@@ -40,4 +40,9 @@ export function selectionOf(settings: Settings): Selection {
 /** The package's selection as the office last applied it, read afresh on each run. */
 export const readSelection = Effect.fn("chatgptApps.readSelection")(function* (officeRoot: string) {
   return selectionOf(yield* readAppliedSettingsAs(officeRoot, "chatgpt-apps", Settings));
+});
+
+/** The package's selection from the applied settings snapshot file at `settingsPath`, read afresh on each run. */
+export const readSelectionAt = Effect.fn("chatgptApps.readSelectionAt")(function* (settingsPath: string) {
+  return selectionOf(yield* readAppliedSettingsAtAs(settingsPath, "chatgpt-apps", Settings));
 });

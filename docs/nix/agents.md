@@ -94,7 +94,7 @@ office.opencode.bundles.notes = {
 
 The key is the package name for `readAppliedSettings` and `packageFolderOf`. `id` defaults to that name and must match the original exported ID. The server receives `office.core.<id>` for `origin = "core"` (default, code from the collection), `office.<office-name>.<id>` for `local`, and the unchanged ID for `external`. Keep these stable for plugin storage. Public assets default to `skills` when present. For core plugins, `source` selects assets, not replacement code.
 
-Each bundle gets its own package and the collection's `sdk/`. Check the target of an `@office/core` export before importing it: other packages under `packages/` are absent from the build. The `design` and `github` core bundles patch `@office/core/secrets/applied` to use the configured SOPS executable and age identity.
+Each bundle gets its own package and the collection's `sdk/`. Check the target of an `@office/core` export before importing it: other packages under `packages/` are absent from the build. Each delivered plugin is bound to the office's configured SOPS executable, age identity, secrets directory and launcher, so secrets and credential reads need no build-time patching.
 
 Bun builds offline without macros or environment inlining. The collection's dependencies are local modules, built-ins and the host's `effect` and `@opencode/plugin` externals; the build checks both pins against `pnpm-lock.yaml`. Additional dependencies for local or external packages go in `dependencies` as an already resolved node_modules tree (without @office/core); any fetch needs its own pin, hash, age and screening evidence.
 
@@ -130,4 +130,4 @@ Reactivate the profile to retry. [Windows client installation](windows.md#window
 
 Without OpenCode, enabled optional modules warn about their undelivered plugins. Knowledge and Artifact Share still supply seeds and standalone skills; Scratch supplies prompt instructions; worktree and workflow diagnostics, artifact rendering and service settings remain usable. Workflow execution, Fanout, warming, OpenCode integration and knowledge maintenance need OpenCode. Maintenance shares the catalog Python with other consumers.
 
-`office.opencode.bundles.<name>.patch` is a trusted shell fragment executed in the writable build copy, after unpacking local or external sources into `extra/` and before bundling. A module can supply `office.opencode.corePatches.<name>` for an in-tree plugin (under `packages/<name>`), including when selected directly. Use `substituteInPlace --replace-fail` so drift stops the build.
+`office.opencode.bundles.<name>.patch` is a trusted shell fragment executed in the writable build copy, after unpacking local or external sources into `extra/` and before bundling. Use `substituteInPlace --replace-fail` so drift stops the build.

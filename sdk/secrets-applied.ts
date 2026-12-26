@@ -1,15 +1,17 @@
 // A secret the owner provided, as a plugin or script reads it: `readSecret(officeRoot, { package,
-// name })`, through `@office/core/secrets/applied`. It runs the office's applied SOPS directly, with this
-// process's age identity, and imports only `effect`, Node's built-ins and what a plugin bundles, so
-// a plugin runs it with no platform services. It waits for SOPS, so it can't run inside a
-// synchronous transform: a plugin reads in its effect, again each time `watchSecret` says the file
-// changed, and serves the value it holds.
+// name })`, through `@office/core/secrets/applied`. It runs the office's applied SOPS directly, with the
+// office's configured age identity from its binding, and imports only `effect`, Node's built-ins
+// and what a plugin bundles, so a plugin runs it with no platform services. It waits for SOPS, so
+// it can't run inside a synchronous transform: a plugin reads in its effect, again each time
+// `watchSecret` says the file changed, and serves the value it holds.
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, watch } from "node:fs";
 import { join, resolve } from "node:path";
 import { Cause, Effect, Queue, Redacted, Result, Schema, Stream } from "effect";
-import { resolveTool } from "@office/core/tools/applied";
-import { floors } from "@office/core/office/floors";
+import type { OfficeBinding } from "./applied-settings.ts";
+
+// Bundlers inject this name lexically for a delivered plugin.
+declare const __officeBinding: Pick<OfficeBinding, "sops" | "identity" | "secretsDir">;
 
 /** Which secret: the package that declares it, or `office` for the office's own entries, and its name. */
 export type SecretRef = { readonly package: string; readonly name: string };
@@ -25,7 +27,7 @@ export type SecretState =
 
 /** The office-relative file that holds `owner`'s provided secrets. */
 export function secretFile(owner: string): string {
-  return `secrets/provided/${owner}.enc.json`;
+  return `${__officeBinding.secretsDir}/${owner}.enc.json`;
 }
 
 const Stored = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
@@ -52,12 +54,7 @@ export const readSecret = Effect.fn("secrets.readSecret")(function* (officeRoot:
   if (ref.name === "sops" || !Object.hasOwn(stored.success, ref.name)) {
     return { state: "missing" } satisfies SecretState;
   }
-  const sops = yield* resolveTool(officeRoot, { name: "sops", minimum: floors.sops, bin: "sops" }).pipe(Effect.result);
-
-  if (Result.isFailure(sops) || sops.success.status !== "ready") {
-    return { state: "locked", reason: "the office's sops isn't ready here; office up applies it" } satisfies SecretState;
-  }
-  const value = yield* extract(sops.success.path, path, ref.name);
+  const value = yield* extract(__officeBinding.sops, path, ref.name);
 
   return Result.match(value, {
     onSuccess: value => ({ state: "ready", value }) satisfies SecretState,
@@ -68,7 +65,7 @@ export const readSecret = Effect.fn("secrets.readSecret")(function* (officeRoot:
 /** `name` of the SOPS file `path`, exactly as stored, or a failure without SOPS's words. */
 function extract(sops: string, path: string, name: string): Effect.Effect<Result.Result<Redacted.Redacted<string>, void>> {
   return Effect.callback<Result.Result<Redacted.Redacted<string>, void>>(resume => {
-    const child = execFile(sops, ["decrypt", "--extract", `["${name}"]`, path], { encoding: "utf8", maxBuffer: 1 << 20 }, (error, stdout) => {
+    const child = execFile(sops, ["decrypt", "--extract", `["${name}"]`, path], { env: { SOPS_AGE_KEY_FILE: __officeBinding.identity }, encoding: "utf8", maxBuffer: 1 << 20 }, (error, stdout) => {
       resume(Effect.succeed(error === null ? Result.succeed(Redacted.make(stdout)) : Result.failVoid));
     });
 
@@ -128,14 +125,16 @@ function following(parent: string, missing: ReadonlyArray<string>, name: string)
 /**
  * One element when the watch starts, then one each time `owner`'s file may have changed: written
  * in place by `sops set`, replaced by rename, as `office secrets set` writes a new file, or removed.
- * It watches `secrets/provided/`, and while that or `secrets/` doesn't exist, the folder above.
+ * It watches the configured secrets directory, and while that or a folder above it doesn't exist,
+ * the folder above.
  */
 export function watchSecret(officeRoot: string, owner: string): Stream.Stream<void, SecretWatchError> {
   const root = resolve(officeRoot);
   const name = `${owner}.enc.json`;
+  const parts = __officeBinding.secretsDir.split("/");
 
   // Without the folder the watch starts at once: there is nothing to read yet.
-  return Stream.unwrap(Effect.sync(() => existsSync(join(root, "secrets/provided"))
-    ? following(root, ["secrets", "provided"], name)
-    : Stream.concat(Stream.make(undefined), following(root, ["secrets", "provided"], name))));
+  return Stream.unwrap(Effect.sync(() => existsSync(join(root, ...parts))
+    ? following(root, parts, name)
+    : Stream.concat(Stream.make(undefined), following(root, parts, name))));
 }

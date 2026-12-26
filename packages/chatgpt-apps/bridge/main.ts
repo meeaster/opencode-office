@@ -3,10 +3,9 @@
 import { Effect, Layer, Redacted } from "effect";
 import { Mac } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
-import { officeRootOf } from "@office/core/sdk/applied-settings";
 import { ChatGPT, layer, serveMcp, slug } from "./apps.ts";
 import type { Apps } from "./apps.ts";
-import { readSelection } from "../plugin/settings.ts";
+import { readSelectionAt } from "../plugin/settings.ts";
 import { credential } from "../plugin/credential.ts";
 
 const encoder = new TextEncoder();
@@ -14,10 +13,10 @@ const encoder = new TextEncoder();
 const discoveryFailed = () => new Response("ChatGPT discovery failed; check the host Codex login.", { status: 502 });
 
 /**
- * Serves the office in `officeRoot`, reading its applied selection from disk on each request,
- * until the scope closes.
+ * Serves the bridge from the applied settings snapshot at `settingsPath`, reading its selection
+ * from disk on each request, until the scope closes.
  */
-export const serveBridge = Effect.fn("chatgptApps.serveBridge")(function* (apps: Apps, officeRoot: string, executorKey: Redacted.Redacted<string>, directKey: Redacted.Redacted<string>, port: number) {
+export const serveBridge = Effect.fn("chatgptApps.serveBridge")(function* (apps: Apps, settingsPath: string, executorKey: Redacted.Redacted<string>, directKey: Redacted.Redacted<string>, port: number) {
   const executorAuth = encoder.encode(`Bearer ${Redacted.value(executorKey)}`);
   const directAuth = encoder.encode(`Bearer ${Redacted.value(directKey)}`);
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -42,7 +41,7 @@ export const serveBridge = Effect.fn("chatgptApps.serveBridge")(function* (apps:
     if (authorization.length !== expected.length || !Mac.timingSafeEqual(authorization, expected)) {
       return new Response(null, { status: 401 });
     }
-    const settings = yield* readSelection(officeRoot);
+    const settings = yield* readSelectionAt(settingsPath);
 
     if (settings.port !== port) {
       return new Response(null, { status: 404 });
@@ -83,13 +82,16 @@ export const serveBridge = Effect.fn("chatgptApps.serveBridge")(function* (apps:
 });
 
 const main = Effect.gen(function* () {
-  // The host service starts the bridge in the package's folder, which binds it to that package's office.
   const directory = process.cwd();
-  const office = yield* officeRootOf(directory);
-  const settings = yield* readSelection(office);
+  const settingsPath = process.env.OFFICE_APPLIED_SETTINGS;
+
+  if (settingsPath === undefined) {
+    return yield* Effect.fail(new Error("OFFICE_APPLIED_SETTINGS is not set"));
+  }
+  const settings = yield* readSelectionAt(settingsPath);
   const apps = yield* ChatGPT;
 
-  yield* serveBridge(apps, office, yield* credential(directory, "CHATGPT_APPS_BRIDGE_KEY"), yield* credential(directory, "CHATGPT_APPS_OPENCODE_KEY"), settings.port);
+  yield* serveBridge(apps, settingsPath, yield* credential(directory, "CHATGPT_APPS_BRIDGE_KEY"), yield* credential(directory, "CHATGPT_APPS_OPENCODE_KEY"), settings.port);
 
   return yield* Effect.never;
 });

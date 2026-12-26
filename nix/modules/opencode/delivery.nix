@@ -4,6 +4,8 @@ let
   o = config.office;
   cfg = o.opencode;
   json = pkgs.formats.json {};
+  sops = if (o.tools ? sops) && (o.tools.sops ? package) then o.tools.sops.package else pkgs.sops;
+  helper = pkgs.callPackage ../../pkgs/office.nix {};
   bundle = types.submodule ({ name, config, ... }: {
     options = {
       origin = mkOption { type = types.enum [ "core" "local" "external" ]; default = "core"; };
@@ -21,7 +23,7 @@ let
     id = prefix + b.id;
     entry = import ../../lib/plugin.nix {
       inherit pkgs name prefix;
-      patch = lib.optionalString (b.origin == "core") (cfg.corePatches.${name} or "") + "\n" + b.patch;
+      patch = b.patch;
       inherit (b) source dependencies id;
       core = b.origin == "core";
     };
@@ -36,6 +38,12 @@ let
     inherit (cfg) serviceSettings;
     inherit (o) dir stateDir name;
     inherit (cfg) overlayRevision;
+    binding = {
+      sops = "${sops}/bin/sops";
+      inherit (o.secretStore) identity;
+      secretsDir = o.secretStore.directory;
+      officeBin = "${helper}/bin/office";
+    };
   };
   generation = builtins.unsafeDiscardStringContext (builtins.baseNameOf "${plan}");
   applied = "${o.stateDir}/applied/${generation}";
@@ -51,7 +59,6 @@ let
 in {
   options.office.opencode = {
     serviceSettings = mkOption { type = types.attrsOf json.type; default = {}; internal = true; };
-    corePatches = mkOption { type = types.attrsOf types.lines; default = {}; };
     bundles = mkOption { type = types.attrsOf bundle; default = {}; };
     pluginPlan = mkOption { type = types.package; internal = true; readOnly = true; };
     overlayRevision = mkOption { type = types.ints.unsigned; default = 0; };

@@ -14,6 +14,7 @@ let
   start = pkgs.writeShellScript "chatgpt-apps" ''
     set -eu
     export PATH=${lib.makeBinPath [ helper pkgs.coreutils pkgs.bash ]}:${lib.escapeShellArg "${config.home.profileDirectory}/bin"}:$PATH
+    export OFFICE_APPLIED_SETTINGS=${lib.escapeShellArg "${o.manifest.applied}/settings.json"}
     unset BUN_OPTIONS NODE_OPTIONS NODE_PATH
     cd ${lib.escapeShellArg o.manifest.applied}
     exec ${pkgs.bun}/bin/bun --no-install --no-env-file --config=/dev/null ${../../../packages/chatgpt-apps/bridge/dist/main.js}
@@ -40,10 +41,6 @@ in {
     showUnselectedConnectors = lib.mkEnableOption "other linked connectors in the MCP picker";
   };
   config = lib.mkMerge [
-    { office.opencode.corePatches.chatgpt-apps = lib.mkIf (o.opencode.bundles ? chatgpt-apps) (''
-      substituteInPlace packages/chatgpt-apps/plugin/credential.ts \
-        --replace-fail 'execFile("office"' 'execFile("${helper}/bin/office"'
-    ''); }
     (lib.mkIf cfg.enable (lib.mkMerge [
       { warnings = lib.optional (!o.opencode.enable) "office.chatgpt-apps: plugin undelivered; enable office.opencode.enable"; }
       { office.opencode.bundles.chatgpt-apps = lib.mkIf o.opencode.enable { inherit settings; }; }
