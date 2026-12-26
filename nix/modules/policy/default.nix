@@ -65,12 +65,6 @@ let
 in {
   options.office.policy = {
     sources = { flakes = list; releases = list; registries = list; };
-    zeroDayBundles = mkOption {
-      type = types.attrsOf (types.listOf types.nonEmptyStr);
-      default = {};
-      internal = true;
-      description = "Exact reviewed binary and matching source URLs for opted-in tools.";
-    };
     ownerRepositories = mkOption {
       type = types.listOf (types.strMatching "file:///[A-Za-z0-9_./-]+");
       default = [];

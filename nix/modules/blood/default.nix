@@ -5,7 +5,7 @@ let
   rev = "f3fc22cb0beab5bef698feaf274a7d472deb61af";
   releases = lib.importJSON ../../policy/releases.json;
   compiler = releases."https://github.com/anomalyco/blood/releases/download/v${version}/blood-${version}-linux-x86_64.tar.gz";
-  source = releases."https://codeload.github.com/anomalyco/blood/tar.gz/${rev}";
+  source = releases.${compiler.sourceArchive};
   archive = pkgs.fetchurl { inherit (source) url; sha256 = source.hash; };
   stock = pkgs.stdenvNoCC.mkDerivation {
     pname = "blood";
@@ -47,20 +47,13 @@ let
   tool = config.office.tools.blood;
 in {
   options.office.blood.enable = lib.mkEnableOption "Blood compiler, standard library, packages and coding skill";
-  options.office.blood.zeroDay = lib.mkEnableOption "zero-hour admission for the reviewed blood binary and matching source";
-  config = lib.mkMerge [
-    (lib.mkIf cfg.zeroDay {
-      office.policy.zeroDayBundles.blood = [ compiler.url source.url ];
-    })
-    (lib.mkIf cfg.enable {
-      office.tools.blood = {
-        inherit stock;
-        minAgeHours = lib.mkIf cfg.zeroDay 0;
-        bins = [ "blood" "blood-${version}" ];
-        floors.blood = version;
-      };
-      office.agent.skills.blood.source = "${tool.package}/share/blood/${version}/skills/blood";
-      office.checks.blood = ''${tool.executables.blood} --version'';
-    })
-  ];
+  config = lib.mkIf cfg.enable {
+    office.tools.blood = {
+      inherit stock;
+      bins = [ "blood" "blood-${version}" ];
+      floors.blood = version;
+    };
+    office.agent.skills.blood.source = "${tool.package}/share/blood/${version}/skills/blood";
+    office.checks.blood = ''${tool.executables.blood} --version'';
+  };
 }

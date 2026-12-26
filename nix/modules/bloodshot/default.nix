@@ -6,7 +6,7 @@ let
   releases = lib.importJSON ../../policy/releases.json;
   base = "https://github.com/anomalyco/bloodshot/releases/download/v${version}";
   release = releases."${base}/bloodshot-${version}-linux-x64.tar.gz";
-  source = releases."${base}/bloodshot-source-${version}.tar.gz";
+  source = releases.${release.sourceArchive};
   blood = config.office.tools.blood.package;
   workspace = pkgs.runCommand "bloodshot-workspace-${version}" {
     nativeBuildInputs = [ pkgs.rsync pkgs.patch ];
@@ -73,23 +73,16 @@ let
 in {
   options.office.bloodshot.enable = lib.mkEnableOption "Bloodshot standalone film CLI";
   options.office.bloodshot.wslGpu = lib.mkEnableOption "experimental Dozen Vulkan adapters in new Bloodshot workspaces";
-  options.office.bloodshot.zeroDay = lib.mkEnableOption "zero-hour admission for the reviewed bloodshot binary and matching source";
-  config = lib.mkMerge [
-    (lib.mkIf cfg.zeroDay {
-      office.policy.zeroDayBundles.bloodshot = [ release.url source.url ];
-    })
-    (lib.mkIf cfg.enable {
-      office.blood.enable = true;
-      home.packages = [ new runner ];
-      office.agent.skills.bloodshot.source = "${skill}";
-      office.tools.bloodshot = {
-        inherit stock;
-        minAgeHours = lib.mkIf cfg.zeroDay 0;
-        companions = [ source ];
-        bins = [ "bloodshot" ];
-        floors.bloodshot = version;
-      };
-      office.checks.bloodshot = ''${config.office.tools.bloodshot.executables.bloodshot} --version'';
-    })
-  ];
+  config = lib.mkIf cfg.enable {
+    office.blood.enable = true;
+    home.packages = [ new runner ];
+    office.agent.skills.bloodshot.source = "${skill}";
+    office.tools.bloodshot = {
+      inherit stock;
+      companions = [ source ];
+      bins = [ "bloodshot" ];
+      floors.bloodshot = version;
+    };
+    office.checks.bloodshot = ''${config.office.tools.bloodshot.executables.bloodshot} --version'';
+  };
 }

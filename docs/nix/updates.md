@@ -44,8 +44,9 @@ office.update.requireToolUpdates = true;
 ```
 
 The example's 120 hours apply only to `fd`. The default third-party wait is
-72 hours; a named override applies to the primary release only. Consumer
-minimums still apply. `office check` normally permits uncovered tools.
+72 hours; a named override covers the release and its [reviewed source
+archive](acquisition.md). Consumer minimums still apply. `office check`
+normally permits uncovered tools.
 `requireToolUpdates` makes it fail for any tool without a usable configured
 recipe, an exact `hold` or a documented `updateExemption`. Registry channels
 need `office.policy.screening = true` for new archives. An exemption documents
